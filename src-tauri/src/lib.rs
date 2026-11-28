@@ -18,9 +18,11 @@ mod soundcloud;
 mod sc_waveform;
 mod taskbar;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -40,6 +42,8 @@ const COVER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/53
 pub struct AppState {
     http: reqwest::Client,
     sc: soundcloud::ScState,
+    media_folders: Mutex<HashSet<PathBuf>>,
+    library_files: Mutex<HashSet<PathBuf>>,
     rpc: tokio::sync::mpsc::UnboundedSender<discord::Cmd>,
 }
 
@@ -164,11 +168,21 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let rpc = discord::spawn(handle.clone(), http.clone());
+            let saved = settings::load_settings();
             app.manage(AppState {
-                http: http.clone(),
+                http: reqwest::Client::builder()
+                    .timeout(Duration::from_secs(45))
+                    .connect_timeout(Duration::from_secs(20))
+                    .redirect(netcmd::restricted_redirect(netcmd::is_soundcloud_api))
+                    .build()?,
                 sc: soundcloud::ScState::default(),
+                media_folders: Mutex::new(["musicFolder", "downloadsFolder"].into_iter()
+                    .filter_map(|key| saved.get(key).and_then(Value::as_str))
+                    .map(PathBuf::from).filter(|path| path.is_absolute()).collect()),
+                library_files: Mutex::default(),
                 rpc,
             });
+            handle.asset_protocol_scope().allow_directory(settings::sc_covers_dir(), false)?;
 
             /* Сеть не находится на пути команд: update/clear всегда принимаются
                в исходном порядке, пока отдельная задача сверяет часы. */
@@ -194,7 +208,7 @@ pub fn run() {
                    панель скруглена своим радиусом. Именно её видно по углам
                    — белой в неактивном окне и чёрной в активном. */
                 backdrop::hide_border(&w);
-                let on = settings::load_settings()
+                let on = saved
                     .get("windowEffect")
                     .and_then(Value::as_str)
                     .is_some_and(|s| s == "mica");
@@ -240,37 +254,46 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
-            taskbar::set_taskbar_playback,
-            sc_waveform::sc_waveform,
-            win_minimize,
-            win_close,
-            dialog_select_folder,
-            dialog_select_image,
-            scan_music_folder,
-            get_cover_art,
-            load_settings,
-            save_settings,
-            renderer_log,
-            set_login_item,
-            sc_login,
-            sc_logout,
-            sc_fetch,
-            net_fetch,
-            sc_check_covers,
-            sc_cache_cover,
-            sc_clear_covers_cache,
-            sc_clear_likes_cache,
-            sc_load_likes_cache,
-            sc_save_likes_cache,
-            sc_download_track,
-            sc_has_ffmpeg,
-            discord_update,
-            discord_clear,
-            discord_rpc_enabled,
-            set_window_effect,
-            system_accent,
-        ])
+        .invoke_handler({
+            let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                taskbar::set_taskbar_playback,
+                sc_waveform::sc_waveform,
+                win_minimize,
+                win_close,
+                dialog_select_folder,
+                dialog_select_image,
+                scan_music_folder,
+                get_cover_art,
+                load_settings,
+                save_settings,
+                renderer_log,
+                set_login_item,
+                sc_login,
+                sc_logout,
+                sc_fetch,
+                net_fetch,
+                sc_check_covers,
+                sc_cache_cover,
+                sc_clear_covers_cache,
+                sc_clear_likes_cache,
+                sc_load_likes_cache,
+                sc_save_likes_cache,
+                sc_download_track,
+                sc_has_ffmpeg,
+                discord_update,
+                discord_clear,
+                discord_rpc_enabled,
+                set_window_effect,
+                system_accent,
+            ];
+            move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+                if invoke.message.webview().label() != "main" {
+                    invoke.resolver.reject("window_not_allowed");
+                    return true;
+                }
+                handler(invoke)
+            }
+        })
         .run(tauri::generate_context!())
         .expect("seWer: запуск tauri");
 }
@@ -444,25 +467,59 @@ async fn dialog_select_folder(app: AppHandle) -> Option<String> {
         .file()
         .set_title("Выбрать папку с музыкой")
         .blocking_pick_folder()?;
-    Some(picked.as_path()?.to_string_lossy().into_owned())
+    let path = picked.as_path()?;
+    app.state::<AppState>().media_folders.lock().ok()?.insert(path.to_path_buf());
+    Some(path.to_string_lossy().into_owned())
 }
 
 #[tauri::command(rename = "scan-music-folder")]
-async fn scan_music_folder(folder_path: Option<String>, min_duration: Option<u64>) -> Vec<library::TrackMeta> {
+async fn scan_music_folder(app: AppHandle, folder_path: Option<String>, min_duration: Option<u64>) -> Vec<library::TrackMeta> {
     let Some(folder) = folder_path.filter(|f| !f.is_empty()) else {
         return Vec::new();
     };
+    let folder = PathBuf::from(folder);
+    if !app.state::<AppState>().media_folders.lock().is_ok_and(|paths| paths.contains(&folder)) {
+        return Vec::new();
+    }
     let min = min_duration.unwrap_or(30);
     /* обход и чтение тегов бьют по диску — уводим с async-потока, иначе
        один сканMusicFolder встанет в очередь ко всем сетевым запросам */
-    tauri::async_runtime::spawn_blocking(move || library::scan_music_folder(&folder, min))
+    tauri::async_runtime::spawn_blocking(move || {
+        let Ok(root) = folder.canonicalize() else { return Vec::new(); };
+        let scoped = app.asset_protocol_scope();
+        let mut tracks = library::scan_music_folder(&folder, min);
+        let state = app.state::<AppState>();
+        let Ok(mut files) = state.library_files.lock() else { return Vec::new(); };
+        tracks.retain(|track| {
+            let Ok(path) = Path::new(&track.path).canonicalize() else { return false; };
+            if !path.starts_with(&root) {
+                return false;
+            }
+            if files.contains(&path) {
+                return true;
+            }
+            if scoped.allow_file(&path).is_err() {
+                return false;
+            }
+            files.insert(path);
+            true
+        });
+        tracks
+    })
         .await
         .unwrap_or_default()
 }
 
 #[tauri::command(rename = "get-cover-art")]
-async fn get_cover_art(file_path: String) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || library::cover_art(&file_path))
+async fn get_cover_art(app: AppHandle, file_path: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&file_path).canonicalize().ok()?;
+        let state = app.state::<AppState>();
+        if !state.library_files.lock().ok()?.contains(&path) {
+            return None;
+        }
+        library::cover_art(path.to_str()?)
+    })
         .await
         .ok()
         .flatten()
@@ -480,8 +537,10 @@ async fn dialog_select_image(app: AppHandle) -> Option<Value> {
         .blocking_pick_file()?;
     let path = picked.as_path()?.to_path_buf();
 
-    let bytes = std::fs::read(&path).ok()?;
-    if bytes.len() > 25 * 1024 * 1024 {
+    const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path).ok()?.take(MAX_IMAGE_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > MAX_IMAGE_BYTES {
         return None;
     }
     let ext = path
@@ -549,8 +608,8 @@ fn renderer_log(msg: String) {
    переписывать 38 вызовов scFetch в ui. */
 
 #[tauri::command(rename = "sc-login")]
-async fn sc_login(app: AppHandle, proxy: Option<String>) -> Result<Value, String> {
-    Ok(soundcloud::sc_login(&app, proxy).await)
+async fn sc_login(app: AppHandle, proxy: Option<String>, expired_token: Option<String>) -> Result<Value, String> {
+    Ok(soundcloud::sc_login(&app, proxy, expired_token).await)
 }
 
 /* Выход — отдельная команда, а не «стереть поле в настройках»: окно сессии
@@ -588,25 +647,23 @@ async fn sc_fetch(
 
 #[tauri::command(rename = "net-fetch")]
 async fn net_fetch(
-    state: State<'_, AppState>,
     url: String,
     headers: Option<HashMap<String, String>>,
 ) -> Result<Value, String> {
-    Ok(netcmd::net_fetch(&state.http, &url, headers.unwrap_or_default()).await)
+    Ok(netcmd::net_fetch(&url, headers.unwrap_or_default()).await)
 }
 
 #[tauri::command(rename = "sc-check-covers")]
-fn sc_check_covers(ids: Vec<Value>) -> HashMap<String, String> {
-    library::sc_check_covers(&ids)
+async fn sc_check_covers(ids: Vec<Value>) -> HashMap<String, String> {
+    tauri::async_runtime::spawn_blocking(move || library::sc_check_covers(&ids)).await.unwrap_or_default()
 }
 
 #[tauri::command(rename = "sc-cache-cover")]
 async fn sc_cache_cover(
-    state: State<'_, AppState>,
     id: Value,
     url: String,
 ) -> Result<Option<String>, String> {
-    Ok(library::cache_cover(&state.http, &id, &url).await)
+    Ok(library::cache_cover(&id, &url).await)
 }
 
 #[tauri::command(rename = "sc-clear-covers-cache")]
@@ -631,6 +688,12 @@ fn sc_save_likes_cache(data: Value) {
 
 #[tauri::command(rename = "sc-download-track")]
 async fn sc_download_track(app: AppHandle, t: download::DownloadReq) -> Result<Value, String> {
+    let Some(dir) = t.dir.as_deref().filter(|dir| !dir.is_empty()) else {
+        return Ok(json!({ "error": "no_dir" }));
+    };
+    if !app.state::<AppState>().media_folders.lock().is_ok_and(|paths| paths.contains(Path::new(dir))) {
+        return Ok(json!({ "error": "no_dir" }));
+    }
     Ok(download::sc_download_track(&app, t).await)
 }
 

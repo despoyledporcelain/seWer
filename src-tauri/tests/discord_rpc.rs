@@ -15,4 +15,5 @@ mod ipc_pipe;
 
 mod settings {
     pub fn log(message: &str) { eprintln!("{message}"); }
+    pub fn sc_covers_dir() -> std::path::PathBuf { std::env::temp_dir().join("sewer-test-discord-covers") }
 }

@@ -1,16 +1,21 @@
 //! Локальная библиотека: обход папки, метаданные, обложки, кэши.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use base64::Engine;
+use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::prelude::*;
+use lofty::probe::Probe as FileProbe;
 use rayon::prelude::*;
 use serde::Serialize;
+use url::Url;
 
-use crate::settings;
+use crate::{netcmd, settings};
 
 /// то же множество, что в electron: `.mp3 .flac .ogg .wav .m4a .aac .opus .wma`
 const AUDIO_EXTS: [&str; 8] = ["mp3", "flac", "ogg", "wav", "m4a", "aac", "opus", "wma"];
@@ -35,21 +40,32 @@ fn is_audio(path: &Path) -> bool {
         .is_some_and(|e| AUDIO_EXTS.contains(&e.as_str()))
 }
 
-/// рекурсивный обход. `read_dir` может отдать что угодно (битая ссылка,
-/// отобранный каталог) — electron глотал это молча, здесь тоже.
-pub fn scan_dir(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
+fn scan_dir(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let Ok(root) = fs::read_dir(dir) else { return files; };
+    let mut stack = vec![root];
+    while let Some(entries) = stack.last_mut() {
+        let Some(entry) = entries.next() else { stack.pop(); continue; };
+        let Ok(entry) = entry else { continue; };
         let full = entry.path();
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_dir() {
-            scan_dir(&full, out);
-        } else if is_audio(&full) {
-            out.push(full);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+                if entry.metadata().map_or(true, |m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0) {
+                    continue;
+                }
+            }
+            if let Ok(entries) = fs::read_dir(full) {
+                stack.push(entries);
+            }
+        } else if ft.is_file() && is_audio(&full) {
+            files.push(full);
         }
     }
+    files
 }
 
 /// `hsl(h,52%,40%)`, где h — тот же хеш, что в electron:
@@ -91,7 +107,10 @@ fn probe(path: &Path) -> Probe {
     };
     let mut duration = 0;
 
-    if let Ok(tagged) = lofty::read_from_path(path) {
+    let tagged = FileProbe::open(path).and_then(|probe| {
+        probe.options(ParseOptions::new().read_cover_art(false)).read()
+    });
+    if let Ok(tagged) = tagged {
         duration = tagged.properties().duration().as_secs();
         if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
             /* title()/artist() отдают Cow<str>, а не &str: map(str::trim)
@@ -116,11 +135,8 @@ fn probe(path: &Path) -> Probe {
 /// короче min_duration (по умолчанию 30с) — здесь то же, через rayon.
 /// `id` — индекс в полном списке найденных файлов, а не в выжившем:
 /// иначе после фильтра id'ы «поедут» и обложки перепутаются.
-pub fn scan_music_folder(folder: &str, min_duration: u64) -> Vec<TrackMeta> {
-    let mut files = Vec::new();
-    scan_dir(Path::new(folder), &mut files);
-
-    files
+pub fn scan_music_folder(folder: &Path, min_duration: u64) -> Vec<TrackMeta> {
+    scan_dir(folder)
         .par_iter()
         .enumerate()
         .filter_map(|(i, path)| {
@@ -152,9 +168,13 @@ pub fn scan_music_folder(folder: &str, min_duration: u64) -> Vec<TrackMeta> {
 /// в APIC конкретного id3-тега, и «первая картинка файла» — это первая
 /// картинка основного тега.
 pub fn cover_art(file_path: &str) -> Option<String> {
-    let tagged = lofty::read_from_path(file_path).ok()?;
+    let tagged = FileProbe::open(file_path).ok()?
+        .options(ParseOptions::new().read_properties(false)).read().ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
     let pic = tag.pictures().first()?;
+    if pic.data().len() > netcmd::MAX_COVER_BYTES {
+        return None;
+    }
     /* mime_type() -> Option<MimeType>: у mp3 без APIC-описания типа его
        не бывает, тогда отдаём jpeg — electron в том же случае тоже
        полагался на значение по умолчанию */
@@ -168,21 +188,30 @@ pub fn cover_art(file_path: &str) -> Option<String> {
 /// id → абсолютный путь кэшированной обложки. electron отдавал сразу
 /// `file:///…`; webview такое не грузит, поэтому путь отдаётся наружу, а
 /// фасад переводит его в asset-протокол (см. src/bridge.js).
+pub fn cover_cache_id(id: &serde_json::Value) -> Option<String> {
+    let name = match id {
+        serde_json::Value::Number(n) => n.as_u64()?.to_string(),
+        serde_json::Value::String(s) => s.clone(),
+        _ => return None,
+    };
+    (!name.is_empty() && name.len() <= 20 && name.bytes().all(|b| b.is_ascii_digit())).then_some(name)
+}
+
 pub fn sc_check_covers(ids: &[serde_json::Value]) -> HashMap<String, String> {
     let dir = settings::sc_covers_dir();
-    let existing: Vec<String> = fs::read_dir(&dir)
+    let existing: HashSet<_> = fs::read_dir(&dir)
         .map(|rd| {
             rd.flatten()
+                .filter(|e| e.file_type().is_ok_and(|ft| ft.is_file()))
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .collect()
         })
         .unwrap_or_default();
 
     let mut out = HashMap::new();
-    for id in ids {
-        let name = id.to_string().trim_matches('"').to_string();
+    for name in ids.iter().filter_map(cover_cache_id) {
         let file = format!("{name}.jpg");
-        if existing.iter().any(|e| *e == file) {
+        if existing.contains(&file) {
             out.insert(name, dir.join(&file).to_string_lossy().into_owned());
         }
     }
@@ -198,24 +227,24 @@ pub fn sc_check_covers(ids: &[serde_json::Value]) -> HashMap<String, String> {
 /// обложки не грузились, папка кэша была пуста, а что именно сломалось —
 /// не скачок сети, не запрет CSP, не пустой url — угадывать пришлось вслепую.
 pub async fn cache_cover(
-    client: &reqwest::Client,
     id: &serde_json::Value,
     url: &str,
 ) -> Option<String> {
     let dir = settings::sc_covers_dir();
-    let name = id.to_string().trim_matches('"').to_string();
+    let name = cover_cache_id(id)?;
     let file = dir.join(format!("{name}.jpg"));
-    if file.exists() {
+    if tokio::fs::symlink_metadata(&file).await.is_ok_and(|m| m.is_file()) {
         return Some(file.to_string_lossy().into_owned());
     }
-    if url.is_empty() {
-        settings::log(&format!("[cover] {name}: пустой url"));
+    let url = Url::parse(url).ok()?;
+    if !netcmd::is_soundcloud_cdn(&url) {
         return None;
     }
-    if fs::create_dir_all(&dir).is_err() {
-        settings::log(&format!("[cover] {name}: не создать папку {}", dir.display()));
-        return None;
-    }
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    let client = CLIENT.get_or_init(|| reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(netcmd::restricted_redirect(netcmd::is_soundcloud_cdn))
+        .build().expect("cover client"));
 
     let res = match client
         .get(url)
@@ -225,7 +254,7 @@ pub async fn cache_cover(
     {
         Ok(r) => r,
         Err(e) => {
-            settings::log(&format!("[cover] {name}: запрос не ушёл: {e}"));
+            settings::log(&format!("[cover] {name}: запрос не ушёл: {}", e.without_url()));
             return None;
         }
     };
@@ -233,7 +262,7 @@ pub async fn cache_cover(
         settings::log(&format!("[cover] {name}: статус {}", res.status()));
         return None;
     }
-    let bytes = match res.bytes().await {
+    let bytes = match netcmd::bounded_body(res, netcmd::MAX_COVER_BYTES).await {
         Ok(b) => b,
         Err(e) => {
             settings::log(&format!("[cover] {name}: тело не дочитано: {e}"));
@@ -245,18 +274,13 @@ pub async fn cache_cover(
         return None;
     }
 
-    let tmp = file.with_extension("jpg.part");
-    if tokio::fs::write(&tmp, &bytes).await.is_err() {
-        let _ = fs::remove_file(&tmp);
-        settings::log(&format!("[cover] {name}: не записать {}", tmp.display()));
-        return None;
-    }
-    if fs::rename(&tmp, &file).is_err() {
-        let _ = fs::remove_file(&tmp);
-        settings::log(&format!("[cover] {name}: не переименовать в {}", file.display()));
-        return None;
-    }
-    Some(file.to_string_lossy().into_owned())
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = settings::atomic_write(&file, &bytes) {
+            settings::log(&format!("[cover] {name}: ошибка записи: {error}"));
+            return None;
+        }
+        Some(file.to_string_lossy().into_owned())
+    }).await.ok().flatten()
 }
 
 pub fn clear_covers_cache() -> usize {
@@ -284,10 +308,7 @@ pub fn load_likes_cache() -> serde_json::Value {
 }
 
 pub fn save_likes_cache(data: &serde_json::Value) {
-    if let Some(dir) = settings::data_dir().parent() {
-        let _ = fs::create_dir_all(dir);
-    }
-    if let Ok(json) = serde_json::to_string(data) {
-        let _ = fs::write(settings::sc_likes_file(), json);
+    if let Ok(json) = serde_json::to_vec(data) {
+        let _ = settings::atomic_write(&settings::sc_likes_file(), &json);
     }
 }

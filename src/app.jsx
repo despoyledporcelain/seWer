@@ -24,6 +24,7 @@ const loadGsap = () => (_gsapPromise ||= import('gsap').then(m => m.default));
    фасад существовал до того, как App смонтируется (bridge ставит его на импорте) */
 import './bridge.js'
 import { fileSrc } from './bridge.js'
+import { authenticateSoundCloud, soundCloudLikesError } from './soundcloud-login.js'
 import { useAppUpdate } from './use-app-update.js'
 /* порядок перемешивания: перестановка + курсор в одном месте (src/shuffle.js) */
 import { Shuffle } from './shuffle.js'
@@ -1794,22 +1795,24 @@ const STRINGS = {
     update_current:'Установлена последняя версия', update_checkFailed:'Не удалось проверить обновления',
     update_downloading:'Скачиваем обновление…', update_installing:'Запускаем установку…',
     update_installFailed:'Не удалось установить обновление',
-    profile_error:'не удалось получить данные профиля',
+    profile_error:'Не удалось подтвердить вход. Попробуй ещё раз.',
     conn_error:'ошибка подключения',
     unknown:'неизвестно', logout:'выйти',
-    sc_not_connected:'soundcloud не подключён',
+    sc_not_connected:'SoundCloud не подключён',
     sc_hint:'войди чтобы видеть лайки,\nартистов и подписки',
-    opening_browser:'жду вход...', login_browser:'войти в soundcloud',
+    opening_browser:'Ожидаем входа…', login_browser:'Войти в SoundCloud',
     /* Коды ошибок из sc_login (src-tauri/src/soundcloud.rs). Раньше на любой
        провал возвращался null, кнопка молча возвращалась в исходное, и понять
        «не логинится» было нечем. */
     sc_err_cert:'soundcloud.com не открылся: провайдер подменяет сертификат. включи VPN',
     sc_err_blocked:'провайдер отдаёт заглушку вместо soundcloud.com. нужен VPN',
     sc_err_offline:'soundcloud.com не отвечает: проверь интернет',
-    sc_err_closed:'вход отменён',
+    sc_err_closed:'Вход отменён',
     sc_err_timeout:'окно входа закрылось по таймауту (5 минут) — попробуй ещё раз',
     sc_err_window:'окно входа не открылось',
-    sc_err_expired:'сессия soundcloud истекла — войди заново',
+    sc_err_expired:'Сессия SoundCloud истекла',
+    sc_expired_hint:'Войди снова, чтобы обновить лайки.',
+    sc_login_again:'Войти снова', sc_likes_error:'Не удалось загрузить лайки', sc_likes_retry:'Повторить',
     sc_err_proxy:'прокси не разобрался: нужна форма socks5://хост:порт или хост:порт',
     search_ph:'поиск',
     artists:'Исполнители', followers:'подписчиков', tracks_label:'Треки',
@@ -2013,19 +2016,21 @@ const STRINGS = {
     update_current:'You’re on the latest version', update_checkFailed:'Could not check for updates',
     update_downloading:'Downloading update…', update_installing:'Starting the installer…',
     update_installFailed:'Could not install the update',
-    profile_error:'could not get profile data',
+    profile_error:'Couldn’t verify your sign-in. Try again.',
     conn_error:'connection error',
     unknown:'unknown', logout:'log out',
-    sc_not_connected:'soundcloud not connected',
+    sc_not_connected:'SoundCloud is disconnected',
     sc_hint:'log in to see your likes,\nartists and subscriptions',
-    opening_browser:'waiting for sign-in...', login_browser:'log in to soundcloud',
+    opening_browser:'Waiting for sign-in…', login_browser:'Sign in to SoundCloud',
     sc_err_cert:'soundcloud.com did not open: your provider is serving a forged certificate. turn on a VPN',
     sc_err_blocked:'your provider serves a block page instead of soundcloud.com. a VPN is required',
     sc_err_offline:'soundcloud.com is not responding: check the connection',
-    sc_err_closed:'sign-in cancelled',
+    sc_err_closed:'Sign-in cancelled',
     sc_err_timeout:'the sign-in window closed after the 5 minute timeout — try again',
     sc_err_window:'the sign-in window did not open',
-    sc_err_expired:'soundcloud session expired — log in again',
+    sc_err_expired:'Your SoundCloud session expired',
+    sc_expired_hint:'Sign in again to refresh your likes.',
+    sc_login_again:'Sign in again', sc_likes_error:'Couldn’t load your likes', sc_likes_retry:'Retry',
     sc_err_proxy:'the proxy could not be parsed: use socks5://host:port or host:port',
     search_ph:'search',
     artists:'Artists', followers:'followers', tracks_label:'Tracks',
@@ -2697,6 +2702,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
     let lastDraw = -Infinity;
     let retryAt = 0;
     let lastPath = '';
+    let refreshCapture = false;
     const paint = value => {
       if (value === lastPath) return;
       lastPath = value;
@@ -2724,8 +2730,9 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
         }
         if (playing && !tap && now >= retryAt) {
           retryAt = now + 1000;
-          tap = connectPlaybackAnalyser(audio, { beforeVolume: true });
+          tap = connectPlaybackAnalyser(audio, { beforeVolume: true, refreshCapture });
           if (tap) {
+            refreshCapture = false;
             const { analyser } = tap;
             samples = new Float32Array(analyser.frequencyBinCount);
             const hzPerBin = analyser.context.sampleRate / analyser.fftSize;
@@ -2768,11 +2775,29 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
       requestDraw();
     };
     const requestDraw = () => {
-      if (frame == null && (isPlayingRef.current || tap || lastPath)) frame = requestAnimationFrame(draw);
+      if (!document.hidden && frame == null && (isPlayingRef.current || tap || lastPath)) {
+        frame = requestAnimationFrame(draw);
+      }
+    };
+    const refreshSignal = () => {
+      cancelAnimationFrame(frame);
+      frame = null;
+      if (document.hidden) return;
+      // Reopen the visualizer's capture after returning from the background.
+      tap?.dispose();
+      tap = null;
+      retryAt = 0;
+      lastDraw = -Infinity;
+      refreshCapture = true;
+      requestDraw();
     };
     signalKickRef.current = requestDraw;
+    document.addEventListener('visibilitychange', refreshSignal);
+    window.addEventListener('focus', refreshSignal);
     requestDraw();
     return () => {
+      document.removeEventListener('visibilitychange', refreshSignal);
+      window.removeEventListener('focus', refreshSignal);
       cancelAnimationFrame(frame);
       signalKickRef.current = null;
       tap?.dispose();
@@ -3551,7 +3576,7 @@ function TransportButton({ onClick, active, children, size = 52, disabled = fals
   const reduced = useReducedMotion();
   return (
     <button type="button" className="player-transport-button"
-      onClick={onClick} disabled={disabled} title={title} aria-pressed={active}
+      onClick={onClick} disabled={disabled} aria-label={title} data-tooltip={title} aria-pressed={active}
       data-reduced-motion={reduced} style={{ width:size, height:size }}>
       <span className="player-transport-icon">{children}</span>
     </button>
@@ -3589,7 +3614,7 @@ function PlayBtn({ isPlaying, onToggle, trackKey = null, disabled = false, title
       data-reduced-motion={reduced}
       data-motion-spatial=""
       aria-label={title}
-      title={title}
+      data-tooltip={title}
       disabled={disabled}
       onClick={onToggle}
       whileTap={disabled || reduced ? undefined : { scale: 0.95 }}
@@ -3612,7 +3637,7 @@ function PlayBtn({ isPlaying, onToggle, trackKey = null, disabled = false, title
 /* ── NavIcon ─────────────────────────────────────────────────────────────── */
 function NavIcon({ icon, label, active, onClick, size=38, noActiveBg=false }) {
   return (
-    <button type="button" className="topbar-nav-button" onClick={onClick} title={label} aria-label={label}
+    <button type="button" className="topbar-nav-button" onClick={onClick} data-tooltip={label} aria-label={label}
       data-active={active} data-active-fill={active && !noActiveBg} style={{width:size, height:size}}>
       <span className="topbar-nav-icon" aria-hidden="true">{icon}</span>
     </button>
@@ -3648,7 +3673,7 @@ function ShuffleBtn({ on, onClick, variant='icon', label, disabled, h=26, field=
     const idleBg = field ? 'rgba(255,255,255,0.04)' : 'transparent';
     const hovBg  = field ? 'rgba(255,255,255,0.065)' : 'rgba(255,255,255,0.07)';
     return (
-      <div title={label || t('shuffle_all')} onClick={disabled ? undefined : onClick}
+      <div data-tooltip={label || t('shuffle_all')} onClick={disabled ? undefined : onClick}
         style={{
           width:h, height:h, borderRadius:r, flexShrink:0,
           display:'flex', alignItems:'center', justifyContent:'center',
@@ -3664,7 +3689,7 @@ function ShuffleBtn({ on, onClick, variant='icon', label, disabled, h=26, field=
     );
   }
   return (
-    <div title={label || t('shuffle_all')} onClick={disabled ? undefined : onClick}
+    <div data-tooltip={label || t('shuffle_all')} onClick={disabled ? undefined : onClick}
       style={{
         display:'flex', alignItems:'center', gap:8, flexShrink:0,
         height:h, padding:'0 16px', borderRadius:Math.round(h * 0.32),
@@ -4054,7 +4079,7 @@ function TrackContextMenu({ menu, onClose, onCopyLink, onStartStation, canAddPl,
                   const dis = !!busyId;   /* loading не блокирует — см. toggleTrack */
                   return (
                     <div key={pl.id} onClick={dis ? undefined : () => toggleTrack(pl)}
-                      title={on ? t('pl_in') : t('pl_out')}
+                      data-tooltip={on ? t('pl_in') : t('pl_out')}
                       style={{...itemStyle, padding:'6px 8px', gap:8,
                         background: on ? 'rgba(var(--accent-rgb),0.08)' : 'transparent',
                         cursor: dis ? 'default' : 'pointer'}}
@@ -4284,7 +4309,7 @@ function DownloadDialog({ track, scAuth, dir, onPickDir, onClose, onSaved }) {
                   иначе в диалоге было бы по два одинаковых значения */}
               <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
                 <input value={title} onChange={e => changeTitle(e.target.value)} disabled={busy}
-                  spellCheck={false} placeholder={t('dl_title')} title={t('dl_title')}
+                  spellCheck={false} placeholder={t('dl_title')} aria-label={t('dl_title')} data-tooltip={t('dl_title')}
                   onFocus={e => { e.currentTarget.style.background = 'rgba(var(--accent-rgb),0.1)' }}
                   onBlur={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.045)' }}
                   style={{
@@ -4295,7 +4320,7 @@ function DownloadDialog({ track, scAuth, dir, onPickDir, onClose, onSaved }) {
                     transition: 'background 0.15s ease',
                   }}/>
                 <input value={artist} onChange={e => changeArtist(e.target.value)} disabled={busy}
-                  spellCheck={false} placeholder={t('dl_artist')} title={t('dl_artist')}
+                  spellCheck={false} placeholder={t('dl_artist')} aria-label={t('dl_artist')} data-tooltip={t('dl_artist')}
                   onFocus={e => { e.currentTarget.style.background = 'rgba(var(--accent-rgb),0.1)' }}
                   onBlur={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.045)' }}
                   style={{
@@ -4694,9 +4719,9 @@ function lyricsFlightSource(list, line, lines) {
 
 const playbackCaptureTaps = new WeakMap();
 
-function connectPlaybackAnalyser(audio, { beforeVolume = false } = {}) {
+function connectPlaybackAnalyser(audio, { beforeVolume = false, refreshCapture = false } = {}) {
   const useMixedOutput = !beforeVolume && _afx?.decks.has(audio) && _afx.bus;
-  if (!useMixedOutput) {
+  if (!useMixedOutput && !refreshCapture) {
     const shared = playbackCaptureTaps.get(audio);
     if (shared) return shared.acquire();
   }
@@ -4730,7 +4755,7 @@ function connectPlaybackAnalyser(audio, { beforeVolume = false } = {}) {
     source.connect(analyser);
     if (useMixedOutput) return { analyser, dispose };
 
-    // A deck has one capture branch even when both visualizers are visible.
+    // Share capture between visualizers. A refreshed branch can replace it while old readers finish.
     let readers = 0;
     const shared = {
       acquire() {
@@ -4740,7 +4765,7 @@ function connectPlaybackAnalyser(audio, { beforeVolume = false } = {}) {
           if (released) return;
           released = true;
           if (--readers > 0) return;
-          playbackCaptureTaps.delete(audio);
+          if (playbackCaptureTaps.get(audio) === shared) playbackCaptureTaps.delete(audio);
           dispose();
         } };
       },
@@ -5485,7 +5510,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
           const pick  = altIds.has(s.id) && !used;
           return (
             <span key={s.id}
-              title={dead ? entry.why : pick ? t('lyrics_src_switch') : undefined}
+              data-tooltip={dead ? entry.why : pick ? t('lyrics_src_switch') : undefined}
               onClick={pick ? () => onPickSource?.(s.id) : undefined}
               onMouseEnter={pick ? e => {
                 e.currentTarget.style.background = 'rgba(255,255,255,0.075)';
@@ -5535,7 +5560,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
           );
         })}
         <div style={{flex:1, minWidth:4}}/>
-        {synced && <div onClick={openFullscreen} title={t('lyrics_fullscreen')} style={{
+        {synced && <div onClick={openFullscreen} data-tooltip={t('lyrics_fullscreen')} style={{
           ...CHIP, flexShrink:0, cursor:'pointer', justifyContent:'center',
           color:'rgba(255,255,255,0.42)', transition:'background 0.18s, color 0.18s',
         }} onMouseEnter={e => { e.currentTarget.style.background='rgba(255,255,255,0.09)'; e.currentTarget.style.color='white'; }}
@@ -5545,7 +5570,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
         {/* Обновление: иконка-стрелка по кругу, тот же приём, что у retry.
             Кнопка работает в любом состоянии, а не только при ошибке —
             на обычном «нашлось не то» перечитать нужно не меньше. */}
-        <div onClick={onRefresh} title={t('lyrics_refresh')} style={{
+        <div onClick={onRefresh} data-tooltip={t('lyrics_refresh')} style={{
           ...CHIP, flexShrink:0, cursor:'pointer',
           justifyContent:'center', color:'rgba(255,255,255,0.3)',
           transition:'background 0.15s, color 0.15s',
@@ -5561,7 +5586,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
         {/* Карандаш: ручной поиск. Стоит там, где раньше была кнопка
             «вернуться к трекам» — из панели чаще нужно переискать текст,
             чем выйти из неё (выход остался на Escape и на кнопке textt). */}
-        <div onClick={openEditor} title={t('lyrics_edit')} style={{
+        <div onClick={openEditor} data-tooltip={t('lyrics_edit')} style={{
           ...CHIP, flexShrink:0, cursor:'pointer',
           justifyContent:'center',
           color: editOpen ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.3)',
@@ -5585,7 +5610,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
         <div className="lyrics-fullscreen" role="dialog" aria-modal={fullScreen || undefined} aria-hidden={!fullScreen}
           style={{pointerEvents:fullScreen ? undefined : 'none'}}>
           <motion.button type="button" className="lyrics-fullscreen-back" onClick={requestFullscreenClose}
-            disabled={!fullScreen} aria-label={t('lyrics_close')} title={`${t('back')} (Esc)`}
+            disabled={!fullScreen} aria-label={t('lyrics_close')}
             initial={{opacity:0}} animate={{opacity:fullScreen ? 1 : 0}}
             transition={{duration:0.12, ease:[0.23,1,0.32,1]}}>
             <img src="../assets/back.png" alt="" draggable="false"/>
@@ -5614,7 +5639,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
             <div key={i} ref={el => { lineRefs.current[i] = el; }}
               className={'lyrics-fullscreen-line' + (i === activeLine ? ' is-active' : activeLine >= 0 && i === activeLine - 1 ? ' is-previous' : activeLine >= 0 && i === activeLine + 1 ? ' is-next' : '')}
               aria-current={i === activeLine ? 'true' : undefined}
-              title={line.t != null ? t('lyrics_tap_line') : undefined}
+              data-tooltip={!fullScreen && !fullscreenFlightStart && line.t != null ? t('lyrics_tap_line') : undefined}
               style={{cursor:line.t != null ? 'pointer' : 'default'}}
               onClick={() => line.t != null && onSeek(line.t)}>{line.text}</div>
           ))}
@@ -5675,7 +5700,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
               {/* сброс виден только когда за треком закреплена ручная пара —
                   иначе сбрасывать нечего */}
               {pinned && (
-                <div onClick={() => { onUnpin?.(); setEditOpen(false); }} title={t('lyrics_edit_unpin')}
+                <div onClick={() => { onUnpin?.(); setEditOpen(false); }} data-tooltip={t('lyrics_edit_unpin')}
                   style={{
                     flexShrink:0, cursor:'pointer', padding:'6px 9px', borderRadius:7,
                     fontSize:'var(--fs-xs)', color:'rgba(255,255,255,0.32)',
@@ -6015,7 +6040,7 @@ function FxPanel({ open, inPlayer, settings, onSettings, onClose, onOpenCrossfad
     }}>
       <div className="fx-panel-header">
         <span className="fx-panel-label">{t('fx')}</span>
-        <button type="button" className="fx-close" onClick={onClose} title={t('close')} aria-label={t('close')}>
+        <button type="button" className="fx-close" onClick={onClose} data-tooltip={t('close')} aria-label={t('close')}>
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
             <line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/>
@@ -6027,7 +6052,7 @@ function FxPanel({ open, inPlayer, settings, onSettings, onClose, onOpenCrossfad
         <section className="eq-instrument" data-enabled={eqOn ? 'true' : 'false'} aria-label={t('eq')}>
           <div className="eq-heading">
             <h2>{t('eq')}</h2>
-            <button type="button" className="eq-power" onClick={toggleEq} title={t('eq_on')}
+            <button type="button" className="eq-power" onClick={toggleEq} data-tooltip={t('eq_on')}
               aria-label={t('eq')} aria-pressed={eqOn}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
@@ -6073,7 +6098,7 @@ function FxPanel({ open, inPlayer, settings, onSettings, onClose, onOpenCrossfad
               onChange={setSpeed} resetTo={1} label={t('speed')}/>
           </div>}
           <button type="button" className="fx-crossfade-link" onClick={onOpenCrossfade}
-            title={`${t('crossfade')}, ${t('settings_title')}`}>
+            data-tooltip={`${t('crossfade')}, ${t('settings_title')}`}>
             <span>{t('crossfade')}</span>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
               strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -6519,14 +6544,15 @@ function TopBar({ navActive, onNav, libCollapsed, onToggleLib, inPlayer, scAuth,
           <div className="topbar-right" data-in-player={inPlayer}>
             <div className="topbar-party-slot">
               <button type="button" className="party-trigger" ref={partyTriggerRef} onClick={onToggleParty}
-                title={t('nav_party')} aria-label={t('nav_party')} aria-expanded={!!partyOpen}
+                data-tooltip={t('nav_party')} data-tooltip-preserve-case=""
+                aria-label={t('nav_party')} aria-expanded={!!partyOpen}
                 aria-controls="listening-party-stage" data-room={partyActive ? 'true' : 'false'}>
                 <span className="party-icon" aria-hidden="true"/>
               </button>
             </div>
             <button type="button" className="topbar-sidebar-toggle" data-visible={inPlayer}
               onClick={onToggleLib} disabled={!inPlayer}
-              title={t(libCollapsed ? 'show_player_sidebar' : 'hide_player_sidebar')}
+              data-tooltip={t(libCollapsed ? 'show_player_sidebar' : 'hide_player_sidebar')}
               aria-label={t(libCollapsed ? 'show_player_sidebar' : 'hide_player_sidebar')}
               aria-controls="player-library-panel" aria-expanded={!libCollapsed}>
               <img src="../assets/back.png" alt="" draggable="false"/>
@@ -6870,7 +6896,7 @@ function EyedropperButton({ onChange }) {
     } catch { /* отменили — ничего не делаем */ }
   };
   return (
-    <div role="button" tabIndex={0} title={t('pick_color')} aria-label={t('pick_color')}
+    <div role="button" tabIndex={0} data-tooltip={t('pick_color')} aria-label={t('pick_color')}
       onClick={pick}
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } }}
       onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; e.currentTarget.style.color = 'rgba(255,255,255,0.9)'; }}
@@ -6962,7 +6988,7 @@ function ThemeTile({ label, theme, active, onClick, onDelete, deleteTitle, mica,
   const ac = accent || theme.accent;
   const a2 = theme.accentGrad ? theme.accent2 : ac;
   return (
-    <div title={label} role="button" data-motion-spatial=""
+    <div data-tooltip={label} role="button" data-motion-spatial=""
       onClick={onClick}
       style={{
         position: 'relative', padding: 0, cursor: 'pointer', borderRadius: 11, overflow: 'hidden',
@@ -7016,7 +7042,7 @@ function ThemeTile({ label, theme, active, onClick, onDelete, deleteTitle, mica,
         transition: 'color 0.18s ease, background 0.18s ease',
       }}>{label}</div>
       {onDelete && (
-        <div role="button" title={deleteTitle} aria-label={deleteTitle}
+        <div role="button" data-tooltip={deleteTitle} aria-label={deleteTitle}
           onClick={e => { e.stopPropagation(); onDelete(); }}
           style={{
             position: 'absolute', right: 5, top: 5, width: 20, height: 20, borderRadius: 6,
@@ -7139,12 +7165,9 @@ function Btn({ children, tone = 'quiet', onClick, disabled, title }) {
     quiet:  { bg: SN.fill,                            hov: 'rgba(255,255,255,0.09)', fg: SN.mid },
     accent: { bg: 'rgba(var(--accent-rgb),0.12)',      hov: 'rgba(var(--accent-rgb),0.2)',  fg: 'var(--accent)' },
     danger: { bg: 'rgba(255,84,84,0.09)',              hov: 'rgba(255,84,84,0.17)',      fg: 'rgba(255,110,100,0.92)' },
-    /* вход в soundcloud оранжевым: это не «главное действие раздела», это
-       бренд площадки, и путать его с акцентом интерфейса не надо */
-    brand:  { bg: 'rgba(255,85,0,0.11)',               hov: 'rgba(255,85,0,0.19)',       fg: 'rgba(255,140,60,0.92)' },
   }[tone];
   return (
-    <div role="button" title={title} onClick={disabled ? undefined : onClick}
+    <div role="button" data-tooltip={title} onClick={disabled ? undefined : onClick}
       style={{
         background: T.bg, color: T.fg, fontSize: 'var(--fs-sm)', fontWeight: 500,
         padding: '6px 14px', borderRadius: 9, flexShrink: 0,
@@ -7154,6 +7177,36 @@ function Btn({ children, tone = 'quiet', onClick, disabled, title }) {
       onMouseEnter={e => { if (!disabled) e.currentTarget.style.background = T.hov; }}
       onMouseLeave={e => { if (!disabled) e.currentTarget.style.background = T.bg; }}
     >{children}</div>
+  );
+}
+
+function SoundCloudLoginButton({ onClick, pending, again }) {
+  const t = useLang();
+  return (
+    <button type="button" className="sc-login-button" onClick={onClick} disabled={pending}>
+      <span aria-hidden="true"><SoundCloudIcon size={18}/></span>
+      {t(pending ? 'opening_browser' : again ? 'sc_login_again' : 'login_browser')}
+    </button>
+  );
+}
+
+function SoundCloudLikesNotice({ error, login, loading, onLogin, onRetry }) {
+  const t = useLang();
+  const expired = error === 'expired';
+  return (
+    <div className="sc-likes-notice" data-expired={expired}>
+      <svg className="sc-likes-notice-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"
+        fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round">
+        <circle cx="12" cy="12" r="9"/><path d="M12 7.75v4.75m0 3.75h.01"/>
+      </svg>
+      <div className="sc-likes-notice-copy" role="status">
+        <strong>{t(expired ? 'sc_err_expired' : 'sc_likes_error')}</strong>
+        {expired && <span>{t(login.error || 'sc_expired_hint')}</span>}
+      </div>
+      {expired ? <SoundCloudLoginButton onClick={onLogin} pending={login.pending} again/> : (
+        <button type="button" className="sc-likes-retry" onClick={onRetry} disabled={loading}>{t('sc_likes_retry')}</button>
+      )}
+    </div>
   );
 }
 
@@ -7308,7 +7361,7 @@ function CrossfadeControls({ settings, onSettings }) {
     <div className="crossfade-presets" role="group" aria-label={t('crossfade')}>
       {CROSSFADE_PRESETS.map(preset => <button type="button" key={preset.id} className="crossfade-preset"
         aria-pressed={matched === preset.id} onClick={() => setPreset(preset)}
-        title={`${t('crossfade_curve')}: ${t('crossfade_' + preset.curve)} · ${t('crossfade_intro')}: ${preset.intro ? `${preset.intro} ${t('sec')}` : t('off')}`}>
+        data-tooltip={`${t('crossfade_curve')}: ${t('crossfade_' + preset.curve)} · ${t('crossfade_intro')}: ${preset.intro ? `${preset.intro} ${t('sec')}` : t('off')}`}>
         <span>{t('crossfade_' + preset.id)}</span>
         <span className="crossfade-preset-duration">{preset.seconds} {t('sec')}</span>
       </button>)}
@@ -7373,7 +7426,7 @@ function SourceArrows({ i, count, onMove, upTitle, downTitle }) {
         const edge = i + dir < 0 || i + dir >= count;
         return (
           <div key={dir} onClick={() => { if (!edge) onMove(i, dir); }}
-            title={dir < 0 ? upTitle : downTitle}
+            data-tooltip={dir < 0 ? upTitle : downTitle}
             style={{
               width: 18, height: 12, borderRadius: 4,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -7523,7 +7576,7 @@ const UI_HIDDEN_NONE = { source:false, miniPlayer:false, volume:false, caption:f
    `settings.uiHidden.source` — это TypeError на первом же запуске */
 const uiHiddenOf = s => ({ ...UI_HIDDEN_NONE, ...(s && s.uiHidden) });
 
-function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFolder, onClearCoversCache, onClearLikesCache, appAccent, scAuth, onScLogin, onScLogout, sec, setSec, discordStatus, winAccent, appUpdate, crossfadeFocus = 0 }) {
+function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFolder, onClearCoversCache, onClearLikesCache, appAccent, scAuth, scSessionExpired, scLogin, onScLogin, onScLogout, sec, setSec, discordStatus, winAccent, appUpdate, crossfadeFocus = 0 }) {
   const t = useLang();
   const lang = useLangCode();
   const reduced = useReducedMotion();
@@ -7558,49 +7611,6 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
   }, [visible, sec, crossfadeFocus, reduced]);
   /* Материал окна выключает подсветку акцента — см. карточку акцента */
   const micaOn = settings.windowEffect === 'mica';
-  const [scLoading, setScLoading] = useState(false);
-  const [scError, setScError] = useState(null);
-  /* Коды из sc_login → человеческий текст (см. soundcloud.rs, sc_login). */
-  const scLoginError = code => {
-    switch (code) {
-      case 'site_cert':      return t('sc_err_cert');
-      case 'site_blocked':   return t('sc_err_blocked');
-      case 'site_unreachable':
-      case 'site_timeout':   return t('sc_err_offline');
-      case 'login_interrupted':
-      case 'login_closed':   return t('sc_err_closed');
-      case 'login_timeout':  return t('sc_err_timeout');
-      case 'window_failed':  return t('sc_err_window');
-      case 'proxy_invalid':  return t('sc_err_proxy');
-      default:               return t('conn_error');
-    }
-  };
-  const scLogin = async () => {
-    setScLoading(true); setScError(null);
-    try {
-      /* Прокси из интерфейса больше не вводится: провайдерские блокировки
-         лечатся VPN на уровне системы. Аргумент остаётся null — rust сам
-         посмотрит, не осталось ли значение в старых настройках. */
-      const creds = await window.electronAPI.scLogin(null);
-      /* Ошибка теперь приходит объектом с кодом и подробностью, а не null:
-         молчаливое «кнопка вернулась на место» и было главной жалобой
-         «не получается войти». */
-      if (!creds || creds.error || !creds.token) {
-        setScError(scLoginError(creds && creds.error));
-        setScLoading(false);
-        return;
-      }
-      const res = await window.electronAPI.scFetch('https://api-v2.soundcloud.com/me', creds.token, creds.clientId);
-      if (res.data) onScLogin({ ...creds, userId: res.data.id, username: res.data.username, avatarUrl: res.data.avatar_url || null });
-      else {
-        /* Токен есть, а профиль не отдался: сессия мёртвая. Чистим её,
-           иначе следующая попытка снова подхватит ту же cookie. */
-        setScError(t('profile_error'));
-        try { await window.electronAPI.scLogout(); } catch {}
-      }
-    } catch { setScError(t('conn_error')); }
-    setScLoading(false);
-  };
   const set = (k, v) => onSettings({ ...settings, [k]: v });
   /* Транспорт: битые настройки не должны давать ползунок с NaN. */
   const speed = clampNum(Number(settings.speed) || 1, SPEED_MIN, SPEED_MAX);
@@ -7695,7 +7705,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
        два одинаковых слова подряд читались как сбой. */
     account: (
       <Card>
-        {scAuth ? (
+        {scAuth && !scSessionExpired ? (
           <div style={{ display:'flex', alignItems:'center', gap:13, padding:'14px 16px' }}>
             <div style={{
               width: 40, height: 40, borderRadius: 13, flexShrink: 0, overflow: 'hidden',
@@ -7721,33 +7731,15 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
             <Btn onClick={onScLogout}>{t('logout')}</Btn>
           </div>
         ) : (
-          <div style={{ padding: '14px 16px 16px' }}>
-            <div style={{ display:'flex', alignItems:'center', gap:13, marginBottom: 13 }}>
-              <div style={{
-                width: 40, height: 40, borderRadius: 13, flexShrink: 0,
-                background: 'rgba(255,85,0,0.08)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-                <SoundCloudIcon size={21} fill="rgba(255,100,20,0.6)"/>
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{
-                  fontSize: 'var(--fs-md)', fontWeight: 600,
-                  color: 'rgba(255,255,255,0.62)', marginBottom: 3,
-                }}>{t('sc_not_connected')}</div>
-                <div style={{
-                  fontSize: 'var(--fs-xs)', color: SN.dim, lineHeight: 1.5,
-                }}>{t('sc_hint').split('\n').map((l, i) => <span key={i}>{l}{i === 0 && <br/>}</span>)}</div>
-              </div>
+          <div className="sc-account-sign-in">
+            <div className="sc-account-sign-in-copy" role="status">
+              <strong>{t(scSessionExpired ? 'sc_err_expired' : 'sc_not_connected')}</strong>
+              {scLogin.error && <span>{t(scLogin.error)}</span>}
             </div>
-            {scError && (
-              <div style={{ fontSize: 'var(--fs-xs)', color: 'rgba(255,90,70,0.75)', marginBottom: 11 }}>
-                {scError}
-              </div>
-            )}
-            <Btn tone="brand" onClick={scLogin} disabled={scLoading}>
-              {scLoading ? t('opening_browser') : t('login_browser')}
-            </Btn>
+            <div className="sc-account-sign-in-actions">
+              {scSessionExpired && <Btn onClick={onScLogout} disabled={scLogin.pending}>{t('logout')}</Btn>}
+              <SoundCloudLoginButton onClick={onScLogin} pending={scLogin.pending} again={scSessionExpired}/>
+            </div>
           </div>
         )}
         {/* Источник библиотеки. Раньше переключался только иконкой папки в
@@ -7925,7 +7917,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
                       }}>
                         <span style={{ fontSize: 'var(--fs-xs)', color: SN.mid }}>{t('accent_second')}</span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                          <div role="switch" aria-checked={th.accentGrad} title={t('accent_second_sub')}
+                          <div role="switch" aria-checked={th.accentGrad} data-tooltip={t('accent_second_sub')}
                             onClick={() => setTh({ accentGrad: !th.accentGrad })}
                             style={{
                               width: 32, height: 19, borderRadius: 10, cursor: 'pointer', position: 'relative',
@@ -7978,7 +7970,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
                            бы с кнопки при любой ручной правке цвета */
                         const active = th.accent.toLowerCase() === hex;
                         return (
-                          <div key={key} role="button" title={label} data-motion-spatial=""
+                          <div key={key} role="button" data-tooltip={label} data-motion-spatial=""
                             onClick={() => setTh({ accent: hex })}
                             style={{
                               width: 26, height: 26, borderRadius: '50%', cursor: 'pointer', flexShrink: 0,
@@ -8617,7 +8609,7 @@ function SearchTrackRow({ track, isLiked, onLike, onClick, onCoverClick, onConte
         {/* прослушивания. при нуле fmtCount отдаёт null, и раньше ячейка
             просто исчезала — теперь иконка и тире остаются на месте,
             приглушённые, чтобы колонка не схлопывалась */}
-        <div title={track.playCount ? track.playCount.toLocaleString() : undefined} style={{
+        <div data-tooltip={track.playCount ? track.playCount.toLocaleString() : undefined} style={{
           display:'flex', alignItems:'center', justifyContent:'flex-end', gap:5,
           width:48, color:'rgba(255,255,255,0.34)',
         }}>
@@ -8632,7 +8624,7 @@ function SearchTrackRow({ track, isLiked, onLike, onClick, onCoverClick, onConte
         {/* год выхода. при отсутствии даты — пусто, а не тире: тире
             читалось бы как «нет данных» о треке, который тут может и не
             быть вовсе (акустика с чужого канала) */}
-        <div title={fullDate} style={{
+        <div data-tooltip={fullDate} style={{
           width:32, textAlign:'right', flexShrink:0,
           fontSize: 'var(--fs-xs)', fontVariantNumeric:'tabular-nums',
           color:'rgba(255,255,255,0.3)',
@@ -8640,7 +8632,7 @@ function SearchTrackRow({ track, isLiked, onLike, onClick, onCoverClick, onConte
         {/* длительность / недоступен. само слово «недоступен» убрано — в
             колонке шириной 34px оно не влезало и вылезало за неё; тире
             читается однозначно, а точный текст остаётся в подсказке */}
-        <div title={isError ? t('unavailable') : fmt(track.duration)} style={{
+        <div data-tooltip={isError ? t('unavailable') : fmt(track.duration)} style={{
           width:34, textAlign:'right', flexShrink:0,
           fontSize: 'var(--fs-xs)', fontVariantNumeric:'tabular-nums',
           color: isError ? 'rgba(255,80,80,0.7)' : 'rgba(255,255,255,0.34)',
@@ -8651,7 +8643,7 @@ function SearchTrackRow({ track, isLiked, onLike, onClick, onCoverClick, onConte
           колонка лайков тоже не дёргается при смене разрядности */}
       {onLike && (
         <div onClick={e=>{e.stopPropagation(); if (!isLiked) setPopKey(k=>k+1); onLike();}}
-          title={t('likes')}
+          data-tooltip={t('likes')}
           /* отступы по вертикали — минимальная зона нажатия: сердце 13px
              на тач-экране мелкая цель. по горизонтали место не растёт,
              ширина зафиксирована */
@@ -8725,7 +8717,7 @@ function PlaylistCard({ playlist, onOpen, onEdit }) {
       {playlist.isOwn && (
         <div className="home-card-like" style={{position:'absolute', right:6, bottom:6,
           width:26, height:26, display:'flex', alignItems:'center', justifyContent:'center'}}
-          title={pl_edit_title}
+          data-tooltip={pl_edit_title}
           onClick={e => { e.stopPropagation(); onEdit(playlist); }}>
           {/* ассет чёрный на прозрачном → инвертим в белый, как note.png.
               100x100 → 14px, object-fit:contain чтобы не обрезало наконечник */}
@@ -8824,7 +8816,7 @@ function PlaylistsView({ visible, scAuth, playlists, loading, error, creating,
                 </div>
               )}
               {/* создать плейлист */}
-              <div onClick={() => !creating && onCreate()} title={t('pl_new_title')} style={{
+              <div onClick={() => !creating && onCreate()} data-tooltip={t('pl_new_title')} style={{
                 marginLeft:'auto', width:28, height:28, borderRadius:9, flexShrink:0,
                 display:'flex', alignItems:'center', justifyContent:'center',
                 color:'rgba(255,255,255,0.35)', cursor:creating ? 'default' : 'pointer',
@@ -9228,7 +9220,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
               намеренно не перенесён — он сделан для поверхности-героя, на фоне
               страницы только шумит, здесь тихая иконка без подложки */}
           <div style={{display:'flex', alignItems:'center', gap:14, marginBottom:24}}>
-            <div onClick={close} title={t('back')} style={{
+            <div onClick={close} data-tooltip={t('back')} style={{
               width:28, height:28, borderRadius:9, flexShrink:0,
               display:'flex', alignItems:'center', justifyContent:'center',
               background:'transparent', cursor:'pointer', transition:'background 0.15s',
@@ -9245,7 +9237,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
                 одна строка [выход][обложка][название/счётчик][сохранить].
                 высотой строка всё равно меряется по обложке, так что размер
                 не съедает контент, а identity-блок читается увереннее */}
-            <div onClick={pickArtwork} title={t('ed_art_pick')} style={{
+            <div onClick={pickArtwork} data-tooltip={t('ed_art_pick')} style={{
               width:112, height:112, borderRadius:12, flexShrink:0, position:'relative',
               overflow:'hidden', cursor:'pointer', background:'#111116',
               boxShadow:'0 0 0 1px rgba(255,255,255,0.055)',
@@ -9422,7 +9414,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
                 <div style={{fontSize: 'var(--fs-xs)', color:'rgba(255,255,255,0.28)', fontVariantNumeric:'tabular-nums', flexShrink:0}}>
                   {fmt(tr.duration)}
                 </div>
-                <div onClick={() => removeTrack(tr.id)} title={t('ed_track_del')} style={{
+                <div onClick={() => removeTrack(tr.id)} data-tooltip={t('ed_track_del')} style={{
                   width:26, height:26, borderRadius:8, flexShrink:0,
                   display:'flex', alignItems:'center', justifyContent:'center',
                   color:'rgba(255,255,255,0.25)', cursor:'pointer',
@@ -9560,7 +9552,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
             {confirmDel ? (
               <div style={{display:'flex', alignItems:'center', gap:8}}>
                 <span style={{fontSize: 'var(--fs-xs)', color:'rgba(255,80,60,0.8)'}}>{t('pl_del_sure')}</span>
-                <div onClick={doDelete} title={t('pl_del')} style={{
+                <div onClick={doDelete} data-tooltip={t('pl_del')} style={{
                   width:24, height:24, borderRadius:8,
                   display:'flex', alignItems:'center', justifyContent:'center',
                   background:'rgba(255,80,60,0.14)', color:'rgba(255,105,90,0.95)',
@@ -9579,7 +9571,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
                 </div>
               </div>
             ) : (
-              <div onClick={() => setConfirmDel(true)} title={t('pl_del')} style={{
+              <div onClick={() => setConfirmDel(true)} data-tooltip={t('pl_del')} style={{
                 display:'flex', alignItems:'center', gap:6, padding:'6px 10px', borderRadius:8,
                 cursor:'pointer', userSelect:'none',
                 color:'rgba(255,255,255,0.28)', fontSize: 'var(--fs-xs)',
@@ -9631,7 +9623,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
                   {t('ed_unsaved')}
                 </div>
                 {playlist?.title && (
-                  <div title={playlist.title} style={{fontSize: 'var(--fs-xs)', color:'rgba(255,255,255,0.25)',
+                  <div data-tooltip={playlist.title} style={{fontSize: 'var(--fs-xs)', color:'rgba(255,255,255,0.25)',
                     marginTop:4, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>
                     {playlist.title}
                   </div>
@@ -9834,7 +9826,7 @@ function SearchTopResult({ track, isLiked, onLike, onPlay, onSelect, onContextMe
           карточка широкая, и без него вся правая половина пустует. Инлайновый
           opacity перебивает `.home-card-like { opacity:0 }` из стилей. */}
       {onLike && (
-        <div title={t('likes')}
+        <div data-tooltip={t('likes')}
           onClick={e => { e.stopPropagation(); if (!isLiked) setPopKey(k => k + 1); onLike(); }}
           style={{
             position:'relative', width:36, height:36, flexShrink:0, borderRadius:'50%',
@@ -10248,7 +10240,7 @@ const SearchView = React.forwardRef(function SearchView({ visible, scAuth, liked
                 border:'2px solid rgba(255,255,255,0.14)', borderTopColor:'rgba(255,255,255,0.5)',
                 animation:'spin 0.7s linear infinite'}}/>
             : query && (
-              <div onClick={clear} title={T('del')}
+              <div onClick={clear} data-tooltip={T('del')}
                 style={{
                   position:'absolute', right: idle ? 18 : 15, top:'50%', translate:'0 -50%',
                   width: idle ? 20 : 19, height: idle ? 20 : 19, borderRadius:'50%',
@@ -10287,7 +10279,7 @@ const SearchView = React.forwardRef(function SearchView({ visible, scAuth, liked
                   {T('search_recent')}
                 </div>
                 <div style={{flex:1, height:1, background:'rgba(255,255,255,0.05)'}}/>
-                <div onClick={clearRecent} title={T('search_recent_clear')}
+                <div onClick={clearRecent} data-tooltip={T('search_recent_clear')}
                   style={{
                     fontSize:'var(--fs-xs)', color:'rgba(255,255,255,0.22)',
                     cursor:'pointer', padding:'3px 9px', borderRadius:999, flexShrink:0,
@@ -10687,7 +10679,7 @@ const ArtistView = React.forwardRef(function ArtistView({ artist, visible, onClo
       overflow: 'hidden',
     }}>
       <div style={{ position: 'relative', flexShrink: 0 }}>
-        <button type="button" className="artist-back" onClick={onClose} title={t('back')} aria-label={t('back')}
+        <button type="button" className="artist-back" onClick={onClose} data-tooltip={t('back')} aria-label={t('back')}
           tabIndex={visible ? 0 : -1}>
           <img src="../assets/back.png" alt="" draggable="false"/>
         </button>
@@ -11054,6 +11046,7 @@ function App() {
   const [scLoading,     setScLoading]     = useState(false);
   const [scUpdating,    setScUpdating]    = useState(false);
   const [scError,       setScError]       = useState(null);
+  const [scLogin,      setScLogin]       = useState({ pending: false, error: null });
   const [toast,         setToast]         = useState(null);
   const [toastExiting,  setToastExiting]  = useState(false);
   const [trackMenu,     setTrackMenu]     = useState(null);
@@ -11098,7 +11091,10 @@ function App() {
   useEffect(() => {
     const btns = document.querySelectorAll('#titlebar .win-btn');
     const titles = [t('minimize'), t('close')];
-    btns.forEach((b, i) => { if (titles[i]) b.title = titles[i]; });
+    btns.forEach((button, i) => {
+      button.dataset.tooltip = titles[i];
+      button.setAttribute('aria-label', titles[i]);
+    });
   }, [lang]);
 
   const customTitlesRef = useRef({});
@@ -11156,6 +11152,8 @@ function App() {
   const homeScrollRef     = useRef(null);
   const scTracksRef       = useRef([]);
   const scAuthRef         = useRef(null);
+  const scLoginPendingRef = useRef(false);
+  const scFreshLoginRef   = useRef(null);
   const scCacheRef        = useRef([]);
   const scCacheMapRef     = useRef(new Map());
   const artistCacheRef    = useRef(new Map());
@@ -11178,6 +11176,7 @@ function App() {
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const trackSwitchingRef  = useRef(false);
   const filteredRef       = useRef([]);
+  const libraryScanRef    = useRef(0);
   const filteredScRef     = useRef([]);
   const searchRef         = useRef('');
   const searchQueueRef    = useRef(null);
@@ -11655,13 +11654,15 @@ function App() {
         }
         setSettingsLoaded(true);
         setStartupReady(true);
-        if (saved?.musicFolder) {
-          const local = await window.electronAPI.scanMusicFolder(saved.musicFolder);
-          if (local.length > 0) {
+        if (saved?.musicFolder && libraryScanRef.current === 0) {
+          const scanId = ++libraryScanRef.current;
+          const minDuration = Number.isSafeInteger(saved.minDuration) && saved.minDuration >= 0 ? saved.minDuration : 30;
+          const local = await window.electronAPI.scanMusicFolder(saved.musicFolder, minDuration);
+          if (libraryScanRef.current === scanId && local.length > 0) {
             const ct = saved.customTitles || {};
             const withCustom = local.map(t => ct[t.path] ? { ...t, title: ct[t.path] } : t);
             setTracks(withCustom);
-            loadCovers(withCustom);
+            loadCovers(withCustom, scanId);
           }
         }
       } catch { setStartupReady(true); }
@@ -12780,28 +12781,32 @@ function App() {
     setEditingTitle(false);
   };
 
-  async function loadCovers(tracksArr) {
+  async function loadCovers(tracksArr, scanId) {
     const pending = tracksArr.filter(t => t.path);
-    if (!pending.length) return;
     let next = 0;
-    const acc = {};
-    let newSinceFlush = 0;
+    let covers = new Map();
+    let nextFlush = performance.now() + 100;
+    const isCurrent = () => libraryScanRef.current === scanId;
 
     const flush = () => {
-      if (!newSinceFlush) return;
-      newSinceFlush = 0;
-      const snap = { ...acc };
-      setTracks(prev => prev.map(t => snap[t.id] ? { ...t, coverUrl: snap[t.id] } : t));
+      if (!isCurrent() || !covers.size) return;
+      const batch = covers;
+      covers = new Map();
+      nextFlush = performance.now() + 100;
+      setTracks(prev => isCurrent() ? prev.map(track => {
+        const coverUrl = batch.get(track.path);
+        return coverUrl ? { ...track, coverUrl } : track;
+      }) : prev);
     };
 
     async function worker() {
-      while (next < pending.length) {
+      while (isCurrent() && next < pending.length) {
         const t = pending[next++];
         try {
           const url = await window.electronAPI.getCoverArt(t.path);
-          if (url) { acc[t.id] = url; newSinceFlush++; }
+          if (url && isCurrent()) covers.set(t.path, url);
         } catch {}
-        if (newSinceFlush >= 16) flush();
+        if (performance.now() >= nextFlush) flush();
       }
     }
 
@@ -12810,21 +12815,21 @@ function App() {
   }
 
   const handleScanTracks = useCallback(async (folder) => {
+    const scanId = ++libraryScanRef.current;
     try {
       const local = await window.electronAPI.scanMusicFolder(folder, minDurationRef.current);
-      if (local.length > 0) {
-        const ct = customTitlesRef.current;
-        const withCustom = local.map(t => ct[t.path] ? { ...t, title: ct[t.path] } : t);
-        setTracks(withCustom);
-        /* ⚠️ здесь стояло `setTrackIdx(0)`, и это был источник «первый трек
-           сам включается на старте»: скан папки при запуске приложения
-           выбирал файл №0, и плеер показывал его до первого клика. Сброса
-           индекса больше нет — текущий трек (если он играет) переживает
-           пересканирование, а на старте остаётся «не выбран» */
+      if (libraryScanRef.current !== scanId) return;
+      const ct = customTitlesRef.current;
+      const withCustom = local.map(t => ct[t.path] ? { ...t, title: ct[t.path] } : t);
+      const playingPath = trackRef.current?.path;
+      const nextIndex = playingPath ? withCustom.findIndex(t => t.path === playingPath) : -1;
+      setTracks(withCustom);
+      setTrackIdx(nextIndex);
+      if (playingPath && nextIndex < 0) {
         setIsPlaying(false);
         progressRef.current = 0;
-        loadCovers(withCustom);
       }
+      loadCovers(withCustom, scanId);
     } catch {}
   }, []);
 
@@ -12841,68 +12846,59 @@ function App() {
   }, []);
 
   const handleClearFolder = useCallback(() => {
+    ++libraryScanRef.current;
     setSettings(s => ({ ...s, musicFolder: null }));
     setTracks([]);
     setTrackIdx(-1);
-    setIsPlaying(false);
-    progressRef.current = 0;
+    if (trackRef.current?.path) {
+      setIsPlaying(false);
+      progressRef.current = 0;
+    }
   }, []);
 
   const loadScLikes = useCallback(async (auth, opts = {}) => {
-    const silent = opts.silent === true;
-    if (silent) setScUpdating(true);
-    else { setScLoading(true); setScTracks([]); }
+    if (!auth?.token) return;
+    const current = () => scAuthRef.current?.token === auth.token;
+    const setLoading = opts.silent ? setScUpdating : setScLoading;
+    setLoading(true);
     setScError(null);
     const all = [];
-    let userId = auth.userId;
-    if (!userId) {
-      const me = await window.electronAPI.scFetch('https://api-v2.soundcloud.com/me', auth.token, auth.clientId);
-      if (me.data?.id) userId = me.data.id;
-      else {
-        const tL = k => STRINGS[langRef.current]?.[k] ?? STRINGS.ru[k] ?? k;
-        setScError(`${tL('userid_err')}: ${me.error ?? '—'}`);
-        if (silent) setScUpdating(false); else setScLoading(false);
-        return;
-      }
-    }
-    let url = `https://api-v2.soundcloud.com/users/${userId}/likes?limit=200`;
-    let pages = 0;
     try {
-      while (url && pages < 20) {
+      let userId = auth.userId;
+      if (!userId) {
+        const me = await window.electronAPI.scFetch('https://api-v2.soundcloud.com/me', auth.token, auth.clientId);
+        if (!current()) return;
+        userId = me?.data?.id;
+        if (!userId) { setScError(soundCloudLikesError(me?.error)); return; }
+      }
+      let url = `https://api-v2.soundcloud.com/users/${userId}/likes?limit=200`;
+      for (let page = 0; url && page < 20; page++) {
         const res = await window.electronAPI.scFetch(url, auth.token, auth.clientId);
-        if (res.error) {
-          /* 401 — это не «ошибка api», а мёртвый токен: сессию надо получить
-             заново, и человек должен увидеть это прямо здесь, а не гадать,
-             почему лаки пустые. */
-          const tL = k => STRINGS[langRef.current]?.[k] ?? STRINGS.ru[k] ?? k;
-          setScError(res.error === 401 ? tL('sc_err_expired') : `${tL('api_err')}: ${res.error}`);
-          break;
+        if (!current()) return;
+        if (!Array.isArray(res?.data?.collection)) {
+          setScError(soundCloudLikesError(res?.error));
+          return;
         }
-        if (!res.data?.collection) break;
         for (const item of res.data.collection) {
           const t = item.track;
           if (!t?.id) continue;
           all.push(mapScTrack(t, STRINGS[langRef.current]?.no_title ?? 'Без названия'));
         }
         url = res.data.next_href || null;
-        pages++;
       }
-    } catch (e) {
-      setScError(String(e));
-      console.error('loadScLikes:', e);
-    }
-    if (all.length) {
+      const cached = all.length ? await window.electronAPI.scCheckCovers(all.map(t => t.id)).catch(() => ({})) : {};
+      if (!current()) return;
       scCacheRef.current = all;
       scCacheMapRef.current = new Map(all.map(t => [t.id, t]));
-      window.electronAPI.scSaveLikesCache(all);
-      const cached = await window.electronAPI.scCheckCovers(all.map(t => t.id));
+      window.electronAPI.scSaveLikesCache(all).catch(() => {});
       const withCache = all.map(t => cached[t.id] ? withScArtwork(t, cached[t.id]) : t);
       setScTracks(withCache);
-      if (silent) setScUpdating(false); else setScLoading(false);
       loadScCovers(withCache.filter(t => !cached[t.id]));
-    } else {
-      if (!silent) setScTracks(all);
-      if (silent) setScUpdating(false); else setScLoading(false);
+    } catch (e) {
+      if (current()) setScError('unavailable');
+      console.error('loadScLikes:', e);
+    } finally {
+      if (current()) setLoading(false);
     }
   }, []);
 
@@ -12910,22 +12906,24 @@ function App() {
     const pending = tracksArr.filter(t => t.coverUrl);
     if (!pending.length) return;
     let next = 0;
-    const acc = {};
-    let newSinceFlush = 0;
+    let covers = new Map();
     const flush = () => {
-      if (!newSinceFlush) return;
-      newSinceFlush = 0;
-      const snap = { ...acc };
-      setScTracks(prev => prev.map(t => snap[t.id] ? withScArtwork(t, snap[t.id]) : t));
+      if (!covers.size) return;
+      const batch = covers;
+      covers = new Map();
+      setScTracks(prev => prev.map(track => {
+        const coverUrl = batch.get(track.id);
+        return coverUrl && coverUrl !== track.coverUrl ? withScArtwork(track, coverUrl) : track;
+      }));
     };
     async function worker() {
       while (next < pending.length) {
         const t = pending[next++];
         try {
           const local = await window.electronAPI.scCacheCover(t.id, t.coverUrl);
-          if (local) { acc[t.id] = local; newSinceFlush++; }
+          if (local) covers.set(t.id, local);
         } catch {}
-        if (newSinceFlush >= 20) flush();
+        if (covers.size >= 20) flush();
       }
     }
     await Promise.all(Array.from({ length: Math.min(6, pending.length) }, worker));
@@ -12933,7 +12931,8 @@ function App() {
   }, []);
 
   const incrementalScUpdate = useCallback(async (auth) => {
-    if (!auth?.userId) return;
+    if (!auth?.userId) { loadScLikes(auth, { silent: true }); return; }
+    const current = () => scAuthRef.current?.token === auth.token;
     setScUpdating(true);
     setScError(null);
     const knownIds = new Set(scCacheRef.current.map(t => t.id));
@@ -12944,15 +12943,11 @@ function App() {
     try {
       while (url && pages < 20 && !foundKnown) {
         const res = await window.electronAPI.scFetch(url, auth.token, auth.clientId);
-        if (res.error) {
-          /* 401 — это не «ошибка api», а мёртвый токен: сессию надо получить
-             заново, и человек должен увидеть это прямо здесь, а не гадать,
-             почему лаки пустые. */
-          const tL = k => STRINGS[langRef.current]?.[k] ?? STRINGS.ru[k] ?? k;
-          setScError(res.error === 401 ? tL('sc_err_expired') : `${tL('api_err')}: ${res.error}`);
-          break;
+        if (!current()) return;
+        if (!Array.isArray(res?.data?.collection)) {
+          setScError(soundCloudLikesError(res?.error));
+          return;
         }
-        if (!res.data?.collection) break;
         for (const item of res.data.collection) {
           const t = item.track;
           if (!t?.id) continue;
@@ -12963,38 +12958,36 @@ function App() {
         url = res.data.next_href || null;
         pages++;
       }
-    } catch (e) {
-      setScError(String(e));
-      console.error('incrementalScUpdate:', e);
-      setScUpdating(false);
-      return;
-    }
-    if (foundKnown) {
+      if (!foundKnown) { await loadScLikes(auth, { silent: true }); return; }
       if (newest.length > 0) {
-        const cachedCovers = await window.electronAPI.scCheckCovers(newest.map(t => t.id));
+        const cachedCovers = await window.electronAPI.scCheckCovers(newest.map(t => t.id)).catch(() => ({}));
+        if (!current()) return;
         const newestWithCovers = newest.map(t => cachedCovers[t.id] ? withScArtwork(t, cachedCovers[t.id]) : t);
         setScTracks(prev => [...newestWithCovers, ...prev]);
         scCacheRef.current = [...newest, ...scCacheRef.current];
         newest.forEach(t => scCacheMapRef.current.set(t.id, t));
-        window.electronAPI.scSaveLikesCache(scCacheRef.current);
+        window.electronAPI.scSaveLikesCache(scCacheRef.current).catch(() => {});
         loadScCovers(newestWithCovers.filter(t => !cachedCovers[t.id]));
       }
-      setScUpdating(false);
-    } else {
-      setScUpdating(false);
-      loadScLikes(auth, { silent: true });
+    } catch (e) {
+      if (current()) setScError('unavailable');
+      console.error('incrementalScUpdate:', e);
+    } finally {
+      if (current()) setScUpdating(false);
     }
   }, [loadScLikes, loadScCovers]);
 
   const initScLikes = useCallback(async (auth) => {
-    const cache = await window.electronAPI.scLoadLikesCache();
+    const cache = await window.electronAPI.scLoadLikesCache().catch(() => null);
+    if (scAuthRef.current?.token !== auth.token) return;
     const cacheValid = cache && cache.length > 0
       && Object.prototype.hasOwnProperty.call(cache[0], 'hlsUrl')
       && Object.prototype.hasOwnProperty.call(cache[0], 'permalinkUrl');
     if (cacheValid) {
       scCacheRef.current = cache;
       scCacheMapRef.current = new Map(cache.map(t => [t.id, t]));
-      const cachedCovers = await window.electronAPI.scCheckCovers(cache.map(t => t.id));
+      const cachedCovers = await window.electronAPI.scCheckCovers(cache.map(t => t.id)).catch(() => ({}));
+      if (scAuthRef.current?.token !== auth.token) return;
       /* applyScTitles обязателен: кэш идёт в state напрямую, минуя mapScTrack,
          поэтому переименования в нём не было и после перезапуска название
          откатывалось к оригиналу */
@@ -13010,23 +13003,58 @@ function App() {
   }, [loadScLikes, loadScCovers, incrementalScUpdate]);
 
   useEffect(() => {
-    if (settings.soundcloudAuth?.token) initScLikes(settings.soundcloudAuth);
-    else { setScTracks([]); scCacheRef.current = []; scCacheMapRef.current = new Map(); }
+    const auth = settings.soundcloudAuth;
+    setScError(null);
+    setScLoading(false);
+    setScUpdating(false);
+    if (!auth?.token) {
+      setScTracks([]);
+      scCacheRef.current = [];
+      scCacheMapRef.current = new Map();
+    } else if (scFreshLoginRef.current === auth) {
+      scFreshLoginRef.current = null;
+      loadScLikes(auth, { silent: scCacheRef.current.length > 0 });
+    } else {
+      initScLikes(auth);
+    }
   }, [settings.soundcloudAuth]);
 
-  const handleScLogin = useCallback((auth) => {
-    setSettings(s => ({ ...s, soundcloudAuth: auth, sourceMode: 'sc' }));
-  }, []);
+  const handleScLogin = useCallback(async () => {
+    if (scLoginPendingRef.current) return;
+    scLoginPendingRef.current = true;
+    setScLogin({ pending: true, error: null });
+    const previous = scAuthRef.current;
+    const { auth, error } = await authenticateSoundCloud(window.electronAPI, scError === 'expired' ? previous?.token : null);
+    scLoginPendingRef.current = false;
+    setScLogin({ pending: false, error: error || null });
+    if (!auth) return;
+
+    if (!previous?.userId || String(previous.userId) !== String(auth.userId)) {
+      setScTracks([]);
+      scCacheRef.current = [];
+      scCacheMapRef.current = new Map();
+      window.electronAPI.scSaveLikesCache([]).catch(() => {});
+      setPlaylists(null);
+      playlistsRef.current = null;
+    }
+    setPlaylistsError(null);
+    scFreshLoginRef.current = auth;
+    setSettings(s => ({ ...s, soundcloudAuth: auth, sourceMode: previous ? s.sourceMode : 'sc' }));
+  }, [scError]);
   /* Выход — через rust: он закрывает окно сессии и удаляет куки soundcloud.
      Раньше здесь только чистились настройки, а сессия webview оставалась
      живой — следующий вход проходил без пароля, и сменить аккаунт было
      невозможно. Ошибку выхода не глотаем: если куки удалить не удалось,
      в логе и в консоли останется след, а сессия — живой. */
   const handleScLogout = useCallback(async () => {
+    if (scLoginPendingRef.current) return;
+    scLoginPendingRef.current = true;
     try { await window.electronAPI.scLogout(); }
     catch (e) { console.error('scLogout:', e); }
+    finally { scLoginPendingRef.current = false; }
     scCacheRef.current = [];
     scCacheMapRef.current = new Map();
+    setScLogin({ pending: false, error: null });
     try { window.electronAPI.scSaveLikesCache([]); } catch {}
     setSettings(s => ({ ...s, soundcloudAuth: null, sourceMode: 'local' }));
   }, []);
@@ -15431,12 +15459,6 @@ function App() {
                 ) : null}
               </div>
               )}
-              {sourceMode === 'sc' && scError && (
-                <div style={{fontSize: 'var(--fs-xs)', color:'rgba(255,80,60,0.75)', maxWidth:240, lineHeight:1.5, wordBreak:'break-all', flexShrink:0}}>
-                  {scError} — <span style={{cursor:'pointer', textDecoration:'underline'}}
-                    onClick={() => loadScLikes(settings.soundcloudAuth)}>{t('retry')}</span>
-                </div>
-              )}
               {/* обёртка flex:1 центрирует поле между подписью и кнопкой —
                   на самом инпуте flex:1 прижимал его влево */}
               <div style={{flex:1, display:'flex', justifyContent:'center', minWidth:0}}>
@@ -15495,6 +15517,11 @@ function App() {
                 onClick={() => handleShuffleToggle(sourceMode === 'sc' ? scTracks : sortedTracks, { kind:'library' })}
                 disabled={(sourceMode === 'sc' ? scTracks.length : tracks.length) === 0}/>
             </div>}
+            {sourceMode === 'sc' && scError && (
+              <SoundCloudLikesNotice error={scError} login={scLogin} loading={scLoading || scUpdating}
+                onLogin={handleScLogin}
+                onRetry={() => loadScLikes(settings.soundcloudAuth, { silent: scTracks.length > 0 })}/>
+            )}
             {showWelcome ? (
               <div style={{
                 display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center',
@@ -15553,13 +15580,13 @@ function App() {
                 </div>
               </div>
             ) : activeList.length === 0 && (sourceMode === 'sc' || search) ? (
-              scLoading ? <HomeGridSkeleton coverRadius={libraryCoverRadius}/> : (
+              scLoading ? <HomeGridSkeleton coverRadius={libraryCoverRadius}/> : sourceMode === 'sc' && scError ? null : (
                 <div style={{
                   display:'flex', alignItems:'center', justifyContent:'center',
                   padding:'80px 20px', fontSize: 'var(--fs-md)', color:'rgba(255,255,255,0.32)',
                   textAlign:'center',
                 }}>
-                  {scError ? t('load_failed') : (search ? t('not_found') : t('no_likes'))}
+                  {search ? t('not_found') : t('no_likes')}
                 </div>
               )
             ) : (
@@ -15678,7 +15705,7 @@ function App() {
                   }}>{stationActive.origTrack.title}</div>
                 </div>
                 <QueueToggle compact buttonRef={queueToggleRef} hasEntries={queueHasEntries} onClick={toggleQueue} t={t}/>
-                <div onClick={handleExitStation} title={t('station_exit')} style={{
+                <div onClick={handleExitStation} data-tooltip={t('station_exit')} style={{
                   width:26, height:26, borderRadius:8, flexShrink:0,
                   display:'flex', alignItems:'center', justifyContent:'center',
                   color:'rgba(255,255,255,0.32)', cursor:'pointer',
@@ -15729,7 +15756,7 @@ function App() {
                       название, под ним мета: счётчик треков и суммарная
                       длительность списка H:MM:SS (tabular-nums, иначе цифры
                       разъезжаются при пересчёте) */}
-                  <div title={playlistActive.playlist.title} style={{
+                  <div data-tooltip={playlistActive.playlist.title} style={{
                     fontSize: 'var(--fs-sm)', color:'rgba(255,255,255,0.78)', fontWeight:500,
                     overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap',
                   }}>{playlistActive.playlist.title}</div>
@@ -15746,12 +15773,12 @@ function App() {
                   </div>
                 </div>
                 <QueueToggle compact buttonRef={queueToggleRef} hasEntries={queueHasEntries} onClick={toggleQueue} t={t}/>
-                <ShuffleBtn variant="icon" on={shuffle} title={t('shuffle_all')}
+                <ShuffleBtn variant="icon" on={shuffle}
                   onClick={() => handleShuffleToggle(playlistActive.tracks)}
                   disabled={!playlistActive.tracks.length}/>
                 {playlistActive.playlist.isOwn && (
                   <div onClick={() => handleOpenPlEditor(playlistActive.playlist, 'player')}
-                    title={t('pl_edit')} style={{
+                    data-tooltip={t('pl_edit')} style={{
                     width:26, height:26, borderRadius:8, flexShrink:0,
                     display:'flex', alignItems:'center', justifyContent:'center',
                     color:'rgba(255,255,255,0.32)', cursor:'pointer',
@@ -15765,7 +15792,7 @@ function App() {
                     </svg>
                   </div>
                 )}
-                <div onClick={handleExitPlaylist} title={t('back')} style={{
+                <div onClick={handleExitPlaylist} data-tooltip={t('back')} style={{
                   width:26, height:26, borderRadius:8, flexShrink:0,
                   display:'flex', alignItems:'center', justifyContent:'center',
                   color:'rgba(255,255,255,0.32)', cursor:'pointer',
@@ -15906,7 +15933,7 @@ function App() {
                 }}>{t('player_pick')}</div>
               ) : (<>
               {/* artist */}
-              <div className="player-info-artist" data-lyrics-meta-anchor="" title={formatArtistDisplay(playerDisplayTrack.artist)}>
+              <div className="player-info-artist" data-lyrics-meta-anchor="" data-tooltip={formatArtistDisplay(playerDisplayTrack.artist)}>
                 {scPlayingTrack || pendingPlayerTrack
                   ? splitArtists(playerDisplayTrack.artist).map(({ name, sep }, i) => {
                       const isUploader = playerDisplayTrack.uploaderUsername
@@ -16100,7 +16127,7 @@ function App() {
           </div>
         )}
 
-        <SettingsView settings={settings} onSettings={setSettings} visible={view==='settings'} onScanTracks={handleScanTracks} onClearFolder={handleClearFolder} onClearCoversCache={handleClearCoversCache} onClearLikesCache={handleClearLikesCache} appAccent={appAccent} winAccent={winAccent} appUpdate={appUpdate} scAuth={settings.soundcloudAuth||null} onScLogin={handleScLogin} onScLogout={handleScLogout} sec={settingsSec} setSec={setSettingsSec} discordStatus={discordStatus} crossfadeFocus={crossfadeFocus}/>
+        <SettingsView settings={settings} onSettings={setSettings} visible={view==='settings'} onScanTracks={handleScanTracks} onClearFolder={handleClearFolder} onClearCoversCache={handleClearCoversCache} onClearLikesCache={handleClearLikesCache} appAccent={appAccent} winAccent={winAccent} appUpdate={appUpdate} scAuth={settings.soundcloudAuth||null} scSessionExpired={scError === 'expired'} scLogin={scLogin} onScLogin={handleScLogin} onScLogout={handleScLogout} sec={settingsSec} setSec={setSettingsSec} discordStatus={discordStatus} crossfadeFocus={crossfadeFocus}/>
         <ListeningHistory visible={view==='history'} entries={listeningHistory} localTracks={tracks} cloudTracks={scTracks} covers={historyCovers}
           currentKey={hasTrack ? historyTrackKey(track, scPlayingTrack ? 'sc' : 'local') : null} isPlaying={isPlaying}
           loadingId={historyLoadingId || listeningHistory.find(entry => entry.source==='sc' && String(entry.track.id)===String(loadingTrackId))?.id}

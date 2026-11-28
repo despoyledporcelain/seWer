@@ -405,7 +405,7 @@ test('live wave reads the active audio and keeps seeking usable with reduced mot
   const harness = hookHarness(`${app.slice(begin, end)}\nexport { ProgressBar };`, {}, {
     useReducedMotion: () => reduced, fmt: String,
     requestAnimationFrame: fn => clock.setTimeout(() => fn(clock.now), 16), cancelAnimationFrame: clock.clearTimeout,
-    document: { addEventListener() {}, removeEventListener() {} },
+    document: new EventTarget(), window: new EventTarget(),
     ResizeObserver: class {
       constructor(callback) { this.callback = callback; }
       observe(el) { el.offsetWidth = 200; this.callback(); }
@@ -496,6 +496,67 @@ test('live wave reads the active audio and keeps seeking usable with reduced mot
   assert.equal(clock.timers.size, 0);
 });
 
+test('live wave replaces a stale capture when the window returns to the foreground', () => {
+  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('const MENU_VARIANTS', begin);
+  const clock = fakeClock();
+  const document = new EventTarget(), window = new EventTarget();
+  const captures = [], disposed = [];
+  document.hidden = false;
+  const audio = { currentTime: 1, duration: 10, readyState: 2 };
+  const harness = hookHarness(`${app.slice(begin, end)}\nexport { ProgressBar };`, {}, {
+    useReducedMotion: () => false, fmt: String, document, window,
+    requestAnimationFrame: fn => clock.setTimeout(() => fn(clock.now), 16), cancelAnimationFrame: clock.clearTimeout,
+    ResizeObserver: class { observe() {} disconnect() {} },
+    connectPlaybackAnalyser(element, { refreshCapture }) {
+      assert.equal(element, audio);
+      const capture = { stale: false, refreshCapture };
+      captures.push(capture);
+      return {
+        analyser: { fftSize: 1024, frequencyBinCount: 512, context: { sampleRate: 48000 },
+          minDecibels: -100, maxDecibels: -30,
+          getFloatFrequencyData: samples => samples.fill(capture.stale ? -Infinity : -40) },
+        dispose: () => disposed.push(capture),
+      };
+    },
+  });
+  const tree = harness.render(harness.exports.ProgressBar, {
+    progressRef: { current: 0.1 }, audioRef: { current: audio }, total: 10,
+    visible: true, isPlaying: true, signal: true,
+  });
+  const path = findNode(tree, node => node.type === 'path').ref.current;
+  path.setAttribute = (key, value) => { path[key] = value; };
+  clock.advance(48);
+  assert.ok(path.d);
+  const [first] = captures;
+  first.stale = true;
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  clock.advance(5000);
+  assert.equal(captures.length, 1);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('focus'));
+  clock.advance(48);
+  const second = captures[1];
+  assert.equal(captures.length, 2);
+  assert.equal(second.refreshCapture, true);
+  assert.deepEqual(disposed, [first]);
+  assert.ok(path.d);
+
+  // Alt+Tab can return focus without a document visibility change.
+  second.stale = true;
+  clock.advance(1000);
+  assert.equal(path.d, '');
+  window.dispatchEvent(new Event('focus'));
+  clock.advance(48);
+  assert.equal(captures.length, 3);
+  assert.deepEqual(disposed, [first, second]);
+  assert.ok(path.d);
+  harness.unmount();
+  window.dispatchEvent(new Event('focus'));
+  assert.equal(clock.timers.size, 0);
+});
+
 test('the live wave taps the track before volume and shares an existing element capture', () => {
   const start = app.indexOf('const playbackCaptureTaps');
   const end = app.indexOf('function AudioMeter(', start);
@@ -533,11 +594,17 @@ test('the live wave taps the track before volume and shares an existing element 
   assert.equal(mix.analyser.mixed, true);
   assert.equal(first.analyser, second.analyser);
   assert.deepEqual(calls, ['connect mix', 'capture', 'connect']);
+  const refreshed = connectPlaybackAnalyser(audio, { beforeVolume: true, refreshCapture: true });
+  assert.notEqual(refreshed.analyser, first.analyser);
   first.dispose();
-  assert.deepEqual(calls, ['connect mix', 'capture', 'connect']);
+  assert.deepEqual(calls, ['connect mix', 'capture', 'connect', 'capture', 'connect']);
   second.dispose();
+  const sharedRefreshed = connectPlaybackAnalyser(audio, { beforeVolume: true });
+  assert.equal(sharedRefreshed.analyser, refreshed.analyser);
+  sharedRefreshed.dispose();
+  refreshed.dispose();
   mix.dispose();
-  assert.deepEqual(calls.slice(3), ['disconnect', 'stop', 'close', 'disconnect mix']);
+  assert.deepEqual(calls.slice(5), ['disconnect', 'stop', 'close', 'disconnect', 'stop', 'close', 'disconnect mix']);
   assert.equal(audio.volume, 0);
 });
 

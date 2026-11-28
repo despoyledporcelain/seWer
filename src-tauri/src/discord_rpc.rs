@@ -3,6 +3,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::future::pending;
+use std::io::Read;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -279,17 +281,16 @@ impl Assets {
     }
 }
 
-fn image_bytes(source: &str) -> Option<(String, Vec<u8>)> {
+fn image_bytes(source: &str, cover_cache: &Path) -> Option<(String, Vec<u8>)> {
     if source.starts_with("data:image/") {
         let (head, bytes) = source.split_once(',')?;
-        if !head.ends_with(";base64") { return None; }
+        if !head.ends_with(";base64") || bytes.len() > MAX_FRAME.div_ceil(3) * 4 { return None; }
         let mime = head.strip_prefix("data:")?.split(';').next()?.to_string();
-        let bytes: String = bytes.chars().filter(|c| !c.is_whitespace()).collect();
         let bytes = B64.decode(bytes).ok()?;
         return (!bytes.is_empty() && bytes.len() <= MAX_FRAME).then_some((mime, bytes));
     }
     let url = url::Url::parse(source).ok()?;
-    if url.host_str()? != "asset.localhost" { return None; }
+    if !matches!(url.scheme(), "http" | "https") || url.host_str()? != "asset.localhost" { return None; }
     let encoded = url.path().trim_start_matches('/');
     let mut path = Vec::new();
     let bytes = encoded.as_bytes();
@@ -302,11 +303,31 @@ fn image_bytes(source: &str) -> Option<(String, Vec<u8>)> {
         } else { path.push(bytes[at]); at += 1; }
     }
     let path = String::from_utf8(path).ok()?;
-    if !std::path::Path::new(&path).is_absolute() { return None; }
-    if std::fs::metadata(&path).ok()?.len() > MAX_FRAME as u64 { return None; }
-    let mime = if path.to_ascii_lowercase().ends_with(".png") { "image/png" } else { "image/jpeg" };
-    let bytes = std::fs::read(path).ok()?;
-    (!bytes.is_empty()).then_some((mime.into(), bytes))
+    let path = Path::new(&path);
+    if !path.is_absolute() { return None; }
+    let path = path.canonicalize().ok()?;
+    if path.parent()? != cover_cache.canonicalize().ok()? || path.extension()?.to_str()? != "jpg" {
+        return None;
+    }
+    let id = path.file_stem()?.to_str()?;
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) { return None; }
+    let file = std::fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_FRAME as u64 { return None; }
+    let mut bytes = Vec::new();
+    file.take(MAX_FRAME as u64 + 1).read_to_end(&mut bytes).ok()?;
+    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        "image/gif"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        "image/webp"
+    } else {
+        return None;
+    };
+    (bytes.len() <= MAX_FRAME).then_some((mime.into(), bytes))
 }
 
 #[derive(Clone)]
@@ -315,7 +336,9 @@ struct Rpc { on_status: Arc<dyn Fn(&str) + Send + Sync>, http: reqwest::Client, 
 impl Rpc {
     async fn upload(&self, conn: Conn, source: String) -> Option<String> {
         let read_source = source.clone();
-        let Some((mime, bytes)) = tokio::task::spawn_blocking(move || image_bytes(&read_source)).await.ok().flatten() else {
+        let Some((mime, bytes)) = tokio::task::spawn_blocking(move || {
+            image_bytes(&read_source, &settings::sc_covers_dir())
+        }).await.ok().flatten() else {
             settings::log("[discord] не удалось прочитать обложку для загрузки");
             return None;
         };
@@ -699,8 +722,8 @@ mod tests {
     #[test]
     fn data_image_and_bounded_cache() {
         let source = format!("data:image/jpeg;base64,{}", B64.encode(b"image"));
-        assert_eq!(image_bytes(&source).unwrap().1, b"image");
-        assert!(image_bytes("http://example.com/image.jpg").is_none());
+        assert_eq!(image_bytes(&source, Path::new("")).unwrap().1, b"image");
+        assert!(image_bytes("http://example.com/image.jpg", Path::new("")).is_none());
         let mut cache = Assets::default();
         for i in 0..250 { cache.put(i.to_string(), format!("external:{i}")); }
         assert_eq!(cache.map.len(), 200);
@@ -710,18 +733,23 @@ mod tests {
 
     #[test]
     fn an_asset_url_is_read_locally_not_sent_to_discord_as_https() {
-        let path = std::env::temp_dir().join(format!("sewer-rpc-cover-{}-{}.png", std::process::id(), local_ms()));
-        std::fs::write(&path, b"image").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("sc_covers");
+        std::fs::create_dir(&cache).unwrap();
+        let path = cache.join("123.jpg");
+        let png = b"\x89PNG\r\n\x1a\nimage";
+        std::fs::write(&path, png).unwrap();
         let encoded: String = url::form_urlencoded::byte_serialize(path.to_string_lossy().as_bytes()).collect();
+        let encoded = encoded.replace('+', "%20");
         for scheme in ["http", "https"] {
             let source = format!("{scheme}://asset.localhost/{encoded}");
-            assert_eq!(image_bytes(&source), Some(("image/png".into(), b"image".to_vec())));
+            assert_eq!(image_bytes(&source, &cache), Some(("image/png".into(), png.to_vec())));
+            assert!(image_bytes(&source, dir.path()).is_none());
             let rpc = Rpc { on_status: Arc::new(|_| {}), http: reqwest::Client::new(), assets: Arc::new(Mutex::new(Assets::default())) };
             let snapshot = Snapshot::new(Presence { cover_url: source.clone(), ..Default::default() }, 0, Instant::now());
             assert!(rpc.image(Some(&snapshot)).is_none());
             rpc.assets.lock().unwrap().put(source, "external:uploaded".into());
             assert_eq!(rpc.image(Some(&snapshot)).as_deref(), Some("external:uploaded"));
         }
-        std::fs::remove_file(path).unwrap();
     }
 }

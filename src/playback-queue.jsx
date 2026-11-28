@@ -33,8 +33,8 @@ function TrackDetails({ track, t }) {
       </>}
     </span>
     <span className="queue-track-text">
-      <strong title={title}>{title}</strong>
-      {track.artist && <span title={track.artist}>{track.artist}</span>}
+      <strong data-tooltip={title}>{title}</strong>
+      {track.artist && <span data-tooltip={track.artist}>{track.artist}</span>}
     </span>
   </>;
 }
@@ -112,12 +112,12 @@ function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group })
       return <li key={key} className="queue-row" data-queue-row-key={key}
         data-queue-track-key={queueTrackKey(item.track)} data-dragging={dragKey === key || undefined}
         data-drop={dropLine?.key === key ? dropLine.edge : undefined}>
-        <button type="button" className="queue-track-button" title={playLabel} aria-label={playLabel}
+        <button type="button" className="queue-track-button" data-tooltip={playLabel} aria-label={playLabel}
           disabled={locked} onClick={() => onPlay(item, index)}>
           <TrackDetails track={item.track} t={t}/>
         </button>
         {reorderable && <button type="button" className="queue-icon-button queue-grip"
-          title={t('queue_reorder')} aria-label={`${t('queue_reorder')} · ${title}`} aria-keyshortcuts="ArrowUp ArrowDown"
+          data-tooltip={t('queue_reorder')} aria-label={`${t('queue_reorder')} · ${title}`} aria-keyshortcuts="ArrowUp ArrowDown"
           onPointerDown={event => {
             if (event.button !== 0 || drag.current) return;
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -150,7 +150,7 @@ function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group })
               if (grip.isConnected && document.activeElement === document.body) grip.focus({ preventScroll: true });
             });
           }}><QueueIcon name="grip" size={15}/></button>}
-        {onRemove && <button type="button" className="queue-icon-button queue-remove" title={t('queue_remove')}
+        {onRemove && <button type="button" className="queue-icon-button queue-remove" data-tooltip={t('queue_remove')}
           aria-label={`${t('queue_remove')} · ${title}`}
           onClick={() => onRemove(item, index)}><QueueIcon name="close" size={13}/></button>}
       </li>;
@@ -160,7 +160,7 @@ function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group })
 
 export function QueueToggle({ open = false, hasEntries, onClick, buttonRef, t, compact = false }) {
   const label = t(open ? 'queue_back' : 'queue_title');
-  return <button type="button" className="queue-trigger" ref={buttonRef} title={label} aria-label={label}
+  return <button type="button" className="queue-trigger" ref={buttonRef} data-tooltip={label} aria-label={label}
     aria-expanded={open} aria-controls="playback-queue"
     data-has-entries={!open && hasEntries} data-compact={compact} onClick={onClick}>
     {open ? <span aria-hidden="true" className="queue-toggle-glyph queue-toggle-back"/>

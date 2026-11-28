@@ -108,7 +108,7 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
     <header className="party-header">
       <span className="party-header-title"><span className="party-icon" aria-hidden="true"/>{l.title}</span>
       {(room || state.busy) && <span className="party-connection" role="status">{l[state.connection] || l.connecting}</span>}
-      <button type="button" className="party-icon-button party-close" onClick={onClose} aria-label={l.close} title={l.close}><Icon name="close" size={12}/></button>
+      <button type="button" className="party-icon-button party-close" onClick={onClose} aria-label={l.close} data-tooltip={l.close}><Icon name="close" size={12}/></button>
     </header>
 
     {state.screen === 'lobby' && <div className="party-lobby">
@@ -154,7 +154,7 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
         <span className="party-eyebrow">{l.invitation}</span>
         <div className="party-invite-code">
           <span className="party-room-code" aria-label={l.codeLabel}>{room.code.slice(0, 3)} {room.code.slice(3)}</span>
-          <button type="button" className="party-copy-button" onClick={onCopy} aria-label={state.copied ? l.copied : l.copy} title={state.copied ? l.copied : l.copy}>
+          <button type="button" className="party-copy-button" onClick={onCopy} aria-label={state.copied ? l.copied : l.copy} data-tooltip={state.copied ? l.copied : l.copy}>
             <span ref={copiedFeedbackRef} className="party-copy-icon"><Icon name={state.copied ? 'check' : 'copy'} size={14}/></span>
           </button>
         </div>

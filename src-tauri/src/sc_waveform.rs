@@ -24,13 +24,11 @@ struct Waveform {
 pub(crate) async fn sc_waveform(url: String) -> Option<Vec<u8>> {
     let url = Url::parse(&url).ok()?;
     let valid_host = matches!(
-        url.host_str()?,
+        crate::netcmd::https_host(&url)?,
         "wis.sndcdn.com" | "wave.sndcdn.com" | "w1.sndcdn.com" | "w2.sndcdn.com"
             | "w3.sndcdn.com" | "w4.sndcdn.com"
     );
-    if !valid_host || url.scheme() != "https" || url.port().is_some()
-        || !url.username().is_empty() || url.password().is_some()
-    {
+    if !valid_host {
         return None;
     }
     let json = url.path().ends_with(".json");
@@ -38,17 +36,11 @@ pub(crate) async fn sc_waveform(url: String) -> Option<Vec<u8>> {
         return None;
     }
 
-    let mut response = CLIENT.as_ref()?.get(url).send().await.ok()?;
+    let response = CLIENT.as_ref()?.get(url).send().await.ok()?;
     if !response.status().is_success() {
         return None;
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > MAX_BYTES {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+    let bytes = crate::netcmd::bounded_body(response, MAX_BYTES).await.ok()?;
     if json {
         let wave: Waveform = serde_json::from_slice(&bytes).ok()?;
         if wave.height == 0 || !(2..=MAX_SAMPLES).contains(&wave.samples.len()) {

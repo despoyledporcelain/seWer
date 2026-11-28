@@ -6,7 +6,8 @@
 //! папка с музыкой из другой перетирали бы друг друга при каждом запуске.
 
 use std::fs;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -59,12 +60,20 @@ pub fn load_settings() -> Value {
 }
 
 pub fn save_settings(data: &Value) {
-    if let Some(dir) = data_dir().parent() {
-        let _ = fs::create_dir_all(dir);
+    if let Ok(json) = serde_json::to_vec(data) {
+        if let Err(error) = atomic_write(&settings_file(), &json) {
+            log(&format!("[settings] ошибка записи: {error}"));
+        }
     }
-    if let Ok(json) = serde_json::to_string_pretty(data) {
-        let _ = fs::write(settings_file(), json);
-    }
+}
+
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(bytes)?;
+    temp.persist(path)?;
+    Ok(())
 }
 
 /// Диагностический лог в `%APPDATA%\sewer-tauri\sewer.log`.
@@ -75,7 +84,6 @@ pub fn save_settings(data: &Value) {
 /// что произошло на самом деле. Пишем сами: в stderr экземпляра,
 /// запущенного двойным кликом, смотреть некуда.
 pub fn log(line: &str) {
-    use std::io::Write;
     let stamp = {
         // без chrono: локальное время через SystemTime достаточно,
         // дата в тексте нужна для порядка, а не для красоты
@@ -91,5 +99,22 @@ pub fn log(line: &str) {
     }
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{stamp} {line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_created_and_replaced_in_the_same_location() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("profile").join("settings.json");
+        atomic_write(&path, br#"{"volume":0.5}"#)?;
+        atomic_write(&path, br#"{"volume":1}"#)?;
+
+        assert_eq!(fs::read(&path)?, br#"{"volume":1}"#);
+        assert_eq!(fs::read_dir(path.parent().unwrap())?.count(), 1);
+        Ok(())
     }
 }

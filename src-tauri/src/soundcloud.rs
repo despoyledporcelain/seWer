@@ -26,6 +26,7 @@
 //! из сессии electron. Именно этот пункт и DataDome — самое хрупкое
 //! место миграции; проверить можно только живым логином.
 
+use std::collections::HashSet;
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
@@ -34,7 +35,7 @@ use tauri::{Manager, WebviewUrl};
 use tokio::sync::mpsc;
 use url::Url;
 
-use crate::settings;
+use crate::{netcmd, settings};
 
 const SC_WRITE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36";
 const SC_API_ORIGIN: &str = "https://soundcloud.com";
@@ -43,6 +44,21 @@ const LOGIN_WINDOW: &str = "sc-login";
 const LOGIN_WAIT: Duration = Duration::from_secs(300);
 /// период опроса: дёшево, но не чаще раза в 400мс
 const LOGIN_POLL: Duration = Duration::from_millis(400);
+
+const RESET_LOGIN_STORAGE_JS: &str = r#"
+(() => {
+  if (location.origin !== 'https://soundcloud.com' && location.origin !== 'https://www.soundcloud.com') return;
+  try {
+    if (sessionStorage.getItem('__sewerRefreshedLogin')) return;
+    for (const storage of [localStorage, sessionStorage]) {
+      for (const key of Object.keys(storage)) {
+        if (/token/i.test(key)) storage.removeItem(key);
+      }
+    }
+    sessionStorage.setItem('__sewerRefreshedLogin', '1');
+  } catch (_) {}
+})();
+"#;
 
 /// анти-бот DataDome: write-запросы не чаще раза в 1.5с, а после 403/429 —
 /// минутная пауза на ВСЕ write. иначе SC мягко блокирует сессию
@@ -105,7 +121,7 @@ fn parse_proxy(raw: &str) -> Option<Url> {
             Some(u)
         }
         _ => {
-            settings::log(&format!("[sc] прокси не разобрался: {raw}"));
+            settings::log("[sc] прокси не разобрался");
             None
         }
     }
@@ -381,9 +397,7 @@ const PROBE_JS: &str = r#"
 
   try {
     var token = window.__sewerToken;
-    if (looksLikeToken(token)) {
-      return JSON.stringify({ ok: true, token: token, clientId: window.__sewerClientId || null });
-    }
+    var hookToken = looksLikeToken(token) ? token : null;
 
     /* запасной путь: пробуем достать токен из localStorage и из кук —
        site кладёт access token в оба места после oauth.
@@ -403,8 +417,8 @@ const PROBE_JS: &str = r#"
           /* токен всегда содержит дефисы — дешёвый отсев до regexp */
           if (v.indexOf('-') === -1 && v.indexOf('eyJ') === -1) continue;
           var m = TOKEN_IN.exec(v);
-          if (!m || !looksLikeToken(m[1])) continue;
-          if (/token/i.test(k) || v.trim() === m[1]) return { token: m[1], key: k };
+          if (!m || !looksLikeToken(m[0])) continue;
+          if (/token/i.test(k) || v.trim() === m[0]) return { token: m[0], key: k };
         }
       } catch (e) {}
       return null;
@@ -418,8 +432,9 @@ const PROBE_JS: &str = r#"
         if (m2 && looksLikeToken(m2[1])) { storeTok = m2[1]; storeKey = 'cookie'; }
       } catch (e) {}
     }
-    if (storeTok) {
-      return JSON.stringify({ ok: true, token: storeTok, clientId: window.__sewerClientId || null, via: 'store:' + storeKey });
+    if (hookToken || storeTok) {
+      return JSON.stringify({ ok: true, token: hookToken || storeTok, storageToken: storeTok,
+        clientId: window.__sewerClientId || null, via: hookToken ? 'header' : 'store:' + storeKey });
     }
 
     return JSON.stringify({
@@ -449,24 +464,7 @@ const PROBE_JS: &str = r#"
           }
           return m;
         } catch (e) { return 'n/a'; }
-      })(),
-      /* диагностика: что вообще видно на этой странице */
-      url: String(location.href).slice(0, 120),
-      /* ⚠️ значения token-ключей, а не только имена: именно их отсутствие
-         в логе прятало баг с oauth_token. Обрезаем до 80 символов —
-         токен здесь же и будет виден, если он есть. */
-      tokenKeys: (function () {
-        try {
-          var a = [];
-          for (var i = 0; i < localStorage.length; i++) {
-            var k = localStorage.key(i) || '';
-            if (/token/i.test(k)) a.push(k + '=' + String(localStorage.getItem(k)).slice(0, 80));
-          }
-          return a.join(' | ') || 'нет token-ключей';
-        } catch (e) { return 'n/a'; }
-      })(),
-      lsKeys: (function () { try { var a = []; for (var i = 0; i < localStorage.length && i < 25; i++) a.push(localStorage.key(i)); return a.join(','); } catch (e) { return 'n/a'; } })(),
-      cookieNames: (function () { try { return document.cookie.split(';').map(function (c) { return c.split('=')[0].trim(); }).filter(Boolean).slice(0, 25).join(','); } catch (e) { return 'n/a'; } })()
+      })()
     });
   } catch (e) {
     return JSON.stringify({ ok: false, reason: 'probe_error' });
@@ -576,30 +574,23 @@ fn token_from_cookies(win: &tauri::WebviewWindow) -> Option<String> {
 /// Зачем: в профиле webview может лежать СТАРАЯ `oauth_token` от прошлой
 /// сессии. Раньше она принималась как успех, окно пряталось, а `/me`
 /// отвечал 401 — снаружи это выглядело как «вошёл, но аккаунта нет».
-/// Теперь явный 401/403 означает «токен не тот, ждём дальше», а сетевая
-/// ошибка — «не смогли проверить», и токен принимается (иначе логин
-/// ломался бы на машинах, где reqwest не видит сеть, а webview2 видит).
-async fn token_verdict(client_id: &str, token: &str) -> Option<bool> {
-    let client = reqwest::Client::builder()
+/// Явный 401 отклоняет токен. В остальных случаях вход подтверждает
+/// запрос профиля из приложения.
+async fn token_is_unauthorized(client_id: &str, token: &str) -> bool {
+    let Ok(client) = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .user_agent(SC_WRITE_UA)
-        .build()
-        .ok()?;
+        .build() else { return false; };
     let url = format!(
         "https://api-v2.soundcloud.com/me?client_id={}",
         percent_encode(client_id)
     );
-    match client
+    client
         .get(url)
         .header("Authorization", format!("OAuth {token}"))
         .send()
         .await
-    {
-        Ok(r) if r.status().is_success() => Some(true),
-        Ok(r) if r.status().as_u16() == 401 || r.status().as_u16() == 403 => Some(false),
-        Ok(_) => Some(true),
-        Err(_) => None,
-    }
+        .is_ok_and(|response| response.status() == reqwest::StatusCode::UNAUTHORIZED)
 }
 
 /// Открывает окно логина soundcloud и достаёт из его сессии рабочий токен.
@@ -607,7 +598,9 @@ async fn token_verdict(client_id: &str, token: &str) -> Option<bool> {
 /// Окно намеренно видимое: пользователь должен авторизоваться руками, и
 /// electron-версия делала ровно то же (отдельный BrowserWindow). Скрытое
 /// окно выглядело бы как «ничего не происходит».
-pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Value {
+pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>, expired_token: Option<String>) -> Value {
+    let expired_token = expired_token.filter(|token| !token.is_empty());
+    let reauth = expired_token.is_some();
     /* client_id НЕ ищем заранее отдельным запросом. Раньше логин на этом
        спотыкался: запрос к soundcloud.com с нашим User-Agent возвращал
        страницу без гидратации, discover_client_id отдавал None, и
@@ -632,14 +625,14 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Valu
         Some(raw) => match parse_proxy(raw) {
             Some(u) => Some(u),
             None => {
-                settings::log(&format!("[sc-login] прокси из настроек не разобрался: {raw}"));
-                return json!({ "error": "proxy_invalid", "detail": raw });
+                settings::log("[sc-login] прокси из настроек не разобрался");
+                return json!({ "error": "proxy_invalid" });
             }
         },
         None => sc_proxy(),
     };
     if let Some(p) = proxy.as_ref() {
-        settings::log(&format!("[sc-login] прокси: {p}"));
+        settings::log(&format!("[sc-login] прокси: {}", p.host_str().unwrap_or_default()));
     } else {
         /* Проверка — ТОЛЬКО диагностика, а не ворота. Раньше отказ здесь
            закрывал логин ещё до открытия окна, и это ломало вход на чужих
@@ -649,13 +642,12 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Valu
            корпоративным или антивирусным MITM-сертификатом reqwest получает
            timeout/cert и отказывает, хотя окно входа открылось бы и работало
            нормально. Теперь ошибка только пишется в лог. */
-        match check_site_direct().await {
-            Ok(()) => settings::log("[sc-login] soundcloud.com отвечает напрямую"),
-            Err(why) => settings::log(&format!(
-                "[sc-login] прямая проверка не прошла ({why}) — окно всё равно открываю: \
-                 webview2 и reqwest видят сеть по-разному"
-            )),
-        }
+        tauri::async_runtime::spawn(async {
+            match check_site_direct().await {
+                Ok(()) => settings::log("[sc-login] soundcloud.com отвечает напрямую"),
+                Err(why) => settings::log(&format!("[sc-login] прямая проверка не прошла ({why})")),
+            }
+        });
     }
 
     if let Some(w) = app.get_webview_window(LOGIN_WINDOW) {
@@ -666,9 +658,9 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Valu
         tokio::time::sleep(Duration::from_millis(400)).await;
     }
 
-    let mut builder = tauri::WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(
-        Url::parse("https://soundcloud.com/signin").expect("sc url"),
-    ))
+    let sign_in_url = Url::parse("https://soundcloud.com/signin").expect("sc url");
+    let initial_url = if reauth { Url::parse("about:blank").expect("blank url") } else { sign_in_url.clone() };
+    let mut builder = tauri::WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(initial_url))
     .title("seWer — вход в SoundCloud")
     .inner_size(900.0, 700.0)
     /* Хук через initialization_script, а НЕ через eval после build().
@@ -681,6 +673,9 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Valu
        не с главной страницы, а с другого origin в iframe, и обычный
        initialization_script туда не попадает — перехват молчал. */
     .initialization_script_for_all_frames(HOOK_JS);
+    if reauth {
+        builder = builder.initialization_script(RESET_LOGIN_STORAGE_JS);
+    }
 
     /* Окно с прокси обязано жить в своём каталоге данных: webview2 не даёт
        двум окнам одного профиля разные аргументы браузера, а --proxy-server
@@ -690,11 +685,29 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Valu
         builder = builder.data_directory(sc_profile_dir()).proxy_url(p);
     }
 
-    let built = builder.build();
-
-    if let Err(e) = built {
-        settings::log(&format!("[sc-login] окно не открылось: {e}"));
-        return json!({ "error": "window_failed", "detail": e.to_string() });
+    let window = match builder.build() {
+        Ok(window) => window,
+        Err(e) => {
+            settings::log(&format!("[sc-login] окно не открылось: {e}"));
+            return json!({ "error": "window_failed", "detail": e.to_string() });
+        }
+    };
+    if reauth {
+        // Use the same WebView profile as the sign-in page, including with a proxy.
+        let urls = [sign_in_url.clone(), Url::parse("https://api-v2.soundcloud.com/").expect("sc api url")];
+        for url in urls {
+            if let Ok(cookies) = window.cookies_for_url(url) {
+                for cookie in cookies {
+                    if matches!(cookie.name(), "oauth_token" | "access_token") {
+                        let _ = window.delete_cookie(cookie);
+                    }
+                }
+            }
+        }
+        if window.navigate(sign_in_url).is_err() {
+            let _ = window.close();
+            return json!({ "error": "window_failed" });
+        }
     }
     settings::log("[sc-login] окно входа открыто, жду авторизацию");
 
@@ -719,7 +732,7 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Valu
     let mut last_client_id: Option<String> = None;
     /* токен, который уже проверен и отвергнут (401): повторно не принимаем,
        иначе каждый круг будет дёргать /me одним и тем же мёртвым токеном */
-    let mut verified_reject = String::new();
+    let mut rejected_tokens: HashSet<_> = expired_token.into_iter().collect();
 
     loop {
         if tokio::time::Instant::now() >= deadline {
@@ -756,24 +769,17 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Valu
                     /* Проверяем токен ДО успеха: в профиле может лежать
                        старая oauth_token от прошлой сессии, и без проверки
                        вход «удавался», а /me отвечал 401. */
-                    if tok != verified_reject {
-                        match token_verdict(&cid, &tok).await {
-                            Some(false) => {
-                                if verified_reject.is_empty() {
-                                    settings::log(
-                                        "[sc-login] oauth_token в профиле не рабочий (401) — жду новый",
-                                    );
-                                    verified_reject = tok.clone();
-                                }
-                            }
-                            _ => {
-                                settings::log(&format!(
-                                    "[sc-login] ТОКЕН ИЗ oauth_token ({} симв.), client_id={cid}",
-                                    tok.len()
-                                ));
-                                let _ = win.hide();
-                                return json!({ "token": tok, "clientId": cid });
-                            }
+                    if !rejected_tokens.contains(&tok) {
+                        if token_is_unauthorized(&cid, &tok).await {
+                            settings::log("[sc-login] отклонён токен из профиля, жду новый");
+                            rejected_tokens.insert(tok);
+                        } else {
+                            settings::log(&format!(
+                                "[sc-login] ТОКЕН ИЗ oauth_token ({} симв.), client_id={cid}",
+                                tok.len()
+                            ));
+                            let _ = win.hide();
+                            return json!({ "token": tok, "clientId": cid });
                         }
                     }
                 }
@@ -786,15 +792,15 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Valu
            токена не будет никогда. */
         if polls % 25 == 0 {
             if let Ok(u) = win.url() {
-                settings::log(&format!("[sc-login] окно на {u}"));
                 let host = u.host_str().unwrap_or_default().to_lowercase();
+                settings::log(&format!("[sc-login] хост окна: {host}"));
                 if u.scheme() == "chrome-error"
                     || host.contains("megafonpro")
                     || host.contains("rkn")
                 {
                     settings::log("[sc-login] окно попало на заглушку провайдера");
                     let _ = win.close();
-                    return json!({ "error": "site_blocked", "detail": u.to_string() });
+                    return json!({ "error": "site_blocked", "detail": host });
                 }
             }
             /* имена ВСЕХ кук окна, включая httpOnly: если oauth_token тут
@@ -852,38 +858,27 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Valu
                             last_client_id = Some(c.to_string());
                         }
                         let ok = v.get("ok").and_then(Value::as_bool).unwrap_or(false);
-                        /* логируем не каждый, а каждый сотый ответ: внутри
-                           видно url страницы, ключи localStorage и куки — по
-                           ним понятно, вошёл пользователь или нет и где лежит
-                           токен. Писать чаще незачем: ответ идёт в лог только
-                           для диагностики, а токен мы всё равно логируем
-                           отдельной строкой. */
                         if !ok {
-                            /* логируем не каждый, а каждый 25-й: внутри
-                               видно url страницы, token-ключи и куки — по ним
-                               понятно, вошёл пользователь или нет и где лежит
-                               токен. #1 показывал только страницу входа, а
-                               discover наступал на 50-м опросе — и в лог не
-                               попадал. Писать чаще незачем: ответ идёт в лог
-                               только для диагностики, а токен мы всё равно
-                               логируем отдельной строкой. */
                             if polls % 25 == 1 {
-                                settings::log(&format!("[sc-login] опрос #{polls}: {raw}"));
+                                settings::log(&format!("[sc-login] опрос #{polls}: ждём авторизацию"));
                             }
                         } else if !logged_once {
                             settings::log("[sc-login] первый успешный опрос");
                             logged_once = true;
                         }
                         if ok {
-                            let token =
-                                v.get("token").and_then(Value::as_str).unwrap_or("").to_string();
-                            if !looks_like_sc_token(&token) {
+                            let candidate = [v.get("token"), v.get("storageToken")]
+                                .into_iter().flatten().filter_map(Value::as_str)
+                                .find(|token| !rejected_tokens.contains(*token));
+                            let Some(token) = candidate else {
+                                tokio::time::sleep(LOGIN_POLL).await;
+                                continue;
+                            };
+                            if !looks_like_sc_token(token) {
                                 /* Мусор из localStorage. Не fatal: настоящий
                                    токен придёт позже, продолжаем ждать. */
                                 if !logged_junk {
-                                    settings::log(&format!(
-                                        "[sc-login] ответ непохож на токен, ждём дальше: {token}"
-                                    ));
+                                    settings::log("[sc-login] ответ непохож на токен, ждём дальше");
                                     logged_junk = true;
                                 }
                             } else {
@@ -896,6 +891,11 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Valu
                                     .or_else(|| cached_client_id());
                                 match cid {
                                     Some(cid) => {
+                                        if token_is_unauthorized(&cid, token).await {
+                                            rejected_tokens.insert(token.to_string());
+                                            tokio::time::sleep(LOGIN_POLL).await;
+                                            continue;
+                                        }
                                         settings::log(&format!(
                                             "[sc-login] ТОКЕН ПОЛУЧЕН, client_id={cid}, длина {}",
                                             token.len()
@@ -934,7 +934,7 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>) -> Valu
                     }
                     None => {
                         if !logged_parse_err {
-                            settings::log(&format!("[sc-login] ответ не распарсился: {raw}"));
+                            settings::log("[sc-login] ответ не распарсился");
                             logged_parse_err = true;
                         }
                     }
@@ -1048,16 +1048,8 @@ const WRITE_JS: &str = r#"
      мы НЕ возвращаем ответ, а кладём его в window.__sewerWrite и читаем
      вторым eval'ом. Один и тот же id защищает от гонки, если запросов
      пришло два. */
-  var id = __ID__;
-  var url = __URL__;
-  var method = __METHOD__;
-  /* Тело подставляется СТРОКОЙ, а не объектом. fetch с телом-объектом
-     приводит его через String(obj) и отправляет буквально "[object Object]" —
-     soundcloud отвечал на это 400 «Unable to parse JSON», и выглядело это
-     как «прислали не тот json», хотя тело просто исчезло по дороге. */
-  var body = __BODY__;
-  var token = __TOKEN__;
-  var ct = __CT__;
+  var { id, url, method, body, token, ct } = __ARGS__;
+  if (location.origin !== 'https://soundcloud.com' && location.origin !== 'https://www.soundcloud.com') return 'wrong origin';
   window.__sewerWrite = { id: id, status: 0, text: '', sent: 0, done: false };
   (async function () {
     try {
@@ -1065,7 +1057,7 @@ const WRITE_JS: &str = r#"
       if (token) h['Authorization'] = 'OAuth ' + token;
       if (body !== null) h['Content-Type'] = ct || 'application/json';
       var res = await fetch(url, {
-        method: method, headers: h, credentials: 'include',
+        method: method, headers: h, credentials: 'include', redirect: 'error',
         body: (method === 'GET' || method === 'HEAD' || body === null)
           ? undefined : body
       });
@@ -1151,26 +1143,17 @@ async fn sc_write_via_page(
 
     let win = ensure_page_window(app)?;
     let id = format!("{:x}", nano_now());
-    let body_json = body
-        .map(|b| serde_json::to_string(b).unwrap_or_else(|_| "null".into()))
-        .unwrap_or_else(|| "null".into());
-    /* Тело вставляется в js КАК СТРОКА (json_str оборачивает в кавычки).
-       Раньше подставлялся голый json, то есть в скрипте получался объект,
-       а fetch отправлял String(obj) = "[object Object]" — отсюда 400
-       «Unable to parse JSON» при вроде бы правильном теле. */
+    let body_json = body.map(Value::to_string);
+    let path = Url::parse(url).ok()?;
     settings::log(&format!(
         "[sc-write] {method} {} — тело {} байт, ct={}",
-        url.replace("https://api-v2.soundcloud.com", ""),
-        body_json.len(),
+        path.path(),
+        body_json.as_ref().map_or(0, String::len),
         content_type.unwrap_or("application/json")
     ));
-    let js = WRITE_JS
-        .replace("__ID__", &json_str(&id))
-        .replace("__URL__", &json_str(url))
-        .replace("__METHOD__", &json_str(method))
-        .replace("__BODY__", &json_str(&body_json))
-        .replace("__TOKEN__", &json_str(token))
-        .replace("__CT__", &json_str(content_type.unwrap_or("application/json")));
+    let args = json!({ "id": id, "url": url, "method": method, "body": body_json,
+        "token": token, "ct": content_type });
+    let js = WRITE_JS.replace("__ARGS__", &args.to_string());
 
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     if win.eval_with_callback(&js, move |raw| {
@@ -1222,7 +1205,7 @@ async fn sc_write_via_page(
             .to_string();
         settings::log(&format!(
             "[sc-write] {method} {} из страницы → {status}, отправлено {sent} байт тела",
-            url.replace("https://api-v2.soundcloud.com", "")
+            path.path()
         ));
         if status == 0 {
             return None;
@@ -1356,6 +1339,14 @@ pub async fn sc_fetch(
     body: Option<Value>,
     content_type: Option<String>,
 ) -> Value {
+    const MAX_RESPONSE: usize = 32 * 1024 * 1024;
+    let Ok(parsed) = Url::parse(url) else { return json!({ "error": "bad_url" }); };
+    if !netcmd::is_soundcloud_api(&parsed) || parsed.fragment().is_some() {
+        return json!({ "error": "host_not_allowed" });
+    }
+    if !matches!(method, "GET" | "HEAD" | "PUT" | "DELETE" | "POST") {
+        return json!({ "error": "method_not_allowed" });
+    }
     let write = is_write(method);
     /* app_version/app_locale — как у веб-клиента sc (из HAR рабочего PUT) */
     let full_url = if url.contains("client_id=") {
@@ -1424,17 +1415,23 @@ pub async fn sc_fetch(
 
         let res = match req.send().await {
             Ok(res) => res,
-            Err(e) => return json!({ "error": e.to_string() }),
+            Err(e) => return json!({ "error": e.without_url().to_string() }),
         };
         state.set_datadome(datadome_from(&res));
         let status = res.status().as_u16();
-        let text = res.text().await.unwrap_or_default();
-
         if status == 403 || status == 429 {
             state.block_writes();
+        }
+        let bytes = match netcmd::bounded_body(res, MAX_RESPONSE).await {
+            Ok(bytes) => bytes,
+            Err(error) => return json!({ "error": error }),
+        };
+        let text = String::from_utf8_lossy(&bytes);
+
+        if status == 403 || status == 429 {
             settings::log(&format!(
-                "[sc-write] {method} {full_url}\n   → {status} (заблокировали write на {WRITE_BLOCK:?})\n   {}",
-                truncate(&text.replace('\n', " "), 240)
+                "[sc-write] {method} {} → {status} (заблокировали write на {WRITE_BLOCK:?})",
+                parsed.path()
             ));
             return json!({
                 "error": status,
@@ -1450,8 +1447,8 @@ pub async fn sc_fetch(
                угадывать: data-dome, неверный content-type, 404 на методе —
                всё выглядело одинаково. */
             settings::log(&format!(
-                "[sc-write] {method} {full_url}\n   → {status}, ct={ct:?}\n   {}",
-                truncate(&text.replace('\n', " "), 240)
+                "[sc-write] {method} {} → {status}, ct={ct:?}",
+                parsed.path()
             ));
         }
         return finish(status, &text, ct, full_url);
@@ -1471,19 +1468,23 @@ pub async fn sc_fetch(
         Ok(res) => {
             state.set_datadome(datadome_from(&res));
             let status = res.status().as_u16();
-            let text = res.text().await.unwrap_or_default();
+            let bytes = match netcmd::bounded_body(res, MAX_RESPONSE).await {
+                Ok(bytes) => bytes,
+                Err(error) => return json!({ "error": error }),
+            };
+            let text = String::from_utf8_lossy(&bytes);
             /* тот же аргумент, что и для write: неуспешный GET к api sc
                возвращал рендереру {error} без следа, и список плейлистов
                просто оказывался пустым */
             if !(200..=299).contains(&status) {
                 settings::log(&format!(
-                    "[sc-get] {method} {full_url}\n   → {status}\n   {}",
-                    truncate(&text.replace('\n', " "), 200)
+                    "[sc-get] {method} {} → {status}",
+                    parsed.path()
                 ));
             }
             finish(status, &text, None, full_url)
         }
-        Err(e) => json!({ "error": e.to_string() }),
+        Err(e) => json!({ "error": e.without_url().to_string() }),
     }
 }
 

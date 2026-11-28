@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "node --test tools/lyrics.test.mjs tools/shuffle.test.mjs tools/discord-presence.test.mjs tools/crossfade.test.mjs tools/slider.test.mjs tools/disclosure.test.mjs tools/installer.test.mjs tools/mini-player.test.mjs tools/listening-history.test.mjs tools/listening-party.test.mjs tools/party-worker.test.mjs tools/party-client.test.mjs tools/motion-lifecycle.test.mjs tools/motion-preference.test.mjs tools/motion-feedback.test.mjs tools/soundcloud-followings.test.mjs",
+    "test": "node --test tools/lyrics.test.mjs tools/shuffle.test.mjs tools/discord-presence.test.mjs tools/crossfade.test.mjs tools/slider.test.mjs tools/disclosure.test.mjs tools/installer.test.mjs tools/mini-player.test.mjs tools/listening-history.test.mjs tools/listening-party.test.mjs tools/party-worker.test.mjs tools/party-client.test.mjs tools/motion-lifecycle.test.mjs tools/motion-preference.test.mjs tools/motion-feedback.test.mjs tools/soundcloud-followings.test.mjs tools/soundcloud-login.test.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "node tools/tauri.mjs",
@@ -26,6 +26,6 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2.9.1",
     "@vitejs/plugin-react": "^4.7.0",
-    "vite": "^5.4.20"
+    "vite": "^6.4.6"
   }
 }

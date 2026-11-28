@@ -235,6 +235,21 @@ test('unknown or corrupt stored rate counters reset safely while valid counters 
   assert.equal(response.headers.get('Retry-After'), '30');
 });
 
+test('a stale limiter alarm preserves counters renewed by later requests', async () => {
+  const s = server();
+  await s.create();
+  const limiter = [...s.objects.entries()].find(([name]) => name.startsWith('rate:'))[1];
+  s.clock.now = limiter.ctx.alarmAt;
+  await s.create();
+  await s.create();
+  await s.create();
+  await limiter.object.alarm();
+  assert.equal((await s.request('/v1/rooms', { track })).status, 429);
+  s.clock.now = limiter.ctx.alarmAt;
+  await limiter.object.alarm();
+  assert.equal(limiter.ctx.data.size, 0);
+});
+
 test('resuming after hibernation restores state and websocket identities, not tokens in attachments', async () => {
   const s = server(), host = await s.create(), a = await s.connect(host);
   await s.message(host, a, { type: 'playback', playing: true, position: 40 });
@@ -273,12 +288,13 @@ test('host disconnection pauses at the elapsed position; reconnecting does not a
 test('oversized and flooded sockets are detached, pause an offending host and do not stay in membership', async () => {
   for (const flood of [false, true]) {
     const s = server(), host = await s.create(), a = await s.connect(host);
+    const guest = await s.join(host.code), b = await s.connect(guest);
     await s.message(host, a, { type: 'playback', playing: true, position: 10 });
     if (flood) for (let i = 0; i < 20; i++) await s.message(host, a, { type: 'ping' });
     else await s.message(host, a, 'a'.repeat(5000));
     assert.equal(a.readyState, 3);
-    assert.equal(s.room(host).object.room.playback.playing, false);
-    assert.equal(s.room(host).object.members().length, 0);
+    assert.equal(b.messages.at(-1).playback.playing, false);
+    assert.deepEqual(b.messages.at(-1).members.map(member => member.id), [guest.memberId]);
   }
 });
 

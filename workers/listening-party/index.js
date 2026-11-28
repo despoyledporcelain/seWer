@@ -5,6 +5,7 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_TTL = 6 * 60 * 60 * 1000;
 const MAX_MEMBERS = 8;
 const MAX_BODY = 4096;
+const RATE_LIMITS = new Map([['create', 3], ['join', 20], ['socket', 40]]);
 const PROTOCOL = 'sewer-party.v1';
 const ORIGINS = new Set(['http://tauri.localhost', 'https://tauri.localhost',
   'http://localhost:1420', 'http://127.0.0.1:1420',
@@ -50,6 +51,7 @@ function cleanTrack(value) {
 }
 async function readJSON(request) {
   if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') throw new Error('json_required');
+  if (Number(request.headers.get('Content-Length')) > MAX_BODY) throw new Error('body_too_large');
   const reader = request.body?.getReader();
   if (!reader) throw new Error('invalid_json');
   let size = 0, text = '';
@@ -151,7 +153,7 @@ export class MyDurableObject extends DurableObject {
     const path = new URL(request.url).pathname;
     if (path === '/limit') {
       const { kind } = await request.json();
-      const max = { create: 3, join: 20, socket: 40 }[kind];
+      const max = RATE_LIMITS.get(kind);
       if (!max) return failure('not_found', 404);
       const now = Date.now();
       const saved = await this.ctx.storage.get(kind);
@@ -218,22 +220,21 @@ export class MyDurableObject extends DurableObject {
   }
   save() { return this.ctx.storage.put('room', this.room); }
   peers() {
-    return this.ctx.getWebSockets().filter(ws => ws.readyState === 1 && !ws.deserializeAttachment()?.detached);
-  }
-  members() {
-    const ids = new Set(this.peers().map(ws => ws.deserializeAttachment()?.id));
-    return this.room.sessions.filter(session => ids.has(session.id)).map(session => ({
-      id: session.id, role: session.role, name: session.profile.name, avatarUrl: session.profile.avatarUrl,
-    }));
+    return this.ctx.getWebSockets().filter(ws => {
+      const attachment = ws.readyState === 1 && ws.deserializeAttachment();
+      return attachment?.id && !attachment.detached;
+    });
   }
   broadcast() {
     if (!this.room) return;
-    const members = this.members();
-    for (const ws of this.peers()) {
-      const id = ws.deserializeAttachment().id;
-      const session = this.room.sessions.find(value => value.id === id);
-      this.send(ws, { type: 'room', protocol: 1, code: this.room.code, you: { id, role: session.role },
-        members, track: this.room.track, playback: this.room.playback, suggestions: this.room.suggestions || [], serverTime: Date.now() });
+    const peers = new Map(this.peers().map(ws => [ws.deserializeAttachment().id, ws]));
+    const members = this.room.sessions.filter(session => peers.has(session.id)).map(session => ({
+      id: session.id, role: session.role, name: session.profile.name, avatarUrl: session.profile.avatarUrl,
+    }));
+    const snapshot = { type: 'room', protocol: 1, code: this.room.code, members, track: this.room.track,
+      playback: this.room.playback, suggestions: this.room.suggestions || [], serverTime: Date.now() };
+    for (const { id, role } of members) {
+      this.send(peers.get(id), { ...snapshot, you: { id, role } });
     }
   }
   send(ws, value) {
@@ -251,7 +252,7 @@ export class MyDurableObject extends DurableObject {
       if (this.room.expiresAt <= Date.now()) { await this.closeRoom('expired'); return; }
       const session = this.room.sessions.find(value => value.id === attachment?.id);
       if (!session) { this.detach(ws, 1008, 'unauthorized'); return; }
-      if (typeof message !== 'string' || new TextEncoder().encode(message).byteLength > MAX_BODY) {
+      if (typeof message !== 'string' || message.length > MAX_BODY || new TextEncoder().encode(message).byteLength > MAX_BODY) {
         this.detach(ws, 1009, 'message_too_large'); await this.disconnected(attachment.id); return;
       }
       if (attachment.resetAt <= Date.now()) { attachment.count = 0; attachment.resetAt = Date.now() + 1000; }
@@ -351,8 +352,13 @@ export class MyDurableObject extends DurableObject {
       if (this.room && this.room.expiresAt > Date.now()) {
         await this.ctx.storage.setAlarm(this.room.expiresAt); return;
       }
-      if (this.room) await this.closeRoom('expired');
-      else { await this.ctx.storage.deleteAll(); await this.ctx.storage.deleteAlarm(); }
+      if (this.room) { await this.closeRoom('expired'); return; }
+      // An alarm queued before a new request may run after the counters were renewed.
+      const counters = await Promise.all([...RATE_LIMITS.keys()].map(kind => this.ctx.storage.get(kind)));
+      const resetAt = Math.max(0, ...counters.map(bucket => Number.isFinite(bucket?.resetAt) ? bucket.resetAt : 0));
+      if (resetAt > Date.now()) { await this.ctx.storage.setAlarm(resetAt); return; }
+      await this.ctx.storage.deleteAll();
+      await this.ctx.storage.deleteAlarm();
     });
   }
 }

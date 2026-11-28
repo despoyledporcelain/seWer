@@ -8,44 +8,108 @@
 //! Хосты зафиксированы — иначе это просто открытый прокси наружу.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 use url::Url;
 
-const NET_FETCH_HOSTS: [&str; 2] = ["lrclib.net", "genius.com"];
 const NET_FETCH_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36";
 const NET_FETCH_TIMEOUT: Duration = Duration::from_secs(12);
+const MAX_LYRICS_RESPONSE: usize = 4 * 1024 * 1024;
+pub const MAX_COVER_BYTES: usize = 8 * 1024 * 1024;
 
-pub async fn net_fetch(
-    client: &reqwest::Client,
-    url: &str,
-    headers: HashMap<String, String>,
-) -> Value {
+pub fn https_host(url: &Url) -> Option<&str> {
+    if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    url.host_str()
+}
+
+pub fn is_soundcloud_api(url: &Url) -> bool {
+    matches!(https_host(url), Some("api-v2.soundcloud.com" | "api.soundcloud.com"))
+}
+
+pub fn is_soundcloud_cdn(url: &Url) -> bool {
+    https_host(url).is_some_and(|host| host == "sndcdn.com" || host.ends_with(".sndcdn.com"))
+}
+
+fn is_lyrics_host(url: &Url) -> bool {
+    matches!(https_host(url), Some("lrclib.net" | "genius.com" | "www.genius.com"))
+}
+
+pub fn restricted_redirect(allowed: fn(&Url) -> bool) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 5 || !allowed(attempt.url()) {
+            attempt.error("redirect_not_allowed")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
+pub async fn bounded_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+    if response.content_length().is_some_and(|size| size > limit as u64) {
+        return Err("response_too_large".into());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| error.without_url().to_string())? {
+        if chunk.len() > limit - body.len() {
+            return Err("response_too_large".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+pub async fn net_fetch(url: &str, headers: HashMap<String, String>) -> Value {
     let Ok(parsed) = Url::parse(url) else {
         return json!({ "error": "bad_url" });
     };
-    if parsed.scheme() != "https" || !NET_FETCH_HOSTS.contains(&parsed.host_str().unwrap_or("")) {
+    if !is_lyrics_host(&parsed) {
         return json!({ "error": "host_not_allowed" });
     }
 
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    let client = CLIENT.get_or_init(|| reqwest::Client::builder()
+        .timeout(NET_FETCH_TIMEOUT)
+        .redirect(restricted_redirect(is_lyrics_host))
+        .build().expect("lyrics client"));
     let mut req = client
         .get(parsed)
         .header("User-Agent", NET_FETCH_UA)
         .header("Accept-Language", "en-US,en;q=0.9");
     for (k, v) in headers {
-        req = req.header(k, v);
+        if k.eq_ignore_ascii_case("accept") || k.eq_ignore_ascii_case("lrclib-client") {
+            req = req.header(k, v);
+        }
     }
 
-    let res = match tokio::time::timeout(NET_FETCH_TIMEOUT, req.send()).await {
-        Ok(Ok(res)) => res,
-        Ok(Err(e)) => return json!({ "error": e.to_string() }),
-        Err(_) => return json!({ "error": "timeout" }),
+    let res = match req.send().await {
+        Ok(res) => res,
+        Err(error) => return json!({ "error": error.without_url().to_string() }),
     };
 
     let status = res.status().as_u16();
-    match res.text().await {
-        Ok(body) => json!({ "status": status, "body": body }),
-        Err(e) => json!({ "error": e.to_string() }),
+    match bounded_body(res, MAX_LYRICS_RESPONSE).await {
+        Ok(body) => json!({ "status": status, "body": String::from_utf8_lossy(&body) }),
+        Err(error) => json!({ "error": error }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn soundcloud_hosts_are_specific_to_the_operation() {
+        let api = Url::parse("https://api-v2.soundcloud.com/me").unwrap();
+        let cdn = Url::parse("https://i1.sndcdn.com/artwork.jpg").unwrap();
+        assert!(is_soundcloud_api(&api));
+        assert!(is_soundcloud_cdn(&cdn));
+        assert!(!is_soundcloud_api(&cdn));
+        assert!(!is_soundcloud_cdn(&api));
+        assert!(!is_soundcloud_cdn(&Url::parse("https://example.net/artwork.jpg").unwrap()));
+        assert!(!is_soundcloud_api(&Url::parse("http://api-v2.soundcloud.com/me").unwrap()));
     }
 }

@@ -6,7 +6,7 @@ export function MiniPlayer({ visible, track, isPlaying, onPrev, onToggle, onNext
   const artist = track?.artist || '';
   const button = (action, label, className, children) => (
     <button type="button" className={`mini-player-button ${className}`}
-      title={label} aria-label={label} disabled={!visible || transportLocked} tabIndex={visible && !transportLocked ? 0 : -1}
+      data-tooltip={label} aria-label={label} disabled={!visible || transportLocked} tabIndex={visible && !transportLocked ? 0 : -1}
       onClick={visible && !transportLocked ? action : undefined}>{children}</button>
   );
 
@@ -17,7 +17,7 @@ export function MiniPlayer({ visible, track, isPlaying, onPrev, onToggle, onNext
         aria-hidden={!visible} inert={visible ? undefined : ''}>
         <button type="button" className="mini-player-track" disabled={!visible} tabIndex={visible ? 0 : -1}
           onClick={visible ? onOpen : undefined} aria-label={`${labels.openPlayer}: ${title}`}
-          title={`${labels.openPlayer}: ${title}${artist ? ` · ${artist}` : ''}`}>
+          data-tooltip={`${labels.openPlayer}: ${title}${artist ? ` · ${artist}` : ''}`}>
           <span className="mini-player-cover" aria-hidden="true">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">

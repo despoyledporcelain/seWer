@@ -11,7 +11,7 @@
 //! ffmpeg'ом (если он найден); без ffmpeg остаётся `.m4a` с mp4-атомами
 //! вместо id3 — и пользователь узнаёт об этом из тоста, а не по расширению.
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -25,10 +25,18 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use url::Url;
 
+use crate::{library, netcmd, settings};
+
 const DL_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36";
 /// Запасной размер Range при зависшем потоке. Основной путь — один непрерывный
 /// HTTP-поток; к диапазонам переходим только если CDN перестал отдавать данные.
 const DL_CHUNK: u64 = 16 * 1024;
+const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_TAGGING_BYTES: u64 = 128 * 1024 * 1024;
+
+fn is_stream_origin(url: &Url) -> bool {
+    netcmd::is_soundcloud_cdn(url) || netcmd::is_soundcloud_api(url)
+}
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -97,17 +105,17 @@ fn sanitize_file_name(name: &str) -> String {
 }
 
 /// не перезаписываем: `Artist - Song.mp3` → `Artist - Song (2).mp3`
-fn unique_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
-    let mut p = dir.join(format!("{base}{ext}"));
-    let mut n = 2;
-    while p.exists() {
-        p = dir.join(format!("{base} ({n}){ext}"));
-        n += 1;
-        if n > 999 {
-            break;
+fn publish(mut temp: tempfile::TempPath, dir: &Path, base: &str, ext: &str) -> std::io::Result<PathBuf> {
+    for n in 1..=999 {
+        let name = if n == 1 { format!("{base}{ext}") } else { format!("{base} ({n}){ext}") };
+        let path = dir.join(name);
+        match temp.persist_noclobber(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => temp = error.path,
+            Err(error) => return Err(error.error),
         }
     }
-    p
+    Err(ErrorKind::AlreadyExists.into())
 }
 
 /// ГЛАВНОЕ, что здесь есть: проверка, что пришло АУДИО, а не мусор.
@@ -150,6 +158,7 @@ fn dl_http() -> reqwest::Client {
                 .pool_max_idle_per_host(0)
                 .connect_timeout(std::time::Duration::from_secs(20))
                 .read_timeout(std::time::Duration::from_secs(30))
+                .redirect(netcmd::restricted_redirect(is_stream_origin))
                 .build()
                 .expect("dl client")
         })
@@ -230,19 +239,24 @@ async fn download_to_file(
 
 /// m3u8 как текст. Плейлисты small, поэтому целиком в память — не тот случай,
 /// ради которого нужен поток.
-async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<String, String> {
+async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<(Url, String), String> {
+    let url = Url::parse(url).map_err(|_| "bad_url")?;
+    if !is_stream_origin(&url) { return Err("host_not_allowed".into()); }
     let res = client
         .get(url)
         .header("User-Agent", DL_UA)
+        .timeout(std::time::Duration::from_secs(30))
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.without_url().to_string())?;
     let status = res.status().as_u16();
     if status != 200 {
-        dlog(format!("плейлист: HTTP {status} {url}"));
+        dlog(format!("плейлист: HTTP {status}"));
         return Err(format!("HTTP {status}"));
     }
-    res.text().await.map_err(|e| e.to_string())
+    let base = res.url().clone();
+    let bytes = netcmd::bounded_body(res, 4 * 1024 * 1024).await?;
+    Ok((base, String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 /// Значение `URI="…"` из строки атрибутов. Режем по кавычкам, а не по запятой:
@@ -354,13 +368,19 @@ async fn append_url(
     const STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
     const MAX_RANGE_RETRIES: u32 = 4;
 
-    let mut req = client.get(url)
+    let url = Url::parse(url).map_err(|_| "bad_url")?;
+    if !is_stream_origin(&url) { return Err("host_not_allowed".into()); }
+    let token = token.filter(|_| netcmd::is_soundcloud_api(&url));
+    let mut req = client.get(url.clone())
         .header("User-Agent", DL_UA)
         .header("Accept", "audio/*,*/*;q=0.8");
     if let Some(t) = token { req = req.header("Authorization", format!("OAuth {t}")); }
-    let response = req.send().await.map_err(|e| e.to_string())?;
+    let response = req.send().await.map_err(|e| e.without_url().to_string())?;
     if !response.status().is_success() { return Err(format!("HTTP {}", response.status())); }
     let mut total = response.content_length();
+    if total.is_some_and(|size| size > MAX_DOWNLOAD_BYTES - prog.base) {
+        return Err("download_too_large".into());
+    }
     let mut got = 0u64;
     let mut stream = response.bytes_stream();
     let mut stalled = false;
@@ -368,11 +388,14 @@ async fn append_url(
     loop {
         match tokio::time::timeout(STALL_TIMEOUT, stream.next()).await {
             Ok(Some(Ok(bytes))) => {
+                if bytes.len() as u64 > MAX_DOWNLOAD_BYTES - prog.base - got {
+                    return Err("download_too_large".into());
+                }
                 file.write_all(&bytes).await.map_err(|e| e.to_string())?;
                 got += bytes.len() as u64;
                 prog.report(got, total.unwrap_or(0));
             }
-            Ok(Some(Err(e))) => { dlog(format!("поток оборвался после {got} байт: {e}")); stalled = true; break; }
+            Ok(Some(Err(e))) => { dlog(format!("поток оборвался после {got} байт: {}", e.without_url())); stalled = true; break; }
             Ok(None) => break,
             Err(_) => { dlog(format!("поток завис после {got} байт; продолжаю по Range")); stalled = true; break; }
         }
@@ -383,7 +406,7 @@ async fn append_url(
     let mut retries = 0;
     while total.map_or(true, |size| got < size) {
         let range = format!("bytes={got}-{}", got + DL_CHUNK - 1);
-        let mut range_req = client.get(url)
+        let mut range_req = client.get(url.clone())
             .header("User-Agent", DL_UA)
             .header("Accept", "audio/*,*/*;q=0.8")
             .header(reqwest::header::RANGE, &range);
@@ -399,17 +422,19 @@ async fn append_url(
             }
             Err(e) => {
                 retries += 1;
-                if retries >= MAX_RANGE_RETRIES { return Err(format!("Range {range}: {e}")); }
+                if retries >= MAX_RANGE_RETRIES { return Err(format!("Range {range}: {}", e.without_url())); }
                 tokio::time::sleep(std::time::Duration::from_millis(250 * retries as u64)).await;
                 continue;
             }
         };
         total = total.or_else(|| content_range_total(response.headers()));
-        let bytes = tokio::time::timeout(STALL_TIMEOUT, response.bytes())
-            .await.map_err(|_| format!("Range {range}: timeout"))?
-            .map_err(|e| format!("Range {range}: {e}"))?;
+        let bytes = tokio::time::timeout(STALL_TIMEOUT, netcmd::bounded_body(response, DL_CHUNK as usize))
+            .await.map_err(|_| format!("Range {range}: timeout"))??;
         if bytes.is_empty() { break; }
         let count = bytes.len() as u64;
+        if count > MAX_DOWNLOAD_BYTES - prog.base - got {
+            return Err("download_too_large".into());
+        }
         file.write_all(&bytes).await.map_err(|e| e.to_string())?;
         got += count;
         prog.report(got, total.unwrap_or(0));
@@ -426,8 +451,10 @@ async fn append_url(
 /// `Content-Range` с полным размером. url берём владеемый: заимствованный
 /// ломает buffer_unordered (футура должна быть 'static), а строк тут десятки.
 async fn probe_size(client: reqwest::Client, url: String) -> Option<u64> {
+    let url = Url::parse(&url).ok()?;
+    if !is_stream_origin(&url) { return None; }
     let res = client
-        .get(&url)
+        .get(url)
         .header("User-Agent", DL_UA)
         .header(reqwest::header::RANGE, "bytes=0-0")
         .send()
@@ -478,18 +505,17 @@ async fn download_hls(
     use tokio::io::AsyncWriteExt;
 
     let dl = dl_http();
-    let base = Url::parse(url).map_err(|e| e.to_string())?;
-    let text = fetch_text(&dl, url).await?;
+    let (base, text) = fetch_text(&dl, url).await?;
     let mut pl = parse_playlist(&text, &base);
     if let Some(variant) = pl.variant.take() {
-        let vbase = Url::parse(&variant).map_err(|e| e.to_string())?;
-        let vtext = fetch_text(&dl, &variant).await?;
+        let (vbase, vtext) = fetch_text(&dl, &variant).await?;
         pl = parse_playlist(&vtext, &vbase);
     }
     if pl.segments.is_empty() {
         dlog("hls: в плейлисте нет сегментов");
         return Err("hls_empty".into());
     }
+    if pl.segments.len() > 20_000 { return Err("download_too_large".into()); }
 
     /* прогноз размера — необязательное украшение: если сеть отвечает вяло,
        не держим из-за него начало загрузки */
@@ -522,8 +548,7 @@ async fn download_hls(
             Ok(v) => v.0,
             Err(e) => {
                 dlog(format!(
-                    "hls: сегмент {} ({got} байт уже на диске): {e}",
-                    seg.rsplit('/').next().unwrap_or(seg)
+                    "hls: ошибка сегмента ({got} байт уже на диске): {e}"
                 ));
                 return Err(e);
             }
@@ -543,7 +568,8 @@ async fn download_hls(
 /// что и звук (см. dl_http): обычным потоком картинка приходит наполовину и
 /// тег остаётся без обложки. Молча переживаем ошибку — теги важнее картинки.
 async fn fetch_cover_buffer(url: Option<&str>) -> Option<Vec<u8>> {
-    let url = url?.to_string();
+    let url = Url::parse(url?).ok()?;
+    if !netcmd::is_soundcloud_cdn(&url) { return None; }
     let client = dl_http();
     let mut out: Vec<u8> = Vec::new();
     let mut got = 0u64;
@@ -551,9 +577,10 @@ async fn fetch_cover_buffer(url: Option<&str>) -> Option<Vec<u8>> {
     loop {
         let range = format!("bytes={got}-{}", got + DL_CHUNK - 1);
         let res = client
-            .get(&url)
+            .get(url.clone())
             .header("User-Agent", DL_UA)
             .header(reqwest::header::RANGE, &range)
+            .timeout(std::time::Duration::from_secs(20))
             .send()
             .await
             .ok()?;
@@ -561,18 +588,20 @@ async fn fetch_cover_buffer(url: Option<&str>) -> Option<Vec<u8>> {
 
         /* Range не поддержан: пробуем забрать целиком, вдруг сервер не режет */
         if status == 200 && got == 0 {
-            let bytes = res.bytes().await.ok()?;
-            return if bytes.is_empty() { None } else { Some(bytes.to_vec()) };
+            let bytes = netcmd::bounded_body(res, netcmd::MAX_COVER_BYTES).await.ok()?;
+            return (!bytes.is_empty()).then_some(bytes);
         }
         if status != 206 {
             return None;
         }
 
         let total = content_range_total(res.headers());
-        let chunk = res.bytes().await.ok()?;
+        if total.is_some_and(|n| n > netcmd::MAX_COVER_BYTES as u64) { return None; }
+        let chunk = netcmd::bounded_body(res, DL_CHUNK as usize).await.ok()?;
         if chunk.is_empty() {
             break;
         }
+        if chunk.len() > netcmd::MAX_COVER_BYTES - out.len() { return None; }
         out.extend_from_slice(&chunk);
         got += chunk.len() as u64;
         if total.map_or((chunk.len() as u64) < DL_CHUNK, |t| got >= t) {
@@ -592,20 +621,12 @@ async fn fetch_cover_buffer(url: Option<&str>) -> Option<Vec<u8>> {
 /// непустоту. Нужен как запасной путь — sndcdn то и дело отвечает ошибкой
 /// сети, и скачанный трек иначе остался бы без картинки, хотя она под рукой.
 fn cached_cover(id: &Value) -> Option<Vec<u8>> {
-    let name = match id {
-        Value::String(s) => s.clone(),
-        Value::Number(n) => n.to_string(),
-        _ => return None,
-    };
-    let path = crate::settings::data_dir()
-        .join("sc_covers")
-        .join(format!("{name}.jpg"));
-    let data = std::fs::read(path).ok()?;
-    if data.is_empty() {
-        None
-    } else {
-        Some(data)
-    }
+    let name = library::cover_cache_id(id)?;
+    let path = settings::sc_covers_dir().join(format!("{name}.jpg"));
+    if !std::fs::symlink_metadata(&path).ok()?.is_file() { return None; }
+    let mut data = Vec::new();
+    std::fs::File::open(path).ok()?.take(netcmd::MAX_COVER_BYTES as u64 + 1).read_to_end(&mut data).ok()?;
+    (!data.is_empty() && data.len() <= netcmd::MAX_COVER_BYTES).then_some(data)
 }
 
 fn write_tags(
@@ -614,8 +635,12 @@ fn write_tags(
     cover: Option<(MimeType, Vec<u8>)>,
     mp4: bool,
 ) -> Result<(), String> {
-    /* у m4a теги — это атомы ilst, а не id3: lofty выбирает формат по
-       расширению, но тип тега задаём явно, иначе id3 в mp4 не запишется */
+    /* У m4a теги — это атомы ilst. Lofty переписывает медиаданные при
+       записи тегов, поэтому ограничиваем размер временного буфера. */
+    let mut file = std::fs::OpenOptions::new().read(true).write(true).open(path).map_err(|e| e.to_string())?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > MAX_TAGGING_BYTES {
+        return Err("file_too_large_for_tags".into());
+    }
     let mut tag = Tag::new(if mp4 { TagType::Mp4Ilst } else { TagType::Id3v2 });
     if let Some(v) = req.title.as_deref().filter(|s| !s.is_empty()) {
         tag.set_title(v.to_string());
@@ -643,7 +668,7 @@ fn write_tags(
             data,
         ));
     }
-    tag.save_to_path(path, WriteOptions::default())
+    tag.save_to(&mut file, WriteOptions::default())
         .map_err(|e| e.to_string())
 }
 
@@ -663,7 +688,7 @@ pub fn find_ffmpeg(app: &AppHandle) -> Option<PathBuf> {
         }
     }
     if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
+        for dir in std::env::split_paths(&path).filter(|dir| dir.is_absolute()) {
             candidates.push(dir.join(name));
         }
     }
@@ -680,10 +705,14 @@ pub fn has_ffmpeg(app: &AppHandle) -> bool {
 /// fmp4/aac → mp3. 256k: источник у soundcloud — 160k aac, выше смысла нет.
 async fn transcode_mp3(ffmpeg: &Path, src: &Path, dest: &Path) -> Result<(), String> {
     let mut cmd = tokio::process::Command::new(ffmpeg);
-    cmd.arg("-y")
+    cmd.kill_on_drop(true).arg("-y")
         .arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")
+        .arg("-protocol_whitelist")
+        .arg("file")
+        .arg("-f")
+        .arg("mov")
         .arg("-i")
         .arg(src)
         .arg("-vn")
@@ -695,6 +724,8 @@ async fn transcode_mp3(ffmpeg: &Path, src: &Path, dest: &Path) -> Result<(), Str
         .arg("256k")
         .arg("-id3v2_version")
         .arg("3")
+        .arg("-f")
+        .arg("mp3")
         .arg(dest);
     /* консоль ffmpeg не должна мигать поверх плеера */
     #[cfg(windows)]
@@ -721,7 +752,10 @@ pub async fn sc_download_track(app: &AppHandle, req: DownloadReq) -> Value {
         return json!({ "error": "no_progressive" }); /* нет ни mp3, ни hls */
     };
     let hls = req.hls.unwrap_or(false);
-    dlog(format!("старт: hls={hls} url={stream_url}"));
+    if !Url::parse(&stream_url).is_ok_and(|url| is_stream_origin(&url)) {
+        return json!({ "error": "host_not_allowed" });
+    }
+    dlog(format!("старт: hls={hls}"));
 
     if let Err(e) = std::fs::create_dir_all(&dir) {
         if e.kind() != ErrorKind::AlreadyExists {
@@ -751,15 +785,12 @@ pub async fn sc_download_track(app: &AppHandle, req: DownloadReq) -> Value {
                 .unwrap_or_else(|| "не найден".into())
         ));
     }
-    let mut mp3 = !hls || ffmpeg.is_some();
-    let mut final_path = unique_path(
-        Path::new(&dir),
-        &base,
-        if mp3 { ".mp3" } else { ".m4a" },
-    );
-    /* качаем в `.part`: расширение финального файла может поменяться, если
-       конвертация сорвётся */
-    let tmp = final_path.with_extension("part");
+    let stage = || tempfile::Builder::new().suffix(".part").tempfile_in(&dir).map(|f| f.into_temp_path());
+    let mut mp3 = !hls;
+    let mut tmp = match stage() {
+        Ok(path) => path,
+        Err(error) => return json!({ "error": error.to_string() }),
+    };
 
     let dl = if hls {
         download_hls(&stream_url, &tmp, app, &id).await
@@ -768,7 +799,6 @@ pub async fn sc_download_track(app: &AppHandle, req: DownloadReq) -> Value {
     };
     if let Err(e) = dl {
         dlog(format!("загрузка провалилась: {e}"));
-        drop_file(&tmp);
         return json!({ "error": e });
     }
 
@@ -778,37 +808,23 @@ pub async fn sc_download_track(app: &AppHandle, req: DownloadReq) -> Value {
     if hls {
         let head = read_head(&tmp, 8);
         if !looks_like_mp4(&head) {
-            drop_file(&tmp);
             return json!({ "error": bad_payload(&head).to_string() });
         }
-        match ffmpeg.as_deref() {
-            Some(ff) => {
-                if let Err(e) = transcode_mp3(ff, &tmp, &final_path).await {
-                    /* конвертация сорвалась — отдаём валидный m4a, а не мусор */
-                    drop_file(&final_path);
-                    mp3 = false;
-                    final_path = unique_path(Path::new(&dir), &base, ".m4a");
-                    if let Err(e2) = std::fs::rename(&tmp, &final_path) {
-                        drop_file(&tmp);
-                        return json!({ "error": format!("rename: {e2}") });
-                    }
-                    emit(app, json!({ "id": id, "warn": format!("ffmpeg: {e}") }));
-                } else {
-                    drop_file(&tmp);
+        if let Some(ff) = ffmpeg.as_deref() {
+            let converted = match stage() {
+                Ok(path) => path,
+                Err(error) => return json!({ "error": error.to_string() }),
+            };
+            match transcode_mp3(ff, &tmp, &converted).await {
+                Ok(()) => {
+                    tmp = converted;
+                    mp3 = true;
                 }
-            }
-            None => {
-                if let Err(e) = std::fs::rename(&tmp, &final_path) {
-                    drop_file(&tmp);
-                    return json!({ "error": format!("rename: {e}") });
+                Err(e) => {
+                    emit(app, json!({ "id": id, "warn": format!("ffmpeg: {e}") }));
                 }
             }
         }
-    } else if let Err(e) = std::fs::rename(&tmp, &final_path) {
-        /* переименование ДО записи тегов: lofty определяет формат по
-           расширению, а `.part` для него — неизвестный формат */
-        drop_file(&tmp);
-        return json!({ "error": format!("rename: {e}") });
     }
 
     /* обложку берём сначала из кэша приложения: это тот же файл, что уже
@@ -832,7 +848,14 @@ pub async fn sc_download_track(app: &AppHandle, req: DownloadReq) -> Value {
     let cover_ok = cover.is_some() || cover_url.is_none();
     /* тэги: сбой записи НЕ отменяет сам файл, но пользователь обязан узнать,
        что файл без обложки/тегов, иначе это выглядит как «приложение забыло» */
-    let tags_ok = match write_tags(&final_path, &req, cover, !mp3) {
+    let (tmp, tags) = match tauri::async_runtime::spawn_blocking(move || {
+        let tags = write_tags(&tmp, &req, cover, !mp3);
+        (tmp, tags)
+    }).await {
+        Ok(result) => result,
+        Err(error) => return json!({ "error": error.to_string() }),
+    };
+    let tags_ok = match tags {
         Ok(()) => true,
         Err(e) => {
             emit(app, json!({ "id": id, "warn": format!("tags_failed: {e}") }));
@@ -840,6 +863,10 @@ pub async fn sc_download_track(app: &AppHandle, req: DownloadReq) -> Value {
         }
     };
 
+    let final_path = match publish(tmp, Path::new(&dir), &base, if mp3 { ".mp3" } else { ".m4a" }) {
+        Ok(path) => path,
+        Err(error) => return json!({ "error": format!("rename: {error}") }),
+    };
     let size = std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
     emit(
         app,
@@ -867,5 +894,26 @@ fn guess_mime(url: &str) -> MimeType {
         MimeType::Tiff
     } else {
         MimeType::Jpeg
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publishing_preserves_an_existing_download() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let first = dir.path().join("track.mp3");
+        std::fs::write(&first, b"existing")?;
+        let staged = tempfile::NamedTempFile::new_in(dir.path())?.into_temp_path();
+        std::fs::write(&staged, b"new download")?;
+
+        let published = publish(staged, dir.path(), "track", ".mp3")?;
+
+        assert_eq!(published, dir.path().join("track (2).mp3"));
+        assert_eq!(std::fs::read(first)?, b"existing");
+        assert_eq!(std::fs::read(published)?, b"new download");
+        Ok(())
     }
 }

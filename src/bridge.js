@@ -107,15 +107,15 @@ window.electronAPI = {
   /* Логин и первый запрос к api залогированы: это единственное место, где
      логин может тихо сорваться — токен есть, а аккаунт в ui не появился,
      потому что /me не ответил. */
-  scLogin: async proxy => {
+  scLogin: async (proxy, expiredToken = null) => {
     log('sc-login: ждём окно входа')
-    const creds = await invoke('sc-login', { proxy: proxy || null })
+    const creds = await invoke('sc-login', { proxy: proxy || null, expiredToken })
     if (!creds || !creds.token) {
       /* Раньше сюда попадал только null, и в логе было просто «токен не
          получен». Теперь rust называет причину — по ней ui и говорит, что
          делать (провайдер режет сайт / человек закрыл окно / таймаут). */
       const why = (creds && creds.error) || 'unknown'
-      log(`sc-login: не вышло, причина ${why}${creds && creds.detail ? ' ' + String(creds.detail).slice(0, 160) : ''}`)
+      log(`sc-login: не вышло, причина ${why}`)
       return creds
     }
     log(`sc-login: токен получен, client_id=${creds.clientId}`)
@@ -147,16 +147,16 @@ window.electronAPI = {
     if (m !== 'GET') {
       const bad = res && res.error
       log(
-        `sc-${m} ${url.replace(/^https:\/\/api-v2\.soundcloud\.com/, '').slice(0, 110)}` +
+        `sc-${m} ${url.split(/[?#]/, 1)[0].replace(/^https:\/\/api-v2\.soundcloud\.com/, '').slice(0, 110)}` +
           (bad
-            ? ` -> ошибка ${bad}${res.blocked ? ' (write заблокирован)' : ''} ${String(res.body || '').slice(0, 160)}`
+            ? ` -> ошибка ${bad}${res.blocked ? ' (write заблокирован)' : ''}`
             : ' -> ок'),
       )
     }
     if (isMe) {
       /* sc-fetch отдаёт {data} либо {error} — поля status у него нет */
       const has = !!(res && res.data)
-      log(`sc-fetch /me: data=${has}${has ? '' : ' ' + JSON.stringify(res).slice(0, 200)}`)
+      log(`sc-fetch /me: data=${has}${has ? '' : `, ошибка=${res?.error || 'unknown'}`}`)
     }
     return res
   },
@@ -174,7 +174,7 @@ window.electronAPI = {
     /* Пустой результат бывает двух видов: скачалось, но вернулось null —
        тогда rust уже написал почему в [cover]; либо не скачалось, потому
        что url не пришёл. Различаем, иначе гадаем. */
-    if (!path) log(`sc-cache-cover: id=${id} ничего не вернул, url=${String(url).slice(0, 90)}`)
+    if (!path) log(`sc-cache-cover: id=${id} ничего не вернул`)
     return asset(path)
   },
   scClearCoversCache: () => invoke('sc-clear-covers-cache'),
