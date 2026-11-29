@@ -46,6 +46,10 @@ import { useHistoryCovers } from './use-history-covers.js'
 import { HistoryIcon, ListeningHistory } from './listening-history.jsx'
 import { ListeningParty, partyLabels } from './listening-party.jsx'
 import { PartyPlayerLayout } from './party-player-layout.jsx'
+import { PlayerLibraryShell } from './player-library-shell.jsx'
+import { PlayerSidebarResizer } from './player-sidebar-resizer.jsx'
+import './player.css'
+import './player-classic.css'
 import { initialPartyState, partyReducer, sharedPartyTrack } from './listening-party.js'
 import { PartyClient } from './party-client.js'
 import { withScArtwork, resolvePartyArtwork } from './party-artwork.js'
@@ -56,9 +60,10 @@ import { useReducedMotion } from './use-motion-preference.js'
 import { reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from './motion-preference.js'
 
 
-/* десктоп-поведение вместо сайт-поведения:
-   Tab не гоняет фокус по вкладкам/кнопкам (рамка-«бегунка» больше не появляется) */
-window.addEventListener('keydown', e => { if (e.key === 'Tab') e.preventDefault(); });
+/* На экране плеера Tab переводит фокус между контролами. */
+window.addEventListener('keydown', event => {
+  if (event.key === 'Tab' && !document.querySelector('[data-player-active="true"]')) event.preventDefault();
+});
 
 /* ── accent presets ──────────────────────────────────────────────────────── */
 /* Пять быстрых образцов. Остались как «шорткаты» внутри полного пикера
@@ -1701,7 +1706,24 @@ const STRINGS = {
     nav_tracks:'Треки', nav_search:'Поиск', nav_player:'Плеер', nav_playlists:'Плейлисты',
     nav_local:'Локальная библиотека', nav_settings:'Настройки', nav_party:'слушать вместе',
     show_player_sidebar:'Показать боковую панель', hide_player_sidebar:'Скрыть боковую панель',
+    player_move_sidebar:'Переместить колонку треков',
+    player_resize_library:'Ширина списка треков', player_resize_party:'Ширина колонки комнаты',
     player_pick:'Выбери трек',
+    player_layout:'Вид плеера', player_layout_v1:'Классика', player_layout_v2:'Студия V2',
+    eq_placement:'Где открывать эквалайзер', eq_placement_sidebar:'Вместо списка треков', eq_placement_window:'Рядом с плеером',
+    eq_placement_sidebar_sub:'Кнопка эквалайзера переключает список треков и настройки звука.',
+    eq_placement_window_sub:'Эквалайзер открывается отдельной панелью рядом с приложением. Список треков остаётся на месте.',
+    lyrics_placement_inline_sub:'Текст песни временно занимает место списка треков.',
+    lyrics_placement:'Где открывать текст песни', party_placement:'Где открывать комнаты',
+    party_placement_inline:'В боковой колонке', party_placement_inline_sub:'Комнаты открываются внутри плеера, напротив колонки треков.',
+    external_panel_sub:'Отдельная панель сбоку от приложения. Список треков остаётся на месте.',
+    panel_limit:'Уже открыты две панели. Закройте одну, чтобы открыть другую.',
+    panel_error:'Не удалось открыть отдельную панель.',
+    player_volume:'Громкость', player_seek:'Позиция трека', player_lyrics:'Текст песни',
+    player_repeat_off:'Повтор выключен', player_repeat_all:'Повтор списка', player_repeat_one:'Повтор трека',
+    player_rename:'Переименовать трек', player_find_track:'Показать трек в списке',
+    player_like:'Добавить в лайки', player_unlike:'Убрать из лайков',
+    player_library_empty:'Треков пока нет', player_clear_search:'Очистить поиск',
     mini_player:'Миниплеер', playback_previous:'Предыдущий трек', playback_next:'Следующий трек',
     mini_player_open:'Открыть плеер',
     queue_title:'Очередь', queue_upcoming:'Далее',
@@ -1790,6 +1812,8 @@ const STRINGS = {
     version:'Версия', repository:'Репозиторий', stack:'Стек', queue_icon_credit:'Значок очереди',
     update_idle:'Обновления', update_check:'Проверить', update_checking:'Проверяем обновления…',
     update_available:'Доступно обновление', update_install:'Обновить и перезапустить',
+    update_whats_new:'Что нового', update_notes_empty:'Описание изменений для этой версии не опубликовано.',
+    update_studio_v2:'Мы обновили дизайн плеера.', update_try_studio_v2:'Попробовать Студию V2',
     update_later:'Позже', update_dialog_install:'Установить',
     update_dialog_restart:'После установки seWer перезапустится.',
     update_current:'Установлена последняя версия', update_checkFailed:'Не удалось проверить обновления',
@@ -1900,7 +1924,7 @@ const STRINGS = {
     progress_bar_style:'Стиль полосы прогресса', progress_bar_waveform:'Волна SoundCloud', progress_bar_classic:'Классическая', progress_bar_signal:'Живая волна',
     ui_hide_source:'Переключатель источника', ui_hide_source_sub:'Иконка папки в шапке: локальные треки ↔ облако. Переключать можно и в «Аккаунте»',
     ui_hide_mini_player:'Миниплеер в шапке', ui_hide_mini_player_sub:'Обложка и управление треком вне плеера',
-    ui_hide_volume:'Громкость в плеере', ui_hide_volume_sub:'Тонкий ползунок справа. Громкость остаётся в микшере Windows',
+    ui_hide_volume:'Громкость в плеере', ui_hide_volume_sub:'Ползунок на панели управления. Громкость остаётся в микшере Windows',
     ui_hide_caption:'Подпись списка', ui_hide_caption_sub:'«Все треки» и счётчик под ним',
     ui_hide_sort:'Сортировка списка', ui_hide_sort_sub:'Чипсы «Добавлено / Артист / Название / Время»',
     ui_show_all:'Вернуть всё',
@@ -1933,7 +1957,24 @@ const STRINGS = {
     nav_tracks:'Tracks', nav_search:'Search', nav_player:'Player', nav_playlists:'Playlists',
     nav_local:'Local library', nav_settings:'Settings', nav_party:'listen together',
     show_player_sidebar:'Show sidebar', hide_player_sidebar:'Hide sidebar',
+    player_move_sidebar:'Move the track sidebar',
+    player_resize_library:'Track list width', player_resize_party:'Listening room width',
     player_pick:'Pick a track',
+    player_layout:'Player layout', player_layout_v1:'Classic', player_layout_v2:'Studio V2',
+    eq_placement:'Equalizer location', eq_placement_sidebar:'Replace track list', eq_placement_window:'Beside the player',
+    eq_placement_sidebar_sub:'The equalizer button switches between the track list and sound controls.',
+    eq_placement_window_sub:'The equalizer opens in a panel beside the app. The track list stays in place.',
+    lyrics_placement_inline_sub:'Lyrics temporarily replace the track list.',
+    lyrics_placement:'Lyrics location', party_placement:'Listening rooms location',
+    party_placement_inline:'Inside the player', party_placement_inline_sub:'Rooms open in a sidebar opposite the tracks panel.',
+    external_panel_sub:'A separate panel beside the app keeps the tracks visible.',
+    panel_limit:'Two panels are already open. Close one to open another.',
+    panel_error:'Could not open the separate panel.',
+    player_volume:'Volume', player_seek:'Track position', player_lyrics:'Lyrics',
+    player_repeat_off:'Repeat off', player_repeat_all:'Repeat list', player_repeat_one:'Repeat track',
+    player_rename:'Rename track', player_find_track:'Show track in list',
+    player_like:'Like track', player_unlike:'Unlike track',
+    player_library_empty:'No tracks yet', player_clear_search:'Clear search',
     mini_player:'Mini player', playback_previous:'Previous track', playback_next:'Next track',
     mini_player_open:'Open player',
     queue_title:'Queue', queue_upcoming:'Up next',
@@ -2011,6 +2052,8 @@ const STRINGS = {
     version:'Version', repository:'Repository', stack:'Stack', queue_icon_credit:'Queue icon',
     update_idle:'Updates', update_check:'Check for updates', update_checking:'Checking for updates…',
     update_available:'Update available', update_install:'Update and restart',
+    update_whats_new:'What’s new', update_notes_empty:'Release notes are unavailable for this version.',
+    update_studio_v2:'We redesigned the player.', update_try_studio_v2:'Try Studio V2',
     update_later:'Later', update_dialog_install:'Install',
     update_dialog_restart:'seWer will restart after installation.',
     update_current:'You’re on the latest version', update_checkFailed:'Could not check for updates',
@@ -2118,7 +2161,7 @@ const STRINGS = {
     progress_bar_style:'Progress bar style', progress_bar_waveform:'SoundCloud waveform', progress_bar_classic:'Classic', progress_bar_signal:'Live wave',
     ui_hide_source:'Source switch', ui_hide_source_sub:'Folder icon in the titlebar: local tracks ↔ cloud. You can also switch it in Account',
     ui_hide_mini_player:'Titlebar mini player', ui_hide_mini_player_sub:'Artwork and playback controls outside the player',
-    ui_hide_volume:'Player volume', ui_hide_volume_sub:'Thin slider on the right. Volume stays available in the Windows mixer',
+    ui_hide_volume:'Player volume', ui_hide_volume_sub:'Slider on the playback controls. Volume stays available in the Windows mixer',
     ui_hide_caption:'List caption', ui_hide_caption_sub:'“All tracks” and the counter under it',
     ui_hide_sort:'List sorting', ui_hide_sort_sub:'“Added / Artist / Title / Time” chips',
     ui_show_all:'Show everything',
@@ -2206,7 +2249,7 @@ function MarqueeText({ text, style, onClick, maxWidth }) {
   );
 }
 
-/* ── PlayerLikeBtn ───────────────────────────────────────────────────────── */
+/* ── LikeHeart ───────────────────────────────────────────────────────────── */
 /* сердце-лайк: маска по PNG, заливка currentColor → красится в accent без фильтров */
 function LikeHeart({ liked, size, className, style }) {
   return (
@@ -2217,48 +2260,6 @@ function LikeHeart({ liked, size, className, style }) {
       WebkitMaskSize:'contain', WebkitMaskRepeat:'no-repeat', WebkitMaskPosition:'center',
       ...style,
     }}/>
-  );
-}
-
-function PlayerLikeBtn({ liked, onLike, style: extraStyle }) {
-  const reduced = useReducedMotion();
-  const [hov, setHov] = useState(false);
-  const [popKey, setPopKey] = useState(0);
-  const click = () => { if (!liked) setPopKey(k => k + 1); onLike(); };
-  return (
-    <div
-      onClick={click}
-      onPointerEnter={e => { if (isFineHover(e)) setHov(true); }}
-      onPointerLeave={() => setHov(false)}
-      style={{
-        flexShrink:0, cursor:'pointer', padding:4, lineHeight:0,
-        opacity: liked ? (hov ? 1 : 0.85) : (hov ? 0.6 : 0.25),
-        transition:'opacity 200ms ease',
-        ...extraStyle,
-      }}
-    >
-      <div data-motion-spatial="" style={{position:'relative', display:'flex', transform: hov ? 'scale(1.1)' : 'scale(1)', transition:'transform 260ms cubic-bezier(0.23,1,0.32,1)'}}>
-        {/* кольцо-вспышка: расходится и гаснет при каждом лайке */}
-        {!reduced && popKey > 0 && (
-          <motion.div key={'ring' + popKey}
-            initial={{ scale: 0.55, opacity: 0.55 }}
-            animate={{ scale: 1.8, opacity: 0 }}
-            transition={{ duration: 0.5, ease: 'easeOut' }}
-            style={{position:'absolute', inset:-8, borderRadius:'50%',
-              border:'1.5px solid var(--accent)', pointerEvents:'none'}}/>
-        )}
-        {/* сердце: пружинный поп с лёгким поворотом, replay по key */}
-        <motion.div key={'pop' + popKey} data-motion-spatial=""
-          initial={{ scale: 1, rotate: 0 }}
-          animate={!reduced && popKey > 0
-            ? { scale: [1, 1.45, 0.82, 1.12, 1], rotate: [0, -8, 5, 0, 0] }
-            : { scale: 1, rotate: 0 }}
-          transition={{ duration: 0.55, ease: 'easeOut' }}
-          style={{position:'relative'}}>
-          <LikeHeart liked={liked} size={19}/>
-        </motion.div>
-      </div>
-    </div>
   );
 }
 
@@ -2643,8 +2644,9 @@ function afxTransport(patch) {
 /* ── Progress Bar ────────────────────────────────────────────────────────── */
 const PLAYER_PROGRESS_ENTRANCE_MS = 280;
 
-function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible, disabled = false, positionVersion, waveformPath, classic = false, signal = false, trackId, entranceDelay = 0 }) {
+function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible, disabled = false, label, positionVersion, waveformPath, classic = false, signal = false, denseSignal = false, trackId, entranceDelay = 0 }) {
   const reduced = useReducedMotion();
+  const seekRef          = useRef(null);
   const trackRef         = useRef(null);
   const fillRef          = useRef(null);
   const thumbRef         = useRef(null);
@@ -2697,8 +2699,10 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
 
     // Fixed visualizer gain, applied to the spectrum before mapping it to bar heights.
     const signalGainDb = 20 * Math.log10(0.2);
-    const heights = new Float32Array(15);
+    const heights = new Float32Array(denseSignal ? 26 : 15);
+    const lastBand = heights.length - 1;
     let audio, tap, samples, bandEdges, frame;
+    let strokeStarts = [];
     let lastDraw = -Infinity;
     let retryAt = 0;
     let lastPath = '';
@@ -2752,7 +2756,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
               energy += Math.max(0, Math.min(1, level)) ** 2;
             }
             const level = Math.sqrt(energy / (end - bandEdges[i]));
-            const target = Math.min(25, 25 * (level * (1.12 + i * 0.02)) ** 0.55);
+            const target = Math.min(25, 25 * (level * (1.12 + 0.28 * (i / lastBand))) ** 0.55);
             const height = heights[i];
             heights[i] += (target - height) * (1 - Math.exp(-elapsed / (target > height ? 30 : 155)));
           }
@@ -2761,13 +2765,16 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
           for (let i = 0; i < heights.length; i++) heights[i] *= decay;
         }
         let strokes = '';
-        const span = (heights.length - 1) * 2;
+        const span = denseSignal ? Math.max(28, Math.min(128, Math.round(trackWRef.current / 7))) : lastBand * 2;
+        if (strokeStarts.length !== span + 1) {
+          strokeStarts = Array.from({ length:span + 1 }, (_, i) => `M${(12 + i * 616 / span).toFixed(2)} 28V`);
+        }
         for (let i = 0; i <= span; i++) {
-          const band = Math.floor(i / 2);
-          const height = i % 2 ? (heights[band] + heights[band + 1]) / 2 : heights[band];
+          const index = i * lastBand / span;
+          const band = Math.floor(index);
+          const height = heights[band] + (heights[Math.min(lastBand, band + 1)] - heights[band]) * (index - band);
           if (height < 0.35) continue;
-          const x = (12 + i * 616 / span).toFixed(2);
-          strokes += `M${x} 28V${(28 - height).toFixed(2)}`;
+          strokes += `${strokeStarts[i]}${(28 - height).toFixed(2)}`;
         }
         if (!strokes && paused) heights.fill(0);
         paint(strokes);
@@ -2803,7 +2810,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
       tap?.dispose();
       paint('');
     };
-  }, [audioRef, signal, visible, reduced, trackId]);
+  }, [audioRef, signal, denseSignal, visible, reduced, trackId]);
 
   useEffect(() => {
     if (!visible) {
@@ -2851,7 +2858,10 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
       const dur = totalRef.current || 0;
       const de = Math.floor(p * dur);
       if (de !== lastElapsedText && elapsedSpanRef.current) {
-        elapsedSpanRef.current.textContent = fmt(de);
+        const elapsed = fmt(de);
+        elapsedSpanRef.current.textContent = elapsed;
+        seekRef.current?.setAttribute?.('aria-valuenow', String(de));
+        seekRef.current?.setAttribute?.('aria-valuetext', elapsed);
         lastElapsedText = de;
       }
       const remaining = Math.floor(dur - de);
@@ -2889,6 +2899,18 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
     const rect = trackRef.current.getBoundingClientRect();
     return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
   };
+  const onSeekKey = event => {
+    if (disabled || !(total > 0)) return;
+    const key = event.key;
+    const direction = key === 'ArrowRight' || key === 'ArrowUp' ? 1 : key === 'ArrowLeft' || key === 'ArrowDown' ? -1 : 0;
+    if (!direction && key !== 'Home' && key !== 'End') return;
+    event.preventDefault();
+    const audio = audioRef?.current;
+    const position = audio?.duration ? audio.currentTime / audio.duration : progressRef.current;
+    const next = direction ? position + direction * (event.shiftKey ? 30 : 5) / total : Number(key === 'End');
+    onSeek(Math.max(0, Math.min(1, next)));
+    kick();
+  };
   useEffect(() => {
     const onMove = (e) => { if (dragging.current && !disabled) onSeek(getVal(e)); };
     const onUp   = () => { if (dragging.current) { dragging.current = false; setActive(false); } };
@@ -2897,13 +2919,6 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
     return () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
   }, [onSeek, disabled]);
 
-  const timeStyle = {
-    fontSize: 'var(--fs-xs)', fontVariantNumeric: 'tabular-nums',
-    color: hover || active ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.28)',
-    letterSpacing: '0.02em',
-    userSelect: 'none', flexShrink: 0,
-    transition: 'color 0.2s ease',
-  };
   const strokes = !classic && !signal && waveformPath ? waveformPath.match(/M[^M]+/g) : null;
   const groupSize = strokes ? Math.ceil(strokes.length / 8) : 1;
   const waveform = strokes
@@ -2917,10 +2932,14 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
       </svg>
     : <span className="player-wave-rail"/>;
   return (
-    <div style={{width:'100%', display:'flex', alignItems:'center', gap:11}}>
-      <span ref={elapsedSpanRef} style={timeStyle}>{fmt(Math.floor(progressRef.current * (total||0)))}</span>
+    <div className="player-timeline" data-engaged={hover || active}>
+      <span ref={elapsedSpanRef} className="player-time" data-party-motion="time">{fmt(Math.floor(progressRef.current * (total||0)))}</span>
       {/* clickable hit-zone with vertical padding */}
       <div
+        ref={seekRef} className="player-seek" data-party-motion="seek" role="slider" tabIndex={disabled ? -1 : 0} aria-label={label}
+        aria-valuemin={0} aria-valuemax={Math.floor(total || 0)}
+        aria-valuenow={Math.floor(progressRef.current * (total || 0))}
+        aria-valuetext={fmt(Math.floor(progressRef.current * (total || 0)))} onKeyDown={onSeekKey}
         onPointerEnter={e => { if (isFineHover(e)) setHover(true); }}
         onPointerLeave={() => { setHover(false); setTip(null); }}
         onPointerMove={e => {
@@ -2967,7 +2986,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
             style={{transform: 'translate(0, -50%)'}}/>}
         </div>
       </div>
-      <span ref={remainingSpanRef} style={timeStyle}>-{fmt((total||0) - Math.floor(progressRef.current * (total||0)))}</span>
+      <span ref={remainingSpanRef} className="player-time" data-party-motion="time">-{fmt((total||0) - Math.floor(progressRef.current * (total||0)))}</span>
     </div>
   );
 }
@@ -3059,145 +3078,60 @@ const VOL_GAMMA = 2.2;
 const volPosToGain = p => Math.pow(Math.max(0, Math.min(1, p)), VOL_GAMMA);
 const volGainToPos = g => Math.pow(Math.max(0, Math.min(1, g)), 1 / VOL_GAMMA);
 
-function ThinVolumeSlider({ volume, onChange, onLiveChange }) {
-  const wrapRef    = useRef(null);
-  const canvasRef  = useRef(null);
-  const rafRef     = useRef(null);
-  const volActual  = useRef(volGainToPos(volume)); /* позиция 0..1; следует пропу когда idle, курсору при драге */
-  const volDisp    = useRef(volGainToPos(volume)); /* плавно догоняет volActual */
-  const dragging   = useRef(false);
-  const onChangeCb = useRef(onChange);     /* commit to React state (mouseup only) */
-  const onLiveCb   = useRef(onLiveChange); /* live apply during drag (no re-render) */
-  const TW = 28;
+function PlaybackVolume({ volume, onChange, onLiveChange, label, vertical = false }) {
+  const inputRef = useRef(null);
+  const valueRef = useRef(null);
+  const pointerRef = useRef(null);
+  const initialPosition = useRef(volGainToPos(volume) * 100);
 
-  const drawRef = useRef(null);
-  /* метка времени последнего кадра — для нормализации сглаживания на dt */
-  const lastT = useRef(0);
-  const kick = () => {
-    if (rafRef.current == null && drawRef.current) {
-      rafRef.current = requestAnimationFrame(drawRef.current);
-    }
-  };
-
-  useEffect(() => { onChangeCb.current = onChange; }, [onChange]);
-  useEffect(() => { onLiveCb.current = onLiveChange; }, [onLiveChange]);
-  useEffect(() => {
-    if (!dragging.current) volActual.current = volGainToPos(volume);
-    kick();
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    const position = volGainToPos(volume) * 100;
+    if (!input || pointerRef.current != null) return;
+    input.value = String(position);
+    input.style.setProperty('--volume-position', `${position}%`);
+    valueRef.current.textContent = `${Math.round(position)}%`;
   }, [volume]);
-  /* перерисовка в такт анимации акцента */
-  useEffect(() => onAccentChange(kick), []);
-
-  const getVal = useCallback((e) => {
-    const rect = canvasRef.current.getBoundingClientRect();
-    return Math.max(0, Math.min(1, 1 - (e.clientY - rect.top)/rect.height));
-  }, []);
 
   useEffect(() => {
-    const canvas = canvasRef.current, wrap = wrapRef.current;
-    if (!canvas || !wrap) return;
-    const dpr = window.devicePixelRatio || 1;
-    const ctx = canvas.getContext('2d');
-
-    const resize = () => {
-      canvas.height = wrap.clientHeight * dpr;
-      canvas.width  = TW * dpr;
-      canvas.style.height = wrap.clientHeight + 'px';
-      canvas.style.width  = TW + 'px';
-      kick();
+    const finish = event => {
+      const input = inputRef.current;
+      if (!input || pointerRef.current == null) return;
+      if (event.type !== 'blur' && event.pointerId !== pointerRef.current) return;
+      pointerRef.current = null;
+      onChange(volPosToGain(input.valueAsNumber / 100));
     };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(wrap);
-
-    const draw = () => {
-      /* ⚠️ сглаживание нормализовано на ВРЕМЯ, а не на кадр.
-         было `volDisp += diff * 0.09` — доля от разницы за КАДР. на 144Гц
-         она съедала разницу вчетверо быстрее, чем на 60Гц, и «догоняющий»
-         бегунок выглядел по-разному на разных мониторах. k = 1-(1-k)^(dt/16.7)
-         даёт одну и ту же кривую при любой частоте кадров. */
-      const speed = dragging.current ? 0.09 : 0.04;
-      const now = performance.now();
-      const dt = Math.min(64, lastT.current ? now - lastT.current : 16.7);
-      lastT.current = now;
-      const frames = dt / 16.7;
-      const k = 1 - Math.pow(1 - speed, frames);
-      const diff = volActual.current - volDisp.current;
-      if (reducedMotionNow() || !dragging.current && Math.abs(diff) < 0.001) {
-        volDisp.current = volActual.current;
-      } else {
-        volDisp.current += diff * k;
-      }
-      const v = volDisp.current;
-
-      const WW = canvas.width, HH = canvas.height;
-      ctx.clearRect(0, 0, WW, HH);
-
-      const cx    = WW / 2;
-      const barW  = 5 * dpr;
-      const r     = barW / 2;
-      const pad   = r + 4 * dpr;
-      const trackH = HH - pad * 2;
-      const trackTop = pad;
-      const trackBot = pad + trackH;
-
-      /* bg track */
-      ctx.beginPath();
-      ctx.roundRect(cx - r, trackTop, barW, trackH, r);
-      ctx.fillStyle = 'rgba(255,255,255,0.07)';
-      ctx.fill();
-
-      /* fill */
-      if (v > 0.01) {
-        const fillH   = Math.max(barW, trackH * v);
-        const fillTop = trackBot - fillH;
-        ctx.save();
-        const accentRgb = `${LIVE_ACCENT.r},${LIVE_ACCENT.g},${LIVE_ACCENT.b}`;
-        if (LIVE_GLOW.on) {
-          ctx.shadowColor = `rgba(${accentRgb},0.5)`;
-          ctx.shadowBlur  = 8 * dpr;
-        }
-        ctx.beginPath();
-        ctx.roundRect(cx - r, fillTop, barW, fillH, r);
-        ctx.fillStyle = `rgb(${accentRgb})`;
-        ctx.fill();
-        ctx.restore();
-      }
-
-      if (!dragging.current && Math.abs(volActual.current - volDisp.current) < 0.001) {
-        rafRef.current = null;
-        return;
-      }
-      rafRef.current = requestAnimationFrame(draw);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    window.addEventListener('blur', finish);
+    return () => {
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      window.removeEventListener('blur', finish);
     };
-    drawRef.current = draw;
-    rafRef.current = requestAnimationFrame(draw);
-    return () => { cancelAnimationFrame(rafRef.current); rafRef.current = null; ro.disconnect(); };
-  }, []);
-
-  useEffect(() => {
-    const onMove = (e) => {
-      if (!dragging.current) return;
-      volActual.current = getVal(e);
-      /* позиция → gain на границе наружу: App и audio знают только gain */
-      onLiveCb.current?.(volPosToGain(volActual.current));
-    };
-    const onUp = () => {
-      if (!dragging.current) return;
-      dragging.current = false;
-      onChangeCb.current(volPosToGain(volActual.current)); /* commit final gain to React state once */
-      kick();
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup',   onUp);
-    return () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
-  }, [getVal]);
+  }, [onChange]);
 
   return (
-    <div ref={wrapRef} style={{flex:1, minHeight:0, cursor:'ns-resize', display:'flex', alignItems:'stretch'}}
-      onMouseDown={e => { dragging.current = true; volActual.current = getVal(e); onLiveCb.current?.(volPosToGain(volActual.current)); kick(); }}>
-      <canvas ref={canvasRef} style={{display:'block'}}/>
-    </div>
+    <label className="player-volume" data-party-motion="volume">
+      <span className="player-volume-caption">
+        <span>{label}</span>
+        <span ref={valueRef} aria-hidden="true">{Math.round(initialPosition.current)}%</span>
+      </span>
+      <input ref={inputRef} type="range" min="0" max="100" step="any" defaultValue={initialPosition.current}
+        aria-label={label} aria-orientation={vertical ? 'vertical' : undefined}
+        onPointerDown={event => {
+          if (event.isPrimary && event.button === 0) pointerRef.current = event.pointerId;
+        }}
+        onChange={event => {
+          const input = event.currentTarget;
+          const position = input.valueAsNumber;
+          input.style.setProperty('--volume-position', `${position}%`);
+          valueRef.current.textContent = `${Math.round(position)}%`;
+          const gain = volPosToGain(position / 100);
+          onLiveChange(gain);
+          if (pointerRef.current == null) onChange(gain);
+        }}/>
+    </label>
   );
 }
 
@@ -3508,7 +3442,7 @@ function AlbumArt({ track, instant, onReady, radius = 16 }) {
 
   return (
     <div style={{
-      position:'relative', width:'100%', aspectRatio:'1', borderRadius:radius, overflow:'hidden',
+      position:'relative', width:'100%', aspectRatio:'1', borderRadius:radius, overflow:'hidden', isolation:'isolate',
       background:'#111116',
       display:'flex', alignItems:'center', justifyContent:'center',
     }}>
@@ -3572,11 +3506,11 @@ function AmbientGlow({ visible, off }) {
   );
 }
 
-function TransportButton({ onClick, active, children, size = 52, disabled = false, title }) {
+function TransportButton({ onClick, children, active, kind, size = 52, disabled = false, concealed = false, title }) {
   const reduced = useReducedMotion();
   return (
-    <button type="button" className="player-transport-button"
-      onClick={onClick} disabled={disabled} aria-label={title} data-tooltip={title} aria-pressed={active}
+    <button type="button" className="player-transport-button" data-control={kind} data-party-motion="control"
+      onClick={onClick} disabled={disabled} aria-label={title} aria-pressed={active} aria-hidden={concealed || undefined} data-tooltip={title}
       data-reduced-motion={reduced} style={{ width:size, height:size }}>
       <span className="player-transport-icon">{children}</span>
     </button>
@@ -3610,6 +3544,7 @@ function PlayBtn({ isPlaying, onToggle, trackKey = null, disabled = false, title
     <motion.button
       type="button"
       className="player-play-button"
+      data-party-motion="control"
       data-playing={isPlaying}
       data-reduced-motion={reduced}
       data-motion-spatial=""
@@ -3718,7 +3653,6 @@ function ShuffleBtn({ on, onClick, variant='icon', label, disabled, h=26, field=
 /* ── TrackRow ────────────────────────────────────────────────────────────── */
 const TrackRow = React.memo(function TrackRow({ track, isActive, isLoading, isError, onClick, onContextMenu }) {
   const t = useLang();
-  /* спиннер показываем только если загрузка длится >300мс — иначе мелькает */
   const [showSpinner, setShowSpinner] = useState(false);
   useEffect(() => {
     if (!isLoading) { setShowSpinner(false); return; }
@@ -3727,53 +3661,21 @@ const TrackRow = React.memo(function TrackRow({ track, isActive, isLoading, isEr
   }, [isLoading]);
   const handleClick = useCallback(() => onClick(track), [onClick, track]);
   return (
-    <div className={isActive ? 'track-row active' : 'track-row'} onClick={handleClick} role="button" tabIndex={0}
-      onContextMenu={event => openTrackContext(event, track, onContextMenu)}
-      onKeyDown={event => {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        handleClick();
-      }}
-      style={{
-        display:'flex', alignItems:'center', gap:10, padding:'8px 10px', borderRadius:9,
-        cursor:'pointer', position:'relative', zIndex:1,
-        height: 50, overflow:'hidden',
-      }}>
-      <div style={{
-        width:34, height:34, borderRadius:7, flexShrink:0,
-        background:'#111116',
-        display:'flex', alignItems:'center', justifyContent:'center',
-        overflow:'hidden', position:'relative',
-      }}>
-        {track.coverUrl
-          ? <img src={track.coverUrl} loading="lazy" decoding="async" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',clipPath:'inset(0 round 7px)',display:'block'}}
-              onError={e=>{e.currentTarget.style.display='none'}}/>
-          : <img src="../assets/note.png" style={{width:11,height:11,filter:'brightness(0) invert(1)',opacity:isActive?0.9:0.2}}/>
-        }
-        <CoverTint/>
-      </div>
-      <div style={{flex:1, overflow:'hidden'}}>
-        <div style={{fontSize: 'var(--fs-sm)', fontWeight: isActive ? 700 : 500,
-          color: isActive ? 'var(--accent)' : 'rgba(255,255,255,0.78)',
-          whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{track.title}</div>
-        <div style={{fontSize: 'var(--fs-xs)', color:'rgba(255,255,255,0.26)', marginTop:1}}>{formatArtistDisplay(track.artist)}</div>
-      </div>
-      <div style={{display:'flex', alignItems:'center', gap:7, flexShrink:0}}>
-        <div style={{
-          width:14, height:14, flexShrink:0,
-          opacity: showSpinner ? 1 : 0,
-          transition:'opacity 0.22s ease',
-          borderRadius:'50%',
-          border:'2px solid rgba(255,255,255,0.08)',
-          borderTopColor:'rgba(255,255,255,0.45)',
-          animation: showSpinner ? 'spin 0.75s linear infinite' : 'none',
-        }}/>
-        {isError
-          ? <div style={{fontSize: 'var(--fs-xs)', color:'rgba(255,80,80,0.7)', transition:'opacity 0.3s ease'}}>{t('unavailable')}</div>
-          : <div style={{fontSize: 'var(--fs-xs)', color:'rgba(255,255,255,0.16)'}}>{fmt(track.duration)}</div>
-        }
-      </div>
-    </div>
+    <button type="button" className="player-library-row" onClick={handleClick}
+      aria-current={isActive || undefined} aria-busy={isLoading || undefined}
+      onContextMenu={event => openTrackContext(event, track, onContextMenu)}>
+      <span className="player-library-cover" aria-hidden="true">
+        <img className="player-library-cover-note" src="/assets/note.png" alt=""/>
+        {track.coverUrl && <img key={track.coverUrl} src={track.coverUrl} className="player-library-cover-image"
+          alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.hidden = true; }}/>}
+      </span>
+      <span className="player-library-copy">
+        <span className="player-library-title">{track.title || t('track_untitled')}</span>
+        <span className="player-library-artist">{formatArtistDisplay(track.artist)}</span>
+      </span>
+      {showSpinner && !isError ? <span className="player-library-spinner" aria-hidden="true"/> :
+        <span className="player-library-time" data-error={isError}>{isError ? t('unavailable') : fmt(track.duration)}</span>}
+    </button>
   );
 });
 
@@ -4428,6 +4330,7 @@ function DownloadDialog({ track, scAuth, dir, onPickDir, onClose, onSaved }) {
 }
 
 function VirtualTrackList({ items, pinned, revealKey, activeId, loadingId, errorId, onClickItem, onContextMenuItem, scrollToActive, scrollTargetId }) {
+  const t = useLang();
   const ROW_H = 50;
   const BUFFER = 5;
   const ref = useRef(null);
@@ -4473,109 +4376,41 @@ function VirtualTrackList({ items, pinned, revealKey, activeId, loadingId, error
     };
   }, []);
 
-  /* Градиенты по краям — ОТДЕЛЬНЫМИ слоями ПОВЕРХ скроллера, а не mask'ом
-     на нём. Маска на скроллируемом элементе заставляет chromium каждый кадр
-     скролла перерастрировать содержимое в замаскированный слой, а
-     transition по mask-image сверху запускал вторую интерполяцию градиента
-     ровно в тот момент, когда список уже поехал. Здесь скроллер чистый,
-     а края — обычная композиция с дешёвым transition по opacity. */
-  /* Затенение по краям УБРАНО. Раньше здесь лежали два слоя
-     `linear-gradient(..., var(--bg), transparent)`, заливавшие верх и низ
-     списка цветом фона: список «растворялся под волоском». На своей панели
-     это выглядело правильно, но на ТЕМЕ — как грязное пятно: заливка шла
-     цветом --bg, то есть тем ПЛОСКИМ цветом, который стоит ПОД градиентом,
-     и поверх живого фона «под обложку» она читалась серой полосой поперёк
-     окна.
-
-     Плавность не пострадала: её обеспечивало отсутствие mask на скроллере
-     (комментарий выше), а не сами слои. Состояние `edges`, ради которого
-     пересчитывалось на каждом кадре скролла, ушло вместе с ними. */
-
   useEffect(() => {
     if (!scrollToActive || !ref.current) return;
     const targetId = scrollTargetId ?? activeId;
-    const idx = items.findIndex(t => t.id === targetId);
-    if (idx < 0) return;
+    const index = items.findIndex(track => track.id === targetId);
+    if (index < 0) return;
     const el = ref.current;
-    smoothScroll(el, Math.max(0, idx * ROW_H - el.clientHeight / 2 + ROW_H / 2), 420);
+    smoothScroll(el, Math.max(0, index * ROW_H - el.clientHeight / 2 + ROW_H / 2), 420);
   }, [scrollToActive]);
 
-  const onClickStable = useCallback(t => onClickItem(t), [onClickItem]);
-
-  const activeIdx = items.findIndex(t => t.id === activeId);
   const visibleItems = items.slice(range.start, range.end);
-  const totalHeight = items.length * ROW_H;
-  const offsetTop = range.start * ROW_H;
-
   return (
-    /* обёртка ради двух слоёв градиента, скроллер внутри без маски */
-    <div style={{position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column'}}>
-    {/* «сейчас играет» над списком. Трек мог прийти не из этого списка —
-        из поиска, из волны, с экрана артиста, — и в лайках его нет: строка
-        пропадала вместе с меню ПКМ. Теперь он висит первым и живёт ВНЕ
-        скроллера: не уезжает при прокрутке, а черта под ним отделяет его
-        от самого списка. Это не дубль: App присылает `pinned` только когда
-        трека в полном списке действительно нет. */}
-    {pinned && (
-      <>
-        <div style={{flexShrink:0, padding:'2px 6px 0'}}>
-          {/* подсветка активной строки в списке — отдельный слой, потому что
-              сам TrackRow прозрачный; здесь тот же цвет и радиус */}
-          <div style={{borderRadius:9, background:'rgba(var(--accent-rgb),0.14)'}}>
-            <TrackRow track={pinned} isActive
-              isLoading={pinned.id === loadingId}
-              isError={pinned.id === errorId}
-              onClick={onClickStable}
-              onContextMenu={onContextMenuItem}/>
+    <div className="player-track-list" role="region" aria-label={t('nav_tracks')}
+      style={{'--player-library-row-height': `${ROW_H}px`}}>
+      {/* A track from outside this list stays visible while the library scrolls. */}
+      {pinned && (
+        <div className="player-pinned-track">
+          <TrackRow track={pinned} isActive
+            isLoading={pinned.id === loadingId} isError={pinned.id === errorId}
+            onClick={onClickItem} onContextMenu={onContextMenuItem}/>
+        </div>
+      )}
+      <div ref={ref} className="player-track-scroll scroll-thin">
+        {!items.length && !pinned && (
+          <p className="player-list-empty">{t(revealKey ? 'not_found' : 'player_library_empty')}</p>
+        )}
+        <div key={revealKey} className="player-track-results" style={{height:items.length * ROW_H}}>
+          <div style={{transform:`translateY(${range.start * ROW_H}px)`}}>
+            {visibleItems.map(track => (
+              <TrackRow key={track.id} track={track} isActive={track.id === activeId}
+                isLoading={track.id === loadingId} isError={track.id === errorId}
+                onClick={onClickItem} onContextMenu={onContextMenuItem}/>
+            ))}
           </div>
         </div>
-        <div style={{
-          flexShrink:0, height:1, margin:'6px 16px 4px',
-          background:'rgba(255,255,255,0.07)',
-        }}/>
-      </>
-    )}
-    <div ref={ref} className="scroll-thin" style={{
-      flex:1, minHeight:0, overflowY:'auto', padding:'2px 6px 10px', position:'relative',
-      /* место под скроллбар зарезервировано всегда: иначе при поиске список
-         становится короче, полоса пропадает — и все строки прыгают вправо на
-         8px. `stable` держит жёлоб даже без полосы, лэйаут не едет.
-         `both-edges` добавляет такой же жёлоб слева: без него контент
-         прижимается к левому краю на 8px меньше, и колонка выглядит
-         сдвинутой влево. с двумя жёлобами центр содержимого остаётся ровно
-         по центру, независимо от того, есть полоса или нет. */
-      scrollbarGutter:'stable both-edges',
-    }}>
-      {activeIdx >= 0 && (
-        <div data-motion-position="" style={{
-          position:'absolute', pointerEvents:'none',
-          top:2, left:6, right:6, height: ROW_H - 2,
-          transform:`translateY(${activeIdx * ROW_H}px)`,
-          borderRadius:9,
-          background: 'rgba(var(--accent-rgb),0.14)',
-          transition:'transform 0.42s cubic-bezier(0.45,0,0.55,1)',
-          willChange:'transform',
-          zIndex:0,
-        }}/>
-      )}
-      <div key={revealKey} style={{
-        position:'relative', zIndex:1, height: totalHeight,
-        /* смена результатов поиска — один общий фейд на весь список, а не
-           анимация на каждой строке: строки виртуализированы и монтируются
-           при скролле, и анимация на них мигала бы на каждом колесе */
-        animation:'setIn 0.18s ease',
-      }}>
-        <div style={{transform:`translateY(${offsetTop}px)`}}>
-          {visibleItems.map(t => (
-            <TrackRow key={t.id} track={t} isActive={t.id === activeId}
-              isLoading={t.id === loadingId}
-              isError={t.id === errorId}
-              onClick={onClickStable}
-              onContextMenu={onContextMenuItem}/>
-          ))}
-        </div>
       </div>
-    </div>
     </div>
   );
 }
@@ -4819,10 +4654,10 @@ function AudioMeter({ audioRef, playing, reduced, trackId }) {
   </span>;
 }
 
-function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRefresh, sources, audioRef,
+function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRefresh, sources, audioRef, detached,
                        query, pinned, onFindLyrics, onUnpin, onPickSource, track,
                        coverTrack: coverTrackProp, isPlaying, coverInstant, coverVisible, onCoverReady, artEntranceRef, entryHero, exitHero,
-                       partyLayoutOpen, partyControlsAligned, playerInfoRef,
+                       playerInfoRef,
                        onEntryCoverFlightStart, onEntryCoverFlightComplete, onExitCoverFlightComplete }) {
   const t = useLang();
   const reduced = useReducedMotion();
@@ -4838,7 +4673,11 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
   const [sharedCoverMotion, setSharedCoverMotion] = useState(null);
   const [fullscreenFlightReady, setFullscreenFlightReady] = useState(false);
   const sharedCoverRef = useRef(null);
-  const [sharedCoverRect, setSharedCoverRect] = useState(null);
+  const [sharedCoverHost] = useState(() => {
+    const host = document.createElement('div');
+    host.className = 'player-cover-host';
+    return host;
+  });
   const [readyCoverKey, setReadyCoverKey] = useState(null);
   const fullscreenTransitionRef = useRef(false);
   const fullscreenClosingRef = useRef(false);
@@ -4854,6 +4693,14 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
   const lyricsExitSourceRef = useRef(null);
   const activeLyricsLineRef = useRef(activeLine);
   activeLyricsLineRef.current = activeLine;
+  const coverInFlight = !!sharedCoverMotion;
+  // Move the portal host, so the decoded artwork and its crossfade survive every handoff.
+  useLayoutEffect(() => {
+    const target = coverInFlight ? document.getElementById('app-shell') || document.body
+      : fullScreen ? fullscreenArtRef.current : document.getElementById('player-album-art');
+    if (target && sharedCoverHost.parentNode !== target) target.appendChild(sharedCoverHost);
+  }, [coverInFlight, fullScreen, sharedCoverHost]);
+  useLayoutEffect(() => () => sharedCoverHost.remove(), [sharedCoverHost]);
   const setSharedCoverNode = useCallback(node => {
     sharedCoverRef.current = node;
     if (artEntranceRef) artEntranceRef.current = node;
@@ -4952,7 +4799,6 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
     }
     const target = targetEl.getBoundingClientRect();
     const targetRect = { left:target.left, top:target.top, size:target.width };
-    setSharedCoverRect(targetRect);
     if (reduced) {
       setFullscreenFlightReady(true);
       setFullscreenFlightStart(null);
@@ -5009,7 +4855,6 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
       return;
     }
     const targetRect = { left:target.left, top:target.top, size:target.width };
-    setSharedCoverRect(targetRect);
     setSharedCoverMotion({
       kind:'player-entry', owner:entryHero, startRect:entryHero.startRect, targetRect,
     });
@@ -5052,7 +4897,6 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
       onExitCoverFlightComplete?.();
       return;
     }
-    setSharedCoverRect({ left:targetRect.left, top:targetRect.top, size:targetRect.size });
     setSharedCoverMotion({ kind:'player-exit', startRect, targetRect,
       scrollAnchor:exitHero.scrollAnchor,
       targetRadius:16 * targetRect.size / startRect.width });
@@ -5115,35 +4959,6 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
       if (anchor) el.style.translate = originalTranslate;
     };
   }, [sharedCoverMotion, onExitCoverFlightComplete]);
-  useLayoutEffect(() => {
-    const measure = () => {
-      if (sharedCoverMotion) return;
-      const target = fullScreen ? fullscreenArtRef.current : document.getElementById('player-album-art');
-      if (!target) return;
-      const rect = target.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      const next = { left:rect.left, top:rect.top, size:rect.width };
-      const el = sharedCoverRef.current;
-      if (el) {
-        el.style.left = `${next.left}px`;
-        el.style.top = `${next.top}px`;
-        el.style.width = `${next.size}px`;
-        el.style.height = `${next.size}px`;
-      } else {
-        setSharedCoverRect(next);
-      }
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    const playerArt = document.getElementById('player-album-art');
-    if (playerArt) observer.observe(playerArt);
-    // The sidebar moves the artwork slot even when the slot keeps its size.
-    const libraryPanel = document.getElementById('player-library-panel');
-    if (libraryPanel) observer.observe(libraryPanel);
-    if (fullscreenArtRef.current) observer.observe(fullscreenArtRef.current);
-    window.addEventListener('resize', measure);
-    return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
-  }, [fullScreen, sharedCoverMotion, track?.id, inPlayer, partyLayoutOpen, partyControlsAligned]);
   useEffect(() => {
     if (!fullScreen || !synced || !open) setFullScreen(false);
   }, [fullScreen, synced, open, track?.id]);
@@ -5460,7 +5275,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
     if (!synced || fullscreenTransitionRef.current || sharedCoverMotion) return;
     fullscreenTransitionRef.current = true;
     fullscreenTrackIdRef.current = track?.id;
-    const source = document.getElementById('player-album-art')?.getBoundingClientRect();
+    const source = sharedCoverRef.current?.getBoundingClientRect();
     const trackId = track?.id;
     setFullscreenFlightReady(false);
     setFullscreenFlightStart(!reduced && source ? {
@@ -5560,7 +5375,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
           );
         })}
         <div style={{flex:1, minWidth:4}}/>
-        {synced && <div onClick={openFullscreen} data-tooltip={t('lyrics_fullscreen')} style={{
+        {synced && !detached && <div onClick={openFullscreen} data-tooltip={t('lyrics_fullscreen')} style={{
           ...CHIP, flexShrink:0, cursor:'pointer', justifyContent:'center',
           color:'rgba(255,255,255,0.42)', transition:'background 0.18s, color 0.18s',
         }} onMouseEnter={e => { e.currentTarget.style.background='rgba(255,255,255,0.09)'; e.currentTarget.style.color='white'; }}
@@ -5644,28 +5459,23 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
               onClick={() => line.t != null && onSeek(line.t)}>{line.text}</div>
           ))}
         </div>, document.body)}
-      {sharedCoverRect && createPortal(<div ref={setSharedCoverNode}
+      {!detached && createPortal(<div ref={setSharedCoverNode} className="player-shared-cover" data-cover-flight={coverInFlight || undefined}
         data-party-shared-art={!fullScreen && !fullscreenFlightStart && !sharedCoverMotion ? 'true' : undefined}
         aria-hidden="true" style={{
-        position:'fixed', left:sharedCoverMotion?.targetRect.left ?? sharedCoverRect.left,
-        top:sharedCoverMotion?.targetRect.top ?? sharedCoverRect.top,
-        width:sharedCoverMotion?.targetRect.size ?? sharedCoverRect.size,
-        height:sharedCoverMotion?.targetRect.size ?? sharedCoverRect.size,
-        transformOrigin:'top left',
-        transform:sharedCoverMotion
-          ? `translate3d(${sharedCoverMotion.startRect.left - sharedCoverMotion.targetRect.left}px, ${sharedCoverMotion.startRect.top - sharedCoverMotion.targetRect.top}px, 0) scale(${sharedCoverMotion.startRect.width / sharedCoverMotion.targetRect.size})`
-          : 'none',
-        zIndex:fullScreen || fullscreenFlightStart ? 10001 : sharedCoverMotion?.kind === 'player-exit' ? 960 : 2,
+        ...(sharedCoverMotion && {
+          left:sharedCoverMotion.targetRect.left, top:sharedCoverMotion.targetRect.top,
+          width:sharedCoverMotion.targetRect.size, height:sharedCoverMotion.targetRect.size,
+          transform:`translate3d(${sharedCoverMotion.startRect.left - sharedCoverMotion.targetRect.left}px, ${sharedCoverMotion.startRect.top - sharedCoverMotion.targetRect.top}px, 0) scale(${sharedCoverMotion.startRect.width / sharedCoverMotion.targetRect.size})`,
+          zIndex:sharedCoverMotion.kind === 'fullscreen' ? 10001 : sharedCoverMotion.kind === 'player-exit' ? 960 : 2,
+        }),
         visibility:showSharedCover ? 'visible' : 'hidden',
         opacity:showSharedCover ? 1 : 0,
-        pointerEvents:'none',
         overflow:'hidden', borderRadius:sharedCoverMotion?.kind === 'player-exit' ? sharedCoverMotion.targetRadius : 16,
-        willChange:'transform',
       }}>
         <AlbumArt track={coverTrack} isPlaying={isPlaying} instant={coverInstant}
           radius={sharedCoverMotion?.kind === 'player-exit' ? sharedCoverMotion.targetRadius : 16}
           onReady={handleSharedCoverReady}/>
-      </div>, document.body)}
+      </div>, sharedCoverHost)}
 
       {/* форма ручного поиска. всплывает под шапкой, а не занимает место в
           колонке: текст под ней остаётся виден, и после «найти» список
@@ -5674,7 +5484,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
         <>
           {/* клик мимо формы закрывает её — иначе карточка висела бы поверх
               текста, пока её не закроют карандашом ещё раз */}
-          <div onClick={() => setEditOpen(false)} style={{position:'absolute', inset:0, zIndex:5}}/>
+          <div data-no-sidebar-drag="" onClick={() => setEditOpen(false)} style={{position:'absolute', inset:0, zIndex:5}}/>
           <div style={{
             position:'absolute', top:38, right:10, left:10, zIndex:6,
             display:'flex', flexDirection:'column', gap:6,
@@ -5978,7 +5788,32 @@ function FxSlider({ value, min, max, step, origin, onChange, resetTo, label }) {
   );
 }
 
-function FxPanel({ open, inPlayer, settings, onSettings, onClose, onOpenCrossfade, partyActive = false }) {
+function applyFxChange(settings, change, partyActive) {
+  switch (change?.type) {
+    case 'gain': {
+      const { band, value } = change;
+      if (!Number.isInteger(band) || band < 0 || band >= EQ_BANDS.length || !Number.isFinite(value)) return settings;
+      const eqGains = (Array.isArray(settings.eqGains) && settings.eqGains.length === EQ_BANDS.length
+        ? settings.eqGains : EQ_FLAT).slice();
+      eqGains[band] = clampNum(value, -EQ_GAIN_MAX, EQ_GAIN_MAX);
+      return { ...settings, eqGains, eqOn:true };
+    }
+    case 'preset':
+      if (!Object.hasOwn(EQ_PRESETS, change.preset)) return settings;
+      return { ...settings, eqGains:EQ_PRESETS[change.preset].slice(), eqOn:true };
+    case 'power':
+      return { ...settings, eqOn:!settings.eqOn };
+    case 'stereo':
+      return { ...settings, width:(Number(settings.width) || 1) > 1.01 ? 1 : 2 };
+    case 'speed':
+      if (partyActive || !Number.isFinite(change.value)) return settings;
+      return { ...settings, speed:clampNum(Math.round(change.value * 100) / 100, SPEED_MIN, SPEED_MAX) };
+    default:
+      return settings;
+  }
+}
+
+function FxPanel({ open, inPlayer, settings, onChange, onOpenCrossfade, partyActive = false }) {
   const t = useLang();
   const reduced = useReducedMotion();
   /* значения нормализуются на КАЖДОМ чтении, как и в настройках: файл мог
@@ -5999,33 +5834,21 @@ function FxPanel({ open, inPlayer, settings, onSettings, onClose, onOpenCrossfad
   const contourRef = useRef(null);
   const reportPosition = useCallback((index, position) => contourModel.set(index, position), [contourModel]);
 
-  /* любая правка полосы включает эквалайзер. панель открывают, чтобы СЛЫШАТЬ
-     результат: «двигаю ползунок, а звук тот же» читается как поломка.
-     выключить обратно можно кнопкой питания: сами полосы сохраняются */
-  const patchGains = (fn, wake) => onSettings(s => {
-    const g = Array.isArray(s.eqGains) && s.eqGains.length === EQ_BANDS.length
-      ? s.eqGains.slice() : EQ_FLAT.slice();
-    fn(g);
-    return { ...s, eqGains: g, ...(wake && !s.eqOn ? { eqOn: true } : null) };
-  });
-  const setGain   = (i, v) => patchGains(g => { g[i] = v; }, true);
+  const setGain = (band, value) => onChange({ type:'gain', band, value });
   const setPreset = k => {
     /* Повторный клик не перезапускает движение. Выключенный EQ включается. */
     if (matched === k && eqOn) return;
-    onSettings(s => ({ ...s, eqGains: EQ_PRESETS[k].slice(), eqOn: true }));
+    onChange({ type:'preset', preset:k });
     contourRef.current?.pulse();
   };
-  const setSpeed  = v => onSettings(s => ({ ...s, speed: Math.round(v * 100) / 100 }));
-  const toggleEq  = () => onSettings(s => ({ ...s, eqOn: !s.eqOn }));
+  const setSpeed = value => onChange({ type:'speed', value });
+  const toggleEq = () => onChange({ type:'power' });
   const width = clampNum(Number(settings.width) || 1, WIDTH_MIN, WIDTH_MAX);
   const stereoOn = width > 1.01;
-  const toggleStereo = () => onSettings(s => ({
-    ...s,
-    width: (Number(s.width) || 1) > 1.01 ? 1 : 2,
-  }));
+  const toggleStereo = () => onChange({ type:'stereo' });
 
   return (
-    <div className="fx-panel" data-motion-spatial="" style={{
+    <div className="fx-panel" data-motion-spatial="" inert={!inPlayer || !open ? '' : undefined} style={{
       position:'absolute', inset:0, display:'flex', flexDirection:'column',
       opacity: open ? 1 : 0,
       /* обе защиты те же, что у панели текста: `pointer-events:none` на слое
@@ -6038,16 +5861,6 @@ function FxPanel({ open, inPlayer, settings, onSettings, onClose, onOpenCrossfad
         ? 'opacity 0.3s ease 0.08s, transform 0.44s cubic-bezier(0.22,1,0.36,1) 0.08s'
         : 'opacity 0.16s ease, transform 0.16s ease',
     }}>
-      <div className="fx-panel-header">
-        <span className="fx-panel-label">{t('fx')}</span>
-        <button type="button" className="fx-close" onClick={onClose} data-tooltip={t('close')} aria-label={t('close')}>
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-            <line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/>
-          </svg>
-        </button>
-      </div>
-
       <div className="fx-panel-body">
         <section className="eq-instrument" data-enabled={eqOn ? 'true' : 'false'} aria-label={t('eq')}>
           <div className="eq-heading">
@@ -6108,6 +5921,59 @@ function FxPanel({ open, inPlayer, settings, onSettings, onClose, onOpenCrossfad
         </div>
       </div>
     </div>
+  );
+}
+
+const EXTERNAL_PANEL_CHANNEL = 'sewer-external-panels';
+
+export function ExternalPanelWindow({ kind }) {
+  const [snapshot, setSnapshot] = useState(null);
+  const channelRef = useRef(null);
+  const triggerRef = useRef(null);
+  const send = (type, ...args) => channelRef.current?.postMessage({ kind, type, args });
+  useEffect(() => {
+    const channel = new BroadcastChannel(EXTERNAL_PANEL_CHANNEL);
+    channelRef.current = channel;
+    const requestState = () => channel.postMessage({ kind, type:'ready' });
+    channel.onmessage = ({ data }) => {
+      if (data?.type === 'state' && data.kind === kind) setSnapshot(data.snapshot);
+      else if (data?.type === 'request-ready') requestState();
+    };
+    requestState();
+    const closeOnEscape = event => {
+      if (event.key === 'Escape' && !event.defaultPrevented) channel.postMessage({ kind, type:'close' });
+    };
+    window.addEventListener('focus', requestState);
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      window.removeEventListener('focus', requestState);
+      window.removeEventListener('keydown', closeOnEscape);
+      channelRef.current = null;
+      channel.close();
+    };
+  }, [kind]);
+
+  const { lang = 'ru', accent, background, image, radius, mica, content } = snapshot ?? {};
+  return (
+    <LangContext.Provider value={lang}>
+      <main className="fx-window" data-mica={mica || undefined} data-player-active="true" style={{
+        '--accent':accent && `rgb(${accent})`, '--accent-rgb':accent, '--bg':background,
+        '--bg-image':image, '--radius':radius,
+      }}>
+        {content && kind === 'equalizer' && <FxPanel open inPlayer {...content}
+          onChange={change => send('change', change)} onOpenCrossfade={() => send('crossfade')}/>}
+        {content && kind === 'lyrics' && <LyricsPanel detached open inPlayer {...content}
+          onSeek={time => send('seek', time)} onRetry={() => send('refresh')} onRefresh={() => send('refresh')}
+          onPickSource={id => send('source', id)} onFindLyrics={(artist, title) => send('find', artist, title)}
+          onUnpin={() => send('unpin')}/>}
+        {content && kind === 'party' && <ListeningParty visible instant {...content} locale={lang}
+          dispatch={action => send('dispatch', action)} onClose={() => send('close')} triggerRef={triggerRef}
+          onCreate={() => send('create')} onJoin={() => send('join')} onLeave={() => send('leave')}
+          onRetry={() => send('retry')} onLogin={() => send('login')}
+          onTransferHost={id => send('transfer', id)} onPlaySuggestion={item => send('play', item.id)}
+          onRemoveSuggestion={id => send('remove', id)}/>}
+      </main>
+    </LangContext.Provider>
   );
 }
 
@@ -6444,7 +6310,7 @@ function HeroClone({ hero, exiting, reverse = false, portalTarget = document.bod
    (абсолютно на окно) сегмент Плейлисты|Треки|Плеер|Поиск с горизонтальным
    пиллом, справа комнаты и collapse библиотеки (только в плеере). рендерится порталами в
    #topbar-slot и #titlebar (тайтлбар — статический html вне react-root) */
-function TopBar({ navActive, onNav, libCollapsed, onToggleLib, inPlayer, scAuth, sourceMode, onToggleSource, hideSource, hideMiniPlayer,
+function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPlayer, scAuth, sourceMode, onToggleSource, hideSource, hideMiniPlayer,
   track, hasTrack, isPlaying, onPrev, onTogglePlayback, onNext, partyOpen, partyActive, onToggleParty, partyTriggerRef, partyLocked }) {
   const t = useLang();
   const showMiniPlayer = hasTrack && !inPlayer && !hideMiniPlayer;
@@ -6554,7 +6420,7 @@ function TopBar({ navActive, onNav, libCollapsed, onToggleLib, inPlayer, scAuth,
               onClick={onToggleLib} disabled={!inPlayer}
               data-tooltip={t(libCollapsed ? 'show_player_sidebar' : 'hide_player_sidebar')}
               aria-label={t(libCollapsed ? 'show_player_sidebar' : 'hide_player_sidebar')}
-              aria-controls="player-library-panel" aria-expanded={!libCollapsed}>
+              id="player-library-toggle" aria-controls="player-library-panel" aria-expanded={!libCollapsed} data-side={librarySide}>
               <img src="../assets/back.png" alt="" draggable="false"/>
             </button>
           </div>
@@ -7560,6 +7426,33 @@ function AppUpdateDialog({ version, status, onInstall, onDismiss }) {
   );
 }
 
+const STUDIO_V2_RELEASE = '1.2.5';
+
+function WhatsNewDialog({ version, notes, onDismiss, onTryStudio }) {
+  const t = useLang();
+  const dialogRef = useRef(null);
+  const titleId = useId();
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog ref={dialogRef} className="app-update-dialog" aria-labelledby={titleId}
+      onKeyDown={event => event.stopPropagation()}
+      onCancel={event => { event.preventDefault(); onDismiss(); }}>
+      <div className="app-update-heading">
+        <div><h2 id={titleId}>{t('update_whats_new')}</h2><p>seWer {version}</p></div>
+      </div>
+      <div className="app-update-message app-release-notes" tabIndex={0}>{notes || t('update_notes_empty')}</div>
+      <div className="app-update-actions">
+        <button type="button" className={onTryStudio ? undefined : 'app-update-primary'} onClick={onDismiss}>{t('close')}</button>
+        {onTryStudio && <button type="button" className="app-update-primary" onClick={onTryStudio}>{t('update_try_studio_v2')}</button>}
+      </div>
+    </dialog>
+  );
+}
+
 /* ── SettingsView ─────────────────────────────────────────────────────────── */
 /* ── что можно спрятать в интерфейсе ──────────────────────────────────────────
    Оформление → «Элементы интерфейса». Один объект вместо отдельных полей
@@ -7575,6 +7468,8 @@ const UI_HIDDEN_NONE = { source:false, miniPlayer:false, volume:false, caption:f
 /* файл настроек может быть старее ключа: недостающее добираем дефолтом, иначе
    `settings.uiHidden.source` — это TypeError на первом же запуске */
 const uiHiddenOf = s => ({ ...UI_HIDDEN_NONE, ...(s && s.uiHidden) });
+const playerLayoutOf = settings => settings.playerLayout === 'v1' ? 'v1' : 'v2';
+const fxPlacementOf = settings => settings.fxPlacement === 'window' ? 'window' : 'sidebar';
 
 function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFolder, onClearCoversCache, onClearLikesCache, appAccent, scAuth, scSessionExpired, scLogin, onScLogin, onScLogout, sec, setSec, discordStatus, winAccent, appUpdate, crossfadeFocus = 0 }) {
   const t = useLang();
@@ -8145,6 +8040,35 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
           чистое оформление. Обратная связь мгновенная: шапка видна и отсюда,
           так что спрятанный переключатель исчезает прямо на глазах. */}
       <Card title={t('card_ui')}>
+        <Row label={t('player_layout')} wrap>
+          <Segmented label={t('player_layout')} value={playerLayoutOf(settings)}
+            onChange={value => set('playerLayout', value)}
+            options={[
+              { v: 'v1', label: t('player_layout_v1') },
+              { v: 'v2', label: t('player_layout_v2') },
+            ]}/>
+        </Row>
+        <Row label={t('eq_placement')} sub={t(`eq_placement_${fxPlacementOf(settings)}_sub`)} wrap>
+          <Segmented label={t('eq_placement')} value={fxPlacementOf(settings)}
+            onChange={value => set('fxPlacement', value)}
+            options={[
+              { v:'sidebar', label:t('eq_placement_sidebar') },
+              { v:'window', label:t('eq_placement_window') },
+            ]}/>
+        </Row>
+        {['lyrics', 'party'].map(kind => {
+          const key = `${kind}Placement`;
+          const label = t(`${kind}_placement`);
+          const inlineLabel = kind === 'lyrics' ? t('eq_placement_sidebar') : t('party_placement_inline');
+          return <Row key={key} label={label} wrap sub={t(settings[key] === 'window' ? 'external_panel_sub'
+            : kind === 'party' ? 'party_placement_inline_sub' : 'lyrics_placement_inline_sub')}>
+            <Segmented label={label} value={settings[key] === 'window' ? 'window' : 'sidebar'}
+              onChange={value => set(key, value)} options={[
+                { v:'sidebar', label:inlineLabel },
+                { v:'window', label:t('eq_placement_window') },
+              ]}/>
+          </Row>;
+        })}
         <Row label={t('progress_bar_style')} wrap>
           <Segmented label={t('progress_bar_style')} value={settings.progressBarStyle}
             onChange={value => set('progressBarStyle', value)}
@@ -10979,6 +10903,10 @@ function App() {
      с текстом открытыми быть не могут: обе панели `inset:0` в одном
      контейнере, и вторая просто накрыла бы первую */
   const [fxOpen,       setFxOpen]       = useState(false);
+  const externalPanelRequest = useRef(null);
+  const [externalOpen, setExternalOpen] = useState({});
+  const lyricsRequested = lyricsOpen || !!externalOpen.lyrics;
+  const focusPlayerSearch = useRef(false);
   const [lyrics,       setLyrics]       = useState(null);   /* { status, lines, synced, source, alts } */
   const [lyricsActive, setLyricsActive] = useState(-1);
   /* id источника, выбранного кликом по плашке в шапке панели. null — тот,
@@ -11002,6 +10930,7 @@ function App() {
     /* прокси для soundcloud (см. карточку аккаунта): пусто — напрямую */
     scProxy: '',
     sourceMode: 'local', discordRpc: true,
+    playerLayout: 'v2', playerLibrarySide: 'right',
     discordTimestamp: 'progress', discordPause: 'show', discordCover: true,
     /* Акцент по умолчанию берётся с обложки, а не задаётся цветом: тема,
      которая едет за треком, и есть то, ради чего открывают плеер. До
@@ -11272,6 +11201,10 @@ function App() {
   const classicProgressBar = progressBarStyle === 'classic';
   const soundCloudWaveform = useSoundCloudWaveform(scPlayingTrack, settings.soundcloudAuth, playerVisible && progressBarStyle === 'waveform');
   const playerDisplayTrack = pendingPlayerTrack || track;
+  const playerLayout = playerLayoutOf(settings);
+  const fxPlacement = fxPlacementOf(settings);
+  const legacyPlayer = playerLayout === 'v1';
+  const librarySide = legacyPlayer || settings.playerLibrarySide === 'left' ? 'left' : 'right';
   /* есть ли что показывать в плеере. Имя и мысль совпадают с локальной
      проверкой в обработчике перетаскивания (строка ниже по файлу): она
      читает refs намеренно, чтобы не тащить себя в deps обработчика
@@ -11651,6 +11584,9 @@ function App() {
             setVolume(g);
             volumeRef.current = g;  /* до первого кадра, иначе звук рванёт на дефолте */
           }
+        }
+        if (!saved || Object.keys(saved).length === 0) {
+          setSettings(s => ({ ...s, studioV2NoticeSeen:true }));
         }
         setSettingsLoaded(true);
         setStartupReady(true);
@@ -12149,13 +12085,31 @@ function App() {
            видимый: без этой ветки ctrl+f уводил фокус под оверлей */
         if (view === 'playlistEditor' && editingPlaylist) { plEditorRef.current?.focusSearch?.(); }
         else if (view === 'search') { searchViewRef.current?.focus(); }
-        else if (view === 'player') { libSearchRef.current?.focus(); libSearchRef.current?.select(); }
+        else if (view === 'player') {
+          if (libCollapsed || fxOpen || lyricsOpen || queueOpen) {
+            focusPlayerSearch.current = true;
+            setLibCollapsed(false);
+            setFxOpen(false);
+            setLyricsOpen(false);
+            setQueueOpen(false);
+          } else {
+            libSearchRef.current?.focus();
+            libSearchRef.current?.select();
+          }
+        }
         else { homeSearchRef.current?.focus(); homeSearchRef.current?.select(); }
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [view, editingPlaylist]);
+  }, [view, editingPlaylist, libCollapsed, fxOpen, lyricsOpen, queueOpen]);
+
+  useLayoutEffect(() => {
+    if (!focusPlayerSearch.current) return;
+    focusPlayerSearch.current = false;
+    libSearchRef.current?.focus();
+    libSearchRef.current?.select();
+  }, [libCollapsed, fxOpen, lyricsOpen, queueOpen]);
 
   /* Один снимок текущей деки; backend хранит последний и доставляет его
      независимо от обложки, сети и переподключения Discord. */
@@ -13511,14 +13465,35 @@ function App() {
   const toastOwnerRef = useRef(null);
   if (!toastOwnerRef.current) toastOwnerRef.current = createToastOwner(setToast, setToastExiting);
   useEffect(() => () => toastOwnerRef.current.cancel(), []);
-  const appUpdate = useAppUpdate(async () => {
+  const appUpdate = useAppUpdate(async (version, notes) => {
     if (!settingsLoaded) return;
     clearTimeout(saveTimerRef.current);
     saveTimerRef.current = 0;
-    await window.electronAPI.saveSettings(latestSettingsRef.current);
+    const pendingReleaseNotes = { version, notes:typeof notes === 'string' ? notes.trim().slice(0, 12000) : '' };
+    const nextSettings = { ...latestSettingsRef.current, pendingReleaseNotes };
+    latestSettingsRef.current = nextSettings;
+    setSettings(s => ({ ...s, pendingReleaseNotes }));
+    await window.electronAPI.saveSettings(nextSettings);
   });
+  const releaseNotes = settings.pendingReleaseNotes;
+  const installedVersion = appUpdate.currentVersion?.replace(/^v/, '');
+  const showStudioV2 = installedVersion === STUDIO_V2_RELEASE && !settings.studioV2NoticeSeen;
+  const showWhatsNew = startupReady && settingsLoaded && appUpdate.enabled && !!installedVersion
+    && (showStudioV2 || typeof releaseNotes?.version === 'string' && releaseNotes.version.replace(/^v/, '') === installedVersion);
+  const dismissWhatsNew = (tryStudio = false) => {
+    setSettings(s => ({ ...s, pendingReleaseNotes:null,
+      ...(showStudioV2 && { studioV2NoticeSeen:true }),
+      ...(tryStudio && { playerLayout:'v2' }),
+    }));
+    if (tryStudio) {
+      setHomeVisible(false);
+      setPlayerVisible(true);
+      setView('player');
+      setNavActive('library');
+    }
+  };
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState(null);
-  const showUpdateDialog = startupReady && settingsLoaded && appUpdate.availableVersion
+  const showUpdateDialog = !showWhatsNew && startupReady && settingsLoaded && appUpdate.availableVersion
     && appUpdate.availableVersion !== dismissedUpdateVersion;
   function handleSearchResultsLoaded(newTracks, kind, key) {
     const origin = scPlaybackOriginRef.current;
@@ -14647,6 +14622,8 @@ function App() {
   }), []);
 
   const likedIds = useMemo(() => new Set(scTracks.map(t => t.id)), [scTracks]);
+  const playerLikeTrack = pendingPlayerTrack ?? scPlayingTrack;
+  const playerTrackLiked = !!playerLikeTrack && likedIds.has(playerLikeTrack.id);
 
   const handleLike = useCallback(async (track) => {
     const auth = scAuthRef.current;
@@ -14866,18 +14843,52 @@ function App() {
 
   const showWelcome = !settings.musicFolder && !settings.soundcloudAuth;
 
+  const startPlayerTitleEdit = () => {
+    if (pendingPlayerTrack) return;
+    editCancelRef.current = false;
+    setEditValue(playerDisplayTrack.title);
+    setEditingTitle(true);
+  };
+
+  const revealPlayerTrack = () => {
+    setLibCollapsed(false);
+    setLyricsOpen(false);
+    setFxOpen(false);
+    setQueueOpen(false);
+    setLibScrollTargetId(playerDisplayTrack.id);
+    setLibScrollTrigger(value => value + 1);
+  };
+
   const handleToggleLyrics = () => {
+    if (settings.lyricsPlacement === 'window') { toggleExternalPanel('lyrics'); return; }
     const next = !lyricsOpen;
     setLyricsOpen(next);
     /* обе панели живут в одной колонке: вторая открытая накрыла бы первую */
     if (next) { setLibCollapsed(false); setFxOpen(false); }
   };
 
-  /* эффекты: та же колонка, тот же разворот свёрнутой библиотеки */
+  const showInlineFx = () => {
+    setLibCollapsed(false);
+    setLyricsOpen(false);
+    setFxOpen(true);
+  };
+
   const handleToggleFx = () => {
-    const next = !fxOpen;
-    setFxOpen(next);
-    if (next) { setLibCollapsed(false); setLyricsOpen(false); }
+    if (fxOpen) {
+      if (libCollapsed) showInlineFx();
+      else setFxOpen(false);
+      return;
+    }
+    if (fxPlacement === 'sidebar') { showInlineFx(); return; }
+    toggleExternalPanel('equalizer');
+  };
+
+  const toggleExternalPanel = kind => {
+    if (externalPanelRequest.current) return;
+    externalPanelRequest.current = window.electronAPI.setExternalPanel(kind, true, lang === 'en', settings.windowEffect === 'mica')
+      .then(open => setExternalOpen(current => ({ ...current, [kind]:open })))
+      .catch(error => showToast(t(error === 'panel_limit' ? 'panel_limit' : 'panel_error')))
+      .finally(() => { externalPanelRequest.current = null; });
   };
 
   /* панель уезжает вместе с плеером, а не остаётся висеть на чужом экране */
@@ -14885,11 +14896,15 @@ function App() {
     if (!playerVisible) { setLyricsOpen(false); setFxOpen(false); }
   }, [playerVisible]);
 
-  /* Escape закрывает и эффекты — та же причина, что у текста: панель накрывает
-     колонку целиком, и «как отсюда выйти» не должно быть загадкой */
   useEffect(() => {
     if (!fxOpen) return;
-    const onKey = e => { if (e.key === 'Escape') setFxOpen(false); };
+    const onKey = e => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.activeElement?.closest('.fx-panel')) {
+        document.querySelector('.player-transport-button[data-control="effects"]')?.focus({ preventScroll:true });
+      }
+      setFxOpen(false);
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [fxOpen]);
@@ -14926,7 +14941,7 @@ function App() {
      Строка, а не объект: `track` пересоздаётся на каждом списке sc, и
      ссылка в deps гоняла бы перезапросы. */
   useEffect(() => {
-    if (!lyricsOpen) return;
+    if (!lyricsRequested) return;
     const req = ++lyricsReqRef.current;
     const order = cleanLyricsSources(settingsRef.current?.lyricsSources);
     setLyricsActive(-1);
@@ -15008,7 +15023,7 @@ function App() {
       console.warn('[lyrics] fetch failed', e);
       setLyrics({ status: 'error', tried: [], why: String(e?.message || e) });
     });
-  }, [lyricsOpen, track.id, track.title, track.duration, lyricsNonce, lyricsQuery.artist, lyricsQuery.title, lyricsAllowTitleArtist, track.artistReal]);
+  }, [lyricsRequested, track.id, track.title, track.duration, lyricsNonce, lyricsQuery.artist, lyricsQuery.title, lyricsAllowTitleArtist, track.artistReal]);
 
   /* Перечитать текст. Тот же `lyricsNonce`, что у кнопки «попробовать
      снова»: побочный эффект ровно тот же — эффект выше видит новое значение
@@ -15074,7 +15089,7 @@ function App() {
      ререндерить App каждый кадр: значение меняется на строку пару раз за
      трек, не 60 раз в секунду */
   useEffect(() => {
-    if (!lyricsOpen || lyricsView?.status !== 'ready' || !lyricsView.synced) {
+    if (!lyricsRequested || lyricsView?.status !== 'ready' || !lyricsView.synced) {
       if (lyricsActive !== -1) setLyricsActive(-1);
       return;
     }
@@ -15123,7 +15138,7 @@ function App() {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [lyricsOpen, lyricsView, track.id]);
+  }, [lyricsRequested, lyricsView, track.id]);
 
   const handleLyricsSeek = useCallback((t) => {
     const el = audioRef.current;
@@ -15278,9 +15293,108 @@ function App() {
     handleNav('settings');
   };
 
+  const changeFx = change => setSettings(previous => applyFxChange(previous, change, partyActive));
+  const externalTheme = useMemo(() => {
+    const theme = cleanTheme(settings.theme);
+    const mica = settings.windowEffect === 'mica';
+    const mode = mica ? 'default' : theme.bgMode;
+    const accent = `${appAccent.r}, ${appAccent.g}, ${appAccent.b}`;
+    return { lang, mica, accent, radius:`${theme.radius}px`,
+      background:mode === 'default' ? THEME_DEFAULT.bgColor : theme.bgColor,
+      image:themeBgImage({ ...theme, bgMode:mode }, accent) };
+  }, [lang, appAccent, settings.theme, settings.windowEffect]);
+  const auth = settings.soundcloudAuth;
+  const externalFx = useMemo(() => ({
+    partyActive, settings:{ eqOn:settings.eqOn, eqGains:settings.eqGains, width:settings.width, speed:settings.speed },
+  }), [partyActive, settings.eqOn, settings.eqGains, settings.width, settings.speed]);
+  const externalLyrics = useMemo(() => ({
+    state:lyricsView, activeLine:lyricsActive, sources:settings.lyricsSources,
+    query:{ artist:lyricsQuery.artist, title:lyricsQuery.title },
+    pinned:lyricsPinned, track:{ id:track.id, title:track.title, artist:track.artist },
+  }), [lyricsView, lyricsActive, settings.lyricsSources, lyricsQuery.artist, lyricsQuery.title,
+    lyricsPinned, track.id, track.title, track.artist]);
+  const externalParty = useMemo(() => ({
+    state:partyState, user:auth ? { username:auth.username, name:auth.name, avatarUrl:auth.avatarUrl } : null,
+  }), [partyState, auth]);
+  const externalBridge = useRef(null);
+  const externalLive = useRef(null);
+  useLayoutEffect(() => {
+    const close = kind => window.electronAPI.setExternalPanel(kind, false, false, false).catch(() => {});
+    externalLive.current = {
+      theme:externalTheme, content:{ equalizer:externalFx, lyrics:externalLyrics, party:externalParty }, close,
+      actions:{
+        equalizer:{ change:changeFx, crossfade:() => { close('equalizer'); openCrossfadeSettings(); } },
+        lyrics:{
+          seek:time => { if (Number.isFinite(time)) handleLyricsSeek(time); },
+          refresh:handleLyricsRefresh,
+          source:id => { if (typeof id === 'string') handleLyricsPickSource(id); },
+          find:(artist, title) => { if (typeof artist === 'string' && typeof title === 'string') handleLyricsFind(artist, title); },
+          unpin:handleLyricsUnpin,
+        },
+        party:{
+          dispatch:action => {
+            if (['show-join', 'back', 'confirm-leave', 'cancel-leave'].includes(action?.type)
+              || (action?.type === 'draft' && typeof action.value === 'string')
+              || (action?.type === 'copy-result' && typeof action.ok === 'boolean')) partyDispatch(action);
+          },
+          create:() => startParty('create'), join:() => startParty('join'),
+          leave:() => partyClientRef.current?.leave(), retry:() => partyClientRef.current?.retry(),
+          login:() => { close('party'); setSettingsSec('account'); handleNav('settings'); },
+          transfer:id => { if (typeof id === 'string') partyClientRef.current?.transferHost(id); },
+          play:id => {
+            const item = partyState.room?.suggestions?.find(suggestion => suggestion.id === id);
+            if (item) handleScTrackClick(item.track, -1);
+          },
+          remove:id => { if (typeof id === 'string') partyClientRef.current?.removeSuggestion(id); },
+        },
+      },
+    };
+  });
+  useEffect(() => {
+    const channel = new BroadcastChannel(EXTERNAL_PANEL_CHANNEL);
+    const ready = new Map();
+    const send = (kind, live) => {
+      const content = live.content[kind];
+      const previous = ready.get(kind);
+      if (previous?.theme === live.theme && previous.content === content) return;
+      ready.set(kind, { theme:live.theme, content });
+      channel.postMessage({ type:'state', kind, snapshot:{ ...live.theme, content } });
+    };
+    externalBridge.current = { ready, send };
+    channel.onmessage = ({ data }) => {
+      const live = externalLive.current;
+      const { kind, type, args } = data ?? {};
+      if (!Object.hasOwn(live.actions, kind)) return;
+      if (type === 'ready') { ready.delete(kind); send(kind, live); }
+      else if (ready.has(kind) && type === 'close') live.close(kind);
+      else if (ready.has(kind) && Object.hasOwn(live.actions[kind], type) && Array.isArray(args)) {
+        live.actions[kind][type](...args);
+      }
+    };
+    const unsubscribe = window.electronAPI.onExternalPanelClosed(kind => {
+      ready.delete(kind);
+      setExternalOpen(current => ({ ...current, [kind]:false }));
+    });
+    channel.postMessage({ type:'request-ready' });
+    return () => { externalBridge.current = null; unsubscribe(); channel.close(); };
+  }, []);
+  useEffect(() => {
+    const bridge = externalBridge.current;
+    if (bridge) for (const kind of bridge.ready.keys()) bridge.send(kind, externalLive.current);
+  }, [externalTheme, externalFx, externalLyrics, externalParty]);
+  useEffect(() => {
+    for (const [kind, placement] of [
+      ['equalizer', fxPlacement], ['lyrics', settings.lyricsPlacement], ['party', settings.partyPlacement],
+    ]) {
+      if (placement !== 'window' && externalOpen[kind]) externalLive.current.close(kind);
+    }
+    if (settings.partyPlacement === 'window') setPartyOpen(false);
+  }, [fxPlacement, settings.lyricsPlacement, settings.partyPlacement, externalOpen]);
+
   const toggleParty = event => {
     // Keep the playlist editor's unsaved-work guard. Room view itself never changes playback.
     if (view === 'playlistEditor' && editingPlaylist) { plEditorRef.current?.requestClose(); return; }
+    if (settings.partyPlacement === 'window') { toggleExternalPanel('party'); return; }
     const opening = !partyOpen || view !== 'player';
     setPartyInstant(event.detail === 0);
     setPartyOpen(opening);
@@ -15396,12 +15510,13 @@ function App() {
       overflow:'clip visible',
     }}>
       <TopBar navActive={navActive} onNav={handleNav}
-        libCollapsed={libCollapsed} onToggleLib={event=>{ setPartyInstant(event.detail === 0); setLibCollapsed(v=>!v); }}
+        libCollapsed={libCollapsed} librarySide={librarySide}
+        onToggleLib={event=>{ setPartyInstant(event.detail === 0); setLibCollapsed(v=>!v); }}
         inPlayer={view==='player'} scAuth={settings.soundcloudAuth||null}
         track={playerDisplayTrack} hasTrack={hasTrack} isPlaying={isPlaying} onPrev={handlePrev} onNext={handleNext}
         onTogglePlayback={togglePlayback}
         sourceMode={sourceMode} onToggleSource={handleToggleSource} hideSource={uiHidden.source}
-        hideMiniPlayer={uiHidden.miniPlayer} partyOpen={partyOpen && view === 'player'} partyActive={partyActive} partyLocked={partyLocked}
+        hideMiniPlayer={uiHidden.miniPlayer} partyOpen={externalOpen.party || (partyOpen && view === 'player')} partyActive={partyActive} partyLocked={partyLocked}
         onToggleParty={toggleParty} partyTriggerRef={partyTriggerRef}/>
 
       <div style={{
@@ -15606,30 +15721,179 @@ function App() {
         )}
 
         {(
-          <div style={{
+          <PartyPlayerLayout open={partyOpen} libraryCollapsed={libCollapsed} instant={partyInstant}
+            enabled={view === 'player' && playerVisible && !hero && !reverseHero} className="player-layout"
+            playerLayout={playerLayout} visible={playerVisible} style={{
             /* то же, что у главной: скрытый слой плеера не должен ловить
                клики у видимых вкладок (см. stackRoot). opacity-переход
                здесь короткий — 0.1s, как было */
             ...stackRoot(playerVisible, playerVisible ? 0.22 : 0.1),
+            '--player-library-preferred-width':Number.isFinite(settings.playerLibraryWidth) ? `${settings.playerLibraryWidth}px` : undefined,
+            '--player-party-preferred-width':Number.isFinite(settings.playerPartyWidth) ? `${settings.playerPartyWidth}px` : undefined,
             transition: playerVisible
               ? 'opacity 0.22s cubic-bezier(0.23,1,0.32,1), visibility 0s'
               : 'opacity 0.1s ease, visibility 0s linear 0.1s',
             display:'flex',
           }}>
-        {/* library panel */}
-        <div id="player-library-panel" data-player-library-panel="" data-motion-spatial=""
+        <div className="player-party-panel" data-open={partyOpen} data-side={librarySide === 'left' ? 'right' : 'left'}>
+          <ListeningParty visible={partyOpen && playerVisible} instant={partyInstant} state={partyState} dispatch={partyDispatch}
+                onClose={closeParty} triggerRef={partyTriggerRef} user={settings.soundcloudAuth} locale={lang}
+                onCreate={()=>startParty('create')} onJoin={()=>startParty('join')}
+                onLeave={()=>partyClientRef.current?.leave()} onRetry={()=>partyClientRef.current?.retry()}
+                onTransferHost={memberId=>partyClientRef.current?.transferHost(memberId)}
+                onPlaySuggestion={item=>handleScTrackClick(item.track, -1)}
+                onRemoveSuggestion={id=>partyClientRef.current?.removeSuggestion(id)}
+                onLogin={()=>{ setSettingsSec('account'); handleNav('settings'); }}/>
+          <PlayerSidebarResizer enabled={partyOpen && playerVisible} compact={partyOpen && !libCollapsed}
+            side={librarySide === 'left' ? 'right' : 'left'} reduced={reduced} label={t('player_resize_party')}
+            onResize={width => setSettings(s => s.playerPartyWidth === width ? s : { ...s, playerPartyWidth:width })}
+            onCollapse={instant => {
+              setPartyInstant(instant);
+              setPartyOpen(false);
+              partyTriggerRef.current?.focus({ preventScroll:true });
+            }}/>
+        </div>
+        <div key="player-main" className="player-main">
+          <div className="player-composition">
+            {!legacyPlayer && <div className="player-card-surface" data-party-motion="surface" aria-hidden="true"/>}
+            <div className="player-stage">
+              <div className="player-stage-media">
+                <div className="player-artwork-slot">
+                  <div className="player-artwork" data-party-motion="art">
+                    <div className="player-artwork-glow" aria-hidden="true">
+                      <AmbientGlow off={settings.accentMode==='off' || settings.ambientGlow === false}
+                        visible={playerVisible && (legacyPlayer || hasTrack) && !((hero && !heroExiting) || reverseHero)}/>
+                    </div>
+                    <div id="player-album-art" ref={playerArtRef} aria-hidden="true"/>
+                  </div>
+                </div>
+                <div className="player-metadata" data-party-motion="info">
+                  <div ref={playerInfoRef} className="player-info" data-visible={playerVisible ? 'true' : 'false'}>
+                    {!hasTrack ? (
+                      <div className="player-empty">
+                        <h1>{t('player_pick')}</h1>
+                        <button type="button" className="player-open-library" onClick={() => handleNav('home')}>{t('nav_tracks')}</button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="player-info-artist" data-lyrics-meta-anchor="" data-tooltip={formatArtistDisplay(playerDisplayTrack.artist)}>
+                          {scPlayingTrack || pendingPlayerTrack
+                            ? splitArtists(playerDisplayTrack.artist).map(({ name, sep }, i) => {
+                                const isUploader = playerDisplayTrack.uploaderUsername
+                                  ? name.toLowerCase() === playerDisplayTrack.uploaderUsername.toLowerCase()
+                                  : i === 0;
+                                return (
+                                  <React.Fragment key={i}>
+                                    <button type="button" className="player-artist-link" onClick={() => handleOpenArtist(
+                                      isUploader
+                                        ? { id: playerDisplayTrack.artistId, username: name, avatarUrl: playerDisplayTrack.artistAvatarUrl }
+                                        : { username: name }
+                                    )}>{name}</button>
+                                    {sep && <span>{/^[,.]$/.test(sep.trim()) ? ', ' : ` ${sep.trim()} `}</span>}
+                                  </React.Fragment>
+                                );
+                              })
+                            : formatArtistDisplay(playerDisplayTrack.artist)}
+                        </div>
+                        <h1 className="player-info-title">
+                          {editingTitle ? (
+                            <input className="player-title-edit" aria-label={t('player_rename')} autoFocus value={editValue}
+                              onChange={event => setEditValue(event.target.value)}
+                              onKeyDown={event => {
+                                if (event.key === 'Enter') { editCancelRef.current = false; commitEdit(); }
+                                if (event.key === 'Escape') { editCancelRef.current = true; setEditingTitle(false); }
+                              }}
+                              onBlur={() => { if (!editCancelRef.current) commitEdit(); editCancelRef.current = false; }}/>
+                          ) : (
+                            <button type="button" className="player-track-title"
+                              data-tooltip={playerDisplayTrack.title || t('track_untitled')}
+                              aria-label={`${t('player_find_track')} · ${playerDisplayTrack.title || t('track_untitled')}`}
+                              onClick={event => { if (event.shiftKey) startPlayerTitleEdit(); else revealPlayerTrack(); }}>
+                              {playerDisplayTrack.title || t('track_untitled')}
+                            </button>
+                          )}
+                        </h1>
+                      </>
+                    )}
+                  </div>{/* playerInfoRef end */}
+                </div>
+                <div className="player-progress-layout">
+                  <div className="player-stage-progress" data-motion-spatial="" data-visible={playerVisible} data-classic-progress={classicProgressBar}
+                    style={{'--progress-entrance-delay': `${PLAYER_PROGRESS_ENTRANCE_MS}ms`}}>
+                    <ProgressBar progressRef={progressRef} audioRef={audioRef} total={track.duration || 0}
+                      waveformPath={soundCloudWaveform} classic={classicProgressBar} entranceDelay={PLAYER_PROGRESS_ENTRANCE_MS}
+                      signal={progressBarStyle === 'live'} denseSignal={!legacyPlayer} trackId={track.id} label={t('player_seek')}
+                      onSeek={handleSeek} isPlaying={isPlaying} visible={playerVisible}
+                      disabled={partyLocked || !hasTrack} positionVersion={partyState.room?.revision}/>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="player-controls-layout">
+              <div className="player-controls-inner">
+                <div className="player-transport-deck">
+                  <div className="player-transport-actions">
+                    <TransportButton kind="like" active={playerTrackLiked} concealed={!playerLikeTrack}
+                      disabled={!playerLikeTrack || !!pendingPlayerTrack}
+                      size="var(--player-like-size, var(--player-action-size))" title={t(playerTrackLiked ? 'player_unlike' : 'player_like')}
+                      onClick={() => handleLike(playerLikeTrack)}>
+                      <LikeHeart liked={playerTrackLiked} size={18}/>
+                    </TransportButton>
+                    <TransportButton kind="shuffle" active={shuffle} disabled={partyLocked}
+                      size="var(--player-action-size)" title={t('shuffle_all')}
+                      onClick={() => hasTrack ? togglePlaybackShuffle() : handleShuffleToggle(activeQueueList())}>
+                      <span className="player-toggle-icon player-shuffle-icon" aria-hidden="true"/>
+                    </TransportButton>
+                    <TransportButton kind="repeat" active={repeat !== 'off'} disabled={partyLocked}
+                      size="var(--player-action-size)" title={t('player_repeat_' + repeat)}
+                      onClick={() => { if (partyCanControl()) setRepeat(r => r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'); }}>
+                      <span className={`player-toggle-icon ${repeat === 'one' ? 'player-repeat-one-icon' : 'player-repeat-icon'}`} aria-hidden="true"/>
+                    </TransportButton>
+                    <TransportButton kind="lyrics" active={lyricsRequested} size="var(--player-action-size)"
+                      title={t('player_lyrics')} onClick={handleToggleLyrics}>
+                      <span className="player-toggle-icon player-lyrics-icon" aria-hidden="true"/>
+                    </TransportButton>
+                  </div>
+                  <div className="player-transport-main">
+                    <TransportButton onClick={handlePrev} disabled={partyLocked} size="var(--player-skip-size)" title={t('playback_previous')}>
+                      <span className="player-skip-icon player-skip-back" aria-hidden="true"/>
+                    </TransportButton>
+                    <PlayBtn isPlaying={isPlaying} onToggle={togglePlayback} disabled={partyLocked || !hasTrack}
+                      title={partyLocked ? partyLabels(lang).followsHost : t(isPlaying ? 'playback_pause' : 'playback_play')}
+                      trackKey={scPlayingTrack ? 'sc:'+scPlayingTrack.id : (hasTrack ? 'loc:'+track.id : null)}/>
+                    <TransportButton onClick={handleNext} disabled={partyLocked} size="var(--player-skip-size)" title={t('playback_next')}>
+                      <span className="player-skip-icon player-skip-next" aria-hidden="true"/>
+                    </TransportButton>
+                  </div>
+                  <div className="player-transport-tools">
+                    <TransportButton kind="effects" active={fxOpen || !!externalOpen.equalizer} size="var(--player-action-size)"
+                      title={t('eq')} onClick={handleToggleFx}>
+                      <span className="player-toggle-icon player-equalizer-icon" aria-hidden="true"/>
+                    </TransportButton>
+                    {!legacyPlayer && !uiHidden.volume && <PlaybackVolume volume={volume} onChange={handleVolumeCommit}
+                      onLiveChange={handleVolumeLive} label={t('player_volume')}/>}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div key="player-library" id="player-library-panel" className="player-library-panel" data-player-library-panel=""
+          data-side={librarySide} data-motion-spatial=""
           inert={libCollapsed ? '' : undefined} style={{
-          width: libCollapsed ? 0 : 260,
+          width: libCollapsed ? 0 : 'var(--player-panel-width)',
           flexShrink:0, height:'100%',
-          background:'transparent',
-          zIndex:9, overflow:'hidden',
+          zIndex:9, overflow:libCollapsed ? 'hidden' : 'visible',
           opacity: playerVisible ? 1 : 0,
-          transform: playerVisible ? 'translateX(0)' : 'translateX(-28px)',
+          transform: playerVisible ? 'translateX(0)' : `translateX(${librarySide === 'left' ? -28 : 28}px)`,
           transition: playerVisible
-            ? 'opacity 0.36s ease 0.1s, transform 0.44s cubic-bezier(0.22,1,0.36,1) 0.1s, width 0.44s cubic-bezier(0.4,0,0.2,1)'
-            : 'opacity 0.14s ease, transform 0.18s ease, width 0.44s cubic-bezier(0.4,0,0.2,1)',
+            ? 'opacity 0.36s ease 0.1s, transform 0.44s cubic-bezier(0.22,1,0.36,1) 0.1s'
+            : 'opacity 0.14s ease, transform 0.18s ease',
         }}>
-          <div style={{width:260, flexShrink:0, height:'100%', position:'relative'}}>
+          <PlayerLibraryShell enabled={!legacyPlayer && playerVisible && !libCollapsed} partyOpen={partyOpen}
+            side={librarySide} label={t('player_move_sidebar')} reduced={reduced}
+            onSideChange={side => setSettings(s => s.playerLibrarySide === side ? s : { ...s, playerLibrarySide: side })}>
           <div data-motion-spatial="" inert={!playerVisible || lyricsOpen || fxOpen ? '' : undefined} style={{
             position:'absolute', inset:0, display:'flex', flexDirection:'column',
             /* уступает место любой из двух панелей колонки — тексту и эффектам:
@@ -15648,7 +15912,7 @@ function App() {
                3-й/4-й строки (смещение по вертикали), экран не менялся,
                hero не запускался. */
             pointerEvents: playerVisible && !lyricsOpen && !fxOpen ? 'auto' : 'none',
-            transform: (lyricsOpen || fxOpen) ? 'translateX(-14px)' : 'translateX(0)',
+            transform: (lyricsOpen || fxOpen) ? 'translateX(14px)' : 'translateX(0)',
             transition: (lyricsOpen || fxOpen)
               ? 'opacity 0.16s ease, transform 0.16s ease'
               : 'opacity 0.3s ease 0.08s, transform 0.44s cubic-bezier(0.22,1,0.36,1) 0.08s',
@@ -15808,44 +16072,34 @@ function App() {
               </div>
             </motion.div>
           ) : (
-            <motion.div key="lib-search"
+            <motion.div key="lib-search" className="player-library-toolbar"
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
-              style={{padding:'12px 10px 8px', flexShrink:0}}>
-              {/* поиск + кнопка «случайно» в ряд. поиск отдал ей ширину
-                  (flex:1 при фиксированной кнопке справа) — колонка 260px,
-                  иначе инпут сжимался бы в ничто */}
-              <div style={{display:'flex', alignItems:'center', gap:6}}>
-              <div style={{
-                position:'relative', flex:1, minWidth:0,
-                background: searchFocused ? 'rgba(255,255,255,0.065)' : 'rgba(255,255,255,0.04)',
-                borderRadius:11,
-                transition:'background 0.18s',
-              }}>
-                <svg width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2"
-                  viewBox="0 0 24 24" style={{position:'absolute', left:13, top:'50%', translate:'0 -50%', pointerEvents:'none', color: searchFocused ? 'rgba(255,255,255,0.38)' : 'rgba(255,255,255,0.22)', transition:'color 0.18s'}}>
-                  <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
-                </svg>
-                <input
-                  ref={libSearchRef}
-                  value={search}
-                  onChange={e=>setSearch(e.target.value)}
-                  onFocus={() => setSearchFocused(true)}
-                  onBlur={() => setSearchFocused(false)}
-                  placeholder={t('search_hinted')}
-                  style={{width:'100%', background:'none', border:'none', outline:'none',
-                          padding:'10px 34px',
-                          color:'rgba(255,255,255,0.78)', fontSize: 'var(--fs-sm)', fontFamily:'inherit', textAlign:'center'}}/>
-                {search && (
-                  <div onClick={() => setSearch('')} style={{
-                    position:'absolute', right:13, top:'50%', translate:'0 -50%',
-                    color:'rgba(255,255,255,0.28)', cursor:'pointer',
-                    fontSize: 'var(--fs-lg)', lineHeight:1, transition:'color 0.15s',
-                  }}>×</div>
-                )}
+              transition={{ duration: 0.16 }}>
+              <div className="player-library-heading">
+                <h2>{t('nav_tracks')}</h2>
+                <span>{activeList.length.toLocaleString(lang)}</span>
               </div>
-              <QueueToggle buttonRef={queueToggleRef} hasEntries={queueHasEntries} onClick={toggleQueue} t={t}/>
-              <ShuffleBtn variant="icon" field h={34} on={shuffle} onClick={() => handleShuffleToggle(activeQueueList())}/>
+              <div className="player-library-tools">
+                <div className="player-library-search">
+                  <svg aria-hidden="true" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2"
+                    viewBox="0 0 24 24">
+                    <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+                  </svg>
+                  <input
+                    ref={libSearchRef}
+                    aria-label={t('search_ph')}
+                    value={search}
+                    onChange={e=>setSearch(e.target.value)}
+                    placeholder={t('search_hinted')}/>
+                  {search && (
+                    <button type="button" aria-label={t('player_clear_search')} onClick={() => {
+                      setSearch('');
+                      libSearchRef.current?.focus();
+                    }}>×</button>
+                  )}
+                </div>
+                <QueueToggle buttonRef={queueToggleRef} hasEntries={queueHasEntries} onClick={toggleQueue} t={t}/>
+                {legacyPlayer && <ShuffleBtn variant="icon" field h={34} on={shuffle} onClick={() => handleShuffleToggle(activeQueueList())}/>}
               </div>
             </motion.div>
           )}
@@ -15887,244 +16141,27 @@ function App() {
             coverVisible={playerVisible && !((hero && !heroExiting) || reverseHero)}
             onCoverReady={handleArtReady} artEntranceRef={artEntranceRef} entryHero={hero}
             exitHero={view === 'home' ? reverseHero : null} coverTrack={playerDisplayTrack}
-            partyLayoutOpen={partyOpen} partyControlsAligned={partyOpen && libCollapsed}
             onEntryCoverFlightStart={handleEntryCoverFlightStart}
             onEntryCoverFlightComplete={handleEntryCoverFlightComplete}
             onExitCoverFlightComplete={handleExitCoverFlightComplete}/>
-          <FxPanel open={fxOpen} inPlayer={playerVisible} settings={settings} partyActive={partyActive}
-            onSettings={setSettings} onClose={() => setFxOpen(false)} onOpenCrossfade={openCrossfadeSettings}/>
+          <FxPanel open={fxOpen && !libCollapsed} inPlayer={playerVisible} settings={settings} partyActive={partyActive}
+            onChange={changeFx} onOpenCrossfade={openCrossfadeSettings}/>
+          </PlayerLibraryShell>
+          <PlayerSidebarResizer enabled={!libCollapsed && playerVisible} compact={partyOpen && !libCollapsed}
+            side={librarySide} reduced={reduced} label={t('player_resize_library')}
+            onResize={width => setSettings(s => s.playerLibraryWidth === width ? s : { ...s, playerLibraryWidth:width })}
+            onCollapse={instant => {
+              setPartyInstant(instant);
+              setLibCollapsed(true);
+              document.getElementById('player-library-toggle')?.focus({ preventScroll:true });
+            }}/>
+        </div>
+        {legacyPlayer && !uiHidden.volume && (
+          <div className="player-classic-volume" data-motion-spatial="">
+            <PlaybackVolume vertical volume={volume} onChange={handleVolumeCommit} onLiveChange={handleVolumeLive} label={t('player_volume')}/>
           </div>
-        </div>
-
-        {/* drag handle — positioned relative to flex parent, sits on library's right edge */}
-        {/* center player */}
-        <div style={{
-          flex:1, minWidth:0, height:'100%',
-          display:'flex', alignItems:'center', justifyContent:'center',
-        }}>
-          <PartyPlayerLayout open={partyOpen} libraryCollapsed={libCollapsed} controlsAligned={partyOpen && libCollapsed} instant={partyInstant}
-            enabled={view === 'player' && playerVisible && !hero && !reverseHero} className="player-composition" style={{
-            width:'calc(100% - 48px)',
-            maxWidth:partyOpen ? 'none' : 'clamp(380px, 55vw, 900px)', minWidth:220,
-            display:'flex', flexDirection:'column',
-            alignItems:'center', gap:0,
-          }}>
-            <div className={`player-stage${partyOpen ? ' player-stage-party' : ''}`}>
-              <ListeningParty visible={partyOpen && playerVisible} instant={partyInstant} state={partyState} dispatch={partyDispatch}
-                onClose={closeParty} triggerRef={partyTriggerRef} user={settings.soundcloudAuth} locale={lang}
-                onCreate={()=>startParty('create')} onJoin={()=>startParty('join')}
-                onLeave={()=>partyClientRef.current?.leave()} onRetry={()=>partyClientRef.current?.retry()}
-                onTransferHost={memberId=>partyClientRef.current?.transferHost(memberId)}
-                onPlaySuggestion={item=>handleScTrackClick(item.track, -1)}
-                onRemoveSuggestion={id=>partyClientRef.current?.removeSuggestion(id)}
-                onLogin={()=>{ setSettingsSec('account'); handleNav('settings'); }}/>
-            <div className="player-stage-media">
-            <div data-party-motion="info" style={{width:'100%', minWidth:0}}>
-            <div ref={playerInfoRef} className="player-info" data-visible={playerVisible ? 'true' : 'false'}>
-              {/* Пустой плеер. Ничего не выбрано — стоит только этот текст:
-                  артиста и названия нет, а рисовать их пустыми строками
-                  значило бы оставить двадцать пикселей мёртвого места и
-                  подсказку, что это ошибка загрузки. */}
-              {!hasTrack ? (
-                <div style={{
-                  textAlign:'center', marginBottom:14, width:'100%',
-                  fontSize:'clamp(15px, 2vw, 24px)', fontWeight:600,
-                  letterSpacing:'-0.022em', color:'rgba(255,255,255,0.28)',
-                }}>{t('player_pick')}</div>
-              ) : (<>
-              {/* artist */}
-              <div className="player-info-artist" data-lyrics-meta-anchor="" data-tooltip={formatArtistDisplay(playerDisplayTrack.artist)}>
-                {scPlayingTrack || pendingPlayerTrack
-                  ? splitArtists(playerDisplayTrack.artist).map(({ name, sep }, i) => {
-                      const isUploader = playerDisplayTrack.uploaderUsername
-                        ? name.toLowerCase() === playerDisplayTrack.uploaderUsername.toLowerCase()
-                        : i === 0;
-                      return (
-                        <React.Fragment key={i}>
-                          <span
-                            onClick={() => handleOpenArtist(
-                              isUploader
-                                ? { id: playerDisplayTrack.artistId, username: name, avatarUrl: playerDisplayTrack.artistAvatarUrl }
-                                : { username: name }
-                            )}
-                            onMouseEnter={e => e.currentTarget.style.color='rgba(255,255,255,0.65)'}
-                            onMouseLeave={e => e.currentTarget.style.color='rgba(255,255,255,0.28)'}
-                            style={{ color:'rgba(255,255,255,0.28)', cursor:'pointer', transition:'color 0.15s' }}
-                          >{name}</span>
-                          {sep && <span style={{ color:'rgba(255,255,255,0.16)' }}>{/^[,.]$/.test(sep.trim()) ? ', ' : ` ${sep.trim()} `}</span>}
-                        </React.Fragment>
-                      );
-                    })
-                  : <span style={{ color:'rgba(255,255,255,0.28)' }}>{formatArtistDisplay(playerDisplayTrack.artist)}</span>
-                }
-              </div>
-              {/* title */}
-              <div className="player-info-title">
-                {editingTitle ? (
-                  <div style={{display:'flex', justifyContent:'center', width:'100%'}}>
-                    <div style={{
-                      display:'inline-flex', alignItems:'center',
-                      background:'rgba(255,255,255,0.055)',
-                      borderRadius:11, padding:'7px 18px',
-                      boxShadow:'0 4px 28px rgba(0,0,0,0.45)',
-                      maxWidth:'100%',
-                    }}>
-                      <input
-                        autoFocus
-                        value={editValue}
-                        onChange={e => setEditValue(e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter')  { editCancelRef.current = false; commitEdit(); }
-                          if (e.key === 'Escape') { editCancelRef.current = true;  setEditingTitle(false); }
-                        }}
-                        onBlur={() => { if (!editCancelRef.current) commitEdit(); editCancelRef.current = false; }}
-                        style={{
-                          background:'none', border:'none', outline:'none',
-                          fontSize:'clamp(15px, 2vw, 24px)', fontWeight:600, letterSpacing:'-0.022em',
-                          color:'#ededf4', textAlign:'center',
-                          fontFamily:'Space Grotesk,sans-serif',
-                          width: Math.max(80, editValue.length * 13) + 'px',
-                          maxWidth:'100%',
-                        }}
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{
-                    display:'flex', alignItems:'center', justifyContent:'center', width:'100%',
-                  }}>
-                    <MarqueeText
-                      text={playerDisplayTrack.title}
-                      onClick={e => {
-                        if (e.shiftKey) { editCancelRef.current = false; setEditValue(playerDisplayTrack.title); setEditingTitle(true); }
-                        else { setLibScrollTargetId(playerDisplayTrack.id); setLibScrollTrigger(v => v + 1); }
-                      }}
-                      style={{fontSize:'clamp(18px, 2.6vw, 28px)', fontWeight:600, letterSpacing:'-0.022em'}}
-                      maxWidth={'min(clamp(280px, 38vw, 520px), 88%)'}
-                    />
-                  </div>
-                )}
-              </div>
-              </>)}
-            </div>{/* playerInfoRef end */}
-            </div>
-              {/* album art with ambient glow */}
-              <div data-party-motion="art" style={{
-                width:'min(100%, clamp(320px, 54vw, 760px), clamp(240px, 58vh, 760px))',
-                marginBottom:'var(--player-art-gap)',
-                position:'relative',
-              }}>
-                {/* ambient glow blob — uses app accent (cover-derived or preset) */}
-                <AmbientGlow off={settings.accentMode==='off' || settings.ambientGlow === false}
-                  visible={!((hero && !heroExiting) || reverseHero)}/>
-                <div style={{opacity: ((hero && !heroExiting) || reverseHero) ? 0 : 1, position:'relative', zIndex:1}}>
-                  <div id="player-album-art" ref={playerArtRef} aria-hidden="true"
-                    style={{width:'100%', aspectRatio:'1', visibility:'hidden'}}/>
-                </div>
-              </div>
-            <div data-party-motion="progress" style={{width:'100%'}}>
-            <div className="player-stage-progress" data-motion-spatial="" style={{
-              width:partyOpen
-                ? 'min(100%, clamp(320px, 54vw, 760px), clamp(240px, 58vh, 760px))'
-                : classicProgressBar
-                  ? 'min(100%, clamp(260px, 34vw, 520px))'
-                  : 'min(100%, clamp(300px, 40vw, 620px))', margin:'0 auto 0',
-              '--progress-entrance-delay': `${PLAYER_PROGRESS_ENTRANCE_MS}ms`,
-              opacity: playerVisible ? 1 : 0,
-              /* visibility, а не только opacity: скрытый слайдер всё равно
-                 ловит клики (WebView2 не исключает невидимое из hit-test), а
-                 лежит он поверх сетки главной — клик по карточке в нижней
-                 части экрана проваливался в невидимую дорожку. delay на
-                 показ/скрытие тот же 0.28s/0.1s, что у opacity, чтобы
-                 переключение шло вместе с ней */
-              visibility: playerVisible ? 'visible' : 'hidden',
-              pointerEvents: playerVisible ? 'auto' : 'none',
-              transform: playerVisible ? 'translateY(0)' : 'translateY(10px)',
-              transition: playerVisible
-                ? 'opacity 0.36s ease var(--progress-entrance-delay), transform 0.48s cubic-bezier(0.22,1,0.36,1) var(--progress-entrance-delay), visibility 0s linear var(--progress-entrance-delay)'
-                : 'opacity 0.1s ease, transform 0.1s ease, visibility 0s linear 0.1s',
-            }}>
-              <ProgressBar progressRef={progressRef} audioRef={audioRef} total={track.duration || 0}
-                waveformPath={soundCloudWaveform} classic={classicProgressBar} entranceDelay={PLAYER_PROGRESS_ENTRANCE_MS}
-                signal={progressBarStyle === 'live'} trackId={track.id}
-                onSeek={handleSeek} isPlaying={isPlaying} visible={playerVisible} disabled={partyLocked} positionVersion={partyState.room?.revision}
-                />
-            </div>
-            </div>
-            </div>{/* player-stage-media end: progress stays directly under the artwork */}
-            </div>{/* shared artwork stage; the controls below never switch to a mock transport */}
-            <div className="player-controls-layout">
-            <div data-party-motion="controls" style={{width:'100%'}}>
-            <div data-motion-spatial="" style={{
-              width:'min(100%, clamp(260px, 34vw, 520px))', margin:'0 auto 0',
-              opacity: playerVisible ? 1 : 0,
-              visibility: playerVisible ? 'visible' : 'hidden',
-              pointerEvents: playerVisible ? 'auto' : 'none',
-              transform: playerVisible ? 'translateY(0)' : 'translateY(10px)',
-              transition: playerVisible
-                ? 'opacity 0.36s ease 0.28s, transform 0.48s cubic-bezier(0.22,1,0.36,1) 0.28s, visibility 0s linear 0.28s'
-                : 'opacity 0.1s ease, transform 0.1s ease, visibility 0s linear 0.1s',
-            }}>
-            {(()=>{
-              const SIDE = 'clamp(40px, 5.2vw, 58px)';
-              const SKIP = 'clamp(52px, 6.6vw, 76px)';
-              const SKIP_ICON = 'clamp(25px, 3.2vw, 36px)';
-              return (
-            <div style={{display:'flex', alignItems:'center', gap:8, justifyContent:'center', marginTop:'var(--player-controls-gap)'}}>
-              <TransportButton onClick={handleToggleLyrics} active={lyricsOpen} size={SIDE}>
-                <span aria-hidden="true" className="player-toggle-icon player-lyrics-icon"/>
-              </TransportButton>
-              <TransportButton onClick={handleToggleFx} active={fxOpen} size={SIDE} title={t('eq')}>
-                <span aria-hidden="true" className="player-toggle-icon player-equalizer-icon"/>
-              </TransportButton>
-              <TransportButton onClick={togglePlaybackShuffle} disabled={partyLocked} active={shuffle} size={SIDE}>
-                <span aria-hidden="true" className="player-toggle-icon player-shuffle-icon"/>
-              </TransportButton>
-              <TransportButton onClick={handlePrev} disabled={partyLocked} size={SKIP} title={t('playback_previous')}>
-                <img src="../assets/rewind.png" alt="" style={{width:SKIP_ICON,height:SKIP_ICON,filter:'brightness(0) invert(1)',opacity:0.38}}/>
-              </TransportButton>
-              <PlayBtn isPlaying={isPlaying} onToggle={togglePlayback} disabled={partyLocked}
-                title={partyLocked ? partyLabels(lang).followsHost : t(isPlaying ? 'playback_pause' : 'playback_play')}
-                trackKey={scPlayingTrack ? 'sc:'+scPlayingTrack.id
-                        : (track ? 'loc:'+track.id : null)}/>
-              <TransportButton onClick={handleNext} disabled={partyLocked} size={SKIP} title={t('playback_next')}>
-                <img src="../assets/forward.png" alt="" style={{width:SKIP_ICON,height:SKIP_ICON,filter:'brightness(0) invert(1)',opacity:0.38}}/>
-              </TransportButton>
-              <TransportButton onClick={()=>{ if (partyCanControl()) setRepeat(r=>r==='off'?'all':r==='all'?'one':'off'); }} disabled={partyLocked} active={repeat!=='off'} size={SIDE}>
-                <div aria-hidden="true" className="player-repeat-icons">
-                  <span className="player-toggle-icon player-repeat-icon" style={{opacity:repeat === 'one' ? 0 : 1}}/>
-                  <span className="player-toggle-icon player-repeat-one-icon" style={{opacity:repeat === 'one' ? 1 : 0}}/>
-                </div>
-              </TransportButton>
-              {scPlayingTrack
-                ? <PlayerLikeBtn liked={likedIds.has(scPlayingTrack.id)}
-                    onLike={() => handleLike(scPlayingTrack)} style={{marginLeft:8}}/>
-                : <div style={{width:27, marginLeft:8, flexShrink:0}}/>}
-              <div style={{width:SIDE, flexShrink:0}} aria-hidden="true"/>
-            </div>
-            ); })()}
-            </div>{/* controls wrapper end */}
-            </div>
-            </div>{/* control alignment follows the artwork column only with the library collapsed */}
-          </PartyPlayerLayout>
-        </div>
-
-        {/* volume panel. Скрывается из «Оформление → Элементы интерфейса»:
-            громкость остаётся в микшере Windows, а полоса справа визуально
-            самая «лишняя» из всего плеера */}
-        {!uiHidden.volume && (
-        <div data-motion-spatial="" style={{
-          width:28, flexShrink:0, height:'100%',
-          display:'flex', flexDirection:'column', alignItems:'center',
-          paddingTop:110, paddingBottom:110, paddingRight:5,
-          opacity: playerVisible ? 1 : 0,
-          transform: playerVisible ? 'translateX(0)' : 'translateX(8px)',
-          transition: playerVisible ? 'opacity 0.36s ease 0.44s, transform 0.48s cubic-bezier(0.22,1,0.36,1) 0.44s' : 'opacity 0.1s ease, transform 0.1s ease',
-        }}>
-          <ThinVolumeSlider volume={volume} onChange={handleVolumeCommit} onLiveChange={handleVolumeLive}/>
-        </div>
         )}
-          </div>
+          </PartyPlayerLayout>
         )}
 
         <SettingsView settings={settings} onSettings={setSettings} visible={view==='settings'} onScanTracks={handleScanTracks} onClearFolder={handleClearFolder} onClearCoversCache={handleClearCoversCache} onClearLikesCache={handleClearLikesCache} appAccent={appAccent} winAccent={winAccent} appUpdate={appUpdate} scAuth={settings.soundcloudAuth||null} scSessionExpired={scError === 'expired'} scLogin={scLogin} onScLogin={handleScLogin} onScLogout={handleScLogout} sec={settingsSec} setSec={setSettingsSec} discordStatus={discordStatus} crossfadeFocus={crossfadeFocus}/>
@@ -16251,6 +16288,10 @@ function App() {
           onClose={() => setDlTrack(null)}
           onSaved={handleDlSaved}/>
 
+        {showWhatsNew && <WhatsNewDialog version={appUpdate.currentVersion}
+          notes={showStudioV2 ? t('update_studio_v2') : typeof releaseNotes?.notes === 'string' ? releaseNotes.notes : ''}
+          onDismiss={() => dismissWhatsNew()}
+          onTryStudio={showStudioV2 ? () => dismissWhatsNew(true) : undefined}/>}
         {showUpdateDialog && (
           <AppUpdateDialog version={appUpdate.availableVersion} status={appUpdate.status}
             onInstall={appUpdate.install} onDismiss={() => setDismissedUpdateVersion(appUpdate.availableVersion)}/>

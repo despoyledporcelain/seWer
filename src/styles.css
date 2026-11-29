@@ -293,7 +293,8 @@
     transition:opacity 150ms ease, transform 200ms var(--ease-out);
   }
   .topbar-sidebar-toggle:is(:hover,:focus-visible) img { opacity:0.95; }
-  .topbar-sidebar-toggle[aria-expanded="false"] img { transform:rotate(180deg); }
+  .topbar-sidebar-toggle[data-side="right"][aria-expanded="true"] img,
+  .topbar-sidebar-toggle[data-side="left"][aria-expanded="false"] img { transform:rotate(180deg); }
   @media (prefers-reduced-motion: reduce) {
     .topbar-party-slot, .topbar-sidebar-toggle { transition:none; }
     .topbar-sidebar-toggle img { transition-property:opacity; }
@@ -580,27 +581,6 @@
   .player-transport-button[data-reduced-motion="true"]::after {
     transform:none;
     transition-property:opacity;
-  }
-
-  .player-toggle-icon {
-    display:block;
-    width:clamp(18px, 2.2vw, 26px);
-    aspect-ratio:1;
-    background:currentColor;
-    mask:var(--player-toggle-icon) center / contain no-repeat;
-  }
-  .player-lyrics-icon { --player-toggle-icon:url('/assets/textt.png'); }
-  .player-equalizer-icon { --player-toggle-icon:url('/assets/equalizer.png'); }
-  .player-shuffle-icon { --player-toggle-icon:url('/assets/shuffle.png'); }
-  .player-repeat-icon { --player-toggle-icon:url('/assets/repeat.png'); }
-  .player-repeat-one-icon { --player-toggle-icon:url('/assets/repeat1.png'); }
-  .player-repeat-icons { display:grid; }
-  .player-repeat-icons .player-toggle-icon {
-    grid-area:1 / 1;
-    transition:opacity 200ms var(--ease-out);
-  }
-  @media (forced-colors: active) {
-    .player-toggle-icon { forced-color-adjust:none; }
   }
 
   .player-play-button {
@@ -996,8 +976,6 @@
   .st-eq i:nth-child(2) { animation-delay:0.25s; }
   .st-eq i:nth-child(3) { animation-delay:0.5s; }
   @keyframes stEq { 0%, 100% { transform:scaleY(0.35); } 50% { transform:scaleY(1); } }
-  .track-row { background:none; transition:background 0.15s ease; }
-  .track-row:not(.active):hover { background:rgba(255,255,255,0.03); }
   /* строка источника текста песни: стрелки порядка приглушены и раскрываются
      при наведении. Раньше они стояли в каждой строке одинаково заметные и
      превращали список из пяти пунктов в пять пар кнопок. */
@@ -1110,7 +1088,6 @@
     width:min(100%,min(58vh,38vw)); aspect-ratio:1; border-radius:16px;
     background:transparent;
   }
-  .lyrics-fullscreen-art img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
   .lyrics-fullscreen-lines-slot {
     align-self:center; min-width:0; width:100%; height:min(76vh,100%); max-height:100%;
   }
@@ -1501,6 +1478,7 @@
   -webkit-app-region:no-drag;
 }
 .app-update-dialog::backdrop { background:rgba(10,10,15,0.64); }
+.app-release-notes { max-height:min(46vh, 280px); overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 .app-update-heading { display:flex; align-items:center; gap:14px; }
 .app-update-symbol {
   display:grid;

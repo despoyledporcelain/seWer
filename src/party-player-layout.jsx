@@ -9,21 +9,26 @@ export class PartyLayout extends React.Component {
   animations = new Set();
 
   getSnapshotBeforeUpdate(previous) {
-    if (previous.libraryCollapsed !== this.props.libraryCollapsed
-      || previous.open === this.props.open && previous.controlsAligned === this.props.controlsAligned
-      || !previous.enabled || !this.props.enabled) return null;
+    const { open, libraryCollapsed, enabled } = this.props;
+    const roomChanged = previous.open !== open;
+    const libraryChanged = previous.libraryCollapsed !== libraryCollapsed;
+    if ((!roomChanged && !libraryChanged) || !previous.enabled || !enabled) return null;
     return snapshotPartyPlayer(this.root.current);
   }
 
   componentDidUpdate(previous, state, snapshot) {
     if (previous.open !== this.props.open || previous.libraryCollapsed !== this.props.libraryCollapsed
-      || previous.controlsAligned !== this.props.controlsAligned || previous.enabled !== this.props.enabled
+      || previous.enabled !== this.props.enabled
       || previous.reduced !== this.props.reduced || previous.instant !== this.props.instant) {
       if (!this.props.enabled) {
         cancelPartyPlayerMotion(this.animations);
         return;
       }
-      animatePartyPlayer(snapshot, this.root.current, { ...this.props, layoutOnly: previous.open === this.props.open }, this.animations);
+      animatePartyPlayer(snapshot, this.root.current, {
+        ...this.props,
+        roomChanged:previous.open !== this.props.open,
+        libraryChanged:previous.libraryCollapsed !== this.props.libraryCollapsed,
+      }, this.animations);
     }
   }
 
@@ -33,7 +38,9 @@ export class PartyLayout extends React.Component {
 
   render() {
     return <div ref={this.root} className={this.props.className} style={this.props.style}
-      data-party-controls-aligned={this.props.controlsAligned ? 'true' : 'false'}>{this.props.children}</div>;
+      data-player-compact={!!this.props.open && !this.props.libraryCollapsed}
+      data-player-layout={this.props.playerLayout} data-player-active={this.props.visible}
+      inert={this.props.visible === false ? '' : undefined}>{this.props.children}</div>;
   }
 }
 

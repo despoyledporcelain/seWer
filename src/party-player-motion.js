@@ -1,6 +1,13 @@
 export const PARTY_PLAYER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const cleanups = new WeakMap();
 
+function readPanel(root, element) {
+  const rect = element?.getBoundingClientRect();
+  if (!rect?.width || !rect.height) return null;
+  const opacity = root.ownerDocument?.defaultView?.getComputedStyle(element).opacity;
+  return { rect, opacity:opacity == null ? 1 : Number(opacity) };
+}
+
 // Capture the rendered frame before React switches the grid. This also captures
 // an interrupted flight, so a quick second click reverses without a jump.
 export function snapshotPartyPlayer(root) {
@@ -9,14 +16,16 @@ export function snapshotPartyPlayer(root) {
   const elements = new Map(motionElements.map(element => [element, {
     rect: element.getBoundingClientRect(),
   }]));
-  const sidebar = root.querySelector('.party-sidebar');
-  const rect = sidebar?.getBoundingClientRect();
-  const opacity = sidebar && root.ownerDocument?.defaultView?.getComputedStyle(sidebar).opacity;
-  const artwork = root.ownerDocument?.querySelector('[data-party-shared-art]');
+  const library = root.querySelector('.player-library-shell');
+  const libraryPanel = library?.parentElement;
+  const artwork = root.querySelector('[data-party-shared-art]');
   const artworkRect = artwork?.getBoundingClientRect();
-  return { elements, artwork, artworkRect, sidebar: rect?.width && rect?.height ? {
-    element: sidebar, rect, opacity: opacity == null ? 1 : Number(opacity),
-  } : null };
+  return {
+    elements, artwork, artworkRect,
+    sidebar:readPanel(root, root.querySelector('.party-sidebar')),
+    library:libraryPanel && (libraryPanel.offsetWidth > 0 || libraryPanel.style.overflow === 'visible')
+      ? readPanel(root, library) : null,
+  };
 }
 
 export function cancelPartyPlayerMotion(animations) {
@@ -29,24 +38,13 @@ export function cancelPartyPlayerMotion(animations) {
   animations.clear();
 }
 
-// Measure the slot without transforms, then move the real artwork over it.
-export function animatePartyPlayer(snapshot, root, { open, instant, reduced, layoutOnly = false }, animations) {
+// Use the slot as the endpoint. The artwork inherits its layout from that slot.
+export function animatePartyPlayer(snapshot, root, { open, instant, reduced, roomChanged = true, libraryChanged = false, libraryCollapsed }, animations) {
   cancelPartyPlayerMotion(animations);
-  const sharedArt = root.ownerDocument?.querySelector('[data-party-shared-art]');
+  const sharedArt = root.querySelector('[data-party-shared-art]');
   const artSlot = root.querySelector('#player-album-art');
   const artRect = artSlot?.getBoundingClientRect();
-  if (sharedArt && artRect?.width && artRect.height) {
-    Object.assign(sharedArt.style, {
-      left: `${artRect.left}px`, top: `${artRect.top}px`,
-      width: `${artRect.width}px`, height: `${artRect.height}px`,
-    });
-  }
-  const libraryPanel = root.ownerDocument?.querySelector('[data-player-library-panel]');
-  const libraryMoving = libraryPanel?.getAnimations?.().some(animation =>
-    animation.transitionProperty === 'width' &&
-    (animation.pending || animation.playState === 'running'));
-  // The artwork observer already follows the changing slot during a width transition.
-  if (!snapshot || instant || reduced || libraryMoving) return;
+  if (!snapshot || instant || reduced) return;
 
   const play = (element, frames, options, cleanup = () => {}) => {
     if (!element.animate) { cleanup(); return; }
@@ -82,39 +80,58 @@ export function animatePartyPlayer(snapshot, root, { open, instant, reduced, lay
   for (const [element, rect] of after) {
     const { rect: old } = snapshot.elements.get(element);
     if (!rect.width || !rect.height || !old.width || !old.height) continue;
-    const dx = old.left + old.width / 2 - rect.left - rect.width / 2;
-    const dy = old.top - rect.top;
-    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+    const kind = element.getAttribute('data-party-motion');
+    const topLeft = kind === 'surface' || kind === 'seek';
+    const isControl = kind === 'control';
+    const dx = old.left - rect.left + (topLeft ? 0 : (old.width - rect.width) / 2);
+    const dy = old.top - rect.top + (isControl ? (old.height - rect.height) / 2 : 0);
+    const sx = topLeft || isControl ? old.width / rect.width : 1;
+    const sy = kind === 'surface' || isControl ? old.height / rect.height : 1;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.001 && Math.abs(sy - 1) < 0.001) continue;
     play(element, [
-      { transform: `translate(${dx}px, ${dy}px)` },
-      { transform: 'translate(0, 0)' },
+      { translate:`${dx}px ${dy}px`, scale:`${sx} ${sy}` },
+      { translate:'0px 0px', scale:'1 1' },
     ], { duration: open ? 280 : 240 });
   }
 
-  if (layoutOnly) return; // Library alignment must not restart the room's fade.
-  const sidebar = root.querySelector('.party-sidebar');
-  if (!sidebar?.animate) return;
-  if (open && !sidebar.hidden) {
-    const rect = sidebar.getBoundingClientRect();
-    const previous = snapshot.sidebar;
-    const dx = previous ? previous.rect.left - rect.left : -8;
-    const dy = previous ? previous.rect.top - rect.top : 0;
-    play(sidebar, [
-      { opacity: previous?.opacity ?? 0, transform: `translate(${dx}px, ${dy}px)` },
-      { opacity: 1, transform: 'translate(0, 0)' },
-    ], { duration: 200, delay: previous ? 0 : 40, fill: 'backwards' });
-  } else if (snapshot.sidebar && sidebar.hidden) {
-    // Retain only the outgoing visual in its old spot. hidden/aria-hidden/inert
-    // already remove the closed room from interaction and accessibility.
-    const { rect, opacity } = snapshot.sidebar;
-    const parent = sidebar.parentElement.getBoundingClientRect();
-    const pinned = { display: 'flex', position: 'absolute', left: `${rect.left - parent.left}px`,
-      top: `${rect.top - parent.top}px`, width: `${rect.width}px`, height: `${rect.height}px` };
-    const previous = Object.fromEntries(Object.keys(pinned).map(key => [key, sidebar.style[key]]));
-    Object.assign(sidebar.style, pinned);
-    play(sidebar, [
-      { opacity, transform: 'translate(0, 0)' },
-      { opacity: 0, transform: 'translate(-8px, 0)' },
-    ], { duration: 160 }, () => Object.assign(sidebar.style, previous));
+  function animatePanel(panel, previous, visible, clipped = false) {
+    if (!panel?.animate) return;
+    const parent = panel.parentElement;
+    const slide = parent.dataset?.side === 'right' ? 16 : -16;
+    if (visible) {
+      const rect = panel.getBoundingClientRect();
+      const dx = previous ? previous.rect.left - rect.left : slide;
+      const dy = previous ? previous.rect.top - rect.top : 0;
+      play(panel, [
+        { opacity:previous?.opacity ?? 0, transform:`translate(${dx}px, ${dy}px)` },
+        { opacity:1, transform:'translate(0, 0)' },
+      ], { duration:200, delay:previous || clipped ? 0 : 40, fill:'backwards' });
+    } else if (previous) {
+      // Release layout space immediately and keep the inert panel visible until it fades out.
+      const { rect, opacity } = previous;
+      const bounds = parent.getBoundingClientRect();
+      const pinned = { position:'absolute', left:`${rect.left - bounds.left}px`,
+        top:`${rect.top - bounds.top}px`, width:`${rect.width}px`, height:`${rect.height}px` };
+      if (!clipped) pinned.display = 'flex';
+      const oldStyle = Object.fromEntries(Object.keys(pinned).map(key => [key, panel.style[key]]));
+      const oldOverflow = parent.style.overflow;
+      if (clipped) parent.style.overflow = 'visible';
+      Object.assign(panel.style, pinned);
+      play(panel, [
+        { opacity, transform:'translate(0, 0)' },
+        { opacity:0, transform:`translate(${slide}px, 0)` },
+      ], { duration:160 }, () => {
+        Object.assign(panel.style, oldStyle);
+        if (clipped) parent.style.overflow = oldOverflow;
+      });
+    }
+  }
+
+  if (roomChanged || (open && snapshot.sidebar?.opacity < 1)) {
+    const sidebar = root.querySelector('.party-sidebar');
+    animatePanel(sidebar, snapshot.sidebar, open && !sidebar?.hidden);
+  }
+  if (libraryChanged) {
+    animatePanel(root.querySelector('.player-library-shell'), snapshot.library, !libraryCollapsed, true);
   }
 }

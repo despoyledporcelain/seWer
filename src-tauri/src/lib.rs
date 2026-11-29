@@ -36,6 +36,8 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutSt
 
 const B64: base64::engine::general_purpose::GeneralPurpose =
     base64::engine::general_purpose::STANDARD;
+const PANEL_KINDS: [&str; 3] = ["equalizer", "lyrics", "party"];
+const PANEL_SIDES: [&str; 2] = ["right", "left"];
 const COVER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36";
 
 /// состояние, общее для всех команд
@@ -93,6 +95,16 @@ fn minimize_to_tray() -> bool {
         .unwrap_or(false)
 }
 
+fn external_panels(app: &AppHandle) -> impl Iterator<Item = tauri::WebviewWindow> + '_ {
+    app.webview_windows().into_values().filter(|panel| panel.label().starts_with("panel-"))
+}
+
+fn close_external_panels(app: &AppHandle) {
+    for panel in external_panels(app) {
+        let _ = panel.close();
+    }
+}
+
 /// Выход уже пошёл. Ставится в [`exit_now`] первым делом: повторный крестик
 /// или трей-«Выйти» во время очистки не должен запускать вторую задачу выхода
 /// и второй `discord::Cmd::SetEnabled(false)`.
@@ -118,6 +130,7 @@ fn exit_now(app: &AppHandle) {
     if EXITING.swap(true, Ordering::SeqCst) {
         return;
     }
+    close_external_panels(app);
     /* приложение для пользователя закрыто здесь, одним кадром. остальное —
        уже его личные дела с discord, и они не должны держать окно */
     if let Some(w) = app.get_webview_window("main") {
@@ -222,6 +235,20 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "main"
+                && matches!(event, WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. })
+            {
+                if let Some(main) = window.get_webview_window("main") {
+                    for panel in external_panels(window.app_handle()) {
+                        let _ = place_external_panel(&main, &panel);
+                    }
+                }
+            }
+            if matches!(event, WindowEvent::Destroyed) {
+                if let Some((kind, _)) = window.label().strip_prefix("panel-").and_then(|label| label.rsplit_once('-')) {
+                    let _ = window.emit_to("main", "external-panel-closed", kind);
+                }
+            }
             /* DWM пересчитывает цвет рамки при активации окна, и после
                включённого материала (он сбрасывает DWMWA_BORDER_COLOR при
                установке — см. backdrop::apply) система успевает вернуть рамку
@@ -248,6 +275,7 @@ pub fn run() {
                 }
                 api.prevent_close();
                 if minimize_to_tray() {
+                    close_external_panels(window.app_handle());
                     let _ = window.hide();
                 } else {
                     exit_now(window.app_handle());
@@ -260,6 +288,7 @@ pub fn run() {
                 sc_waveform::sc_waveform,
                 win_minimize,
                 win_close,
+                set_external_panel,
                 dialog_select_folder,
                 dialog_select_image,
                 scan_music_folder,
@@ -375,7 +404,12 @@ fn register_media_keys(app: &AppHandle) {
 /// проверки означало бы тумблер, который ничего не делает (см. backdrop.rs).
 #[tauri::command(rename = "set-window-effect")]
 fn set_window_effect(window: tauri::WebviewWindow, effect: String) -> bool {
-    backdrop::apply(&window, effect == "mica")
+    let mica = effect == "mica";
+    let applied = backdrop::apply(&window, mica);
+    for panel in external_panels(window.app_handle()) {
+        backdrop::apply(&panel, mica && applied);
+    }
+    applied
 }
 
 /// Акцент Windows для тонировки обложек. `None` — система не отдала цвет;
@@ -450,12 +484,88 @@ fn win_close(app: AppHandle) {
        закрываемся. close() сам вызвал бы CloseRequested ещё раз, поэтому
        решение принимаем здесь */
     if minimize_to_tray() {
+        close_external_panels(&app);
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.hide();
         }
     } else {
         exit_now(&app);
     }
+}
+
+fn place_external_panel(main: &tauri::WebviewWindow, panel: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let scale = main.scale_factor()?;
+    let px = |logical: f64| (logical * scale).round() as i32;
+    let origin = main.outer_position()?;
+    let size = main.outer_size()?;
+    let mut width = px(248.0);
+    let mut height = (size.height as i32 - px(82.0)).max(1);
+    let right = origin.x + size.width as i32 + px(12.0);
+    let left = panel.label().ends_with("-left");
+    let mut x = if left { origin.x - px(12.0) - width } else { right };
+    let mut y = origin.y + px(62.0);
+    if let Some(monitor) = main.current_monitor()? {
+        let area = monitor.work_area();
+        let left_edge = area.position.x;
+        let right_edge = left_edge + area.size.width as i32;
+        let bottom = area.position.y + area.size.height as i32;
+        width = width.min(area.size.width as i32);
+        height = height.min(area.size.height as i32);
+        if left { x = origin.x - px(12.0) - width; }
+        x = x.clamp(left_edge, right_edge - width);
+        y = y.clamp(area.position.y, bottom - height);
+    }
+    panel.set_size(tauri::PhysicalSize::new(width as u32, height as u32))?;
+    panel.set_position(tauri::PhysicalPosition::new(x, y))
+}
+
+#[tauri::command(rename = "set-external-panel")]
+async fn set_external_panel(app: AppHandle, kind: String, open: bool, english: bool, mica: bool) -> Result<bool, String> {
+    if !PANEL_KINDS.contains(&kind.as_str()) {
+        return Err("invalid_panel".into());
+    }
+    let prefix = format!("panel-{kind}-");
+    if let Some(panel) = external_panels(&app).find(|panel| panel.label().starts_with(&prefix)) {
+        panel.close().map_err(|error| error.to_string())?;
+        return Ok(false);
+    }
+    if !open { return Ok(false); }
+
+    let main = app.get_webview_window("main").ok_or("main window unavailable")?;
+    let side = PANEL_SIDES.into_iter().find(|side| !external_panels(&app).any(|panel| panel.label().ends_with(side)))
+        .ok_or("panel_limit")?;
+    let title = match (kind.as_str(), english) {
+        ("lyrics", true) => "Lyrics",
+        ("lyrics", false) => "Текст песни",
+        ("party", true) => "Listening rooms",
+        ("party", false) => "Комнаты",
+        (_, true) => "Equalizer",
+        (_, false) => "Эквалайзер",
+    };
+    let panel = tauri::WebviewWindowBuilder::new(
+        &app,
+        format!("{prefix}{side}"),
+        tauri::WebviewUrl::App(format!("index.html#panel-{kind}").into()),
+    )
+    .title(format!("{title} · seWer"))
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .visible(false)
+    .resizable(false)
+    .skip_taskbar(true)
+    .owner(&main)
+    .and_then(|builder| builder.build())
+    .map_err(|error| error.to_string())?;
+    backdrop::apply(&panel, mica);
+    place_external_panel(&main, &panel)
+        .and_then(|_| panel.show())
+        .and_then(|_| panel.set_focus())
+        .map(|_| true)
+        .map_err(|error| {
+            let _ = panel.close();
+            error.to_string()
+        })
 }
 
 // ── локальная библиотека ──────────────────────────────────────────────────

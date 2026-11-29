@@ -1,4 +1,4 @@
-/* Rooms live inside the player stage. No overlay, duplicate artwork or second transport. */
+/* Shared player geometry and listening-room controls. */
 .party-icon {
   display:block; width:18px; height:18px; flex-shrink:0; background:currentColor;
   -webkit-mask:url('/assets/party.png') center / contain no-repeat;
@@ -60,20 +60,11 @@
   .player-info[data-visible="true"] { opacity:0; transform:translateY(14px); }
 }
 [data-party-motion="art"] { transform-origin:0 0; max-width:var(--player-art-limit); }
-[data-party-motion="progress"] {
+.player-progress-layout {
   height:var(--player-progress-height);
   display:grid; align-items:center;
 }
-.player-stage-party .player-stage-progress { max-width:var(--player-art-limit); }
-.player-stage-party .player-stage-media { align-self:end; }
-.player-controls-layout { width:100%; display:grid; grid-template-columns:minmax(0, 1fr); }
-.player-composition > .player-controls-layout { flex:none; }
-.player-controls-layout > [data-party-motion="controls"] { grid-column:-2 / -1; min-width:0; }
-.player-stage-party,
-.player-composition[data-party-controls-aligned="true"] .player-controls-layout {
-  display:grid; grid-template-columns:clamp(184px, 30cqw, 224px) minmax(0, 1fr);
-  column-gap:clamp(16px, 4cqw, 32px); align-items:center;
-}
+.player-controls-layout { width:100%; flex:none; }
 .party-sidebar {
   --party-muted:rgba(237,237,244,.68);
   --party-dim:rgba(237,237,244,.52);
@@ -181,9 +172,7 @@
   }
   .party-avatar-invite { outline-color:color-mix(in oklch, var(--text) 14%, transparent); }
 }
-@container (max-width:470px) {
-  .player-stage-party,
-  .player-composition[data-party-controls-aligned="true"] .player-controls-layout { grid-template-columns:164px minmax(0,1fr); column-gap:16px; }
+@container (max-width:205px) {
   .party-header { gap:4px; }
   .party-header-title { gap:4px; font-size:var(--fs-xs); }
   .party-lobby h2 { font-size:24px; }

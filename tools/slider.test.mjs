@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { sliderFraction, sliderValue, pointerFraction } from '../src/slider.js';
+import { findNode, hookHarness } from './motion-harness.mjs';
 
 test('horizontal and vertical pointer positions are bounded and respect the native thumb inset', () => {
   const rect = { left: 10, top: 20, width: 114, height: 100 };
@@ -65,6 +66,40 @@ test('EQ drag remains continuous between value steps and commits the last positi
   assert.deepEqual(t.values, [0]);
   assert.equal(t.frames.size, 0);
   assert.equal(t.positions.at(-1), 0.5);
+});
+
+test('player volume applies drag changes live and commits on release or keyboard input', () => {
+  const begin = app.indexOf('const VOL_GAMMA');
+  const end = app.indexOf('/* ── Album Art', begin);
+  const listeners = new Map(), applied = [], committed = [];
+  const harness = hookHarness(app.slice(begin, end) + '\nexport { PlaybackVolume };', {}, {
+    window: {
+      addEventListener: (event, callback) => listeners.set(event, callback),
+      removeEventListener: event => listeners.delete(event),
+    },
+  });
+  const component = harness.render(harness.exports.PlaybackVolume, {
+    volume: 0.7, label: 'Volume', onLiveChange: value => applied.push(value), onChange: value => committed.push(value),
+  });
+  const input = findNode(component, node => node.type === 'input');
+  const volumeReadout = findNode(component, node => node.type === 'span' && node.ref).ref.current;
+  assert.equal(volumeReadout.textContent, `${Math.round(Math.pow(0.7, 1 / 2.2) * 100)}%`);
+  const element = input.ref.current;
+  input.props.onPointerDown({ isPrimary: true, button: 0, pointerId: 3 });
+  element.valueAsNumber = 50;
+  input.props.onChange({ currentTarget: element });
+  assert.equal(volumeReadout.textContent, '50%');
+  assert.deepEqual(applied, [Math.pow(0.5, 2.2)]);
+  assert.deepEqual(committed, []);
+  listeners.get('pointerup')({ type: 'pointerup', pointerId: 3 });
+  assert.deepEqual(committed, applied);
+
+  element.valueAsNumber = 80;
+  input.props.onChange({ currentTarget: element });
+  assert.equal(volumeReadout.textContent, '80%');
+  assert.deepEqual(committed, [Math.pow(0.5, 2.2), Math.pow(0.8, 2.2)]);
+  harness.unmount();
+  assert.equal(listeners.size, 0);
 });
 
 test('speed keyboard steps accumulate before render, and reset cancels stale drag updates', () => {

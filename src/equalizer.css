@@ -1,20 +1,39 @@
 /* One instrument, not seven separate cards. The accent follows the artwork theme. */
 .fx-panel {
+  container-type:inline-size;
   --eq-muted:color-mix(in oklch, var(--text) 48%, transparent);
   --eq-faint:color-mix(in oklch, var(--text) 25%, transparent);
   --eq-wash:color-mix(in oklch, var(--text) 4%, transparent);
 }
 .fx-panel button { font-family:inherit; -webkit-app-region:no-drag; }
-.fx-panel-header { display:flex; align-items:center; justify-content:space-between; margin:10px 14px 0; min-height:28px; flex-shrink:0; }
-.fx-panel-label { font-size:var(--fs-eyebrow); font-weight:600; letter-spacing:.13em; text-transform:uppercase; color:var(--eq-muted); }
-.fx-close, .eq-power, .eq-reset {
+.fx-window {
+  position:fixed;
+  inset:0;
+  overflow:hidden;
+  border-radius:max(16px, var(--radius));
+  background:
+    linear-gradient(color-mix(in oklch, var(--text) 5%, transparent), color-mix(in oklch, var(--text) 5%, transparent)),
+    var(--bg-image) var(--bg);
+  box-shadow:inset 0 0 0 1px color-mix(in oklch, var(--text) 13%, transparent);
+}
+.fx-window .fx-panel-body { padding:16px 14px; }
+.fx-window[data-mica] {
+  border-radius:8px;
+  background-color:rgba(10, 10, 15, 0.10);
+}
+.fx-window > .party-sidebar {
+  height:100%;
+  padding:14px 12px;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+.eq-power, .eq-reset {
   display:flex; align-items:center; justify-content:center; border:0; cursor:pointer;
   background:transparent; color:var(--eq-muted);
   transition:color 160ms ease, background-color 160ms ease, transform 160ms cubic-bezier(.22,1,.36,1);
 }
-.fx-close { width:28px; height:28px; border-radius:9px; }
-.fx-close:hover { background:var(--eq-wash); color:var(--text); }
-.fx-close:active, .eq-power:active, .eq-reset:active { transform:scale(.94); }
+.eq-power:active, .eq-reset:active { transform:scale(.94); }
 .fx-panel-body { flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; gap:16px; padding:14px 14px 16px; overflow-x:hidden; overflow-y:auto; }
 .eq-instrument { flex-shrink:0; }
 .eq-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
@@ -92,6 +111,11 @@
 .fx-panel button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .settings-crossfade-target { outline:none; }
 .settings-crossfade-highlight { position:absolute; inset:0; border-radius:inherit; background:var(--accent); opacity:0; pointer-events:none; }
+@container (max-width:205px) {
+  .fx-panel-body { padding-inline:9px; }
+  .eq-heading h2 { font-size:var(--fs-lg); }
+  .eq-presets { grid-template-columns:repeat(2,minmax(0,1fr)); margin:9px 0 12px; }
+}
 @media (max-height:580px) {
   .fx-panel-body { gap:12px; padding-top:10px; }
   .eq-presets { margin:12px 0 14px; }
@@ -101,7 +125,7 @@
 @media (prefers-reduced-motion:reduce) {
   .fx-panel, .fx-panel *, .fx-panel *::before, .fx-panel *::after { transition:color 160ms ease, background-color 160ms ease, opacity 120ms ease-out !important; }
   /* Inner grips only: outer fader/rail transforms still position the true value. */
-  .fx-close:active, .eq-power:active, .eq-reset:active, .eq-preset:active,
+  .eq-power:active, .eq-reset:active, .eq-preset:active,
   .eq-instrument .eq-fader:hover .eq-thumb, .eq-instrument .eq-fader:active .eq-thumb,
   .fx-crossfade-link:hover svg, .fx-crossfade-link:active svg { transform:none !important; }
 }

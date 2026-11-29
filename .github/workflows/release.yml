@@ -53,5 +53,12 @@ jobs:
           if ($manifest.version -cnotin @($env:GITHUB_REF_NAME, $env:GITHUB_REF_NAME.Substring(1)) -or !$windows.signature -or !$windows.url) {
             throw 'Updater manifest is missing the signed Windows x64 installer'
           }
+          $notes = gh release view $env:GITHUB_REF_NAME --json body
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read release notes' }
+          $manifest | Add-Member -NotePropertyName notes -NotePropertyValue (($notes | ConvertFrom-Json).body) -Force
+          $manifestPath = Join-Path $env:RUNNER_TEMP 'latest.json'
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM
+          gh release upload $env:GITHUB_REF_NAME $manifestPath --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not attach release notes to the updater manifest' }
           gh release edit $env:GITHUB_REF_NAME --draft=false
           if ($LASTEXITCODE -ne 0) { throw 'Could not publish the release' }

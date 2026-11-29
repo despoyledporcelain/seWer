@@ -91,7 +91,7 @@ test('reduced hero skips travel, preference changes settle an active flight and 
 function sharedCoverHarness(overrides = {}) {
   const normalized = app.replace(/\r\n/g, '\n');
   const begin = normalized.indexOf('  const completedEntryFlightRef =');
-  const end = normalized.indexOf('  useLayoutEffect(() => {\n    const measure = () => {', begin);
+  const end = normalized.indexOf('  useEffect(() => {\n    if (!fullScreen || !synced || !open)', begin);
   assert.ok(begin > 0 && end > begin);
   const cover = animationElement(), events = [], clock = fakeClock();
   const track = { id: 1, coverUrl: 'cover' };
@@ -104,7 +104,6 @@ function sharedCoverHarness(overrides = {}) {
     + normalized.slice(begin, end) + '}', {}, {
     fullScreen:false, fullscreenFlightStart:null, sharedCoverRef:{ current:cover },
     HERO_DUR_MS:430, HERO_EASE:options.easing,
-    setSharedCoverRect: value => { state.rect = value; },
     setSharedCoverMotion: value => { state.sharedCoverMotion = typeof value === 'function' ? value(state.sharedCoverMotion) : value; },
     onEntryCoverFlightStart: () => events.push('entry-start'),
     onEntryCoverFlightComplete: () => events.push('entry-complete'),
@@ -364,6 +363,12 @@ test('progress clips the track waveform at the decoder position and keeps seekin
   assert.equal(findNode(tree, node => node.props?.className === 'player-progress-tooltip'), null);
   hit.props.onMouseDown({ clientX: 205 }); tree = harness.render(harness.exports.ProgressBar, props);
   assert.deepEqual(seeks, [0.25]); assert.equal(rail.props['data-motion-position'], '');
+  let keyHandled = false;
+  hit.props.onKeyDown({ key: 'ArrowLeft', preventDefault() { keyHandled = true; } });
+  assert.equal(keyHandled, true);
+  assert.equal(seeks.at(-1), 0.7);
+  hit.props.onKeyDown({ key: 'End', preventDefault() {} });
+  assert.equal(seeks.at(-1), 1);
   assert.equal(findNode(tree, node => node.props?.className === 'player-wave').props['data-engaged'], true);
   props.classic = true; props.isPlaying = false;
   tree = harness.render(harness.exports.ProgressBar, props);
@@ -501,12 +506,20 @@ test('live wave replaces a stale capture when the window returns to the foregrou
   const clock = fakeClock();
   const document = new EventTarget(), window = new EventTarget();
   const captures = [], disposed = [];
+  let resizeTrack;
   document.hidden = false;
   const audio = { currentTime: 1, duration: 10, readyState: 2 };
   const harness = hookHarness(`${app.slice(begin, end)}\nexport { ProgressBar };`, {}, {
     useReducedMotion: () => false, fmt: String, document, window,
     requestAnimationFrame: fn => clock.setTimeout(() => fn(clock.now), 16), cancelAnimationFrame: clock.clearTimeout,
-    ResizeObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback; }
+      observe(track) {
+        resizeTrack = width => { track.offsetWidth = width; this.callback(); };
+        resizeTrack(266);
+      }
+      disconnect() {}
+    },
     connectPlaybackAnalyser(element, { refreshCapture }) {
       assert.equal(element, audio);
       const capture = { stale: false, refreshCapture };
@@ -521,12 +534,20 @@ test('live wave replaces a stale capture when the window returns to the foregrou
   });
   const tree = harness.render(harness.exports.ProgressBar, {
     progressRef: { current: 0.1 }, audioRef: { current: audio }, total: 10,
-    visible: true, isPlaying: true, signal: true,
+    visible: true, isPlaying: true, signal: true, denseSignal: true,
   });
   const path = findNode(tree, node => node.type === 'path').ref.current;
   path.setAttribute = (key, value) => { path[key] = value; };
   clock.advance(48);
-  assert.ok(path.d);
+  const countStrokes = () => (path.d.match(/M/g) || []).length;
+  assert.equal(countStrokes(), 39);
+  resizeTrack(700);
+  clock.advance(48);
+  assert.equal(countStrokes(), 101);
+  resizeTrack(1800);
+  clock.advance(48);
+  assert.equal(countStrokes(), 129);
+  assert.equal(captures.length, 1, 'resizing reuses the active capture');
   const [first] = captures;
   first.stale = true;
   document.hidden = true;
@@ -608,32 +629,37 @@ test('the live wave taps the track before volume and shares an existing element 
   assert.equal(audio.volume, 0);
 });
 
-test('shared artwork follows the sidebar even when its slot changes position only', () => {
-  const start = app.lastIndexOf('  useLayoutEffect(() => {', app.indexOf('const libraryPanel = document.getElementById'));
-  const end = app.indexOf('partyLayoutOpen, partyControlsAligned]);', start) + 'partyLayoutOpen, partyControlsAligned]);'.length;
-  const slot = { left: 350, getBoundingClientRect() { return { left: this.left, top: 50, width: 300, height: 300 }; } };
-  const sidebar = {};
-  const cover = { style: {} };
-  const observed = new Map();
-  const harness = hookHarness(`export function Setup() { ${app.slice(start, end)} }`, {}, {
-    sharedCoverMotion: null, sharedCoverRef: { current: cover }, fullscreenArtRef: { current: null },
-    fullScreen: false, track: { id: 1 }, inPlayer: true,
-    partyLayoutOpen: false, partyControlsAligned: false,
-    document: { getElementById: id => id === 'player-album-art' ? slot : sidebar },
-    window: { addEventListener() {}, removeEventListener() {} },
-    ResizeObserver: class {
-      constructor(callback) { this.callback = callback; }
-      observe(element) { observed.set(element, this.callback); }
-      disconnect() { observed.clear(); }
+test('the same artwork host is attached to its slot before and after flights', () => {
+  const setup = app.slice(app.indexOf('  const [sharedCoverHost]'), app.indexOf('  const [readyCoverKey'));
+  const effects = app.slice(app.indexOf('  const coverInFlight ='), app.indexOf('  const setSharedCoverNode'));
+  assert.ok(setup && effects);
+  const placements = [];
+  const slot = name => ({ appendChild(host) { host.parentNode = this; placements.push([name, host]); } });
+  const player = slot('player'), fullscreen = slot('fullscreen'), overlay = slot('overlay');
+  const harness = hookHarness(`export function Setup(fullScreen, sharedCoverMotion) {
+    ${setup}${effects} return { host:sharedCoverHost }; }`, {}, {
+    fullscreenArtRef: { current:fullscreen },
+    document: {
+      createElement: () => ({ remove() { this.parentNode = null; } }),
+      getElementById: id => id === 'player-album-art' ? player : overlay,
     },
   });
-  harness.render(harness.exports.Setup);
-  assert.equal(cover.style.left, '350px');
-  slot.left = 310; observed.get(sidebar)();
-  assert.equal(cover.style.left, '310px');
-  assert.equal(cover.style.width, '300px');
+  const render = (...args) => harness.render(harness.exports.Setup, ...args).host;
+  const host = render(false, null);
+  assert.equal(host.parentNode, player);
+  assert.equal(render(false, null), host);
+  assert.equal(placements.length, 1, 'repaints during ordinary playback leave the host attached');
+  render(true, {});
+  assert.equal(host.parentNode, overlay);
+  render(true, null);
+  assert.equal(host.parentNode, fullscreen);
+  render(false, {});
+  assert.equal(host.parentNode, overlay);
+  render(false, null);
+  assert.equal(host.parentNode, player);
+  assert.ok(placements.every(([, node]) => node === host));
   harness.unmount();
-  assert.equal(observed.size, 0);
+  assert.equal(host.parentNode, null);
 });
 
 test('fullscreen lyrics moves one metadata layer and hides the player copy until handoff', () => {

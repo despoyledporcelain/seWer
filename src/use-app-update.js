@@ -69,7 +69,7 @@ export function useAppUpdate(beforeInstall) {
         next.downloaded = true;
       }
       setStatus('installing');
-      await beforeInstall();
+      await beforeInstall(next.package.version, next.package.body);
       await next.package.install({ restartAfterInstall: true });
     } catch (error) {
       console.warn('Update installation failed', error);

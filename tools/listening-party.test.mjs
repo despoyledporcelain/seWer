@@ -11,6 +11,7 @@ import { snapshotPartyPlayer, animatePartyPlayer, cancelPartyPlayerMotion, PARTY
 const { initialPartyState, partyReducer, cleanPartyCode, validPartyCode, sharedPartyTrack } = model;
 const source = readFileSync(new URL('../src/listening-party.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/listening-party.css', import.meta.url), 'utf8');
+const playerCss = readFileSync(new URL('../src/player.css', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const jsx = transformSync(source, { loader: 'jsx', format: 'cjs' }).code;
 
@@ -112,6 +113,8 @@ function motionScene() {
   root.querySelectorAll = selector => { assert.equal(selector, '[data-party-motion]'); return root.targets; };
   root.querySelector = selector => {
     if (selector === '#player-album-art') return artSlot;
+    if (selector === '[data-party-shared-art]') return art;
+    if (selector === '.player-library-shell') return null;
     assert.equal(selector, '.party-sidebar'); return sidebar;
   };
   root.contains = element => root.targets.includes(element) || element === sidebar;
@@ -119,7 +122,6 @@ function motionScene() {
   root.ownerDocument = {
     defaultView: { getComputedStyle: element => ({ opacity: String(element.opacity) }) },
     querySelector(selector) {
-      if (selector === '[data-party-shared-art]') return art;
       assert.equal(selector, '[data-player-library-panel]'); return library;
     },
   };
@@ -142,12 +144,12 @@ test('the cover flies from its actual previous box while labels, progress and bu
   s.open();
   animatePartyPlayer(before, s.root, { open: true }, animations);
   assert.deepEqual(s.art.calls[0].frames[0], { translate:'-160px -40px', scale:String(4 / 3) });
-  assert.equal(s.art.style.width, '300px');
+  assert.equal(s.art.style.width, '', 'the slot still owns the cover size');
   for (const element of [s.info, s.progress, s.controls]) {
     const { frames, options } = element.calls[0];
     assert.equal(options.duration, 280);
     assert.equal(options.easing, PARTY_PLAYER_EASE);
-    for (const frame of frames) assert.match(frame.transform, /^translate\([^)]*\)$/);
+    for (const frame of frames) assert.equal(frame.scale, '1 1');
   }
   assert.equal(s.sidebar.calls[0].frames[0].opacity, 0);
   assert.equal(s.sidebar.calls[0].options.fill, 'backwards');
@@ -269,62 +271,63 @@ test('the pre-commit layout snapshot handles room switches, avoids hero flights 
   assert.equal(layout.animations.size, 5);
   assert.equal(layout.getSnapshotBeforeUpdate(layout.props), null);
   assert.equal(layout.getSnapshotBeforeUpdate({ ...previous, enabled: false }), null);
+  for (const open of [true, false]) for (const libraryCollapsed of [true, false]) {
+    const state = new PartyLayout({ open, libraryCollapsed, enabled:true });
+    state.root.current = s.root;
+    assert.equal(state.render().props['data-player-compact'], open && !libraryCollapsed);
+    const changedLibrary = { ...state.props, libraryCollapsed:!libraryCollapsed };
+    assert.ok(state.getSnapshotBeforeUpdate(changedLibrary));
+  }
   layout.componentWillUnmount();
   assert.equal(layout.animations.size, 0);
   assert.equal(s.art.calls[0].animation.cancelled, true);
   assert.match(app, /enabled=\{view === 'player' && playerVisible && !hero && !reverseHero\}/);
   assert.match(app, /data-party-motion="info"[\s\S]*?ref=\{playerInfoRef\}/);
   assert.match(app, /data-party-motion="art"/);
-  assert.match(app, /data-party-motion="progress"[\s\S]*?className="player-stage-progress"/);
-  assert.match(app, /data-party-motion="controls"/);
+  assert.match(app, /className="player-progress-layout"[\s\S]*?className="player-stage-progress"/);
+  assert.match(app, /data-party-motion="control"/);
 });
 
-test('controls use the artwork grid only for an open room with the library collapsed', () => {
-  assert.match(app, /<PartyPlayerLayout\b[^>]*\bopen=\{partyOpen\}[^>]*\bcontrolsAligned=\{partyOpen && libCollapsed\}/);
-  assert.match(app, /className="player-controls-layout">\s*<div data-party-motion="controls"/);
-  assert.match(css, /\.player-controls-layout \{ width:100%; display:grid; grid-template-columns:minmax\(0, 1fr\); \}/);
-  assert.match(css, /\.player-stage-party,\s*\.player-composition\[data-party-controls-aligned="true"\] \.player-controls-layout \{\s*display:grid; grid-template-columns:clamp\(184px, 30cqw, 224px\) minmax\(0, 1fr\)/);
-  assert.match(css, /\.player-controls-layout > \[data-party-motion="controls"\] \{ grid-column:-2 \/ -1; min-width:0; \}/);
-  assert.doesNotMatch(css.match(/\.player-controls-layout \{[^}]+\}/)[0], /transition|animation/);
-  const code = transformSync(readFileSync(new URL('../src/party-player-layout.jsx', import.meta.url), 'utf8'), { loader: 'jsx', format: 'cjs' }).code;
-  const context = { module: { exports: {} }, require: name => name === 'react' ? React
-    : name === 'framer-motion' ? { useReducedMotion: () => false }
-      : { snapshotPartyPlayer, animatePartyPlayer, cancelPartyPlayerMotion } };
-  vm.runInNewContext(code, context);
-  const { PartyLayout } = context.module.exports;
-  for (const open of [false, true]) for (const collapsed of [false, true]) {
-    const layout = new PartyLayout({ open, controlsAligned: open && collapsed });
-    assert.equal(layout.render().props['data-party-controls-aligned'], open && collapsed ? 'true' : 'false');
-  }
-  const s = motionScene(); s.open();
-  const previous = { open: true, controlsAligned: false, enabled: true };
-  const layout = new PartyLayout({ ...previous, controlsAligned: true }); layout.root.current = s.root;
-  const before = layout.getSnapshotBeforeUpdate(previous);
-  assert.ok(before);
-  s.controls.rect = { ...s.controls.rect, left: 350, width: 510 };
-  layout.componentDidUpdate(previous, null, before);
-  assert.equal(layout.animations.size, 1);
-  assert.equal(s.controls.calls[0].frames[0].transform, 'translate(-125px, 0px)');
-  assert.equal(s.sidebar.calls.length, 0);
-  assert.equal(layout.getSnapshotBeforeUpdate(layout.props), null);
-  layout.componentWillUnmount();
-});
-
-test('rapid control alignment reversals continue from visible geometry without replaying the room fade', () => {
-  const s = motionScene(), animations = new Set(); s.open();
+test('a room transition resizes the card, seek hit area and controls while keeping text unscaled', () => {
+  const s = motionScene(), animations = new Set();
+  const surface = new MotionElement({ left:100, top:60, width:760, height:600 }, 'surface', s.root);
+  const seek = new MotionElement({ left:120, top:535, width:720, height:40 }, 'seek', s.root);
+  const control = new MotionElement({ left:460, top:590, width:60, height:60 }, 'control', s.root);
+  s.root.targets.push(surface, seek, control);
   const before = snapshotPartyPlayer(s.root);
-  s.controls.rect = { ...s.controls.rect, left: 350, width: 510 };
-  animatePartyPlayer(before, s.root, { open: true, layoutOnly: true }, animations);
-  const old = s.controls.calls[0].animation;
-  s.controls.rect.left = 300; // Mid-flight displayed box, not the destination.
-  const during = snapshotPartyPlayer(s.root);
-  s.controls.rect = { ...s.controls.rect, left: 100, width: 760 };
-  animatePartyPlayer(during, s.root, { open: true, layoutOnly: true }, animations);
-  assert.equal(old.cancelled, true);
-  assert.equal(s.controls.calls.at(-1).frames[0].transform, 'translate(75px, 0px)');
+  s.open();
+  surface.rect = { ...surface.rect, left:350, width:380 };
+  seek.rect = { ...seek.rect, left:380, width:240 };
+  control.rect = { ...control.rect, left:480, top:600, width:40, height:40 };
+  animatePartyPlayer(before, s.root, { open:true }, animations);
+  assert.deepEqual(surface.calls[0].frames[0], { translate:'-250px 0px', scale:'2 1' });
+  assert.deepEqual(seek.calls[0].frames[0], { translate:'-260px 0px', scale:'3 1' });
+  assert.deepEqual(control.calls[0].frames[0], { translate:'-10px 0px', scale:'1.5 1.5' });
+  assert.equal(s.info.calls[0].frames[0].scale, '1 1');
+});
+
+test('collapsing the library in an open room animates the player and only the library column', () => {
+  const s = motionScene(), animations = new Set();
+  s.open();
+  const panel = new MotionElement({ left:650, top:40, width:250, height:620 });
+  panel.offsetWidth = 250;
+  panel.style.overflow = 'hidden';
+  panel.dataset = { side:'right' };
+  const library = new MotionElement({ left:650, top:56, width:234, height:584 }, null, panel);
+  const select = s.root.querySelector;
+  s.root.querySelector = selector => selector === '.player-library-shell' ? library : select(selector);
+  const snapshot = snapshotPartyPlayer(s.root);
+  panel.offsetWidth = 0;
+  panel.rect.left = 900;
+  s.info.rect.left -= 120;
+  animatePartyPlayer(snapshot, s.root, { open:true, roomChanged:false, libraryChanged:true, libraryCollapsed:true }, animations);
   assert.equal(s.sidebar.calls.length, 0);
-  animatePartyPlayer(during, s.root, { open: true, layoutOnly: true, reduced: true }, animations);
-  assert.equal(animations.size, 0);
+  assert.equal(s.info.calls[0].frames[0].translate, '120px 0px');
+  assert.equal(library.style.left, '-250px');
+  assert.equal(panel.style.overflow, 'visible');
+  library.calls[0].animation.onfinish();
+  assert.equal(panel.style.overflow, 'hidden');
+  assert.equal(library.style.left, '');
 });
 
 test('the UI stores only public room data, never credentials, local paths or signed streams', () => {
@@ -505,34 +508,93 @@ test('join focuses the code field; clipboard success and denial have honest loca
 });
 
 test('the room view keeps real progress under the artwork and the lower controls outside the switched stage', () => {
-  const player = app.slice(app.indexOf('className="player-composition"'), app.indexOf('{/* volume panel.'));
+  const start = app.indexOf('<PartyPlayerLayout open=');
+  const player = app.slice(start, app.indexOf('</PartyPlayerLayout>', start));
   const sidebarIndex = player.indexOf('<ListeningParty visible=');
   const mediaIndex = player.indexOf('className="player-stage-media"');
+  const mainIndex = player.indexOf('className="player-main"');
   const artIndex = player.indexOf('id="player-album-art"');
-  const stageEnd = player.indexOf('shared artwork stage;');
+  const controls = player.indexOf('className="player-controls-layout"');
   const progressIndex = player.indexOf('<ProgressBar progressRef=');
-  const mediaEnd = player.indexOf('player-stage-media end:');
   const transportIndex = player.indexOf('<PlayBtn isPlaying=');
-  assert.ok(sidebarIndex < mediaIndex && mediaIndex < artIndex && artIndex < stageEnd);
-  assert.ok(artIndex < progressIndex && progressIndex < mediaEnd && mediaEnd < stageEnd && stageEnd < transportIndex);
-  assert.match(player, /className="player-stage-progress" data-motion-spatial="" style=\{\{\s*width:partyOpen\s*\? 'min\(100%, clamp\(320px, 54vw, 760px\), clamp\(240px, 58vh, 760px\)\)'/);
+  assert.ok(sidebarIndex >= 0 && sidebarIndex < mainIndex && mainIndex < mediaIndex && mediaIndex < artIndex);
+  assert.ok(artIndex < progressIndex && progressIndex < controls && controls < transportIndex);
+  assert.match(player, /className="player-progress-layout">\s*<div className="player-stage-progress"/);
+  assert.match(playerCss, /\[data-player-compact="true"\] \.player-stage-media \{[^}]*grid-template-areas:'info' 'art' 'progress'/);
   assert.equal((app.match(/<AlbumArt /g) || []).length, 1);
   assert.match(app, /data-party-shared-art=[^\n]+[\s\S]*?<AlbumArt track=\{coverTrack\}/);
   assert.equal((player.match(/<ProgressBar /g) || []).length, 1);
   assert.equal((player.match(/<PlayBtn /g) || []).length, 1);
   assert.match(player, /ref=\{playerArtRef\}/);
   assert.match(player, /ref=\{playerInfoRef\}/);
-  assert.match(player, /text=\{playerDisplayTrack.title\}/);
+  assert.match(player, /\{playerDisplayTrack.title \|\| t\('track_untitled'\)\}/);
   assert.match(player, /splitArtists\(playerDisplayTrack.artist\)/);
   assert.doesNotMatch(source, /createPortal|new Audio|AudioContext|\.play\(|setIsPlaying|scFetch|WebSocket|fetch\(/);
 });
 
-test('the wider room column sizes to its content without an internal scroll area or clipped controls', () => {
-  const sidebarStyles = css.match(/\.party-sidebar\s*\{([^}]+)\}/)[1];
-  assert.doesNotMatch(sidebarStyles, /max-height|overflow|overscroll/);
-  assert.doesNotMatch(source, /scroll-thin|l\.personal/);
-  assert.match(css, /grid-template-columns:clamp\(184px, 30cqw, 224px\) minmax\(0, 1fr\)/);
-  assert.match(css, /@container \(max-width:470px\)\s*\{\s*\.player-stage-party,\s*\.player-composition\[data-party-controls-aligned="true"\] \.player-controls-layout \{ grid-template-columns:164px minmax\(0,1fr\)/);
+test('Studio V2 leads the right-hand sidebar and both layouts use the original skip icons', () => {
+  const start = app.indexOf('className="player-main"');
+  assert.ok(start > 0 && app.indexOf('id="player-library-panel"', start) > start);
+  const stage = app.slice(start, app.indexOf('</PartyPlayerLayout>', start));
+  assert.match(stage, /onClick=\{handlePrev\}[^>]*>\s*<span className="player-skip-icon player-skip-back"/);
+  assert.match(stage, /onClick=\{handleNext\}[^>]*>\s*<span className="player-skip-icon player-skip-next"/);
+  assert.match(playerCss, /\.player-skip-back\s*\{[^}]*url\('\/assets\/rewind\.png'\)/);
+  assert.match(playerCss, /\.player-skip-next\s*\{[^}]*url\('\/assets\/forward\.png'\)/);
+  for (const control of ['like', 'shuffle', 'repeat', 'lyrics']) {
+    assert.ok(stage.includes(`kind="${control}"`));
+  }
+  assert.doesNotMatch(stage, /<PlayerActions|onClick=\{startPlayerTitleEdit\}/);
+  assert.match(stage, /if \(event.shiftKey\) startPlayerTitleEdit\(\)/);
+});
+
+test('the heart keeps its place and reads the incoming SoundCloud track during a switch', () => {
+  const stateStart = app.indexOf('const playerLikeTrack =');
+  const stateEnd = app.indexOf('const handleLike =', stateStart);
+  const buttonStart = app.indexOf('<TransportButton kind="like"');
+  const buttonEnd = app.indexOf('</TransportButton>', buttonStart) + '</TransportButton>'.length;
+  const code = transformSync(`${app.slice(stateStart, stateEnd)}\nmodule.exports = (${app.slice(buttonStart, buttonEnd)});`, { loader:'jsx' }).code;
+  const current = { id:1 }, incoming = { id:2 };
+  const states = [
+    { scPlayingTrack:current, pendingPlayerTrack:null, expected:[false, false, false] },
+    { scPlayingTrack:current, pendingPlayerTrack:incoming, expected:[false, true, true] },
+    { scPlayingTrack:incoming, pendingPlayerTrack:null, expected:[false, false, true] },
+    { scPlayingTrack:null, pendingPlayerTrack:null, expected:[true, true, false] },
+  ];
+  const TransportButton = () => null;
+  for (const state of states) {
+    const context = { ...state, module:{ exports:{} }, React, TransportButton, LikeHeart:() => null,
+      likedIds:new Set([incoming.id]), t:key => key };
+    vm.runInNewContext(code, context);
+    const button = context.module.exports;
+    assert.equal(button.type, TransportButton);
+    assert.deepEqual([button.props.concealed, button.props.disabled, button.props.active], state.expected);
+  }
+});
+
+test('the sidebar uses the same row height for rendering and virtual track offsets', () => {
+  const start = app.indexOf('function VirtualTrackList(');
+  const end = app.indexOf('/* ── SourceMark', start);
+  const context = { module: { exports: {} }, React, useLang: () => key => key,
+    useRef: value => ({ current: value }), useState: () => [{ start: 41, end: 51 }],
+    useCallback: fn => fn, useEffect() {}, useLayoutEffect() {},
+    TrackRow: ({ track, isActive }) => React.createElement('button', { 'aria-current': isActive || undefined }, track.title) };
+  vm.runInNewContext(transformSync(app.slice(start, end) + '\nmodule.exports = VirtualTrackList;', { loader: 'jsx' }).code, context);
+  const items = Array.from({ length: 100 }, (_, id) => ({ id, title: `Track ${id}` }));
+  const html = renderToStaticMarkup(React.createElement(context.module.exports, { items, activeId: 46,
+    pinned: { id: 100, title: 'Pinned track' } }));
+  assert.match(html, /--player-library-row-height:50px/);
+  assert.match(html, /height:5000px/);
+  assert.match(html, /translateY\(2050px\)/);
+  assert.match(html, /aria-current="true">Track 46/);
+  assert.equal((html.match(/<button/g) || []).length, 11);
+});
+
+test('the room occupies a scrollable column of the same width on the opposite side of the library', () => {
+  assert.match(app, /className="player-party-panel" data-open=\{partyOpen\} data-side=\{librarySide === 'left' \? 'right' : 'left'\}/);
+  assert.match(playerCss, /\.player-party-panel\[data-open="true"\] \{ flex-basis:var\(--player-panel-width\); \}/);
+  assert.match(playerCss, /\.player-party-panel\[data-side="left"\] \{ order:-1; \}/);
+  assert.match(playerCss, /\.player-party-panel\[data-side="right"\] \{ order:1; \}/);
+  assert.match(playerCss, /\.player-party-panel > \.party-sidebar \{[^}]*overflow:auto/);
   const english = renderToStaticMarkup(React.createElement(PartySurface,
     { ...props(host()), labels: partyLabels('en') }));
   assert.equal(english.includes('your EQ and stereo'), false);
@@ -550,7 +612,7 @@ test('artist and title visibility follows player state even when metadata remoun
       hasTrack: true, scPlayingTrack: i % 2 ? { id: 1 } : null, pendingPlayerTrack: null, editingTitle: false,
       playerDisplayTrack: { title: 'a favourite song', artist: 'a favourite artist' },
       formatArtistDisplay: artist => artist, splitArtists: artist => [{ name: artist, sep: '' }],
-      MarqueeText: ({ text }) => React.createElement('span', null, text) };
+      t: key => key, startPlayerTitleEdit: () => {} };
     // A fresh render each time also covers replacing the metadata DOM while
     // playerVisible is already true, without any visibility effect rerunning.
     vm.runInNewContext(compiled, context);
@@ -560,6 +622,7 @@ test('artist and title visibility follows player state even when metadata remoun
     const html = renderToStaticMarkup(tree);
     assert.ok(html.includes('a favourite song'));
     assert.ok(html.includes('a favourite artist'));
+    assert.doesNotMatch(html, /player-track-loading|player_loading/);
     assert.match(html, /class="player-info-artist" data-lyrics-meta-anchor=""/);
   }
   assert.match(css, /\.player-info\[data-visible="true"\]\s*\{\s*opacity:1; visibility:visible; pointer-events:auto;/);
@@ -569,9 +632,10 @@ test('artist and title visibility follows player state even when metadata remoun
 
 test('party entry switches only the player view and preserves the unsaved playlist guard', () => {
   const callback = app.slice(app.indexOf('const toggleParty = event =>'), app.indexOf('/* ── Кнопки «назад/вперёд»'));
-  const run = (view, partyOpen, editingPlaylist = null) => {
+  const run = (view, partyOpen, editingPlaylist = null, partyPlacement) => {
     const events = [];
-    const context = { view, partyOpen, editingPlaylist,
+    const context = { view, partyOpen, editingPlaylist, settings:{ partyPlacement },
+      toggleExternalPanel: kind => events.push(['panel', kind]),
       plEditorRef: { current: { requestClose: () => events.push('guard') } },
       setPartyInstant: value => events.push(['instant', value]), setPartyOpen: value => events.push(['open', value]),
       setHomeVisible: value => events.push(['home', value]), setPlayerVisible: value => events.push(['player', value]),
@@ -584,6 +648,8 @@ test('party entry switches only the player view and preserves the unsaved playli
   assert.deepEqual(run('player', true), [['instant', true], ['open', false]]);
   assert.deepEqual(run('player', false), [['instant', true], ['open', true]]);
   assert.deepEqual(run('playlistEditor', false, { id: 1 }), ['guard']);
+  assert.deepEqual(run('home', false, null, 'window'), [['panel', 'party']]);
+  assert.deepEqual(run('playlistEditor', false, { id: 1 }, 'window'), ['guard']);
 });
 
 test('party icon precedes list collapse, uses the supplied PNG and preserves the theme and reduced-motion settings', () => {
@@ -595,9 +661,8 @@ test('party icon precedes list collapse, uses the supplied PNG and preserves the
   assert.doesNotMatch(topbar, /aria-haspopup=/);
   assert.equal((app.match(/\bnav_party:/g) || []).length, 2);
   assert.match(css, /mask:url\('\/assets\/party.png'\)/);
-  assert.match(css, /\.player-stage-party,\s*\.player-composition\[data-party-controls-aligned="true"\] \.player-controls-layout\s*\{[\s\S]*?display:grid; grid-template-columns:[\s\S]*?minmax\(0, 1fr\)/);
   assert.match(css, /@supports \(color:color-mix\(in oklch/);
-  assert.match(css, /@container \(max-width:470px\)/);
+  assert.match(css, /@container \(max-width:205px\)/);
   assert.match(css, /prefers-reduced-motion:reduce[\s\S]*?transition:none/);
   assert.doesNotMatch(css, /backdrop-filter|\.party-sidebar[^{}]*\{[^{}]*position:(?:fixed|absolute)/);
   const image = readFileSync(new URL('../public/assets/party.png', import.meta.url));
