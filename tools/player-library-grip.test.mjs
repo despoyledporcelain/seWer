@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { fakeClock, hookHarness } from './motion-harness.mjs';
+import { fakeClock, findNode, hookHarness } from './motion-harness.mjs';
 
 const source = readFileSync(new URL('../src/player-library-shell.jsx', import.meta.url), 'utf8');
 const resizeSource = readFileSync(new URL('../src/player-sidebar-resizer.jsx', import.meta.url), 'utf8');
 
-function grip(side, reduced = false, roomOpen = false) {
+function grip(side, reduced = false, roomOpen = false, vertical = false) {
   const flights = [];
   const harness = hookHarness(source, { 'framer-motion': { animate(_start, _end, options) {
     const flight = {
@@ -39,8 +39,9 @@ function grip(side, reduced = false, roomOpen = false) {
     hasPointerCapture: id => captured === id,
     releasePointerCapture: () => { captured = null; },
   };
-  const render = (nextSide, enabled = true) => harness.render(harness.exports.PlayerLibraryShell, {
-    side:nextSide, enabled, reduced, label:'Move sidebar', onSideChange:placement => placements.push(placement),
+  const render = (nextSide, enabled = true, bottom = false) => harness.render(harness.exports.PlayerLibraryShell, {
+    side:nextSide, enabled, reduced, bottom, label:'Move sidebar', onSideChange:placement => placements.push(placement),
+    onBottomChange:vertical ? (docked, instant) => placements.push({ docked, instant }) : undefined,
   }).props;
   const event = (clientX, clientY = 80, pointerId = 1, target = shell) => ({ button:0, clientX, clientY, pointerId, currentTarget:shell, target });
   const key = (value, target = shell) => ({ ...event(0, 0, 1, target), key:value, preventDefault() {}, stopPropagation() {} });
@@ -48,6 +49,94 @@ function grip(side, reduced = false, roomOpen = false) {
   return { harness, props:render(side), render, event, key, shell, placements, attributes, styles, offset, flights,
     mainOffset:() => Number.parseFloat(main.style.translate ?? 0), room };
 }
+
+test('a strong vertical drag docks the list below the player and an upward drag restores the side', () => {
+  const { props, render, event, key, placements, attributes } = grip('right', false, false, true);
+  props.onPointerDown(event(785, 80));
+  props.onPointerMove(event(790, 192));
+  assert.equal(attributes.get('data-player-library-dragging'), 'pull');
+  props.onPointerMove(event(790, 232));
+  assert.equal(attributes.get('data-player-library-dragging'), 'vertical-ready');
+  assert.deepEqual(placements, []);
+  props.onPointerUp(event(790, 218));
+  assert.deepEqual(placements, [{ docked:true, instant:false }]);
+
+  const docked = render('right', true, true);
+  assert.equal(attributes.size, 0);
+  docked.onPointerDown(event(400, 600));
+  docked.onPointerMove(event(410, 440));
+  docked.onPointerUp(event(410, 440));
+  assert.deepEqual(placements.at(-1), { docked:false, instant:false });
+  render('right').onKeyDown(key('ArrowDown'));
+  assert.deepEqual(placements.at(-1), { docked:true, instant:true });
+});
+
+test('vertical docking cancels if the pointer backs out of the threshold', () => {
+  const { props, event, placements, attributes } = grip('left', true, false, true);
+  props.onPointerDown(event(130, 80));
+  props.onPointerMove(event(130, 230));
+  assert.equal(attributes.get('data-player-library-dragging'), 'vertical-ready');
+  props.onPointerMove(event(130, 170));
+  props.onPointerUp(event(130, 170));
+  assert.deepEqual(placements, []);
+  assert.equal(attributes.size, 0);
+});
+
+test('the virtual track list preserves scroll position across axes and reveals tracks horizontally', () => {
+  const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
+  const list = app.slice(app.indexOf('function VirtualTrackList('), app.indexOf('/* ── SourceMark'));
+  const scroller = Object.assign(new EventTarget(), {
+    scrollTop:1000, scrollLeft:0, clientHeight:200, clientWidth:620, scrollWidth:20800, scrollHeight:5000,
+  });
+  const clock = fakeClock();
+  const scrolls = [];
+  let firstRef;
+  const harness = hookHarness(`${list}\nexport { VirtualTrackList };`, {}, {
+    useRef(initial) {
+      const ref = harness.react.useRef(initial);
+      if (firstRef) ref.current = scroller;
+      firstRef = false;
+      return ref;
+    },
+    useLang:() => key => key, useMemo:factory => factory(), useReducedMotion:() => false,
+    PARTY_PLAYER_EASE:'ease-out', TrackRow:'track-row', ResizeObserver:class { observe() {} disconnect() {} },
+    bindScrollInterrupt:() => () => {}, stopSmoothScroll() {},
+    requestAnimationFrame:fn => clock.setTimeout(() => fn(clock.now), 16), cancelAnimationFrame:clock.clearTimeout,
+    smoothScroll:(_element, position, _duration, _onComplete, axis) => scrolls.push({ position, axis }),
+  });
+  const items = Array.from({ length:100 }, (_, id) => ({ id }));
+  const render = (horizontal, scrollToActive, activeId) => {
+    firstRef = true;
+    return harness.render(harness.exports.VirtualTrackList, { items, horizontal, scrollToActive, scrollTargetId:60, activeId });
+  };
+  render(false);
+  render(true);
+  const tree = render(true, 1);
+  assert.equal(scroller.scrollLeft, 20 * 208);
+  assert.equal(findNode(tree, node => node.props?.className === 'player-track-window').props.style.transform, 'translateX(3120px)');
+  const highlight = findNode(render(true, 1, 20), node => node.props?.className === 'player-track-highlight').ref.current;
+  assert.equal(highlight.style.transform, 'translateX(4160px)');
+  render(true, 1, 21);
+  assert.equal(highlight.calls[0].frames[0].transform, 'translateX(4160px)');
+  assert.equal(highlight.calls[0].frames[1].transform, 'translateX(4368px)');
+  render(false, 1, 21);
+  assert.equal(highlight.calls.length, 1, 'changing axis snaps the highlight to the matching row');
+  render(true, 1, 21);
+  assert.deepEqual(scrolls, [{ position:60 * 208 - 310 + 104, axis:'scrollLeft' }]);
+  const wheel = Object.assign(new Event('wheel', { cancelable:true }), { deltaY:40, deltaX:0, deltaMode:0 });
+  assert.equal(scroller.dispatchEvent(wheel), false);
+  clock.advance(16);
+  assert.ok(scroller.scrollLeft > 20 * 208 && scroller.scrollLeft < 20 * 208 + 40);
+  scroller.dispatchEvent(wheel);
+  clock.advance(360);
+  assert.equal(scroller.scrollLeft, 20 * 208 + 80);
+  render(false, 1, 21);
+  const previousTop = scroller.scrollTop;
+  scroller.dispatchEvent(wheel);
+  clock.advance(360);
+  assert.equal(scroller.scrollTop, previousTop + 40);
+  harness.unmount();
+});
 
 test('the grip resists small drags and springs toward either edge before committing once on release', () => {
   for (const [side, start, direction, expected] of [

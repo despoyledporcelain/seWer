@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef } from 'react';
 import { animate } from 'framer-motion';
 
 const DRAG_THRESHOLD = 5;
+const VERTICAL_DOCK_THRESHOLD = 128;
 const CONTROL = 'button, a, input, textarea, select, label, [contenteditable], [role="button"], [role="slider"], [data-tooltip], [data-no-sidebar-drag], .player-library-search';
 const DOCK_SPRING = { type:'spring', stiffness:440, damping:30, mass:0.7 };
 const REST = { x:0, y:0, angle:0, scaleX:1, scaleY:1, mainX:0 };
@@ -40,7 +41,7 @@ function measureDock(shell) {
   };
 }
 
-export function PlayerLibraryShell({ side, onSideChange, label, enabled, partyOpen, reduced = false, children }) {
+export function PlayerLibraryShell({ side, onSideChange, bottom, onBottomChange, label, enabled, partyOpen, reduced = false, children }) {
   const dragRef = useRef(null);
   const previewRef = useRef(null);
 
@@ -61,7 +62,7 @@ export function PlayerLibraryShell({ side, onSideChange, label, enabled, partyOp
     dragRef.current = null;
     if (drag?.shell.hasPointerCapture(drag.id)) drag.shell.releasePointerCapture(drag.id);
     clearPreview();
-  }, [enabled, partyOpen]);
+  }, [enabled, partyOpen, bottom]);
   useLayoutEffect(() => { if (reduced) clearPreview(); }, [reduced]);
 
   function springTo(preview, target, onComplete) {
@@ -109,16 +110,16 @@ export function PlayerLibraryShell({ side, onSideChange, label, enabled, partyOp
     const dock = measureDock(shell);
     if (dock.panel.parentElement.querySelector('.player-sidebar-resizer[data-resizing]')) return;
     const { travel } = dock;
-    if (travel <= 0) return;
+    if (travel <= 0 && !onBottomChange) return;
     const direction = side === 'left' ? 1 : -1;
-    const threshold = Math.min(228, travel * 0.43);
+    const threshold = Math.max(1, Math.min(228, travel * 0.43));
     const preview = previewRef.current;
     if (preview) stopFlight(preview);
     shell.focus({ preventScroll:true });
     shell.setPointerCapture(event.pointerId);
     dragRef.current = {
       ...dock, shell, id:event.pointerId, startX:event.clientX, startY:event.clientY,
-      direction, threshold, docked:false, moved:false, interrupted:!!preview,
+      direction, threshold, docked:false, verticalReady:false, moved:false, interrupted:!!preview,
       carryX:preview ? soften(direction * preview.pose.x, threshold) : 0,
       carryY:preview?.pose.y ?? 0,
     };
@@ -135,13 +136,27 @@ export function PlayerLibraryShell({ side, onSideChange, label, enabled, partyOp
 
     const pull = dx * drag.direction + drag.carryX;
     const returnThreshold = drag.threshold - Math.min(48, drag.threshold / 4);
-    const docked = pull >= (drag.docked ? returnThreshold : drag.threshold);
-    const changed = docked !== drag.docked;
+    const verticalPull = bottom ? -dy : dy;
+    const vertical = !!onBottomChange && (bottom || (verticalPull > 0 && verticalPull > Math.abs(dx) * 1.25));
+    const verticalReady = vertical && verticalPull >= VERTICAL_DOCK_THRESHOLD - (drag.verticalReady ? 24 : 0);
+    const docked = !vertical && !bottom && drag.travel > 0 && pull >= (drag.docked ? returnThreshold : drag.threshold);
+    const changed = docked !== drag.docked || verticalReady !== drag.verticalReady;
     drag.docked = docked;
+    drag.verticalReady = verticalReady;
 
-    const preview = previewRef.current ??= { panel:drag.panel, room:drag.room, main:drag.main,
+    const preview = previewRef.current ??= { panel:drag.panel, room:drag.travel > 0 ? drag.room : null, main:drag.main,
       travel:drag.travel, roomTravel:drag.roomTravel, pose:REST, flight:null };
-    if (firstMove || changed) drag.panel.setAttribute('data-player-library-dragging', docked ? 'dock' : 'pull');
+    if (firstMove || changed) drag.panel.setAttribute('data-player-library-dragging',
+      verticalReady ? 'vertical-ready' : docked ? 'dock' : 'pull');
+    if (vertical || drag.travel <= 0) {
+      const y = soften(dy + drag.carryY, verticalReady ? 56 : 26);
+      const target = { ...REST, y, scaleY:reduced ? 1 : 1 + Math.abs(y) / 900 };
+      if (reduced) paint(preview, target);
+      else if (changed || (firstMove && drag.interrupted)) springTo(preview, target);
+      else if (preview.flight) preview.target = target;
+      else paint(preview, target);
+      return;
+    }
     if (reduced) {
       paint(preview, { ...REST, x:drag.direction * Math.max(0, Math.min(drag.travel, pull)) });
       return;
@@ -172,6 +187,10 @@ export function PlayerLibraryShell({ side, onSideChange, label, enabled, partyOp
     dragRef.current = null;
 
     const preview = previewRef.current;
+    if (commit && drag.verticalReady) {
+      onBottomChange(!bottom, false);
+      return;
+    }
     if (commit && drag.moved && drag.docked) changeSide(drag, preview);
     if (!preview || reduced) { clearPreview(); return; }
     settle(preview);
@@ -179,7 +198,7 @@ export function PlayerLibraryShell({ side, onSideChange, label, enabled, partyOp
 
   return <div className="player-library-shell" data-dockable={enabled || undefined}
     role={enabled ? 'group' : undefined} tabIndex={enabled ? 0 : undefined} aria-label={enabled ? label : undefined}
-    aria-keyshortcuts={enabled ? 'ArrowLeft ArrowRight Enter Space' : undefined}
+    aria-keyshortcuts={enabled ? 'ArrowLeft ArrowRight ArrowDown ArrowUp Enter Space' : undefined}
     onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={event => finishDrag(event, true)}
     onPointerCancel={event => finishDrag(event, false)} onLostPointerCapture={event => finishDrag(event, false)}
     onDragStart={event => { if (dragRef.current) event.preventDefault(); }}
@@ -194,12 +213,21 @@ export function PlayerLibraryShell({ side, onSideChange, label, enabled, partyOp
       }
       if (dragRef.current) return;
       const { key } = event;
+      if (onBottomChange && (key === (bottom ? 'ArrowUp' : 'ArrowDown') || (bottom && (key === 'Enter' || key === ' ')))) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) { clearPreview(); onBottomChange(!bottom, true); }
+        return;
+      }
       if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'Enter' && key !== ' ') return;
       event.preventDefault();
       event.stopPropagation();
       clearPreview();
       if (key === 'Enter' || key === ' ') { if (!event.repeat) changeSide(); }
-      else onSideChange(key === 'ArrowLeft' ? 'left' : 'right');
+      else {
+        onSideChange(key === 'ArrowLeft' ? 'left' : 'right');
+        if (bottom) onBottomChange(false, true);
+      }
     }}>
     {children}
   </div>;

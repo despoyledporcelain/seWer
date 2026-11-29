@@ -296,6 +296,8 @@
   .topbar-sidebar-toggle:is(:hover,:focus-visible:not(:where([data-tab-blocked] *))) img { opacity:0.95; }
   .topbar-sidebar-toggle[data-side="right"][aria-expanded="true"] img,
   .topbar-sidebar-toggle[data-side="left"][aria-expanded="false"] img { transform:rotate(180deg); }
+  .topbar-sidebar-toggle[data-side="bottom"][aria-expanded="true"] img { transform:rotate(-90deg); }
+  .topbar-sidebar-toggle[data-side="bottom"][aria-expanded="false"] img { transform:rotate(90deg); }
   @media (prefers-reduced-motion: reduce) {
     .topbar-party-slot, .topbar-sidebar-toggle { transition:none; }
     .topbar-sidebar-toggle img { transition-property:opacity; }
@@ -1112,6 +1114,8 @@
   .lyrics-fullscreen-lines-slot {
     align-self:center; min-width:0; width:100%; height:min(76vh,100%); max-height:100%;
   }
+  .lyrics-lines-slot, .lyrics-fullscreen-lines-slot { position:relative; }
+  .lyrics-lines-host { display:contents; }
   @property --lyrics-edge-top {
     syntax:"<length>"; inherits:false; initial-value:0px;
   }
@@ -1122,7 +1126,7 @@
     syntax:"<length>"; inherits:false; initial-value:10px;
   }
   .shared-lyrics-lines {
-    position:fixed; overflow-anchor:none; transform-origin:top left;
+    position:absolute; inset:0; overflow-anchor:none; transform-origin:top left;
     box-sizing:border-box; overflow:auto; padding:0 14px 10px;
     scrollbar-width:none;
     mask-image:linear-gradient(to bottom,

@@ -161,7 +161,9 @@ assert.ok(start >= 0 && end > start, 'App transport test anchors must exist');
 const queueStart = app.indexOf('  function updateQueuedTracks(');
 const queueEnd = app.indexOf('  handleNextRef.current = handleNext;', queueStart);
 assert.ok(queueStart >= 0 && queueEnd > queueStart, 'App queue test anchors must exist');
-const source = app.slice(queueStart, queueEnd) + app.slice(start, end);
+const resultsStart = app.indexOf('  function handleSearchResultsLoaded(');
+const resultsEnd = app.indexOf('  function showToast(', resultsStart);
+const source = app.slice(queueStart, queueEnd) + app.slice(resultsStart, resultsEnd) + app.slice(start, end);
 const { queueSource, queueTrackKey, moveQueueItem, moveQueuedTrack } = await import('../src/playback-queue.js');
 const ref = current => ({ current });
 const trackList = (local = true) => Array.from({ length: 4 }, (_, i) => ({ id: i + 1,
@@ -212,7 +214,7 @@ function transport({ local = true, tracks = trackList(local), settings = {}, sta
   vm.runInNewContext(`${source}\nglobalThis.engine = { xfadeTick, startCrossfade,
     primeNextPlayback, peekNextPlayback, primeStillValid, abortCrossfade, finishCrossfade,
     handleDeckEnded, handleDeckTime, restorePlaybackVolume, handleDeckPlayback, handleNext,
-    upcomingSourceTracks, movePlaybackSourceTrack };`, context);
+    upcomingSourceTracks, movePlaybackSourceTrack, handleSearchResultsLoaded };`, context);
   context.xfadeTickRef.current = context.engine.xfadeTick;
   return Object.assign(context, {
     tracks, frames,
@@ -230,6 +232,41 @@ function transport({ local = true, tracks = trackList(local), settings = {}, sta
     },
   });
 }
+
+test('a fresh SoundCloud search replaces upcoming tracks and preserves the current track as an anchor', () => {
+  const ctx = transport({ local:false });
+  const [current, old, fresh] = ctx.tracks;
+  ctx.searchQueueRef.current = [current, old];
+  ctx.scPlaybackOriginRef = ref({ kind:'search', key:'old' });
+  ctx.engine.handleSearchResultsLoaded([fresh, fresh], 'search', 'fresh', true);
+  assert.deepEqual(Array.from(ctx.searchQueueRef.current), [current, fresh]);
+  ctx.engine.handleSearchResultsLoaded([old], 'search', 'old');
+  assert.deepEqual(Array.from(ctx.searchQueueRef.current), [current, fresh]);
+  ctx.engine.handleSearchResultsLoaded([], 'search', 'no results', true);
+  assert.deepEqual(Array.from(ctx.searchQueueRef.current), [current]);
+});
+
+test('an exhausted search waits for its next page before requesting an autoplay station', async () => {
+  const ctx = transport({ local:false, settings:{ queueAutoplay:true } });
+  const current = ctx.tracks[0];
+  let resolvePage;
+  const page = new Promise(resolve => { resolvePage = resolve; });
+  const station = [];
+  Object.assign(ctx, {
+    repeat:'off', scReqRef:ref(0), queueEndRequestRef:ref(null), scPlaybackOriginRef:ref({ kind:'search', key:'single' }),
+    searchViewRef:ref({ loadMore:() => page }), partyCanControl:() => true,
+    handleStartStation:(track, auto) => station.push([track.id, auto]),
+  });
+  ctx.audioRef.current.ended = true;
+  ctx.searchQueueRef.current = [current];
+  ctx.engine.handleNext(true);
+  ctx.engine.handleNext(true);
+  assert.deepEqual(station, []);
+  resolvePage();
+  await flush();
+  assert.deepEqual(station, [[current.id, true]]);
+  assert.equal(ctx.queueEndRequestRef.current, null);
+});
 
 test('queued local tracks take priority and crossfade returns to the original list position', async () => {
   const ctx = transport();

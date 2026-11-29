@@ -10,6 +10,7 @@
   --player-window-top:16px;
   --player-window-bottom:20px;
   --player-window-edge:16px;
+  --player-bottom-dock-height:108px;
   --player-sidebar-default-width:clamp(224px, 28vw, 286px);
   --player-sidebar-min-width:min(184px, 23vw);
   --player-sidebar-max-width:min(420px, 54vw);
@@ -23,6 +24,15 @@
   position:relative;
 }
 .player-library-panel[data-side="left"] { order:-1; }
+.player-layout[data-player-library-below] { padding-bottom:calc(var(--player-bottom-dock-height) + 10px); }
+.player-library-panel[data-side="bottom"] {
+  position:absolute;
+  inset:auto var(--player-window-edge) var(--player-window-bottom);
+}
+.player-library-panel[data-side="bottom"] .player-library-shell { inset:0; width:auto; }
+.player-library-panel[data-player-library-dragging="vertical-ready"] .player-library-shell {
+  box-shadow:inset 0 0 0 1px color-mix(in oklch, var(--accent) 62%, transparent);
+}
 .player-party-panel {
   --player-panel-width:clamp(var(--player-sidebar-min-width), var(--player-party-preferred-width, var(--player-sidebar-default-width)), var(--player-sidebar-max-width));
   position:relative;
@@ -107,6 +117,12 @@
   align-items:center;
   gap:5px;
 }
+.player-library-panel[data-side="bottom"] .player-library-toolbar {
+  grid-template-columns:minmax(0, 1fr) minmax(140px, 36%);
+  align-items:center;
+  padding:6px 10px 3px;
+}
+.player-library-panel[data-side="bottom"] .player-library-heading { justify-content:flex-start; align-items:center; }
 
 .player-library-search {
   display:flex;
@@ -160,7 +176,29 @@
   padding:0 4px 8px;
 }
 .player-pinned-track { padding:0 12px 5px; }
-.player-track-results { animation:setIn .18s ease; }
+.player-track-list[data-horizontal] { flex-direction:row; min-width:0; padding-inline:5px; }
+.player-track-list[data-horizontal] .player-track-scroll {
+  min-width:0; overflow:auto hidden; scrollbar-gutter:auto;
+  padding:0 0 4px; cursor:default; touch-action:pan-x;
+}
+.player-track-list[data-horizontal] .player-track-window { display:flex; }
+.player-track-list[data-horizontal] .player-track-scroll::-webkit-scrollbar { height:6px; }
+.player-track-list[data-horizontal] .player-track-scroll::-webkit-scrollbar-track { margin:0 4px; }
+.player-track-list[data-horizontal] .player-track-window .player-library-row {
+  flex:0 0 calc(var(--player-track-step) - 4px);
+  margin-inline-end:4px;
+}
+.player-track-list[data-horizontal] .player-pinned-track { flex:0 0 min(208px, 36%); min-width:0; padding:0 4px 4px 0; }
+.player-track-list[data-horizontal] .player-list-empty { margin:12px 8px 0; }
+.player-track-results { position:relative; animation:setIn .18s ease; }
+.player-track-highlight {
+  position:absolute; inset:0 0 auto; height:var(--player-library-row-height);
+  pointer-events:none; border-radius:9px; background:rgba(var(--accent-rgb), .12);
+  box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb), .24);
+}
+.player-track-list[data-horizontal] .player-track-highlight {
+  right:auto; width:calc(var(--player-track-step) - 4px);
+}
 .player-list-empty {
   color:var(--player-muted);
   font-size:var(--fs-sm);
@@ -185,7 +223,7 @@
   transition:background-color 150ms var(--ease-out);
 }
 .player-library-row:hover { background:var(--player-surface); }
-.player-library-row[aria-current="true"] {
+.player-pinned-track .player-library-row[aria-current="true"] {
   background:rgba(var(--accent-rgb), .12);
   box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb), .24);
 }
@@ -286,12 +324,15 @@
   flex:1;
   min-height:0;
   display:grid;
-  grid-template-columns:minmax(0, 2fr) minmax(140px, 1fr);
+  grid-template-columns:minmax(0, 2fr) minmax(0, 1fr);
   grid-template-rows:minmax(0, 1fr) auto;
   grid-template-areas:'art info' 'progress progress';
-  column-gap:clamp(16px, 3.5cqw, 40px);
+  column-gap:clamp(16px, 3cqw, 30px);
   row-gap:10px;
   padding:var(--player-inset) var(--player-inset) 8px;
+}
+[data-player-layout="v2"][data-player-compact="false"] .player-stage-media:has(> .player-metadata[data-inline-lyrics]) {
+  grid-template-columns:minmax(0, 1.12fr) minmax(0, 1fr);
 }
 
 .player-artwork-slot { display:contents; }
@@ -308,6 +349,8 @@
   width:min(100%, 48dvh);
   margin:0;
 }
+[data-player-layout="v2"][data-player-compact="false"] .player-artwork-slot { justify-items:end; }
+[data-player-layout="v2"][data-player-no-sidebars] .player-artwork-slot { justify-items:start; }
 
 .player-artwork-glow {
   position:absolute;
@@ -338,6 +381,44 @@
 .player-shared-cover[data-cover-flight] { position:fixed; inset:auto; }
 
 .player-metadata { width:100%; min-width:0; }
+.player-metadata[data-inline-lyrics] {
+  position:relative;
+  --player-inline-lyric-size:clamp(14px, 2.1cqw, 19px);
+  height:clamp(148px, 31vh, 228px);
+}
+[data-player-layout="v2"][data-player-compact="false"] .player-metadata[data-inline-lyrics] {
+  align-self:stretch;
+  height:auto;
+  min-height:0;
+}
+.player-metadata[data-inline-lyrics] > .player-info { visibility:hidden; }
+.player-inline-lyrics-slot { position:absolute; inset:0; }
+.player-metadata:not([data-inline-lyrics]) > .player-inline-lyrics-slot { display:none; }
+[data-player-layout="v1"] .player-metadata[data-inline-lyrics],
+[data-player-compact="true"] .player-metadata[data-inline-lyrics] { height:clamp(144px, 25vh, 178px); }
+.player-lyrics-panel[data-inline] .lyrics-search-meter { height:22px; }
+@media (hover:hover) and (pointer:fine) {
+  .player-lyrics-toolbar {
+    position:relative;
+    opacity:0;
+    transition:opacity 160ms var(--ease-out);
+  }
+  .player-lyrics-toolbar::before {
+    content:"";
+    position:absolute;
+    inset:-6px -4px;
+    z-index:-1;
+  }
+  .player-lyrics-toolbar:is(:hover, :focus-within) { opacity:1; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .player-lyrics-toolbar { transition:none; }
+}
+.player-lyrics-panel[data-inline] .shared-lyrics-lines { padding-inline:4px; }
+.player-lyrics-panel[data-inline] .shared-lyrics-lines .lyrics-fullscreen-line {
+  font-size:var(--player-inline-lyric-size);
+  line-height:1.45;
+}
 [data-player-layout="v2"] .player-metadata,
 [data-player-compact="true"] .player-metadata { grid-area:info; align-self:center; }
 .player-info {
@@ -376,6 +457,18 @@
   overflow-wrap:anywhere;
 }
 .player-info-title { color:var(--player-control-ink, var(--text)); }
+[data-player-layout="v2"] .player-info-title {
+  font-size:clamp(23px, 4.85cqw, 51px);
+  line-height:1.12;
+  letter-spacing:-.042em;
+}
+[data-player-layout="v2"] .player-info-artist {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
 .player-track-title,
 .player-title-edit {
   display:block;
@@ -395,6 +488,7 @@
   padding-bottom:.06em;
   cursor:pointer;
 }
+[data-player-layout="v2"] .player-track-title { -webkit-line-clamp:4; }
 .player-title-edit {
   background:color-mix(in oklch, var(--text) 8%, transparent);
   border-radius:8px;
@@ -474,8 +568,8 @@
   gap:0;
 }
 [data-player-layout="v2"] .player-seek { grid-area:seek; }
-[data-player-layout="v2"] .player-time:first-child { grid-area:elapsed; }
-[data-player-layout="v2"] .player-time:last-child { grid-area:remaining; }
+[data-player-layout="v2"] .player-time:first-child { grid-area:elapsed; justify-self:start; }
+[data-player-layout="v2"] .player-time:last-child { grid-area:remaining; justify-self:end; }
 [data-player-layout="v2"] .player-live-signal {
   stroke-width:1.35px;
   mask-image:linear-gradient(90deg, transparent, black 4% 96%, transparent);
@@ -609,7 +703,7 @@
 [data-player-compact="true"] :is(.player-info-artist, .player-info-title, .player-track-title, .player-empty h1) { text-align:center; }
 [data-player-compact="true"] .player-info-artist { font-size:var(--fs-sm); }
 [data-player-compact="true"] .player-info-title { font-size:clamp(19px, 6cqw, 30px); }
-[data-player-compact="true"] .player-track-title { -webkit-line-clamp:1; }
+[data-player-layout="v2"][data-player-compact="true"] .player-track-title { -webkit-line-clamp:3; }
 [data-player-compact="true"] .player-empty { justify-items:center; }
 [data-player-compact="true"] .player-progress-layout { grid-area:progress; height:auto; }
 [data-player-compact="true"] .player-transport-deck {
@@ -624,15 +718,20 @@
 }
 [data-player-compact="true"] .player-transport-main { gap:5px; }
 
-@container (max-width:440px) {
-  [data-player-layout="v2"][data-player-compact="false"] .player-stage-media {
+@container (max-width:490px) {
+  [data-player-layout="v2"][data-player-compact="false"] .player-stage-media,
+  [data-player-layout="v2"][data-player-compact="false"] .player-stage-media:has(> .player-metadata[data-inline-lyrics]) {
     grid-template-columns:minmax(0, 1fr);
     grid-template-rows:minmax(0, 1fr) auto auto;
     grid-template-areas:'art' 'info' 'progress';
     row-gap:9px;
   }
   [data-player-layout="v2"][data-player-compact="false"] .player-info { min-height:0; }
-  [data-player-layout="v2"][data-player-compact="false"] .player-track-title { -webkit-line-clamp:2; }
+  [data-player-layout="v2"][data-player-compact="false"] .player-artwork-slot { justify-items:center; }
+  [data-player-layout="v2"][data-player-compact="false"] .player-metadata[data-inline-lyrics] {
+    height:clamp(144px, 25vh, 178px);
+  }
+  [data-player-layout="v2"][data-player-compact="false"] .player-track-title { -webkit-line-clamp:3; }
 }
 
 @container (max-width:515px) {
@@ -655,7 +754,7 @@
   .player-layout { --player-window-top:8px; --player-window-bottom:12px; }
   .player-composition { --player-inset:12px; }
   [data-player-layout="v2"][data-player-compact="false"] .player-stage-media { row-gap:7px; padding-bottom:7px; }
-  .player-track-title { -webkit-line-clamp:2; }
+  [data-player-layout="v2"] .player-track-title { -webkit-line-clamp:3; }
 }
 
 @media (max-width:760px) {
@@ -670,6 +769,7 @@
 }
 
 @media (forced-colors:active) {
+  .player-track-highlight { outline:1px solid Highlight; outline-offset:-1px; }
   .player-volume input { appearance:auto; }
   [data-player-layout="v2"] .player-play-button:enabled:hover .player-play-surface { background:ButtonFace; }
   .player-skip-icon, .player-toggle-icon { forced-color-adjust:none; background:ButtonText; }

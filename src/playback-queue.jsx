@@ -172,7 +172,7 @@ const QUEUE_PAGE_SIZE = 50;
 
 export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, isLoading,
   pausedForParty, repeatOne, onPlay, onPlaySource, onMove, onMoveSource, onRemove, onClear, onBack, backRef, t, instant,
-  motionEnabled, reduced }) {
+  motionEnabled, reduced, autoplay, onToggleAutoplay }) {
   const [limit, setLimit] = useState(QUEUE_PAGE_SIZE);
   const headingRef = useRef(null);
   const panelRef = useRef(null);
@@ -238,5 +238,11 @@ export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, i
             onClick={() => setLimit(limit + QUEUE_PAGE_SIZE)}>{t('queue_more')}</button>}
         </>}
       </QueueTrackMotion>
+      {autoplay !== undefined && <footer className="queue-footer">
+        <span>{t('queue_autoplay')}</span>
+        <button type="button" className="queue-autoplay" role="switch" aria-checked={autoplay}
+          aria-label={t('queue_autoplay')} data-tooltip={t('queue_autoplay_hint')}
+          disabled={pausedForParty} onClick={onToggleAutoplay}><span aria-hidden="true"/></button>
+      </footer>}
     </section>;
 }

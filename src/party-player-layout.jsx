@@ -9,15 +9,16 @@ export class PartyLayout extends React.Component {
   animations = new Set();
 
   getSnapshotBeforeUpdate(previous) {
-    const { open, libraryCollapsed, enabled } = this.props;
+    const { open, libraryCollapsed, libraryBelow, enabled } = this.props;
     const roomChanged = previous.open !== open;
     const libraryChanged = previous.libraryCollapsed !== libraryCollapsed;
-    if ((!roomChanged && !libraryChanged) || !previous.enabled || !enabled) return null;
+    if ((!roomChanged && !libraryChanged && previous.libraryBelow === libraryBelow) || !previous.enabled || !enabled) return null;
     return snapshotPartyPlayer(this.root.current);
   }
 
   componentDidUpdate(previous, state, snapshot) {
     if (previous.open !== this.props.open || previous.libraryCollapsed !== this.props.libraryCollapsed
+      || previous.libraryBelow !== this.props.libraryBelow
       || previous.enabled !== this.props.enabled
       || previous.reduced !== this.props.reduced || previous.instant !== this.props.instant) {
       if (!this.props.enabled) {
@@ -27,7 +28,8 @@ export class PartyLayout extends React.Component {
       animatePartyPlayer(snapshot, this.root.current, {
         ...this.props,
         roomChanged:previous.open !== this.props.open,
-        libraryChanged:previous.libraryCollapsed !== this.props.libraryCollapsed,
+        libraryChanged:previous.libraryCollapsed !== this.props.libraryCollapsed || previous.libraryBelow !== this.props.libraryBelow,
+        dockChanged:previous.libraryBelow !== this.props.libraryBelow,
       }, this.animations);
     }
   }
@@ -38,7 +40,9 @@ export class PartyLayout extends React.Component {
 
   render() {
     return <div ref={this.root} className={this.props.className} style={this.props.style}
-      data-player-compact={!!this.props.open && !this.props.libraryCollapsed}
+      data-player-compact={!!this.props.open && !this.props.libraryCollapsed && !this.props.libraryBelow}
+      data-player-library-below={this.props.libraryBelow && !this.props.libraryCollapsed || undefined}
+      data-player-no-sidebars={!this.props.open && (this.props.libraryCollapsed || this.props.libraryBelow) || undefined}
       data-player-layout={this.props.playerLayout} data-player-active={this.props.visible}
       inert={this.props.visible === false ? '' : undefined}>{this.props.children}</div>;
   }

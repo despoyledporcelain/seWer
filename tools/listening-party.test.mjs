@@ -293,16 +293,22 @@ test('a room transition resizes the card, seek hit area and controls while keepi
   const surface = new MotionElement({ left:100, top:60, width:760, height:600 }, 'surface', s.root);
   const seek = new MotionElement({ left:120, top:535, width:720, height:40 }, 'seek', s.root);
   const control = new MotionElement({ left:460, top:590, width:60, height:60 }, 'control', s.root);
-  s.root.targets.push(surface, seek, control);
+  const elapsed = new MotionElement({ left:120, top:580, width:27, height:14 }, 'elapsed', s.root);
+  const remaining = new MotionElement({ left:808, top:580, width:32, height:14 }, 'remaining', s.root);
+  s.root.targets.push(surface, seek, control, elapsed, remaining);
   const before = snapshotPartyPlayer(s.root);
   s.open();
   surface.rect = { ...surface.rect, left:350, width:380 };
   seek.rect = { ...seek.rect, left:380, width:240 };
   control.rect = { ...control.rect, left:480, top:600, width:40, height:40 };
+  elapsed.rect = { ...elapsed.rect, left:380, top:520, width:35 };
+  remaining.rect = { ...remaining.rect, left:580, top:520, width:40 };
   animatePartyPlayer(before, s.root, { open:true }, animations);
   assert.deepEqual(surface.calls[0].frames[0], { translate:'-250px 0px', scale:'2 1' });
   assert.deepEqual(seek.calls[0].frames[0], { translate:'-260px 0px', scale:'3 1' });
   assert.deepEqual(control.calls[0].frames[0], { translate:'-10px 0px', scale:'1.5 1.5' });
+  assert.deepEqual(elapsed.calls[0].frames[0], { translate:'-260px 60px', scale:'1 1' });
+  assert.deepEqual(remaining.calls[0].frames[0], { translate:'220px 60px', scale:'1 1' });
   assert.equal(s.info.calls[0].frames[0].scale, '1 1');
 });
 
@@ -576,7 +582,7 @@ test('the sidebar uses the same row height for rendering and virtual track offse
   const end = app.indexOf('/* ── SourceMark', start);
   const context = { module: { exports: {} }, React, useLang: () => key => key,
     useRef: value => ({ current: value }), useState: () => [{ start: 41, end: 51 }],
-    useCallback: fn => fn, useEffect() {}, useLayoutEffect() {},
+    useCallback: fn => fn, useMemo:factory => factory(), useReducedMotion:() => false, useEffect() {}, useLayoutEffect() {},
     TrackRow: ({ track, isActive }) => React.createElement('button', { 'aria-current': isActive || undefined }, track.title) };
   vm.runInNewContext(transformSync(app.slice(start, end) + '\nmodule.exports = VirtualTrackList;', { loader: 'jsx' }).code, context);
   const items = Array.from({ length: 100 }, (_, id) => ({ id, title: `Track ${id}` }));
@@ -586,6 +592,7 @@ test('the sidebar uses the same row height for rendering and virtual track offse
   assert.match(html, /height:5000px/);
   assert.match(html, /translateY\(2050px\)/);
   assert.match(html, /aria-current="true">Track 46/);
+  assert.match(html, /class="player-track-highlight"/);
   assert.equal((html.match(/<button/g) || []).length, 11);
 });
 

@@ -818,19 +818,23 @@ test('closing after manual scrolling anchors the flight to a visible lyric', () 
   assert.equal(snapshot.scrollTop, 90);
 });
 
-test('the compact lyrics layout is already final before the departing layer is removed', () => {
+test('the lyrics return to the compact slot while only the departing layer floats above it', () => {
   const begin = app.indexOf('  useLayoutEffect(() => {', app.indexOf('const lyricsVisible ='));
   const end = app.indexOf('  useEffect(() => {', begin);
   const list = animationElement(), layer = animationElement();
   const layout = { left:12, top:80, width:240, height:180, right:252, bottom:260 };
-  const compactSlot = { getBoundingClientRect: () => layout };
+  const lyricsLinesHost = { parentNode:null };
+  const compactSlot = {
+    getBoundingClientRect: () => layout,
+    append:node => { assert.equal(node, lyricsLinesHost); node.parentNode = compactSlot; },
+  };
   let layerMounted = false;
   list.classList = { toggle() {} };
-  list.after = node => { assert.equal(node, layer); layerMounted = true; };
   layer.remove = () => { layerMounted = false; };
   const flightRef = { current: null };
   const harness = hookHarness(`export function Setup() { ${app.slice(begin, end)} }`, {}, {
     bodyRef:{ current:list }, compactLinesSlotRef:{ current:compactSlot }, fullScreen:false, reduced:false, lyricsVisible:true,
+    lyricsLinesHost, placementRef:null, document:{ body:{ append:node => { assert.equal(node, layer); layerMounted = true; } } },
     lyricsLayoutRef:{ current:{ list, fullScreen:true, visible:true } }, lyricsFlightRef:flightRef,
     lyricsSourceRef:{ current:{ layer, rect:{ left:400, top:50, width:500, height:420 }, scale:1, scrollTop:90 } },
     captureMovingLyrics:{ current:null },
@@ -839,8 +843,9 @@ test('the compact lyrics layout is already final before the departing layer is r
     window:{ addEventListener() {}, removeEventListener() {} }, ResizeObserver:class { observe() {} disconnect() {} },
   });
   harness.render(harness.exports.Setup);
-  assert.equal(list.style.width, '240px');
-  assert.equal(list.style.height, '180px');
+  assert.equal(lyricsLinesHost.parentNode, compactSlot);
+  assert.equal(list.style.left, undefined);
+  assert.equal(list.style.top, undefined);
   assert.equal(layer.scrollTop, 90);
   assert.equal(layerMounted, true);
   assert.ok(layer.calls.every(animation => animation.options.duration === flightRef.current.options.duration));
@@ -848,8 +853,7 @@ test('the compact lyrics layout is already final before the departing layer is r
   flightRef.current.onfinish();
   assert.equal(layerMounted, false);
   assert.equal(list.scrollTop, 126);
-  assert.equal(list.style.height, '180px');
-  assert.equal(list.style.zIndex, '8');
+  assert.equal(lyricsLinesHost.parentNode, compactSlot);
   assert.equal(flightRef.current, null);
   harness.unmount();
 });

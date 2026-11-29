@@ -39,7 +39,7 @@ export function cancelPartyPlayerMotion(animations) {
 }
 
 // Use the slot as the endpoint. The artwork inherits its layout from that slot.
-export function animatePartyPlayer(snapshot, root, { open, instant, reduced, roomChanged = true, libraryChanged = false, libraryCollapsed }, animations) {
+export function animatePartyPlayer(snapshot, root, { open, instant, reduced, roomChanged = true, libraryChanged = false, libraryCollapsed, dockChanged }, animations) {
   cancelPartyPlayerMotion(animations);
   const sharedArt = root.querySelector('[data-party-shared-art]');
   const artSlot = root.querySelector('#player-album-art');
@@ -83,7 +83,8 @@ export function animatePartyPlayer(snapshot, root, { open, instant, reduced, roo
     const kind = element.getAttribute('data-party-motion');
     const topLeft = kind === 'surface' || kind === 'seek';
     const isControl = kind === 'control';
-    const dx = old.left - rect.left + (topLeft ? 0 : (old.width - rect.width) / 2);
+    const anchor = kind === 'remaining' ? 1 : topLeft || kind === 'elapsed' ? 0 : .5;
+    const dx = old.left - rect.left + (old.width - rect.width) * anchor;
     const dy = old.top - rect.top + (isControl ? (old.height - rect.height) / 2 : 0);
     const sx = topLeft || isControl ? old.width / rect.width : 1;
     const sy = kind === 'surface' || isControl ? old.height / rect.height : 1;
@@ -97,15 +98,16 @@ export function animatePartyPlayer(snapshot, root, { open, instant, reduced, roo
   function animatePanel(panel, previous, visible, clipped = false) {
     if (!panel?.animate) return;
     const parent = panel.parentElement;
-    const slide = parent.dataset?.side === 'right' ? 16 : -16;
+    const bottom = parent.dataset?.side === 'bottom';
+    const slide = parent.dataset?.side === 'right' ? 16 : bottom ? 0 : -16;
     if (visible) {
       const rect = panel.getBoundingClientRect();
-      const dx = previous ? previous.rect.left - rect.left : slide;
-      const dy = previous ? previous.rect.top - rect.top : 0;
+      const dx = previous ? previous.rect.left - rect.left + (dockChanged && clipped ? (previous.rect.width - rect.width) / 2 : 0) : slide;
+      const dy = previous ? previous.rect.top - rect.top + (dockChanged && clipped ? (previous.rect.height - rect.height) / 2 : 0) : bottom ? 16 : 0;
       play(panel, [
-        { opacity:previous?.opacity ?? 0, transform:`translate(${dx}px, ${dy}px)` },
+        { opacity:dockChanged && clipped ? .72 : previous?.opacity ?? 0, transform:`translate(${dx}px, ${dy}px)` },
         { opacity:1, transform:'translate(0, 0)' },
-      ], { duration:200, delay:previous || clipped ? 0 : 40, fill:'backwards' });
+      ], { duration:dockChanged && clipped ? 240 : 200, delay:previous || clipped ? 0 : 40, fill:'backwards' });
     } else if (previous) {
       // Release layout space immediately and keep the inert panel visible until it fades out.
       const { rect, opacity } = previous;
@@ -119,7 +121,7 @@ export function animatePartyPlayer(snapshot, root, { open, instant, reduced, roo
       Object.assign(panel.style, pinned);
       play(panel, [
         { opacity, transform:'translate(0, 0)' },
-        { opacity:0, transform:`translate(${slide}px, 0)` },
+        { opacity:0, transform:`translate(${slide}px, ${bottom ? 16 : 0}px)` },
       ], { duration:160 }, () => {
         Object.assign(panel.style, oldStyle);
         if (clipped) parent.style.overflow = oldOverflow;
