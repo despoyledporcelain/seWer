@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 const paths = new Map();
-const BAR_COUNT = 120;
+const BAR_COUNT = 180;
 
 export function makeSoundCloudWaveformPath(samples) {
   if (!samples?.length) return null;
@@ -15,20 +15,30 @@ export function makeSoundCloudWaveformPath(samples) {
     return Math.sqrt(energy / (end - start));
   });
 
-  // Use the loud body of the track for contrast so a quiet intro or outro
-  // doesn't flatten the differences between louder sections.
-  const sorted = [...levels].sort((a, b) => a - b);
-  const loud = sorted[Math.floor((bars - 1) * 0.95)];
-  const body = sorted.filter(level => level >= loud * 0.5);
-  const lower = body[Math.floor((body.length - 1) * 0.25)];
-  const span = Math.max(14, loud - lower);
-
   return levels.map((level, index) => {
-    const detail = Math.max(0, Math.min(1, 1 - (loud - level) / span));
     const x = ((index + 0.5) * spacing).toFixed(2);
-    const half = 1 + level / 255 * (4.7 + 5.3 * detail);
-    return `M${x} ${(12 - half).toFixed(2)}V${(12 + half).toFixed(2)}`;
+    const amplitude = level / 255;
+    return `M${x} ${(15 - 14 * amplitude).toFixed(2)}V${(16 + 7 * amplitude).toFixed(2)}`;
   }).join('');
+}
+
+export async function loadSoundCloudWaveform(api, { id, url, token, clientId }, cancelled) {
+  const read = async source => {
+    if (cancelled() || typeof source !== 'string' || !source) return null;
+    try { return makeSoundCloudWaveformPath(await api.scWaveform(source)); }
+    catch { return null; }
+  };
+
+  const direct = await read(url);
+  if (direct || cancelled()) return direct;
+  if (token && /^\d+$/.test(String(id)) && api.scFetch) {
+    try {
+      const response = await api.scFetch(`https://api-v2.soundcloud.com/tracks/${id}`, token, clientId);
+      const fresh = response?.data?.waveform_url;
+      if (fresh !== url) return read(fresh);
+    } catch {}
+  }
+  return null;
 }
 
 export function useSoundCloudWaveform(track, auth, visible) {
@@ -36,7 +46,7 @@ export function useSoundCloudWaveform(track, auth, visible) {
   const url = track?.waveformUrl;
   const token = auth?.token;
   const clientId = auth?.clientId;
-  const key = url || (id == null ? null : `track:${id}`);
+  const key = id == null ? url : `track:${id}`;
   const [wave, setWave] = useState(null);
 
   useEffect(() => {
@@ -48,23 +58,22 @@ export function useSoundCloudWaveform(track, auth, visible) {
       return;
     }
     let pending = true;
+    let retry;
     async function load() {
-      let source = url;
-      // Older cached tracks do not contain the waveform URL.
-      if (!source && token && /^\d+$/.test(String(id)) && api.scFetch) {
-        const response = await api.scFetch(`https://api-v2.soundcloud.com/tracks/${id}`, token, clientId);
-        source = response?.data?.waveform_url;
+      const path = await loadSoundCloudWaveform(api, { id, url, token, clientId }, () => !pending);
+      if (!pending) return;
+      if (!path) {
+        if (retry === undefined && (url || token)) retry = setTimeout(load, 1000);
+        return;
       }
-      if (!pending || typeof source !== 'string') return;
-      const path = makeSoundCloudWaveformPath(await api.scWaveform(source));
-      if (!pending || !path) return;
       paths.set(key, path);
       if (paths.size > 24) paths.delete(paths.keys().next().value);
       setWave({ key, path });
     }
-    load().catch(() => {});
-    return () => { pending = false; };
+    load();
+    return () => { pending = false; clearTimeout(retry); };
   }, [visible, key, id, url, token, clientId]);
 
-  return wave?.key === key ? wave.path : paths.get(key) || null;
+  if (!key) return null;
+  return wave && wave.key === key ? wave.path : paths.get(key) ?? null;
 }

@@ -9,7 +9,7 @@ const MAX_SAMPLES: usize = 8192;
 static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(crate::netcmd::restricted_redirect(is_waveform_url))
         .build()
         .ok()
 });
@@ -20,19 +20,15 @@ struct Waveform {
     samples: Vec<u32>,
 }
 
+fn is_waveform_url(url: &Url) -> bool {
+    crate::netcmd::is_soundcloud_cdn(url)
+        && (url.path().ends_with(".json") || url.path().ends_with(".png"))
+}
+
 #[tauri::command]
 pub(crate) async fn sc_waveform(url: String) -> Option<Vec<u8>> {
     let url = Url::parse(&url).ok()?;
-    let valid_host = matches!(
-        crate::netcmd::https_host(&url)?,
-        "wis.sndcdn.com" | "wave.sndcdn.com" | "w1.sndcdn.com" | "w2.sndcdn.com"
-            | "w3.sndcdn.com" | "w4.sndcdn.com"
-    );
-    if !valid_host {
-        return None;
-    }
-    let json = url.path().ends_with(".json");
-    if !json && !url.path().ends_with(".png") {
+    if !is_waveform_url(&url) {
         return None;
     }
 
@@ -40,6 +36,7 @@ pub(crate) async fn sc_waveform(url: String) -> Option<Vec<u8>> {
     if !response.status().is_success() {
         return None;
     }
+    let json = response.url().path().ends_with(".json");
     let bytes = crate::netcmd::bounded_body(response, MAX_BYTES).await.ok()?;
     if json {
         let wave: Waveform = serde_json::from_slice(&bytes).ok()?;

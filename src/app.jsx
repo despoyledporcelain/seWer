@@ -38,7 +38,7 @@ import { MiniPlayer } from './mini-player.jsx'
 import { PlaybackQueue, QueueIcon, QueueToggle } from './playback-queue.jsx'
 import { moveQueueItem, moveQueuedTrack, queueSource, queueTrackKey } from './playback-queue.js'
 import { useSoundCloudWaveform } from './use-soundcloud-waveform.js'
-import { lyricsReturnFlight } from './lyrics-transition.js'
+import { lyricsListFlight } from './lyrics-transition.js'
 import { checkSoundCloudFollowing } from './soundcloud-followings.js'
 import { addListeningHistory, cleanListeningHistory, historyTrackKey } from './listening-history.js'
 import { useListeningHistory } from './use-listening-history.js'
@@ -60,10 +60,20 @@ import { useReducedMotion } from './use-motion-preference.js'
 import { reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from './motion-preference.js'
 
 
-/* На экране плеера Tab переводит фокус между контролами. */
-window.addEventListener('keydown', event => {
-  if (event.key === 'Tab' && !document.querySelector('[data-player-active="true"]')) event.preventDefault();
-});
+/* Chromium can switch to :focus-visible even when Tab's default action is cancelled. */
+function blockTab(event) {
+  const root = document.documentElement;
+  if (event.key === 'Tab') {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    root.toggleAttribute('data-tab-blocked', true);
+  } else if (event.type === 'keydown' && !['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
+    root.removeAttribute('data-tab-blocked');
+  }
+}
+window.addEventListener('keydown', blockTab, true);
+window.addEventListener('keyup', blockTab, true);
+window.addEventListener('pointerdown', () => document.documentElement.removeAttribute('data-tab-blocked'), true);
 
 /* ── accent presets ──────────────────────────────────────────────────────── */
 /* Пять быстрых образцов. Остались как «шорткаты» внутри полного пикера
@@ -1905,6 +1915,7 @@ const STRINGS = {
     card_themes:'Темы',
     theme_random:'Удиви меня', theme_reset:'Сбросить', theme_mine:'своя',
     theme_mine_list:'Свои темы', theme_save:'Сохранить тему', theme_delete:'Удалить тему',
+    theme_name:'Название темы', theme_rename:'Переименовать тему', theme_name_save:'Сохранить',
     accent_random:'Случайный цвет',
     pick_color:'Взять цвет с экрана',
     accent_second:'Второй цвет', accent_second_sub:'Линия у верхнего края окна перетекает из акцента во второй цвет',
@@ -2142,6 +2153,7 @@ const STRINGS = {
     card_themes:'Themes',
     theme_random:'Surprise me', theme_reset:'Reset', theme_mine:'custom',
     theme_mine_list:'Your themes', theme_save:'Save theme', theme_delete:'Delete theme',
+    theme_name:'Theme name', theme_rename:'Rename theme', theme_name_save:'Save',
     accent_random:'Random color',
     pick_color:'Pick a color from the screen',
     accent_second:'Second color', accent_second_sub:'The line at the very top of the window fades from the accent into the second color',
@@ -2924,7 +2936,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
   const waveform = strokes
     ? <svg key={trackId} className="player-wave-pattern" viewBox="0 0 576 24" preserveAspectRatio="none"
         data-entrance={visible && !reduced ? (waveReady ? 'play' : 'wait') : undefined}
-        fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="butt">
         {Array.from({ length: Math.ceil(strokes.length / groupSize) }, (_, group) => (
           <path key={group} d={strokes.slice(group * groupSize, (group + 1) * groupSize).join('')}
             style={{ animationDelay: `${group * 18}ms` }}/>
@@ -4507,8 +4519,15 @@ function lyricOpeningWordRect(line) {
 }
 
 function lyricsMetadataAnchor(container) {
-  const rect = container?.querySelector('[data-lyrics-meta-anchor]')?.getBoundingClientRect();
-  return rect?.width && rect.height ? { x:rect.left + rect.width / 2, y:rect.top + rect.height / 2 } : null;
+  if (!container) return null;
+  return ['artist', 'title'].map(label => {
+    const element = container.querySelector(`[data-lyrics-meta-anchor="${label}"]`);
+    const rect = element?.getBoundingClientRect();
+    const word = lyricOpeningWordRect(element);
+    if (!rect?.width || !word?.height) return null;
+    return { element, x:word.left, y:word.top + word.height / 2, height:word.height,
+      origin:`${word.left - rect.left}px ${word.top + word.height / 2 - rect.top}px` };
+  });
 }
 
 function lyricsFlightSource(list, line, lines) {
@@ -4537,6 +4556,7 @@ function lyricsFlightSource(list, line, lines) {
     }
     word = lyricOpeningWordRect(line);
   }
+  const font = line ? parseFloat(getComputedStyle(line).fontSize) : 0;
   const layer = list.cloneNode(true);
   layer.setAttribute('aria-hidden', 'true');
   Object.assign(layer.style, {
@@ -4546,10 +4566,8 @@ function lyricsFlightSource(list, line, lines) {
     const property = `--lyrics-edge-${edge}`;
     layer.style.setProperty(property, style.getPropertyValue(property));
   }
-  return {
-    layer, rect, scale, line, word, scrollTop:list.scrollTop,
-    font:line ? parseFloat(getComputedStyle(line).fontSize) : 0,
-  };
+  return { layer, rect, scale, line, word, scrollTop:list.scrollTop, font,
+    clip:style.clipPath === 'none' ? null : style.clipPath };
 }
 
 const playbackCaptureTaps = new WeakMap();
@@ -4616,7 +4634,7 @@ function connectPlaybackAnalyser(audio, { beforeVolume = false, refreshCapture =
 function AudioMeter({ audioRef, playing, reduced, trackId }) {
   const meterRef = useRef(null);
   useEffect(() => {
-    const audio = audioRef.current;
+    const audio = audioRef?.current;
     const bars = meterRef.current?.querySelectorAll('i');
     if (!playing || reduced || !audio || !bars) return;
 
@@ -4655,6 +4673,7 @@ function AudioMeter({ audioRef, playing, reduced, trackId }) {
 }
 
 function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRefresh, sources, audioRef, detached,
+                       fullscreenRequest, onOpenFullscreen,
                        query, pinned, onFindLyrics, onUnpin, onPickSource, track,
                        coverTrack: coverTrackProp, isPlaying, coverInstant, coverVisible, onCoverReady, artEntranceRef, entryHero, exitHero,
                        playerInfoRef,
@@ -4686,11 +4705,13 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
   lyricsTrackIdRef.current = track?.id;
   const fullscreenArtRef = useRef(null);
   const fullscreenMetaRef = useRef(null);
+  const fullscreenTitleBlendRef = useRef(null);
   const fullscreenLinesSlotRef = useRef(null);
   const compactLinesSlotRef = useRef(null);
   const lyricsLayoutRef = useRef(null);
   const lyricsFlightRef = useRef(null);
-  const lyricsExitSourceRef = useRef(null);
+  const lyricsSourceRef = useRef(null);
+  const captureMovingLyrics = useRef(null);
   const activeLyricsLineRef = useRef(activeLine);
   activeLyricsLineRef.current = activeLine;
   const coverInFlight = !!sharedCoverMotion;
@@ -4762,12 +4783,14 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
       return;
     }
     const line = lineRefs.current[activeLyricsLineRef.current] || lineRefs.current.find(Boolean);
-    lyricsExitSourceRef.current = reduced ? null : lyricsFlightSource(bodyRef.current, line, lineRefs.current);
+    lyricsSourceRef.current = reduced ? null
+      : captureMovingLyrics.current?.(line) ?? lyricsFlightSource(bodyRef.current, line, lineRefs.current);
     if (!reduced && source && target) {
       setFullscreenFlightStart({
         direction:'out', trackId,
         rect:{left:source.left, top:source.top, width:source.width, height:source.height},
         metaSource:lyricsMetadataAnchor(fullscreenMetaRef.current),
+        titleOpacity:fullscreenTitleBlendRef.current?.(),
       });
     } else {
       setSharedCoverMotion(null);
@@ -4975,21 +4998,71 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
   useLayoutEffect(() => {
     const source = fullscreenFlightStart?.metaSource;
     const meta = fullscreenMetaRef.current;
-    const info = playerInfoRef.current;
-    if (!source || !meta?.animate || !info || reduced) return;
+    if (!source || !meta || reduced) return;
+    const info = playerInfoRef?.current;
+    if (!info) return;
     const rest = lyricsMetadataAnchor(meta);
-    const target = fullscreenFlightStart.direction === 'out' ? lyricsMetadataAnchor(info) : rest;
-    if (!rest || !target) return;
+    const returning = fullscreenFlightStart.direction === 'out';
+    const target = returning ? lyricsMetadataAnchor(info) : rest;
+    const compactTitle = (returning ? target : source)[1];
+    const compactText = compactTitle?.element.querySelector?.('.player-track-title');
+    const titleOverlay = meta.closest?.('.lyrics-fullscreen');
+    let titleCopy;
+    if (compactText && rest[1]?.element.animate && source[1] && target[1] && titleOverlay) {
+      const bounds = compactText.getBoundingClientRect();
+      const style = getComputedStyle(compactText);
+      if (bounds.height - parseFloat(style.paddingBottom) > parseFloat(style.lineHeight) + 1) {
+        titleCopy = document.createElement('div');
+        titleCopy.className = 'lyrics-title-flight-copy';
+        titleCopy.setAttribute('aria-hidden', 'true');
+        titleCopy.textContent = compactText.textContent;
+        Object.assign(titleCopy.style, {
+          left:`${bounds.left}px`, top:`${bounds.top}px`, width:`${bounds.width}px`, height:`${bounds.height}px`,
+          fontFamily:style.fontFamily, fontSize:style.fontSize, fontWeight:style.fontWeight,
+          lineHeight:style.lineHeight, letterSpacing:style.letterSpacing, textAlign:style.textAlign,
+          padding:style.padding, whiteSpace:style.whiteSpace, overflowWrap:style.overflowWrap,
+          WebkitLineClamp:style.webkitLineClamp, color:style.color,
+        });
+        titleOverlay.append(titleCopy);
+      }
+    }
+    const flights = rest.flatMap((anchor, index) => {
+      const from = source[index], to = target[index];
+      if (!anchor?.element.animate || !from || !to) return [];
+      const frame = point => ({
+        transformOrigin:anchor.origin,
+        transform:`translate3d(${point.x - anchor.x}px, ${point.y - anchor.y}px, 0) scale(${point.height / anchor.height})`,
+      });
+      const motion = anchor.element.animate([frame(from), frame(to)], {
+        duration:HERO_DUR_MS, easing:HERO_EASE, fill:'both',
+      });
+      if (index !== 1 || !titleCopy) return [motion];
+      const copyFrame = point => ({
+        transformOrigin:compactTitle.origin,
+        transform:`translate3d(${point.x - compactTitle.x}px, ${point.y - compactTitle.y}px, 0) scale(${point.height / compactTitle.height})`,
+      });
+      const copyMotion = titleCopy.animate([copyFrame(from), copyFrame(to)], {
+        duration:HERO_DUR_MS, easing:HERO_EASE, fill:'both',
+      });
+      const startOpacity = returning ? fullscreenFlightStart.titleOpacity ?? 1 : 0;
+      const endOpacity = returning ? 0 : 1;
+      const fade = (element, start, end) => element.animate([
+        { opacity:start }, { opacity:start, offset:.28, easing:'ease-in-out' },
+        { opacity:end, offset:.72 }, { opacity:end },
+      ], { duration:HERO_DUR_MS, fill:'both' });
+      fullscreenTitleBlendRef.current = () => Number(getComputedStyle(anchor.element).opacity);
+      return [motion, copyMotion, fade(anchor.element, startOpacity, endOpacity),
+        fade(titleCopy, 1 - startOpacity, 1 - endOpacity)];
+    });
+    if (!flights.length) return;
 
     // Keep only the fullscreen labels visible until the flight lands.
     const visibility = info.style.visibility;
     info.style.visibility = 'hidden';
-    const translate = point => ({ translate:`${point.x - rest.x}px ${point.y - rest.y}px` });
-    const flight = meta.animate([translate(source), translate(target)], {
-      duration:HERO_DUR_MS, easing:HERO_EASE, fill:'forwards',
-    });
     return () => {
-      flight.cancel();
+      flights.forEach(flight => flight.cancel());
+      titleCopy?.remove();
+      if (titleCopy) fullscreenTitleBlendRef.current = null;
       info.style.visibility = visibility;
     };
   }, [fullscreenFlightStart, reduced, playerInfoRef]);
@@ -5023,7 +5096,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
     const compactSlot = compactLinesSlotRef.current;
     const slot = fullScreen ? fullscreenLinesSlotRef.current : compactSlot;
     if (!list || !slot) return;
-    let edgeReveal, removeReturnLayer, slotMovedDuringFlight = false;
+    let removeFlightLayers, slotMovedDuringFlight = false;
     const applyLayout = rect => {
       list.classList.toggle('is-fullscreen', fullScreen);
       Object.assign(list.style, {
@@ -5051,116 +5124,61 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
     const switching = previous && previous.fullScreen !== fullScreen;
     const openingCompact = lyricsVisible && !fullScreen && !previous?.visible && !switching;
     const active = lineRefs.current[activeLyricsLineRef.current] || lineRefs.current.find(Boolean);
-    const returnSource = switching && !fullScreen && lyricsVisible && !reduced
-      ? lyricsExitSourceRef.current || lyricsFlightSource(list, active, lineRefs.current) : null;
-    const line = returnSource?.line?.isConnected ? returnSource.line : active;
-    if (!fullScreen) lyricsExitSourceRef.current = null;
+    const source = switching && previous.visible && lyricsVisible && !reduced
+      ? lyricsSourceRef.current || lyricsFlightSource(list, active, lineRefs.current) : null;
+    lyricsSourceRef.current = null;
+    const line = source?.line?.isConnected ? source.line : active;
     if (switching) stopSmoothScroll(list);
     if (switching || !previous || openingCompact) autoUntilRef.current = Date.now() + HERO_DUR_MS + 120;
-    const previousScroll = list.scrollTop;
-    const entering = switching && fullScreen && !reduced;
-    const sourceWord = entering && lyricOpeningWordRect(line);
-    const sourceFont = entering && line ? parseFloat(getComputedStyle(line).fontSize) : 0;
-    const source = entering && list.getBoundingClientRect();
-    const sourceFeather = entering ? parseFloat(getComputedStyle(list).getPropertyValue('--lyrics-edge-feather')) : 0;
 
     applyLayout(rect);
-    if (!previous || switching || openingCompact) {
-      if (line) list.scrollTop = line.offsetTop + line.offsetHeight / 2 - list.clientHeight / 2;
+    if ((!previous || switching || openingCompact) && line) {
+      list.scrollTop = line.offsetTop + line.offsetHeight / 2 - list.clientHeight / 2;
     }
     const openingFade = openingCompact && list.animate?.(
       [{ opacity:0 }, { opacity:1 }],
       { duration:reduced ? 120 : 220, easing:'ease-out', fill:'backwards' },
     );
 
-    const startFlight = (frames, onLanding, easing = HERO_EASE) => {
-      const flight = list.animate(frames, { duration:HERO_DUR_MS, easing, fill:'both' });
+    if (source && list.animate && rect.width && rect.height) {
+      const { layer } = source;
+      const { travel, arrive, fade, reveal } = lyricsListFlight(source, {
+        rect, word:lyricOpeningWordRect(line), font:line ? parseFloat(getComputedStyle(line).fontSize) : 0,
+      }, HERO_EASE);
+      list.style.zIndex = '10000';
+      list.after(layer);
+      layer.scrollTop = source.scrollTop;
+      const options = { duration:HERO_DUR_MS, fill:'both' };
+      const movement = layer.animate(travel, options);
+      const fading = layer.animate(fade, options);
+      const arriving = list.animate(arrive, options);
+      const flight = list.animate(reveal, options);
       lyricsFlightRef.current = flight;
+      captureMovingLyrics.current = activeLine => {
+        if (Number(getComputedStyle(list).opacity) >= .5) return null;
+        const rows = Array.from(list.children);
+        const oldRows = Array.from(layer.children);
+        const copy = lyricsFlightSource(layer, oldRows[rows.indexOf(activeLine)], oldRows);
+        if (copy) copy.line = rows[oldRows.indexOf(copy.line)];
+        return copy;
+      };
+      removeFlightLayers = () => {
+        movement.cancel(); fading.cancel(); arriving.cancel(); layer.remove();
+        captureMovingLyrics.current = null;
+      };
       flight.onfinish = () => {
         flight.onfinish = null;
         flight.cancel();
         lyricsFlightRef.current = null;
-        onLanding();
-      };
-    };
-
-    if (returnSource && list.animate && rect.width && rect.height) {
-      const { layer } = returnSource;
-      const { travel, fade, reveal } = lyricsReturnFlight(returnSource, {
-        rect, word:lyricOpeningWordRect(line), font:line ? parseFloat(getComputedStyle(line).fontSize) : 0,
-      }, HERO_EASE);
-      // Move the old wrapping as-is while the real list stays in its compact slot.
-      list.style.zIndex = '10000';
-      list.after(layer);
-      layer.scrollTop = returnSource.scrollTop;
-      const movement = layer.animate(travel, { duration:HERO_DUR_MS, fill:'both' });
-      const fading = layer.animate(fade, { duration:HERO_DUR_MS, fill:'both' });
-      removeReturnLayer = () => { movement.cancel(); fading.cancel(); layer.remove(); };
-      startFlight(reveal, () => {
-        removeReturnLayer();
-        list.style.zIndex = '8';
+        removeFlightLayers();
         if (slotMovedDuringFlight) applyLayout(slot.getBoundingClientRect());
-      }, 'linear');
-    } else if (source?.width && rect.width && list.animate) {
-      const targetScroll = list.scrollTop;
-      const target = lyricOpeningWordRect(line);
-      const targetFont = line ? parseFloat(getComputedStyle(line).fontSize) : 0;
-      const useWord = sourceWord && target && sourceFont && targetFont &&
-        sourceWord.bottom > source.top && sourceWord.top < source.bottom;
-      const scale = sourceFont && targetFont ? targetFont / sourceFont : 1;
-      const x = useWord ? target.left - source.left - (sourceWord.left - source.left) * scale : rect.left - source.left;
-      const y = useWord ? target.top - source.top - (sourceWord.top - source.top) * scale : rect.top - source.top;
-      const flightTop = source.top + y;
-      const flightBottom = flightTop + source.height * scale;
-      const overlapTop = Math.max(flightTop, rect.top);
-      const overlapBottom = Math.min(flightBottom, rect.bottom);
-      const hasOverlap = overlapBottom > overlapTop;
-      const targetFeather = parseFloat(getComputedStyle(list).getPropertyValue('--lyrics-edge-feather'));
-      const edgeInsets = (top, bottom) => ({
-        '--lyrics-edge-top':top + 'px',
-        '--lyrics-edge-bottom':bottom + 'px',
-      });
-      const openEdges = edgeInsets(0, 0);
-      const arrivalEdges = hasOverlap
-        ? edgeInsets((overlapTop - flightTop) / scale, (flightBottom - overlapBottom) / scale)
-        : openEdges;
-
-      // Keep the source wrapping and move the soft mask edges during flight.
-      list.classList.toggle('is-fullscreen', previous.fullScreen);
-      Object.assign(list.style, {
-        left: source.left + 'px', top: source.top + 'px',
-        width: source.width + 'px', height: source.height + 'px', zIndex:'10000',
-      });
-      list.scrollTop = previousScroll;
-      startFlight([
-        { transform:'none', ...openEdges, '--lyrics-edge-feather':sourceFeather + 'px' },
-        { transform:'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')',
-          ...arrivalEdges, '--lyrics-edge-feather':targetFeather / scale + 'px' },
-      ], () => {
-        applyLayout(slot.getBoundingClientRect());
-        list.scrollTop = targetScroll;
-        if (line?.isConnected && useWord) {
-          const landed = lyricOpeningWordRect(line);
-          if (landed) list.scrollTop += landed.top - target.top;
-        } else if (line?.isConnected) {
-          list.scrollTop = line.offsetTop + line.offsetHeight / 2 - list.clientHeight / 2;
-        }
-        if (hasOverlap) {
-          const top = overlapTop - rect.top;
-          const bottom = rect.bottom - overlapBottom;
-          if (top > 1 || bottom > 1) {
-            edgeReveal = list.animate([
-              edgeInsets(top, bottom),
-              openEdges,
-            ], { duration:180, easing:'cubic-bezier(0.23,1,0.32,1)' });
-          }
-        }
+        else list.style.zIndex = fullScreen ? '10000' : '8';
         const current = lineRefs.current[activeLyricsLineRef.current];
         if (current && current !== line && Date.now() - userScrollRef.current >= 4000) {
           autoUntilRef.current = Date.now() + 700;
           smoothScroll(list, Math.max(0, current.offsetTop + current.offsetHeight / 2 - list.clientHeight / 2), 520);
         }
-      });
+      };
     }
 
     const sync = () => {
@@ -5180,8 +5198,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
     return () => {
       observer.disconnect();
       openingFade?.cancel?.();
-      edgeReveal?.cancel();
-      removeReturnLayer?.();
+      removeFlightLayers?.();
       window.removeEventListener('transitionend', onSlotTransition, true);
       window.removeEventListener('resize', sync);
       const flight = lyricsFlightRef.current;
@@ -5271,12 +5288,14 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
     if (e.key === 'Enter')  { e.stopPropagation(); submitEditor(); }
   };
 
-  const openFullscreen = () => {
-    if (!synced || fullscreenTransitionRef.current || sharedCoverMotion) return;
+  const openFullscreen = useCallback(() => {
+    if (!synced || fullScreen || fullscreenTransitionRef.current || sharedCoverMotion) return false;
     fullscreenTransitionRef.current = true;
     fullscreenTrackIdRef.current = track?.id;
     const source = sharedCoverRef.current?.getBoundingClientRect();
     const trackId = track?.id;
+    const line = lineRefs.current[activeLyricsLineRef.current] || lineRefs.current.find(Boolean);
+    lyricsSourceRef.current = reduced ? null : lyricsFlightSource(bodyRef.current, line, lineRefs.current);
     setFullscreenFlightReady(false);
     setFullscreenFlightStart(!reduced && source ? {
       direction:'in', trackId,
@@ -5285,7 +5304,16 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
     } : null);
     setFullScreen(true);
     if (reduced || !source) fullscreenTransitionRef.current = false;
-  };
+    return true;
+  }, [synced, fullScreen, sharedCoverMotion, track?.id, reduced, playerInfoRef]);
+
+  const handledFullscreenRequest = useRef(0);
+  useEffect(() => {
+    if (!fullscreenRequest || fullscreenRequest === handledFullscreenRequest.current) return;
+    if (!inPlayer || !open || fullScreen || openFullscreen()) {
+      handledFullscreenRequest.current = fullscreenRequest;
+    }
+  }, [fullscreenRequest, inPlayer, open, fullScreen, openFullscreen]);
 
   return (
     <div data-motion-spatial="" style={{
@@ -5375,13 +5403,14 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
           );
         })}
         <div style={{flex:1, minWidth:4}}/>
-        {synced && !detached && <div onClick={openFullscreen} data-tooltip={t('lyrics_fullscreen')} style={{
+        {synced && <button type="button" onClick={detached ? onOpenFullscreen : openFullscreen}
+          aria-label={t('lyrics_fullscreen')} data-tooltip={t('lyrics_fullscreen')} style={{
           ...CHIP, flexShrink:0, cursor:'pointer', justifyContent:'center',
           color:'rgba(255,255,255,0.42)', transition:'background 0.18s, color 0.18s',
         }} onMouseEnter={e => { e.currentTarget.style.background='rgba(255,255,255,0.09)'; e.currentTarget.style.color='white'; }}
           onMouseLeave={e => { e.currentTarget.style.background=CHIP.background; e.currentTarget.style.color='rgba(255,255,255,0.42)'; }}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/></svg>
-        </div>}
+        </button>}
         {/* Обновление: иконка-стрелка по кругу, тот же приём, что у retry.
             Кнопка работает в любом состоянии, а не только при ошибке —
             на обычном «нашлось не то» перечитать нужно не меньше. */}
@@ -5433,8 +5462,8 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
           <div className="lyrics-fullscreen-content">
             <div className="lyrics-fullscreen-artwork">
               <div ref={fullscreenMetaRef} className="lyrics-fullscreen-meta">
-                <div className="lyrics-fullscreen-artist" data-lyrics-meta-anchor="">{formatArtistDisplay(coverTrack?.artist)}</div>
-                <div className="lyrics-fullscreen-track">
+                <div className="lyrics-fullscreen-artist" data-lyrics-meta-anchor="artist">{formatArtistDisplay(coverTrack?.artist)}</div>
+                <div className="lyrics-fullscreen-track" data-lyrics-meta-anchor="title">
                   <MarqueeText
                     text={coverTrack?.title || ''}
                     style={{fontSize:'clamp(18px, 2.6vw, 28px)', fontWeight:600, letterSpacing:'-0.022em', marginInline:'auto'}}
@@ -5963,6 +5992,7 @@ export function ExternalPanelWindow({ kind }) {
         {content && kind === 'equalizer' && <FxPanel open inPlayer {...content}
           onChange={change => send('change', change)} onOpenCrossfade={() => send('crossfade')}/>}
         {content && kind === 'lyrics' && <LyricsPanel detached open inPlayer {...content}
+          onOpenFullscreen={() => send('fullscreen')}
           onSeek={time => send('seek', time)} onRetry={() => send('refresh')} onRefresh={() => send('refresh')}
           onPickSource={id => send('source', id)} onFindLyrics={(artist, title) => send('find', artist, title)}
           onUnpin={() => send('unpin')}/>}
@@ -6846,7 +6876,7 @@ function ThRow({ label, children, dim }) {
    `onDelete` рисуется поверх превью, а не под подписью: подпись у плитки
    своя, и добавление туда кнопки ломало бы высоту всех плиток в ряду —
    соседние поехали бы вниз на высоту крестика. */
-function ThemeTile({ label, theme, active, onClick, onDelete, deleteTitle, mica, accent }) {
+function ThemeTile({ label, theme, active, onClick, onDelete, deleteTitle, onRename, renameTitle, mica, accent }) {
   /* mica-плитка рисует не тему, а материал: своего фона у неё нет, поэтому
      берём тёмную подложку и два мягких пятна в цвете акцента Windows — так
      карточка обещает ровно то, что даёт набор (полупрозрачное окно + обложки
@@ -6875,7 +6905,7 @@ function ThemeTile({ label, theme, active, onClick, onDelete, deleteTitle, mica,
         e.currentTarget.style.boxShadow = 'inset 0 0 0 1px rgba(255,255,255,0.07)';
       }}>
       <div style={{
-        position: 'relative', height: 46,
+        position: 'relative', height: 72, overflow:'hidden',
         backgroundColor: mica ? '#0b0b10'
           : (theme.bgMode === 'default' ? THEME_DEFAULT.bgColor : theme.bgColor),
         /* подставляем СВОЙ акцент плитки: в самом окне здесь встаёт
@@ -6887,26 +6917,26 @@ function ThemeTile({ label, theme, active, onClick, onDelete, deleteTitle, mica,
             + 'linear-gradient(140deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0.015) 46%, transparent 70%)'
           : themeBgImage(theme, rgbTriplet(theme.accent)),
       }}>
-        {/* полоска акцента внизу — та же линия, что у верхнего края окна,
-            только без второго цвета: в превью места нет, а разница в один
-            градиент ничего не решает */}
-        <div style={{
-          position: 'absolute', left: 7, bottom: 7, height: 5, width: '46%',
-          borderRadius: 3, background: `linear-gradient(to right, ${ac}, ${a2})`,
-          boxShadow: `0 0 8px ${ac}66`,
-        }}/>
-        <div style={{
-          position: 'absolute', right: 7, top: 7, width: 10, height: 10, borderRadius: '50%',
-          background: ac, boxShadow: `0 0 9px ${ac}`,
-        }}/>
+        <div className="theme-preview" aria-hidden="true" style={{ '--tile-accent':ac, '--tile-accent-end':a2 }}>
+          <span className="theme-preview-art"/>
+          <span className="theme-preview-title"/>
+          <span className="theme-preview-artist"/>
+          <span className="theme-preview-progress"/>
+        </div>
       </div>
       <div style={{
-        padding: '6px 8px 7px', fontSize: 'var(--fs-xs)',
+        padding: '6px 8px 7px', fontSize: 'var(--fs-xs)', overflow:'hidden', whiteSpace:'nowrap', textOverflow:'ellipsis',
         fontWeight: active ? 600 : 500,
         color: active ? 'rgba(255,255,255,0.94)' : SN.mid,
         background: active ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.022)',
         transition: 'color 0.18s ease, background 0.18s ease',
       }}>{label}</div>
+      {onRename && <button type="button" className="theme-rename" aria-label={renameTitle} data-tooltip={renameTitle}
+        onClick={event => { event.stopPropagation(); onRename(); }}>
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+          <path d="M3 10.5 10.5 3l2.5 2.5L5.5 13H3zM9.5 4l2.5 2.5"/>
+        </svg>
+      </button>}
       {onDelete && (
         <div role="button" data-tooltip={deleteTitle} aria-label={deleteTitle}
           onClick={e => { e.stopPropagation(); onDelete(); }}
@@ -7540,6 +7570,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
   /* Свои темы. Читаются через cleanUserThemes на каждом рендере — как и
      theme: список лежит на диске и может прийти мусорным. */
   const userThemes = cleanUserThemes(settings.userThemes);
+  const [themeEditor, setThemeEditor] = useState(null);
   const setUserThemes = fn => onSettings(s => ({
     ...s, userThemes: cleanUserThemes(fn(cleanUserThemes(s.userThemes))),
   }));
@@ -7705,16 +7736,33 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
           padding: '12px 16px', borderTop: `1px solid ${SN.line}`,
         }}>
           <span style={{ fontSize: 'var(--fs-xs)', color: SN.faint }}>{t('theme_mine_list')}</span>
-          <Btn tone="quiet" onClick={() => setUserThemes(list => [
-            ...list,
-            { id: newThemeId(), name: themeHueName(th.accent, lang), v: { ...th, preset: null } },
-          ])}>{t('theme_save')}</Btn>
+          <Btn tone="quiet" disabled={userThemes.length >= MAX_USER_THEMES}
+            onClick={() => setThemeEditor({ id:null, name:themeHueName(th.accent, lang), theme:{ ...th, preset:null } })}>
+            {t('theme_save')}
+          </Btn>
         </div>
+        {themeEditor && <form className="theme-name-form" onSubmit={event => {
+          event.preventDefault();
+          const name = themeEditor.name.trim();
+          if (!name) return;
+          setUserThemes(list => themeEditor.id
+            ? list.map(item => item.id === themeEditor.id ? { ...item, name } : item)
+            : [...list, { id:newThemeId(), name, v:themeEditor.theme }]);
+          setThemeEditor(null);
+        }}>
+          <input key={themeEditor.id ?? 'new'} autoFocus onFocus={event => event.currentTarget.select()}
+            maxLength={24} aria-label={t('theme_name')} placeholder={t('theme_name')} value={themeEditor.name}
+            onChange={event => setThemeEditor(current => ({ ...current, name:event.target.value }))}
+            onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setThemeEditor(null); } }}/>
+          <button type="submit" disabled={!themeEditor.name.trim()}>{t('theme_name_save')}</button>
+          <button type="button" onClick={() => setThemeEditor(null)}>{t('cancel')}</button>
+        </form>}
         <Disclosure open={userThemes.length > 0}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, padding: '0 16px 14px' }}>
             {userThemes.map(u => (
               <ThemeTile key={u.id} label={u.name} theme={cleanTheme(u.v)}
                 active={th.preset === u.id} deleteTitle={t('theme_delete')}
+                renameTitle={t('theme_rename')} onRename={() => setThemeEditor({ id:u.id, name:u.name })}
                 onClick={() => applyTheme(cleanTheme(u.v), u.id)}
                 onDelete={() => setUserThemes(list => list.filter(x => x.id !== u.id))}/>
             ))}
@@ -7729,7 +7777,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         }}>
           <span style={{ fontSize: 'var(--fs-xs)', color: SN.faint }}>
             {th.preset
-              ? THEME_PRESETS.find(p => p.id === th.preset)?.label ?? t('theme_mine')
+              ? THEME_PRESETS.find(p => p.id === th.preset)?.label ?? userThemes.find(p => p.id === th.preset)?.name ?? t('theme_mine')
               : t('theme_mine')}
           </span>
           <div style={{ display: 'flex', gap: 7 }}>
@@ -10899,6 +10947,7 @@ function App() {
   }, []);
   /* текст песни: перекрывает библиотеку в колонке слева */
   const [lyricsOpen,   setLyricsOpen]   = useState(false);
+  const [lyricsFullscreenRequest, setLyricsFullscreenRequest] = useState(0);
   /* эффекты (эквалайзер, скорость, тон) — тоже в колонке слева. одновременно
      с текстом открытыми быть не могут: обе панели `inset:0` в одном
      контейнере, и вторая просто накрыла бы первую */
@@ -14860,7 +14909,7 @@ function App() {
   };
 
   const handleToggleLyrics = () => {
-    if (settings.lyricsPlacement === 'window') { toggleExternalPanel('lyrics'); return; }
+    if (!lyricsOpen && settings.lyricsPlacement === 'window') { toggleExternalPanel('lyrics'); return; }
     const next = !lyricsOpen;
     setLyricsOpen(next);
     /* обе панели живут в одной колонке: вторая открытая накрыла бы первую */
@@ -15330,6 +15379,19 @@ function App() {
           source:id => { if (typeof id === 'string') handleLyricsPickSource(id); },
           find:(artist, title) => { if (typeof artist === 'string' && typeof title === 'string') handleLyricsFind(artist, title); },
           unpin:handleLyricsUnpin,
+          fullscreen:() => {
+            if (lyricsView?.status !== 'ready' || !lyricsView.synced) return;
+            if (view === 'playlistEditor' && editingPlaylist) { plEditorRef.current?.requestClose(); return; }
+            close('lyrics');
+            setHomeVisible(false);
+            setPlayerVisible(true);
+            setView('player');
+            setNavActive('library');
+            setLibCollapsed(false);
+            setFxOpen(false);
+            setLyricsOpen(true);
+            setLyricsFullscreenRequest(request => request + 1);
+          },
         },
         party:{
           dispatch:action => {
@@ -15728,8 +15790,8 @@ function App() {
                клики у видимых вкладок (см. stackRoot). opacity-переход
                здесь короткий — 0.1s, как было */
             ...stackRoot(playerVisible, playerVisible ? 0.22 : 0.1),
-            '--player-library-preferred-width':Number.isFinite(settings.playerLibraryWidth) ? `${settings.playerLibraryWidth}px` : undefined,
-            '--player-party-preferred-width':Number.isFinite(settings.playerPartyWidth) ? `${settings.playerPartyWidth}px` : undefined,
+            '--player-library-preferred-width':!legacyPlayer && Number.isFinite(settings.playerLibraryWidth) ? `${settings.playerLibraryWidth}px` : undefined,
+            '--player-party-preferred-width':!legacyPlayer && Number.isFinite(settings.playerPartyWidth) ? `${settings.playerPartyWidth}px` : undefined,
             transition: playerVisible
               ? 'opacity 0.22s cubic-bezier(0.23,1,0.32,1), visibility 0s'
               : 'opacity 0.1s ease, visibility 0s linear 0.1s',
@@ -15744,7 +15806,8 @@ function App() {
                 onPlaySuggestion={item=>handleScTrackClick(item.track, -1)}
                 onRemoveSuggestion={id=>partyClientRef.current?.removeSuggestion(id)}
                 onLogin={()=>{ setSettingsSec('account'); handleNav('settings'); }}/>
-          <PlayerSidebarResizer enabled={partyOpen && playerVisible} compact={partyOpen && !libCollapsed}
+          <PlayerSidebarResizer enabled={!legacyPlayer && partyOpen && playerVisible} compact={partyOpen && !libCollapsed}
+            onReset={() => setSettings(s => s.playerPartyWidth == null ? s : { ...s, playerPartyWidth:null })}
             side={librarySide === 'left' ? 'right' : 'left'} reduced={reduced} label={t('player_resize_party')}
             onResize={width => setSettings(s => s.playerPartyWidth === width ? s : { ...s, playerPartyWidth:width })}
             onCollapse={instant => {
@@ -15776,7 +15839,7 @@ function App() {
                       </div>
                     ) : (
                       <>
-                        <div className="player-info-artist" data-lyrics-meta-anchor="" data-tooltip={formatArtistDisplay(playerDisplayTrack.artist)}>
+                        <div className="player-info-artist" data-lyrics-meta-anchor="artist" data-tooltip={formatArtistDisplay(playerDisplayTrack.artist)}>
                           {scPlayingTrack || pendingPlayerTrack
                             ? splitArtists(playerDisplayTrack.artist).map(({ name, sep }, i) => {
                                 const isUploader = playerDisplayTrack.uploaderUsername
@@ -15795,7 +15858,7 @@ function App() {
                               })
                             : formatArtistDisplay(playerDisplayTrack.artist)}
                         </div>
-                        <h1 className="player-info-title">
+                        <h1 className="player-info-title" data-lyrics-meta-anchor="title">
                           {editingTitle ? (
                             <input className="player-title-edit" aria-label={t('player_rename')} autoFocus value={editValue}
                               onChange={event => setEditValue(event.target.value)}
@@ -16129,6 +16192,7 @@ function App() {
             t={t} instant={queueInstant}/>
           </div>
           <LyricsPanel open={lyricsOpen} inPlayer={view === 'player' && playerVisible} state={lyricsView} activeLine={lyricsActive}
+            fullscreenRequest={lyricsFullscreenRequest}
             audioRef={audioRef}
             playerInfoRef={playerInfoRef}
             onSeek={handleLyricsSeek} onRetry={handleLyricsRefresh}
@@ -16147,7 +16211,8 @@ function App() {
           <FxPanel open={fxOpen && !libCollapsed} inPlayer={playerVisible} settings={settings} partyActive={partyActive}
             onChange={changeFx} onOpenCrossfade={openCrossfadeSettings}/>
           </PlayerLibraryShell>
-          <PlayerSidebarResizer enabled={!libCollapsed && playerVisible} compact={partyOpen && !libCollapsed}
+          <PlayerSidebarResizer enabled={!legacyPlayer && !libCollapsed && playerVisible} compact={partyOpen && !libCollapsed}
+            onReset={() => setSettings(s => s.playerLibraryWidth == null ? s : { ...s, playerLibraryWidth:null })}
             side={librarySide} reduced={reduced} label={t('player_resize_library')}
             onResize={width => setSettings(s => s.playerLibraryWidth === width ? s : { ...s, playerLibraryWidth:width })}
             onCollapse={instant => {

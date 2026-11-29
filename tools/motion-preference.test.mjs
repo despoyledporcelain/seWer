@@ -4,13 +4,38 @@ import { readFileSync } from 'node:fs';
 import { reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from '../src/motion-preference.js';
 import { isFineHover } from '../src/motion-lifecycle.js';
 import { sliderFraction } from '../src/slider.js';
-import { makeSoundCloudWaveformPath } from '../src/use-soundcloud-waveform.js';
-import { lyricsReturnFlight } from '../src/lyrics-transition.js';
+import { loadSoundCloudWaveform, makeSoundCloudWaveformPath } from '../src/use-soundcloud-waveform.js';
+import { lyricsListFlight } from '../src/lyrics-transition.js';
 import { hookHarness, animationElement, fakeClock, findNode } from './motion-harness.mjs';
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const preference = readFileSync(new URL('../src/use-motion-preference.js', import.meta.url), 'utf8');
+
+test('Tab is consumed in both phases without showing focus, and modifiers leave it blocked', () => {
+  const begin = app.indexOf('function blockTab(');
+  const end = app.indexOf('/* ── accent presets', begin);
+  const window = new EventTarget();
+  const attributes = new Map();
+  const document = { documentElement:{
+    toggleAttribute: (name, value) => attributes.set(name, value),
+    removeAttribute: name => attributes.delete(name),
+  } };
+  hookHarness(app.slice(begin, end), {}, { window, document });
+  let received = 0;
+  window.addEventListener('keydown', () => { received++; });
+  const send = (type, key) => window.dispatchEvent(Object.assign(new Event(type, { cancelable:true }), { key }));
+  assert.equal(send('keydown', 'Tab'), false);
+  assert.equal(send('keyup', 'Tab'), false);
+  assert.equal(received, 0);
+  send('keydown', 'Shift');
+  assert.equal(attributes.has('data-tab-blocked'), true);
+  send('keydown', 'ArrowRight');
+  assert.equal(attributes.has('data-tab-blocked'), false);
+  send('keydown', 'Tab');
+  send('pointerdown');
+  assert.equal(attributes.has('data-tab-blocked'), false);
+});
 
 test('preference subscriptions react live and release modern/legacy listeners, unsupported media is safe', () => {
   const listeners = new Set(), values = [];
@@ -278,19 +303,47 @@ test('settings focus cancels native smooth movement on live reduction while reta
   assert.equal(highlight.calls[0].cancelled, true); harness.unmount(); assert.equal(clock.timers.size, 0);
 });
 
-test('SoundCloud waveform distinguishes dense sections with identical peaks', () => {
+test('SoundCloud waveform preserves dynamics and gives the lower reflection less height', () => {
   const bars = [
     ...Array(10).fill(Array(8).fill(0)),
-    ...Array(55).fill([255, ...Array(7).fill(230)]),
-    ...Array(55).fill([255, ...Array(7).fill(248)]),
+    ...Array(80).fill([255, ...Array(7).fill(100)]),
+    ...Array(90).fill([255, ...Array(7).fill(248)]),
   ];
   const path = makeSoundCloudWaveformPath(Uint8Array.from(bars.flat()));
   const heights = Array.from(path.matchAll(/M[\d.]+ ([\d.]+)V([\d.]+)/g),
     ([, top, bottom]) => Number(bottom) - Number(top));
-  assert.equal(heights.length, 120);
-  assert.equal(heights[0], 2);
-  assert.ok(heights[80] - heights[20] > 6);
-  assert.equal(new Set(heights.slice(65)).size, 1, 'equal levels stay equal');
+  assert.equal(heights.length, 180);
+  assert.equal(heights[0], 1);
+  assert.ok(heights[100] - heights[20] > 6);
+  assert.equal(new Set(heights.slice(90)).size, 1, 'equal levels stay equal');
+  assert.match(makeSoundCloudWaveformPath([0, 255]), /M432\.00 1\.00V23\.00$/);
+});
+
+test('SoundCloud waveform refreshes a missing or stale URL and stops after switching tracks', async () => {
+  const calls = [];
+  const stale = 'https://w1.sndcdn.com/stale.png', fresh = 'https://wave.sndcdn.com/fresh.json';
+  const api = {
+    scWaveform: async url => {
+      calls.push(url);
+      if (url === stale) throw new Error('gone');
+      return [20, 150];
+    },
+    scFetch: async path => { calls.push(path); return { data:{ waveform_url:fresh } }; },
+  };
+  const info = { id:42, url:stale, token:'session' };
+  const metadata = 'https://api-v2.soundcloud.com/tracks/42';
+  assert.ok(await loadSoundCloudWaveform(api, info, () => false));
+  assert.deepEqual(calls.splice(0), [stale, metadata, fresh]);
+  assert.ok(await loadSoundCloudWaveform(api, { ...info, url:null }, () => false));
+  assert.deepEqual(calls.splice(0), [metadata, fresh]);
+  assert.equal(await loadSoundCloudWaveform(api, info, () => calls.length > 0), null);
+  assert.deepEqual(calls, [stale]);
+});
+
+test('starting the player with no SoundCloud track renders without a waveform', () => {
+  const source = readFileSync(new URL('../src/use-soundcloud-waveform.js', import.meta.url), 'utf8');
+  const harness = hookHarness(source, {}, { window:{} });
+  assert.equal(harness.render(harness.exports.useSoundCloudWaveform, null, null, false), null);
 });
 
 test('track waveform entrance follows the player reveal and both color layers restart together', () => {
@@ -400,6 +453,9 @@ test('uncached lyrics can mount their loading meter during playback and release 
   harness.unmount();
   assert.equal(disposed, true);
   assert.equal(clock.timers.size, 0);
+  harness.render(harness.exports.AudioMeter, { playing:true });
+  assert.equal(clock.timers.size, 0);
+  harness.unmount();
 });
 
 test('live wave reads the active audio and keeps seeking usable with reduced motion', () => {
@@ -662,54 +718,80 @@ test('the same artwork host is attached to its slot before and after flights', (
   assert.equal(host.parentNode, null);
 });
 
-test('fullscreen lyrics moves one metadata layer and hides the player copy until handoff', () => {
+test('fullscreen lyrics aligns the title and artist separately, including a reversed flight', () => {
   const anchorStart = app.indexOf('function lyricsMetadataAnchor(');
   const anchorEnd = app.indexOf('function lyricsFlightSource(', anchorStart);
   const effectStart = app.lastIndexOf('  useLayoutEffect(() => {', app.indexOf('const source = fullscreenFlightStart?.metaSource'));
   const deps = '}, [fullscreenFlightStart, reduced, playerInfoRef]);';
   const effectEnd = app.indexOf(deps, effectStart) + deps.length;
-  const compact = animationElement(), full = animationElement();
-  compact.querySelector = () => ({ getBoundingClientRect: () => ({ left:100, top:130, width:300, height:20 }) });
-  full.querySelector = () => ({ getBoundingClientRect: () => ({ left:0, top:40, width:300, height:20 }) });
-  const harness = hookHarness(`${app.slice(anchorStart, anchorEnd)}
-    export function Setup(fullscreenFlightStart, reduced) { ${app.slice(effectStart, effectEnd)} }`, {}, {
-    playerInfoRef: { current: compact }, fullscreenMetaRef: { current: full }, HERO_DUR_MS: 430, HERO_EASE: 'ease',
+  const node = (left, top, height) => Object.assign(animationElement(), {
+    getBoundingClientRect:() => ({ left, top, width:300, height }),
+    word:{ left:left + 12, top, height },
   });
-  harness.render(harness.exports.Setup, { direction:'in', metaSource:{ x:250, y:140 } }, false);
-  assert.deepEqual(Array.from(full.calls[0].frames, frame => frame.translate), ['100px 90px', '0px 0px']);
+  const compact = animationElement();
+  const full = animationElement();
+  const artist = node(30, 40, 20), title = node(30, 70, 28);
+  const compactArtist = node(500, 140, 20), compactTitle = node(500, 165, 42);
+  full.querySelector = selector => selector.includes('artist') ? artist : title;
+  compact.querySelector = selector => selector.includes('artist') ? compactArtist : compactTitle;
+  const source = `${app.slice(anchorStart, anchorEnd)}
+    export { lyricsMetadataAnchor };
+    export function Setup(fullscreenFlightStart, reduced, playerInfoRef) { ${app.slice(effectStart, effectEnd)} }`;
+  const harness = hookHarness(source, {}, {
+    lyricOpeningWordRect: element => element?.word, fullscreenMetaRef:{ current:full },
+    HERO_DUR_MS:430, HERO_EASE:'ease', fullscreenTitleBlendRef:{ current:null },
+  });
+  const { Setup, lyricsMetadataAnchor } = harness.exports;
+  harness.render(Setup, null, false, undefined);
+  const info = { current:compact };
+  const entry = { direction:'in', metaSource:lyricsMetadataAnchor(compact) };
+  harness.render(Setup, entry, false, info);
+  assert.equal(artist.calls[0].frames[0].transform, 'translate3d(470px, 100px, 0) scale(1)');
+  assert.equal(title.calls[0].frames[0].transform, 'translate3d(470px, 102px, 0) scale(1.5)');
   assert.equal(compact.style.visibility, 'hidden');
-
-  // Close while still between the two anchors.
-  harness.render(harness.exports.Setup, { direction:'out', metaSource:{ x:180, y:75 } }, false);
-  assert.ok(full.calls[0].cancelled);
-  assert.deepEqual(Array.from(full.calls[1].frames, frame => frame.translate), ['30px 25px', '100px 90px']);
-  assert.equal(compact.style.visibility, 'hidden');
-
-  harness.render(harness.exports.Setup, null, false);
-  assert.ok(full.calls[1].cancelled);
+  harness.render(Setup, { direction:'out', metaSource:lyricsMetadataAnchor(full) }, false, info);
+  assert.ok(artist.calls[0].cancelled && title.calls[0].cancelled);
+  assert.equal(title.calls[1].frames[1].transform, title.calls[0].frames[0].transform);
+  harness.render(Setup, entry, true, info);
+  assert.equal(title.calls.length, 2);
   assert.equal(compact.style.visibility, undefined);
-  assert.deepEqual(compact.calls, []);
-  harness.render(harness.exports.Setup, { direction:'out', metaSource:{ x:180, y:75 } }, true);
-  assert.equal(full.calls.length, 2);
+
+  const copy = { ...animationElement(), setAttribute() {}, remove() { this.removed = true; } };
+  compactTitle.querySelector = () => ({
+    textContent:'A long title that wraps', getBoundingClientRect:() => ({ left:500, top:165, width:300, height:84 }),
+  });
+  full.closest = () => ({ append:element => assert.equal(element, copy) });
+  harness.context.document = { createElement:() => copy };
+  harness.context.getComputedStyle = () => ({ lineHeight:'42px', paddingBottom:'0px' });
+  harness.render(Setup, entry, false, info);
+  assert.equal(copy.textContent, 'A long title that wraps');
+  assert.equal(copy.calls[1].frames[0].opacity, 1);
+  assert.equal(copy.calls[1].frames.at(-1).opacity, 0);
+  assert.equal(title.calls.at(-1).frames[0].opacity, 0);
+  assert.equal(title.calls.at(-1).frames.at(-1).opacity, 1);
+  harness.render(Setup, { direction:'out', metaSource:lyricsMetadataAnchor(full), titleOpacity:.4 }, false, info);
+  assert.equal(copy.calls.at(-1).frames[0].opacity, .6);
+  assert.equal(copy.calls.at(-1).frames.at(-1).opacity, 1);
+  harness.unmount();
+  assert.equal(copy.removed, true);
 });
 
-test('the return flight aligns the old active word and reveals the compact viewport at landing', () => {
+test('both lyric layouts move along the same anchor before blending', () => {
   const source = { rect:{ left:400, top:30, width:520, height:420, bottom:450 },
     word:{ left:440, top:130, bottom:158, height:28 }, font:28, scale:1 };
   const target = { rect:{ left:16, top:80, width:220, height:180, right:236, bottom:260 },
-    word:{ left:26, top:150, height:14 }, font:14 };
-  const { travel, fade, reveal } = lyricsReturnFlight(source, target, 'ease');
+    word:{ left:26, top:150, bottom:164, height:14 }, font:14 };
+  const { travel, arrive, fade, reveal } = lyricsListFlight(source, target, 'ease');
   assert.equal(travel[1].transform, 'translate3d(-394px, 70px, 0) scale(0.5)');
   assert.equal(travel[1].clipPath, 'inset(0px 60px 100px 20px)');
-  assert.equal(travel[1].offset, reveal[1].offset);
-  assert.equal(travel[2].transform, travel[1].transform);
-  assert.equal(travel[2].clipPath, travel[1].clipPath);
-  assert.equal(reveal[0].clipPath, 'inset(56px 0px 82px)');
+  assert.equal(arrive[0].transform, 'translate3d(404px, -90px, 0) scale(2)');
+  assert.equal(arrive[1].transform, 'translate3d(0px, 0px, 0) scale(1)');
+  assert.equal(arrive[0].easing, travel[0].easing);
   assert.equal(reveal[1].offset, fade[1].offset);
   assert.equal(fade[1].opacity, 1);
-  assert.deepEqual(reveal[2], { opacity:1, clipPath:'inset(0px)' });
+  assert.deepEqual(reveal[2], { opacity:1 });
 
-  const interrupted = lyricsReturnFlight({ ...source, scale:1.5, font:20, word:{ ...source.word, height:35 } }, target, 'ease');
+  const interrupted = lyricsListFlight({ ...source, scale:1.5, font:20, word:{ ...source.word, height:35 } }, target, 'ease');
   assert.equal(interrupted.travel[0].transform, 'translate3d(0px, 0px, 0) scale(1.5)');
   assert.equal(interrupted.travel[1].transform, 'translate3d(-390px, 80px, 0) scale(0.6)');
 });
@@ -750,9 +832,10 @@ test('the compact lyrics layout is already final before the departing layer is r
   const harness = hookHarness(`export function Setup() { ${app.slice(begin, end)} }`, {}, {
     bodyRef:{ current:list }, compactLinesSlotRef:{ current:compactSlot }, fullScreen:false, reduced:false, lyricsVisible:true,
     lyricsLayoutRef:{ current:{ list, fullScreen:true, visible:true } }, lyricsFlightRef:flightRef,
-    lyricsExitSourceRef:{ current:{ layer, rect:{ left:400, top:50, width:500, height:420 }, scale:1, scrollTop:90 } },
+    lyricsSourceRef:{ current:{ layer, rect:{ left:400, top:50, width:500, height:420 }, scale:1, scrollTop:90 } },
+    captureMovingLyrics:{ current:null },
     lineRefs:{ current:[] }, activeLyricsLineRef:{ current:-1 }, autoUntilRef:{ current:0 }, userScrollRef:{ current:0 },
-    stopSmoothScroll() {}, lyricOpeningWordRect:() => null, lyricsReturnFlight, HERO_DUR_MS:430, HERO_EASE:'ease',
+    stopSmoothScroll() {}, lyricOpeningWordRect:() => null, lyricsListFlight, HERO_DUR_MS:430, HERO_EASE:'ease',
     window:{ addEventListener() {}, removeEventListener() {} }, ResizeObserver:class { observe() {} disconnect() {} },
   });
   harness.render(harness.exports.Setup);

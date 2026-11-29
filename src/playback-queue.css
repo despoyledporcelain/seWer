@@ -160,8 +160,8 @@ img.queue-toggle-glyph { filter: brightness(0) invert(1); opacity: .4; }
 .queue-row[data-drop="after"]::after { top: auto; bottom: 0; }
 .queue-note { padding: 4px 8px 8px; color: var(--queue-muted); font-size: 12px; line-height: 1.4; }
 
-.queue-panel button:focus-visible, .queue-trigger:focus-visible, .queue-menu-item:focus-visible, .track-row:focus-visible {
-  outline: 2px solid var(--accent);
+.queue-panel button:focus-visible:not(:where([data-tab-blocked] *)), .queue-trigger:focus-visible:not(:where([data-tab-blocked] *)), .queue-menu-item:focus-visible:not(:where([data-tab-blocked] *)), .track-row:focus-visible:not(:where([data-tab-blocked] *)) {
+  outline: 1px solid var(--focus-outline);
   outline-offset: -2px;
 }
 .queue-row:focus-within { background: var(--topbar-hover-fill); }

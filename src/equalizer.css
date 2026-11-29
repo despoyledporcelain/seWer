@@ -75,7 +75,7 @@
 .eq-band-grid::before { content:''; position:absolute; left:0; right:0; top:calc(50% + 1px); height:1px; background:var(--eq-wash); }
 .eq-instrument .eq-fader { z-index:1; }
 .eq-instrument .eq-fader .eq-slot { width:1px; margin-left:-.5px; background:color-mix(in oklch, var(--text) 6%, transparent); transition:background-color 160ms ease; }
-.eq-instrument .eq-fader:hover .eq-slot, .eq-instrument .eq-fader:focus-visible .eq-slot { background:color-mix(in oklch, var(--text) 16%, transparent); }
+.eq-instrument .eq-fader:hover .eq-slot, .eq-instrument .eq-fader:focus-visible:not(:where([data-tab-blocked] *)) .eq-slot { background:color-mix(in oklch, var(--text) 16%, transparent); }
 .eq-instrument .eq-fader .eq-thumb {
   width:16px; height:10px; margin-left:-8px; margin-top:-5px; border-radius:5px;
   background:var(--text); box-shadow:0 2px 5px oklch(.12 .008 285 / .35);
@@ -86,7 +86,7 @@
   .eq-instrument .eq-fader:hover .eq-thumb { transform:scale(1.14); background:color-mix(in oklch, var(--text) 85%, var(--accent)); }
 }
 .eq-instrument .eq-fader:active .eq-thumb { transform:scale(1.08); }
-.eq-instrument .eq-fader:focus-visible .eq-thumb { box-shadow:0 0 0 3px color-mix(in oklch, var(--accent) 30%, transparent); }
+.eq-instrument .eq-fader:focus-visible:not(:where([data-tab-blocked] *)) .eq-thumb { box-shadow:0 0 0 3px color-mix(in oklch, var(--accent) 30%, transparent); }
 .eq-instrument[data-enabled="false"] .eq-contour { opacity:.32; filter:grayscale(1); }
 .eq-contour { transition:opacity 180ms ease; }
 .eq-footer { display:flex; align-items:center; justify-content:space-between; margin-top:12px; }
@@ -108,7 +108,7 @@
   .fx-crossfade-link:hover svg { transform:translateX(2px); }
 }
 .fx-crossfade-link:active svg { transform:translateX(3px); }
-.fx-panel button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.fx-panel button:focus-visible:not(:where([data-tab-blocked] *)) { outline:1px solid var(--focus-outline); outline-offset:-2px; }
 .settings-crossfade-target { outline:none; }
 .settings-crossfade-highlight { position:absolute; inset:0; border-radius:inherit; background:var(--accent); opacity:0; pointer-events:none; }
 @container (max-width:205px) {

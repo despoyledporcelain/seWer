@@ -623,7 +623,7 @@ test('artist and title visibility follows player state even when metadata remoun
     assert.ok(html.includes('a favourite song'));
     assert.ok(html.includes('a favourite artist'));
     assert.doesNotMatch(html, /player-track-loading|player_loading/);
-    assert.match(html, /class="player-info-artist" data-lyrics-meta-anchor=""/);
+    assert.match(html, /class="player-info-artist" data-lyrics-meta-anchor="artist"/);
   }
   assert.match(css, /\.player-info\[data-visible="true"\]\s*\{\s*opacity:1; visibility:visible; pointer-events:auto;/);
   assert.match(css, /prefers-reduced-motion:reduce[\s\S]*?\.player-info[^{}]+\{ transition:none; transform:none;/);

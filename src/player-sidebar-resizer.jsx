@@ -6,6 +6,7 @@ const PANEL_WIDTH = '--player-panel-width';
 const COLLAPSE_DISTANCE = 44;
 const MAX_COMPRESSION = COLLAPSE_DISTANCE + 30;
 const COLLAPSE_HOLD_MS = 800;
+const RESIZE_THRESHOLD = 3;
 const SPRING = { type:'spring', stiffness:440, damping:30, mass:0.7 };
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const transportFlights = new WeakMap();
@@ -74,7 +75,7 @@ function clearResize(gesture) {
   gesture.handle.removeAttribute('data-collapse-ready');
 }
 
-export function PlayerSidebarResizer({ side, enabled, compact, reduced, label, onResize, onCollapse }) {
+export function PlayerSidebarResizer({ side, enabled, compact, reduced, label, onResize, onCollapse, onReset }) {
   const handleRef = useRef(null);
   const gestureRef = useRef(null);
 
@@ -130,6 +131,12 @@ export function PlayerSidebarResizer({ side, enabled, compact, reduced, label, o
     if (!gesture?.dragging || event.pointerId !== gesture.id) return;
     stopDragging(gesture);
     if (commit) {
+      if (!gesture.moved && Math.abs(event.clientX - gesture.startX) < RESIZE_THRESHOLD && onReset) {
+        gestureRef.current = null;
+        clearResize(gesture);
+        onReset();
+        return;
+      }
       gesture.raw = gesture.startWidth + (event.clientX - gesture.startX) * direction;
       update(gesture);
     }
@@ -175,6 +182,8 @@ export function PlayerSidebarResizer({ side, enabled, compact, reduced, label, o
     onPointerMove={event => {
       const gesture = gestureRef.current;
       if (!gesture?.dragging || event.pointerId !== gesture.id) return;
+      if (!gesture.moved && Math.abs(event.clientX - gesture.startX) < RESIZE_THRESHOLD) return;
+      gesture.moved = true;
       gesture.raw = gesture.startWidth + (event.clientX - gesture.startX) * direction;
       updateHold(gesture);
       if (gesture.frame == null) gesture.frame = requestAnimationFrame(() => {

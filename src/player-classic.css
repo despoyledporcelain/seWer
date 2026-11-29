@@ -25,7 +25,7 @@
 }
 [data-player-layout="v1"] .player-info-artist {
   margin-bottom:5px;
-  color:rgb(255 255 255 / .28);
+  color:color-mix(in oklch, var(--player-control-ink, var(--text)) 28%, transparent);
   font-size:clamp(12px, 1.5vw, 16px);
   line-height:20px;
   text-align:center;
@@ -139,7 +139,7 @@
     background:linear-gradient(0deg, var(--accent) var(--volume-position, 0%), rgb(255 255 255 / .07) var(--volume-position, 0%));
   }
   .player-classic-volume input::-webkit-slider-thumb { margin:0 -2px; opacity:0; }
-  .player-classic-volume input:focus-visible::-webkit-slider-thumb { opacity:1; }
+  .player-classic-volume input:focus-visible:not(:where([data-tab-blocked] *))::-webkit-slider-thumb { opacity:1; }
 }
 
 [data-player-layout="v1"] .player-library-panel[data-side="left"] .player-library-shell {

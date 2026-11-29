@@ -255,6 +255,7 @@ function resize(side, { reduced = false, withTransport = false } = {}) {
   const render = enabled => harness.render(harness.exports.PlayerSidebarResizer, {
     side, enabled, compact:true, reduced, label:'Sidebar width', onResize:width => sizes.push(width),
     onCollapse:instant => collisions.push(instant),
+    onReset:() => sizes.push(null),
   });
   render(false).ref.current = handle;
   const props = render(true).props;
@@ -263,6 +264,19 @@ function resize(side, { reduced = false, withTransport = false } = {}) {
   const width = () => Number.parseFloat(styles.get('--player-panel-width'));
   return { props, event, key, render, width, sizes, collisions, flights, clock, attributes, styles, moves };
 }
+
+test('clicking the resize handle resets the studio width and a disabled handle ignores it', () => {
+  const { props, event, sizes, render } = resize('right');
+  props.onPointerDown(event(450));
+  props.onPointerMove(event(451));
+  props.onPointerUp(event(451));
+  assert.deepEqual(sizes, [null]);
+  const disabled = render(false).props;
+  assert.equal(disabled.hidden, true);
+  disabled.onPointerDown(event(450));
+  disabled.onPointerUp(event(450));
+  assert.deepEqual(sizes, [null]);
+});
 
 test('sidebar resizing follows either inner edge, clamps to available space and saves only on release', () => {
   for (const [side, direction] of [['left', 1], ['right', -1]]) {

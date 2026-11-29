@@ -61,6 +61,7 @@ export function InterfaceTooltip() {
     }
 
     function onFocusIn(event) {
+      if (document.documentElement.hasAttribute('data-tab-blocked')) return;
       if (event.target.matches?.(':focus-visible')) open(tooltipAnchor(event.target), 'focus');
     }
 
