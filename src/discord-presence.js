@@ -30,8 +30,8 @@ export function discordSnapshot({ track, originalTrack, audio, settings, playing
   progress = 0, sampledAt = Date.now() }) {
   if (!track || (!track.title && !track.artist && !track.path)) return null;
   const active = !!audio && !switching;
-  const isPlaying = !!(playing && active && audio.readyState >= 2 && !audio.paused
-    && !audio.ended && !audio.seeking && !audio.__sewRpcWaiting);
+  const isPlaying = !!(playing && active && !audio.paused && !audio.ended
+    && (audio.seeking || (audio.readyState >= 2 && !audio.__sewRpcWaiting)));
   if (!isPlaying && settings.discordPause === 'hide') return null;
   let coverUrl = null;
   if (settings.discordCover !== false) {

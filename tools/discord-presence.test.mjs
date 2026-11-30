@@ -29,11 +29,18 @@ test('missing or blank track clears presence', () => {
   assert.equal(snapshot({ track: { id: 0, title: '', artist: '', duration: 0 } }), null);
 });
 
-test('pause, seek and buffering cannot start a running timer', () => {
-  for (const state of [{ paused: true }, { seeking: true }, { __sewRpcWaiting: true }, { ended: true }]) {
+test('pause and buffering cannot start a running timer', () => {
+  for (const state of [{ paused: true }, { __sewRpcWaiting: true }, { ended: true }]) {
     assert.equal(snapshot({ audio: { ...audio(), ...state } }).isPlaying, false);
     assert.equal(snapshot({ audio: { ...audio(), ...state }, settings: { discordPause: 'hide' } }), null);
   }
+});
+
+test('scrubbing reports the target position while the decoder catches up', () => {
+  const el = { ...audio(), currentTime: 90, seeking: true, readyState: 1, __sewRpcWaiting: true };
+  assert.equal(snapshot({ audio: el }).isPlaying, true);
+  assert.equal(snapshot({ audio: el }).position, 90);
+  assert.equal(snapshot({ audio: { ...el, paused: true } }).isPlaying, false);
 });
 
 test('advancing decoder recovers from waiting even without another playing event', () => {

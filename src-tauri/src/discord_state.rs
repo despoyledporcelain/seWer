@@ -85,7 +85,7 @@ impl Snapshot {
         self
     }
 
-    pub fn activity(&self, image: Option<&str>, true_now_ms: i64, now: Instant) -> Value {
+    pub fn activity(&self, image: Option<&str>, wall_now_ms: i64, now: Instant) -> Value {
         let p = &self.presence;
         let title = if p.title.trim().is_empty() { "Unknown track" } else { p.title.trim() };
         let artist = if p.artist.trim().is_empty() { "Unknown artist" } else { p.artist.trim() };
@@ -107,7 +107,7 @@ impl Snapshot {
         }
         if p.is_playing && p.timestamp != "none" && p.duration() > 0.0 {
             let age_ms = now.saturating_duration_since(self.at).as_millis().min(i64::MAX as u128) as i64;
-            let anchor_ms = true_now_ms.saturating_sub(age_ms);
+            let anchor_ms = wall_now_ms.saturating_sub(age_ms);
             let start_ms = anchor_ms.saturating_sub((self.position / p.rate() * 1000.0).round() as i64);
             let mut timestamps = json!({ "start": start_ms.div_euclid(1000).max(1) });
             if p.timestamp == "progress" {
@@ -174,9 +174,9 @@ impl Delivery {
         self.dirty = true;
     }
 
-    pub fn activity(&self, image: Option<&str>, true_now_ms: i64, now: Instant) -> Value {
+    pub fn activity(&self, image: Option<&str>, wall_now_ms: i64, now: Instant) -> Value {
         self.current.as_ref().filter(|_| self.enabled)
-            .map(|s| s.activity(image, true_now_ms, now)).unwrap_or(Value::Null)
+            .map(|s| s.activity(image, wall_now_ms, now)).unwrap_or(Value::Null)
     }
 
     pub fn due(&self, now: Instant) -> bool {
@@ -224,13 +224,12 @@ mod tests {
     }
 
     #[test]
-    fn transport_delay_and_bad_local_clock_are_independent() {
+    fn delayed_delivery_keeps_the_actual_track_start() {
         let now = Instant::now();
-        let mut track = p(20.0);
-        track.sampled_at_ms = (WALL - 33_000) as f64;
-        let s = Snapshot::new(track, WALL - 32_000, now);
-        let a = s.activity(None, WALL + 1_000, now);
-        assert_eq!(a["timestamps"]["start"], WALL / 1000 - 20);
+        let s = Snapshot::new(p(0.0), WALL + 1_000, now);
+        let a = s.activity(None, WALL + 2_000, now + Duration::from_secs(1));
+        assert_eq!(a["timestamps"]["start"], WALL / 1000);
+        assert_eq!(a["timestamps"]["end"], WALL / 1000 + 200);
     }
 
     #[test]

@@ -6,7 +6,6 @@
 
 mod backdrop;
 mod discord;
-mod discord_clock;
 mod discord_rpc;
 mod discord_state;
 mod download;
@@ -22,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -47,17 +46,6 @@ pub struct AppState {
     media_folders: Mutex<HashSet<PathBuf>>,
     library_files: Mutex<HashSet<PathBuf>>,
     rpc: tokio::sync::mpsc::UnboundedSender<discord::Cmd>,
-}
-
-#[derive(Default)]
-struct ClockSync {
-    /// Успешная сверка. От неё настоящее время продолжается монотонно, даже
-    /// если Windows-часы после этого поправили вручную или через NTP.
-    checked_at: Option<Instant>,
-    true_at_ms: Option<i64>,
-    local_at_ms: Option<i64>,
-    /// Неуспешную сверку повторяем не на каждый rpc-пульс, а через минуту.
-    failed_at: Option<Instant>,
 }
 
 fn http_client() -> reqwest::Client {
@@ -154,7 +142,6 @@ fn exit_now(app: &AppHandle) {
 
 pub fn run() {
     let http = http_client();
-    let clock = Arc::new(tokio::sync::Mutex::new(ClockSync::default()));
 
     tauri::Builder::default()
         /* порядок плагинов значим: single-instance должен быть первым */
@@ -196,18 +183,6 @@ pub fn run() {
                 rpc,
             });
             handle.asset_protocol_scope().allow_directory(settings::sc_covers_dir(), false)?;
-
-            /* Сеть не находится на пути команд: update/clear всегда принимаются
-               в исходном порядке, пока отдельная задача сверяет часы. */
-            let clock_http = http.clone();
-            let clock_state = clock.clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    refresh_clock(&clock_http, &clock_state).await;
-                    discord::clock_ready();
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                }
-            });
 
             build_tray(&handle)?;
             register_media_keys(&handle);
@@ -417,58 +392,6 @@ fn set_window_effect(window: tauri::WebviewWindow, effect: String) -> bool {
 #[tauri::command(rename = "system-accent")]
 fn system_accent() -> Option<String> {
     backdrop::accent_hex()
-}
-
-// ── сверка часов ──────────────────────────────────────────────────────────
-
-fn local_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-/// Раз в десять минут сверяем часы: discord рисует прогресс на своей стороне
-/// как `его сейчас − наш start`, поэтому наше отставание видно всем зрителям
-/// (а владельцу нет — у него позиция из `currentTime`). Ошибка часов в
-/// полминуты — это полминуты разъезда у каждого, кто смотрит профиль.
-async fn refresh_clock(http: &reqwest::Client, state: &tokio::sync::Mutex<ClockSync>) {
-    const EVERY: Duration = Duration::from_secs(10 * 60);
-    const RETRY: Duration = Duration::from_secs(60);
-
-    /* Только фоновая задача берёт этот mutex; команды RPC не ждут сеть. */
-    let mut sync = state.lock().await;
-    if let (Some(at), Some(true_at_ms)) = (sync.checked_at, sync.true_at_ms) {
-        /* Продолжаем последнее сетевое время через монотонный Instant. Так
-           ручная правка Windows-часов не портит presence даже без новой сети. */
-        let elapsed_ms = at.elapsed().as_millis().min(i64::MAX as u128) as i64;
-        let true_now = true_at_ms.saturating_add(elapsed_ms);
-        let live_offset = local_ms().saturating_sub(true_now);
-        discord::set_clock_offset_ms(live_offset);
-        let wall_elapsed = sync.local_at_ms.map(|local| local_ms().saturating_sub(local));
-        let jumped = wall_elapsed.is_some_and(|wall| wall.saturating_sub(elapsed_ms).unsigned_abs() > 2_000);
-        if at.elapsed() < EVERY && !jumped {
-            return;
-        }
-    }
-    if sync.failed_at.is_some_and(|t| t.elapsed() < RETRY) {
-        return;
-    }
-
-    if let Some(offset) = discord_clock::measure_clock_offset(http).await {
-        discord::set_clock_offset_ms(offset);
-        sync.checked_at = Some(Instant::now());
-        sync.true_at_ms = Some(local_ms().saturating_sub(offset));
-        sync.local_at_ms = Some(local_ms());
-        sync.failed_at = None;
-        settings::log(&format!(
-            "[clock] поправка времени для discord: {:+.3} с",
-            -(offset as f64) / 1000.0
-        ));
-    } else {
-        sync.failed_at = Some(Instant::now());
-        settings::log("[clock] не удалось сверить время; повтор через минуту");
-    }
 }
 
 #[tauri::command(rename = "win-minimize")]
@@ -863,35 +786,4 @@ fn num_field(data: &Value, key: &str) -> f64 {
 
 fn opt_num_field(data: &Value, key: &str) -> Option<f64> {
     data.get(key).and_then(Value::as_f64).filter(|v| v.is_finite())
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::discord_clock::parse_http_date;
-
-    /// Сверка часов держится на этом разборе: ошибка в нём сдвинула бы таймеры
-    /// у всех зрителей и была бы незаметной — поэтому даты проверяем явно.
-    #[test]
-    fn http_date_parses() {
-        assert_eq!(parse_http_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
-        /* пример из RFC 9110 */
-        assert_eq!(
-            parse_http_date("Wed, 21 Oct 2015 07:28:00 GMT"),
-            Some(1_445_412_480)
-        );
-        /* настоящий ответ сервера, на котором это и всплыло */
-        assert_eq!(
-            parse_http_date("Thu, 19 Nov 2026 14:47:54 GMT"),
-            Some(1_795_099_674)
-        );
-        /* 29 февраля: високосный год не должен уехать на сутки */
-        assert_eq!(
-            parse_http_date("Thu, 29 Feb 2024 23:59:59 GMT"),
-            Some(1_709_251_199)
-        );
-        assert_eq!(parse_http_date("мусор"), None);
-        assert_eq!(parse_http_date("Thu, 19 Nov 2026 14:47:54 CET"), None);
-        assert_eq!(parse_http_date("Thu, 31 Feb 2026 14:47:54 GMT"), None);
-        assert_eq!(parse_http_date("Thu, 19 Nov 999999999999999 14:47:54 GMT"), None);
-    }
 }

@@ -27,24 +27,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
 static QUIET: AtomicBool = AtomicBool::new(false);
-static CLOCK_READY: AtomicBool = AtomicBool::new(false);
-static CLOCK: Mutex<Option<(Instant, i64)>> = Mutex::new(None);
-
 pub fn is_quiet() -> bool { QUIET.load(Ordering::SeqCst) }
-pub fn clock_ready() { CLOCK_READY.store(true, Ordering::Release); }
-pub fn set_clock_offset_ms(offset: i64) {
-    if let Ok(mut clock) = CLOCK.lock() { *clock = Some((Instant::now(), local_ms().saturating_sub(offset))); }
-}
 fn local_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map(|v| v.as_millis().min(i64::MAX as u128) as i64).unwrap_or(0)
 }
-fn true_ms() -> i64 {
-    CLOCK.lock().ok().and_then(|clock| clock.map(|(at, value)| {
-        value.saturating_add(at.elapsed().as_millis().min(i64::MAX as u128) as i64)
-    })).unwrap_or_else(local_ms)
-}
-
 pub enum Cmd { SetEnabled(bool), Update(Box<Presence>), Clear }
 
 #[derive(Clone, Debug)]
@@ -531,9 +518,8 @@ impl Rpc {
                             (source, image)
                         })));
                     }
-                    if sending.is_none() && delivery.due(now)
-                        && (delivery.current.is_none() || CLOCK_READY.load(Ordering::Acquire)) {
-                        let activity = delivery.activity(image.as_deref(), true_ms(), now);
+                    if sending.is_none() && delivery.due(now) {
+                        let activity = delivery.activity(image.as_deref(), local_ms(), Instant::now());
                         if delivery.sent.as_ref() == Some(&activity) { delivery.dirty = false; }
                         else {
                             let revision = delivery.revision;
@@ -590,7 +576,6 @@ mod tests {
     }
 
     fn harness(connections: Vec<Conn>) -> (tmpsc::UnboundedSender<Cmd>, tokio::task::JoinHandle<()>) {
-        clock_ready();
         let (tx, rx) = tmpsc::unbounded_channel();
         let queue = Arc::new(Mutex::new(VecDeque::from(connections)));
         let connector = Arc::new(move || {

@@ -2,7 +2,7 @@
 
 use tauri::{AppHandle, Emitter};
 
-pub use crate::discord_rpc::{clock_ready, is_quiet, set_clock_offset_ms, Cmd, Presence};
+pub use crate::discord_rpc::{is_quiet, Cmd, Presence};
 
 pub fn spawn(app: AppHandle, http: reqwest::Client) -> tokio::sync::mpsc::UnboundedSender<Cmd> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();

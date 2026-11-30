@@ -3,9 +3,6 @@
 
 #![allow(dead_code)]
 
-#[path = "../src/discord_clock.rs"]
-mod discord_clock;
-
 #[path = "../src/discord_state.rs"]
 mod discord_state;
 #[path = "../src/discord_rpc.rs"]

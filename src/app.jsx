@@ -2663,7 +2663,7 @@ function afxTransport(patch) {
 /* ── Progress Bar ────────────────────────────────────────────────────────── */
 const PLAYER_PROGRESS_ENTRANCE_MS = 280;
 
-function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible, disabled = false, label, positionVersion, waveformPath, classic = false, signal = false, denseSignal = false, trackId, entranceDelay = 0 }) {
+function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlaying, visible, disabled = false, label, positionVersion, waveformPath, classic = false, signal = false, denseSignal = false, trackId, entranceDelay = 0 }) {
   const reduced = useReducedMotion();
   const seekRef          = useRef(null);
   const trackRef         = useRef(null);
@@ -2931,12 +2931,25 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
     kick();
   };
   useEffect(() => {
-    const onMove = (e) => { if (dragging.current && !disabled) onSeek(getVal(e)); };
-    const onUp   = () => { if (dragging.current) { dragging.current = false; setActive(false); } };
+    const onMove = (e) => { if (dragging.current && !disabled) onSeek(getVal(e), true); };
+    const onUp = () => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      setActive(false);
+      onSeekEnd?.();
+    };
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
-    return () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
-  }, [onSeek, disabled]);
+    document.defaultView?.addEventListener('blur', onUp);
+    return () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      document.defaultView?.removeEventListener('blur', onUp);
+    };
+  }, [onSeek, onSeekEnd, disabled]);
+  useEffect(() => () => {
+    if (dragging.current) onSeekEnd?.();
+  }, [onSeekEnd]);
 
   const strokes = !classic && !signal && waveformPath ? waveformPath.match(/M[^M]+/g) : null;
   const groupSize = strokes ? Math.ceil(strokes.length / 8) : 1;
@@ -2969,7 +2982,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, isPlaying, visible,
           setTip({ x:e.clientX, y:e.currentTarget.getBoundingClientRect().top - 4, t:Math.floor(p * (total || 0)) });
         }}
         aria-disabled={disabled || undefined}
-        onMouseDown={e => { if (disabled) return; dragging.current = true; setActive(true); onSeek(getVal(e)); kick(); }}
+        onMouseDown={e => { if (disabled) return; dragging.current = true; setActive(true); onSeek(getVal(e), true); kick(); }}
         style={{
           flex:1, minWidth:0, position:'relative',
           padding: '10px 0', cursor:disabled ? 'default' : 'pointer',
@@ -11274,7 +11287,9 @@ function App() {
   const searchViewRef     = useRef(null);
   const artistPlaybackViewRef = useRef(null);
   const discordTimerRef    = useRef(null);
+  const discordScrubbingRef = useRef(false);
   const discordPushRef     = useRef(null);
+  const discordLocalStartRef = useRef(null);
   const discordProgressRef = useRef(0);
   /* статус rpc приходит из main ('off'|'connecting'|'connected'|'disconnected').
      раньше ошибки подключения глотались пустым catch и в ui было видно ровно
@@ -12040,6 +12055,7 @@ function App() {
     abortCrossfade();
     ++scReqRef.current; // a pending SoundCloud URL must not replace this local track
     HOT_STORE.trackSrc = want;
+    discordLocalStartRef.current = null;
     destroyHls(); // если был HLS — уничтожить при переключении на локальный трек
     if (track.path) {
       audio.src = fileSrc(track.path);
@@ -12052,10 +12068,16 @@ function App() {
       }, { once: true });
       if (isPlayingRef.current) {
         restorePlaybackVolume(audio);
-        audio.play().then(() => {
+        const start = audio.play();
+        discordLocalStartRef.current = start;
+        start.then(() => {
           if (audioRef.current === audio && audio.__sewTrackPath === track.path) restorePlaybackVolume(audio);
         }).catch(() => {
           if (audioRef.current === audio && audio.__sewTrackPath === track.path) setIsPlaying(false);
+        }).finally(() => {
+          if (discordLocalStartRef.current !== start) return;
+          discordLocalStartRef.current = null;
+          discordPushRef.current?.(0);
         });
       }
     } else {
@@ -12302,11 +12324,15 @@ function App() {
   /* Один снимок текущей деки; backend хранит последний и доставляет его
      независимо от обложки, сети и переподключения Discord. */
   const pushDiscord = useCallback((delay) => {
+    if (discordScrubbingRef.current) return;
     clearTimeout(discordTimerRef.current);
     discordTimerRef.current = setTimeout(() => {
+      if (discordScrubbingRef.current) return;
       const s = settingsRef.current;
       const currentTrack = trackRef.current;
       if (!s.discordRpc) return;
+      // Keep the last activity while the next track is starting.
+      if (isPlayingRef.current && (trackSwitchingRef.current || discordLocalStartRef.current)) return;
       const snapshot = discordSnapshot({
         track: currentTrack,
         originalTrack: scPlayingTrackRef.current ? scCacheMapRef.current.get(currentTrack?.id) : null,
@@ -12862,8 +12888,9 @@ function App() {
   }
   handlePrevRef.current = handlePrev;
 
-  const handleSeek = useCallback((v) => {
+  const handleSeek = useCallback((v, scrubbing = false) => {
     if (!partyCanControl()) return;
+    if (scrubbing) discordScrubbingRef.current = true;
     progressRef.current = v;
     discordProgressRef.current = v;
     /* Перемотка посреди перекрытия: обе деки надо остановить, иначе ушедшая
@@ -12877,12 +12904,14 @@ function App() {
       audio.currentTime = v * duration;
       audio.volume = volumeRef.current; // восстанавливаем громкость после seek
     }
-    /* pushDiscord сам гасит прошлый таймер. раньше здесь стоял отдельный
-       clearTimeout того же ref — из-за него seek отменял дебаунс эффекта,
-       и задержка обновления присутствия становилась случайной */
-    pushDiscord(400);
+    if (!scrubbing) pushDiscord(0);
     partyClientRef.current?.sync();
   }, [track, scPlayingTrack, pushDiscord]);
+  const finishSeek = useCallback(() => {
+    if (!discordScrubbingRef.current) return;
+    discordScrubbingRef.current = false;
+    discordPushRef.current?.(0);
+  }, []);
   /* ref-обёртка для медиа-панели ОС: обработчики setActionHandler
      регистрируются один раз и не видят свежих deps */
   handleSeekRef.current = handleSeek;
@@ -13812,20 +13841,36 @@ function App() {
      уронить handleScTrackClick целиком — спиннер загрузки оставался на
      экране навсегда. Для префетча это тем более важно: необработанный reject
      оставил бы prime без url, и кроссфейд молча выключился бы до конца трека. */
-  async function resolveScUrl(t) {
+  async function resolveScUrl(t, checkSession = false) {
     const auth = scAuthRef.current;
     if (!auth) return null;
     try {
-      let url = null, isHls = false;
-      if (t.streamUrl) {
-        const res = await window.electronAPI.scFetch(t.streamUrl, auth.token, auth.clientId);
-        if (res?.data?.url) url = res.data.url;
+      const fetchSc = url => window.electronAPI.scFetch(url, auth.token, auth.clientId);
+      let unauthorized = false;
+      const resolveStreams = async ({ streamUrl, hlsUrl }) => {
+        for (const [endpoint, isHls] of [[streamUrl, false], [hlsUrl, true]]) {
+          if (!endpoint || scAuthRef.current?.token !== auth.token) continue;
+          const res = await fetchSc(endpoint);
+          if (res?.data?.url) return { url: res.data.url, isHls };
+          unauthorized ||= soundCloudLikesError(res?.error) === 'expired';
+        }
+        return null;
+      };
+      const cached = await resolveStreams(t);
+      if (cached || !t.id || scAuthRef.current?.token !== auth.token) return cached;
+
+      // Cached tracks can outlive their stream endpoints.
+      const result = await fetchSc(`https://api-v2.soundcloud.com/tracks/${encodeURIComponent(t.id)}`);
+      unauthorized ||= soundCloudLikesError(result?.error) === 'expired';
+      if (String(result?.data?.id) === String(t.id)) {
+        const fresh = await resolveStreams(mapScTrack(result.data));
+        if (fresh) return fresh;
       }
-      if (!url && t.hlsUrl) {
-        const res = await window.electronAPI.scFetch(t.hlsUrl, auth.token, auth.clientId);
-        if (res?.data?.url) { url = res.data.url; isHls = true; }
+      if (checkSession && unauthorized && scAuthRef.current?.token === auth.token) {
+        const profile = await fetchSc('https://api-v2.soundcloud.com/me');
+        if (soundCloudLikesError(profile?.error) === 'expired') return { expired: true };
       }
-      return url ? { url, isHls } : null;
+      return null;
     } catch {
       return null;
     }
@@ -14375,23 +14420,27 @@ function App() {
       else if (autoSkip) skipInDirection();
     };
 
-    if (!scTrack.streamUrl && !scTrack.hlsUrl) {
-      rejectSelection();
-      return;
-    }
-
     /* Резолв CDN-ссылки вынесен в resolveScUrl: префетч кроссфейда обязан
        идти ровно тем же кодом, иначе один из путей однажды начнёт брать
        другую ветку (progressive/hls) и кроссфейд будет стыковать не то. */
-    const r = await resolveScUrl(scTrack);
+    const r = await resolveScUrl(scTrack, true);
     /* успел протухнуть, пока грузили: не снимаем индикатор загрузки и не
        трогаем markError — этим занимается тот запрос, который актуален */
-    if (stale()) return;
+    if (stale() || scAuthRef.current?.token !== auth.token) return;
 
     const resolvedUrl = r?.url || null;
     const isHls = !!r?.isHls;
 
     if (queued && !queued.pending()) { rejectSelection(true); return; }
+    if (r?.expired) {
+      clearPendingPlayerTrack(scTrack.id);
+      trackSwitchingRef.current = false;
+      setLoadingTrackId(null);
+      setIsPlaying(false);
+      setScError('expired');
+      showToast(t('sc_err_expired'));
+      return;
+    }
     if (!resolvedUrl) {
       rejectSelection();
       return;
@@ -16069,7 +16118,7 @@ function App() {
                     <ProgressBar progressRef={progressRef} audioRef={audioRef} total={track.duration || 0}
                       waveformPath={soundCloudWaveform} classic={classicProgressBar} entranceDelay={PLAYER_PROGRESS_ENTRANCE_MS}
                       signal={progressBarStyle === 'live'} denseSignal={!legacyPlayer} trackId={track.id} label={t('player_seek')}
-                      onSeek={handleSeek} isPlaying={isPlaying} visible={playerVisible}
+                      onSeek={handleSeek} onSeekEnd={finishSeek} isPlaying={isPlaying} visible={playerVisible}
                       disabled={partyLocked || !hasTrack} positionVersion={partyState.room?.revision}/>
                   </div>
                 </div>
