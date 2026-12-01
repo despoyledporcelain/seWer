@@ -24,7 +24,7 @@
 
   <br><br>
 
-  <img src="docs/screenshot1.png" width="100%" alt="seWer interface">
+  <img src="docs/sc.png" width="100%" alt="seWer interface">
 
 </div>
 
