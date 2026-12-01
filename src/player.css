@@ -2,14 +2,10 @@
 @property --player-sidebar-max-width { syntax:'<length>'; inherits:true; initial-value:420px; }
 
 .player-layout {
-  --player-surface:color-mix(in oklch, var(--text) 5%, transparent);
   --player-console:color-mix(in oklch, var(--text) 7%, transparent);
-  --player-line:color-mix(in oklch, var(--text) 13%, transparent);
   --player-muted:color-mix(in oklch, var(--text) 68%, transparent);
   --player-edge:max(16px, var(--radius));
-  --player-window-top:16px;
   --player-window-bottom:20px;
-  --player-window-edge:16px;
   --player-bottom-dock-height:108px;
   --player-sidebar-default-width:clamp(224px, 28vw, 286px);
   --player-sidebar-min-width:min(184px, 23vw);
@@ -241,7 +237,7 @@
   overflow:hidden;
   background:var(--player-surface);
 }
-.player-library-cover:has(.player-library-cover-image:not([hidden]))::after {
+.player-library-cover > .cover-art-layer:has(.player-library-cover-image:not([hidden]))::after {
   content:'';
   position:absolute;
   inset:0;
@@ -371,6 +367,29 @@
   width:100%;
   aspect-ratio:1;
 }
+.album-art { background:#111116; }
+.album-art-image { position:absolute; inset:0; }
+[data-cover-acrylic] .album-art[data-ready] { background:transparent; }
+[data-cover-acrylic] .album-art[data-ready] .album-art-placeholder { visibility:hidden; }
+[data-cover-acrylic] .album-art[data-ready] .album-art-image {
+  isolation:isolate;
+  opacity:var(--cover-image-opacity, 1);
+}
+.settings-cover-preview {
+  display:grid;
+  grid-template-columns:clamp(72px, 16vw, 128px) minmax(0, 1fr);
+  align-items:center;
+  gap:14px;
+  padding:14px 16px 0;
+}
+.settings-cover-preview-caption { font-size:var(--fs-md); }
+.settings-cover-preview-caption span {
+  display:block;
+  margin-top:4px;
+  color:color-mix(in oklch, var(--text) 60%, transparent);
+  font-size:var(--fs-xs);
+  overflow-wrap:anywhere;
+}
 .player-cover-host { display:contents; }
 .player-shared-cover {
   position:absolute;
@@ -397,22 +416,47 @@
 [data-player-layout="v1"] .player-metadata[data-inline-lyrics],
 [data-player-compact="true"] .player-metadata[data-inline-lyrics] { height:clamp(144px, 25vh, 178px); }
 .player-lyrics-panel[data-inline] .lyrics-search-meter { height:22px; }
+.player-lyrics-controls { flex-shrink:0; margin:10px 12px 0; }
+.player-lyrics-panel[data-inline] .player-lyrics-controls { margin:3px 4px 0; }
+.player-lyrics-toolbar { display:flex; align-items:center; gap:4px; min-height:24px; }
 @media (hover:hover) and (pointer:fine) {
-  .player-lyrics-toolbar {
-    position:relative;
-    opacity:0;
-    transition:opacity 160ms var(--ease-out);
+  .player-lyrics-panel .player-lyrics-controls {
+    position:absolute;
+    inset:0 10px auto;
+    padding-block-start:5px;
+    margin:0;
+    z-index:4;
+    pointer-events:none;
   }
-  .player-lyrics-toolbar::before {
+  .player-lyrics-panel[data-inline] .player-lyrics-controls {
+    inset-inline:0;
+    padding-block-start:2px;
+    margin:0;
+  }
+  .player-lyrics-controls::before {
     content:"";
     position:absolute;
-    inset:-6px -4px;
-    z-index:-1;
+    inset:0 0 auto;
+    height:12px;
+    pointer-events:auto;
   }
-  .player-lyrics-toolbar:is(:hover, :focus-within) { opacity:1; }
+  .player-lyrics-toolbar {
+    position:relative;
+    padding:3px 4px;
+    border-radius:9px;
+    background:var(--pop-bg);
+    opacity:0;
+    transform:translateY(-8px);
+    transition:opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+  }
+  .player-lyrics-controls:is(:hover, :has(:focus-visible), [data-editing]) .player-lyrics-toolbar {
+    opacity:1;
+    transform:none;
+    pointer-events:auto;
+  }
 }
 @media (prefers-reduced-motion:reduce) {
-  .player-lyrics-toolbar { transition:none; }
+  .player-lyrics-toolbar { transition:none; transform:none; }
 }
 .player-lyrics-panel[data-inline] .shared-lyrics-lines { padding-inline:4px; }
 .player-lyrics-panel[data-inline] .shared-lyrics-lines .lyrics-fullscreen-line {
@@ -751,7 +795,8 @@
 }
 
 @media (max-height:590px) {
-  .player-layout { --player-window-top:8px; --player-window-bottom:12px; }
+  :root { --player-window-top:0px; }
+  .player-layout { --player-window-bottom:12px; }
   .player-composition { --player-inset:12px; }
   [data-player-layout="v2"][data-player-compact="false"] .player-stage-media { row-gap:7px; padding-bottom:7px; }
   [data-player-layout="v2"] .player-track-title { -webkit-line-clamp:3; }

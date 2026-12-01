@@ -527,7 +527,7 @@ test('the room view keeps real progress under the artwork and the lower controls
   assert.ok(artIndex < progressIndex && progressIndex < controls && controls < transportIndex);
   assert.match(player, /className="player-progress-layout">\s*<div className="player-stage-progress"/);
   assert.match(playerCss, /\[data-player-compact="true"\] \.player-stage-media \{[^}]*grid-template-areas:'info' 'art' 'progress'/);
-  assert.equal((app.match(/<AlbumArt /g) || []).length, 1);
+  assert.equal((app.match(/<AlbumArt track=\{coverTrack\}/g) || []).length, 1);
   assert.match(app, /data-party-shared-art=[^\n]+[\s\S]*?<AlbumArt track=\{coverTrack\}/);
   assert.equal((player.match(/<ProgressBar /g) || []).length, 1);
   assert.equal((player.match(/<PlayBtn /g) || []).length, 1);

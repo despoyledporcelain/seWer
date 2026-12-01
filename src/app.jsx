@@ -2,7 +2,8 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
 /* createPortal шёл через глобальный ReactDOM из cdn-скрипта; в es-модуле
    глобала нет, поэтому импортируем точечно. Правка в PATCHES — замена
    ReactDOM.createPortal на createPortal. */
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
+import acrylicReleaseNotes from '../release-notes/v1.2.8.txt?raw'
 import { motion, AnimatePresence, LayoutGroup, Reorder, useSpring, useMotionValue, useTransform } from 'framer-motion'
 import { EqContour, createEqContourModel } from './eq-contour.jsx'
 import { crossfadeBoltEnvelope, crossfadeBoltPath, crossfadeBoltBranches } from './crossfade-preview-motion.js'
@@ -95,6 +96,15 @@ const ACCENT_PRESETS = {
    компонента настроек: ими пользуются и пикер, и пресеты, и экспорт. */
 
 const clampNum = (v, a, b) => (v < a ? a : v > b ? b : v);
+const windowEffectOf = value => ['mica', 'acrylic'].includes(value) ? value : 'off';
+const acrylicValue = (value, min, max, fallback) =>
+  Number.isFinite(value) ? clampNum(value, min, max) : fallback;
+const MAX_ACRYLIC_TRANSPARENCY = 60;
+const acrylicTransparencyOf = settings => acrylicValue(settings.acrylicTransparency, 0, MAX_ACRYLIC_TRANSPARENCY, 45);
+const coverTransparencyOf = settings => acrylicValue(settings.coverTransparency, 0, MAX_ACRYLIC_TRANSPARENCY, 35);
+function acrylicTint(settings) {
+  return `rgb(17 17 22 / ${1 - acrylicTransparencyOf(settings) / 100})`;
+}
 
 const rgbToHex = (r, g, b) => '#' + [r, g, b]
   .map(v => clampNum(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
@@ -198,11 +208,7 @@ const THEME_PRESETS = [
      остаётся на месте, и глаз это видит. */
   { id:'cover', label:'Обложка', v:{
     accent:'#7cf7ff', bgMode:'cover', radius:20 } },
-  /* Материал окна. Это единственный набор, который трогает не только тему,
-     поэтому у карточки есть `fx`: mica — настройка ОКНА, а не theme, и
-     тонировка обложек тоже живёт в своих полях. Вместе они и дают то, что
-     видно на превью: полупрозрачное окно и обложки в цвет акцента Windows.
-     bgMode:'default' — под материалом свой фон всё равно снимается. */
+  /* Пресет Mica также тонирует обложки в цвет акцента Windows. */
   { id:'mica', label:'Материал', v:{
     bgMode:'default' }, fx:{
     windowEffect:'mica', coverTintMode:'accent',
@@ -210,6 +216,8 @@ const THEME_PRESETS = [
        набор иначе выглядел бы «включил и ничего не произошло». Это пресет,
        он и тему сбрасывает к своим значениям — так же и здесь. */
     coverTint: 0.45 } },
+  { id:'acrylic', label:'Acrylic', v:{ bgMode:'default' },
+    fx:{ windowEffect:'acrylic', coverEffect:'acrylic', coverTransparency:40 } },
 ];
 
 const THEME_DEFAULTS_VERSION = 2;
@@ -1756,15 +1764,18 @@ const STRINGS = {
     history_local:'локально', history_unavailable:'Файл больше не в библиотеке',
     history_today:'Сегодня', history_yesterday:'Вчера',
     playback_play:'Воспроизвести', playback_pause:'Пауза', track_untitled:'Без названия',
-    card_window:'Окно',
     /* ⚠️ Три строки текста в этой плашке были абзацем на весь ряд. Правило
        «что именно несовместимо» осталось, порядок действий («сначала выключи
        материал») убран: он виден прямо на тумблере, который гасит акцент. */
     mica_accent_lock:'Материал окна несовместим с подсветкой акцента и своим фоном: пока включён он, оба выключены.',
-    mica:'Материал окна',
-    mica_only_win11:'только Windows 11',
-    mica_sub:'Фон становится полупрозрачным, и сквозь него видно материал системы. Скругление окна при этом пропадает.',
     mica_unsupported:'Система не поддерживает материал окна — нужен Windows 11',
+    window_material:'Материал окна',
+    window_effect:'Эффект',
+    window_transparency:'Прозрачность',
+    window_effect_off:'Без эффекта',
+    window_effect_acrylic:'Acrylic',
+    window_effect_mica:'Mica',
+    acrylic_unsupported:'Не удалось включить Acrylic',
     unavailable:'недоступен',
     off:'выкл', sec:'с',
     cancel:'отмена',
@@ -1828,6 +1839,8 @@ const STRINGS = {
     update_available:'Доступно обновление', update_install:'Обновить и перезапустить',
     update_whats_new:'Что нового', update_notes_empty:'Описание изменений для этой версии не опубликовано.',
     update_studio_v2:'Мы обновили дизайн плеера.', update_try_studio_v2:'Попробовать Студию V2',
+    update_try_acrylic:'Попробовать Acrylic',
+    update_acrylic_notes:acrylicReleaseNotes.trim(),
     update_later:'Позже', update_dialog_install:'Установить',
     update_dialog_restart:'После установки seWer перезапустится.',
     update_current:'Установлена последняя версия', update_checkFailed:'Не удалось проверить обновления',
@@ -1947,6 +1960,9 @@ const STRINGS = {
     source_local:'Локальные', source_sc:'Облако',
     card_covers:'Обложки',
     cover_tint:'Сила',
+    cover_effect:'Эффект обложки',
+    cover_preview:'Обложка текущего трека',
+    cover_preview_empty:'У текущего трека нет обложки',
     cover_tint_off:'выкл',
     cover_tint_by_cover:'От обложки', cover_tint_by_accent:'Акцент Windows', cover_tint_by_color:'Свой цвет',
     sec_lyrics:'Текст песен',
@@ -1964,7 +1980,7 @@ const STRINGS = {
     lyrics_loading:'ищем текст…', lyrics_notfound:'текст не нашёлся',
     lyrics_err:'не удалось загрузить текст', lyrics_err_sub:'источники не ответили',
     lyrics_notfound_sub:'попробовали все включённые источники',
-    lyrics_tap_line:'нажми на строку, чтобы перейти', lyrics_retry:'попробовать снова',
+    lyrics_retry:'попробовать снова',
     lyrics_all_off:'Все источники выключены — искать негде',
   },
   en: {
@@ -2011,13 +2027,16 @@ const STRINGS = {
     history_local:'local', history_unavailable:'File is no longer in your library',
     history_today:'Today', history_yesterday:'Yesterday',
     playback_play:'Play', playback_pause:'Pause', track_untitled:'Untitled track',
-    card_window:'Window',
     /* см. ru — текст ужат до одной строки */
     mica_accent_lock:'Window material is incompatible with the accent glow and a custom background: while it is on, both are off.',
-    mica:'Window material',
-    mica_only_win11:'Windows 11 only',
-    mica_sub:'The background turns translucent and the system material shows through. The window loses its rounded corners.',
     mica_unsupported:'This system does not support window material — needs Windows 11',
+    window_material:'Window material',
+    window_effect:'Effect',
+    window_transparency:'Transparency',
+    window_effect_off:'No effect',
+    window_effect_acrylic:'Acrylic',
+    window_effect_mica:'Mica',
+    acrylic_unsupported:'Could not enable Acrylic',
     unavailable:'unavailable',
     off:'off', sec:'s',
     cancel:'cancel',
@@ -2072,6 +2091,8 @@ const STRINGS = {
     update_available:'Update available', update_install:'Update and restart',
     update_whats_new:'What’s new', update_notes_empty:'Release notes are unavailable for this version.',
     update_studio_v2:'We redesigned the player.', update_try_studio_v2:'Try Studio V2',
+    update_try_acrylic:'Try Acrylic',
+    update_acrylic_notes:'• New: Acrylic gives the player and its covers a translucent look.\n• Bug fixes.',
     update_later:'Later', update_dialog_install:'Install',
     update_dialog_restart:'seWer will restart after installation.',
     update_current:'You’re on the latest version', update_checkFailed:'Could not check for updates',
@@ -2188,6 +2209,9 @@ const STRINGS = {
     source_local:'Local', source_sc:'Cloud',
     card_covers:'Artwork',
     cover_tint:'Strength',
+    cover_effect:'Artwork effect',
+    cover_preview:'Current track artwork',
+    cover_preview_empty:'The current track has no artwork',
     cover_tint_off:'off',
     cover_tint_by_cover:'From artwork', cover_tint_by_accent:'Windows accent', cover_tint_by_color:'Custom colour',
     sec_lyrics:'Lyrics',
@@ -2205,7 +2229,7 @@ const STRINGS = {
     lyrics_loading:'looking for lyrics…', lyrics_notfound:'lyrics not found',
     lyrics_err:'could not load lyrics', lyrics_err_sub:'sources did not respond',
     lyrics_notfound_sub:'tried every enabled source',
-    lyrics_tap_line:'tap a line to seek', lyrics_retry:'try again',
+    lyrics_retry:'try again',
     lyrics_all_off:'All sources are turned off — nowhere to look',
   },
 };
@@ -3473,18 +3497,19 @@ function AlbumArt({ track, instant, onReady, radius = 16 }) {
   };
 
   return (
-    <div style={{
+    <div className="album-art" data-ready={layers.some(layer => layer.ready) || undefined} style={{
       position:'relative', width:'100%', aspectRatio:'1', borderRadius:radius, overflow:'hidden', isolation:'isolate',
-      background:'#111116',
       display:'flex', alignItems:'center', justifyContent:'center',
     }}>
-      {/* placeholder underneath — always rendered */}
-      <img src="../assets/note.png" style={{width:32,height:32,filter:'brightness(0) invert(1)',opacity:0.13}}/>
-      {layers.map((l, i) => !l.failed && (
-        <CoverLayer key={l.id} url={l.url} onLoaded={u => markLoaded(u, l.id)} onFailed={u => dropLayer(u, l.id)} instant={instant}
-          isTop={i === layers.length - 1} ready={!!l.ready} topReady={topReady}/>
-      ))}
-      <CoverTint/>
+      <img className="album-art-placeholder" src="../assets/note.png" alt=""
+        style={{width:32,height:32,filter:'brightness(0) invert(1)',opacity:0.13}}/>
+      <div className="album-art-image">
+        {layers.map((l, i) => !l.failed && (
+          <CoverLayer key={l.id} url={l.url} onLoaded={u => markLoaded(u, l.id)} onFailed={u => dropLayer(u, l.id)} instant={instant}
+            isTop={i === layers.length - 1} ready={!!l.ready} topReady={topReady}/>
+        ))}
+        <CoverTint/>
+      </div>
     </div>
   );
 }
@@ -3698,8 +3723,10 @@ const TrackRow = React.memo(function TrackRow({ track, isActive, isLoading, isEr
       onContextMenu={event => openTrackContext(event, track, onContextMenu)}>
       <span className="player-library-cover" aria-hidden="true">
         <img className="player-library-cover-note" src="/assets/note.png" alt=""/>
-        {track.coverUrl && <img key={track.coverUrl} src={track.coverUrl} className="player-library-cover-image"
-          alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.hidden = true; }}/>}
+        {track.coverUrl && <span className="cover-art-layer">
+          <img data-cover-image="" key={track.coverUrl} src={track.coverUrl} className="player-library-cover-image"
+            alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.hidden = true; }}/>
+        </span>}
       </span>
       <span className="player-library-copy">
         <span className="player-library-title">{track.title || t('track_untitled')}</span>
@@ -4020,10 +4047,12 @@ function TrackContextMenu({ menu, onClose, onCopyLink, onStartStation, canAddPl,
                       {...(dis ? {} : itemHover)}>
                       <PlCheck state={inState(pl)} busy={busy}/>
                       <div style={{width:26, height:26, borderRadius:6, flexShrink:0, background:'#111116', overflow:'hidden', position:'relative'}}>
-                        {pl.coverUrl
-                          ? <img src={pl.coverUrl} loading="lazy" style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', clipPath:'inset(0 round 6px)'}}/>
-                          : <img src="../assets/note.png" style={{width:9, height:9, filter:'brightness(0) invert(1)', opacity:0.2, position:'absolute', inset:0, margin:'auto'}}/>}
-                        <CoverTint/>
+                        <div className="cover-art-layer">
+                          {pl.coverUrl
+                            ? <img data-cover-image="" src={pl.coverUrl} loading="lazy" style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', clipPath:'inset(0 round 6px)'}}/>
+                            : <img src="../assets/note.png" style={{width:9, height:9, filter:'brightness(0) invert(1)', opacity:0.2, position:'absolute', inset:0, margin:'auto'}}/>}
+                          <CoverTint/>
+                        </div>
                       </div>
                       <div style={{flex:1, minWidth:0, fontSize: 'var(--fs-sm)', fontWeight:500,
                         color: on ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.82)',
@@ -4231,12 +4260,14 @@ function DownloadDialog({ track, scAuth, dir, onPickDir, onClose, onSaved }) {
               <div style={{ width: 56, height: 56, borderRadius: 9, flexShrink: 0, overflow: 'hidden',
                 background: '#111116', position: 'relative',
                 boxShadow: '0 0 0 1px rgba(255,255,255,0.055)' }}>
-                {track.coverUrl
-                  ? <img src={track.coverUrl} style={{ position: 'absolute', inset: 0, width: '100%',
-                      height: '100%', objectFit: 'cover' }}/>
-                  : <img src="../assets/note.png" style={{ position: 'absolute', inset: 0, margin: 'auto',
-                      width: 14, height: 14, filter: 'brightness(0) invert(1)', opacity: 0.2 }}/>}
-                <CoverTint/>
+                <div className="cover-art-layer">
+                  {track.coverUrl
+                    ? <img data-cover-image="" src={track.coverUrl} style={{ position: 'absolute', inset: 0, width: '100%',
+                        height: '100%', objectFit: 'cover' }}/>
+                    : <img src="../assets/note.png" style={{ position: 'absolute', inset: 0, margin: 'auto',
+                        width: 14, height: 14, filter: 'brightness(0) invert(1)', opacity: 0.2 }}/>}
+                  <CoverTint/>
+                </div>
               </div>
               {/* название и автор — редактируемые плашки. в теги уйдёт ровно
                   то, что здесь написано, поэтому отдельного превью нет:
@@ -5459,13 +5490,8 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
       visibility: inPlayer && open ? 'visible' : 'hidden',
       transition: open ? 'opacity 0.22s ease-out' : 'opacity 0.16s ease',
     }}>
-      {/* верхняя полоса: чипы источников + выключалка того же размера.
-          большой плашки «ТЕКСТ ПЕСНИ» с иконкой больше нет — по просьбе
-          на её место переехали сами источники */}
-      <div className="player-lyrics-toolbar" style={{
-        display:'flex', alignItems:'center', gap:4,
-        margin:inline ? '3px 4px 0' : '10px 12px 0', flexShrink:0, minHeight:24,
-      }}>
+      <div className="player-lyrics-controls" data-editing={editOpen || undefined}>
+      <div className="player-lyrics-toolbar">
         {enabled.map(s => {
           const used  = state?.status === 'ready' && state.source === s.id;
           const entry = state?.tried?.find(x => x.id === s.id);
@@ -5512,7 +5538,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
               paddingRight: gone ? 0 : 8,
               opacity: gone ? 0 : 1,
               overflow: 'hidden', whiteSpace: 'nowrap',
-              pointerEvents: gone ? 'none' : 'auto',
+              pointerEvents: gone ? 'none' : undefined,
               color: used ? 'rgba(255,255,255,0.6)' : CHIP.color,
               background: used ? 'rgba(var(--accent-rgb),0.1)' : CHIP.background,
               border: used ? '1px solid rgba(var(--accent-rgb),0.28)' : CHIP.border,
@@ -5544,7 +5570,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
         {/* Обновление: иконка-стрелка по кругу, тот же приём, что у retry.
             Кнопка работает в любом состоянии, а не только при ошибке —
             на обычном «нашлось не то» перечитать нужно не меньше. */}
-        <div onClick={onRefresh} data-tooltip={t('lyrics_refresh')} style={{
+        <button type="button" onClick={onRefresh} aria-label={t('lyrics_refresh')} data-tooltip={t('lyrics_refresh')} style={{
           ...CHIP, flexShrink:0, cursor:'pointer',
           justifyContent:'center', color:'rgba(255,255,255,0.3)',
           transition:'background 0.15s, color 0.15s',
@@ -5556,11 +5582,11 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
             <path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/>
             <path d="M20.8 4.2v4.6h-4.6"/>
           </svg>
-        </div>
+        </button>
         {/* Карандаш: ручной поиск. Стоит там, где раньше была кнопка
             «вернуться к трекам» — из панели чаще нужно переискать текст,
             чем выйти из неё (выход остался на Escape и на кнопке textt). */}
-        <div onClick={openEditor} data-tooltip={t('lyrics_edit')} style={{
+        <button type="button" onClick={openEditor} aria-label={t('lyrics_edit')} data-tooltip={t('lyrics_edit')} style={{
           ...CHIP, flexShrink:0, cursor:'pointer',
           justifyContent:'center',
           color: editOpen ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.3)',
@@ -5577,7 +5603,8 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
             <path d="M4 20h4L19.5 8.5a2.12 2.12 0 0 0-3-3L5 17v3z"/>
             <path d="M13.4 6.6l4 4"/>
           </svg>
-        </div>
+        </button>
+      </div>
       </div>
 
       {(fullScreen || fullscreenFlightStart?.direction === 'out') && synced && lines && createPortal(
@@ -5613,7 +5640,6 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
             <div key={i} ref={el => { lineRefs.current[i] = el; }}
               className={'lyrics-fullscreen-line' + (i === activeLine ? ' is-active' : activeLine >= 0 && i === activeLine - 1 ? ' is-previous' : activeLine >= 0 && i === activeLine + 1 ? ' is-next' : '')}
               aria-current={i === activeLine ? 'true' : undefined}
-              data-tooltip={!fullScreen && !fullscreenFlightStart && line.t != null ? t('lyrics_tap_line') : undefined}
               style={{cursor:line.t != null ? 'pointer' : 'default'}}
               onClick={() => line.t != null && onSeek(line.t)}>{line.text}</div>
           ))}
@@ -6114,12 +6140,13 @@ export function ExternalPanelWindow({ kind }) {
     };
   }, [kind]);
 
-  const { lang = 'ru', accent, background, image, radius, mica, content } = snapshot ?? {};
+  const { lang = 'ru', accent, background, image, radius, effect, content, coverOpacity } = snapshot ?? {};
   return (
     <LangContext.Provider value={lang}>
-      <main className="fx-window" data-mica={mica || undefined} data-player-active="true" style={{
+      <main className="fx-window" data-window-effect={effect} data-player-active="true"
+        data-cover-acrylic={coverOpacity == null ? undefined : ''} style={{
         '--accent':accent && `rgb(${accent})`, '--accent-rgb':accent, '--bg':background,
-        '--bg-image':image, '--radius':radius,
+        '--bg-image':image, '--radius':radius, '--cover-image-opacity':coverOpacity,
       }}>
         {content && kind === 'equalizer' && <FxPanel open inPlayer {...content}
           onChange={change => send('change', change)} onOpenCrossfade={() => send('crossfade')}/>}
@@ -6209,13 +6236,16 @@ const HomeCard = React.memo(function HomeCard({ track, onSelect, onContextMenu, 
         borderRadius:`0 0 ${coverRadius} ${coverRadius}`, overflow:'hidden',
         display:'flex', alignItems:'center', justifyContent:'center',
       }}>
-        {hasArtwork ? (showDetails &&
-          <img key={track.coverUrl} src={track.coverUrl} decoding="async" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',clipPath:`inset(0 round 0 0 ${coverRadius} ${coverRadius})`,display:'block'}}
-            onError={e=>{e.currentTarget.style.display='none'}}/>
-        ) : showDetails && (
-          <img src="../assets/note.png" style={{width:24,height:24,filter:'brightness(0) invert(1)',opacity:0.13}}/>
-        )}
-        {showDetails && <><CoverTint/>
+        <div className="cover-art-layer">
+          {hasArtwork ? (showDetails &&
+            <img data-cover-image="" key={track.coverUrl} src={track.coverUrl} decoding="async" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',clipPath:`inset(0 round 0 0 ${coverRadius} ${coverRadius})`,display:'block'}}
+              onError={e=>{e.currentTarget.hidden = true}}/>
+          ) : showDetails && (
+            <img src="../assets/note.png" style={{width:24,height:24,filter:'brightness(0) invert(1)',opacity:0.13}}/>
+          )}
+          {showDetails && <CoverTint/>}
+        </div>
+        {showDetails && <>
         <div className="home-card-overlay" style={{
           position:'absolute', inset:0, background:'rgba(0,0,0,0.32)',
           display:'flex', alignItems:'center', justifyContent:'center',
@@ -6428,39 +6458,41 @@ function HeroClone({ hero, exiting, reverse = false, portalTarget = document.bod
         overflow:'hidden',
         background:'#111116',
       }}>
-      {hero.track.coverUrl ? (
-        /* без clip-path: обрезает родитель (overflow:hidden + borderRadius).
-           ⚠️ `-1px / +2px` — НЕ косметика, а подгонка кадра под реальную
-           обложку. `CoverLayer.draw` рисует картинку в битмапе с запасом
-           `w + 2*dpr` (защита от волосяной щели на прямых краях), т.е.
-           картинка на 2 css-px шире бокса, по 1px за каждую сторону.
-           клон раньше был `inset:0, width:100%` — то есть кадр на 2px
-           мельче, и в момент подмены кадр прыгал: обложка «обрезалась»
-           сразу после прилёта. здесь ровно тот же кадр, что у AlbumArt;
-           лишний px срезает overflow:hidden родителя. */
-        <img ref={imageRef} src={hero.track.coverUrl}
-          loading="eager" decoding="sync"
-          style={{
-            position:'absolute', left:-1, top:-1,
-            width:'calc(100% + 2px)', height:'calc(100% + 2px)',
-            objectFit:'cover', display:'block',
-          }}
-          onError={e=>{e.currentTarget.style.display='none'}}/>
-      ) : (
-        <div style={{
-          position:'absolute', inset:0,
-          display:'flex', alignItems:'center', justifyContent:'center',
-        }}>
-          <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
-            <path d="M9 18V5l12-2v13" stroke="rgba(255,255,255,0.13)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-            <circle cx="6" cy="18" r="3" stroke="rgba(255,255,255,0.13)" strokeWidth="1.5"/>
-            <circle cx="18" cy="16" r="3" stroke="rgba(255,255,255,0.13)" strokeWidth="1.5"/>
-          </svg>
-        </div>
-      )}
-      {/* тонировка и на клоне: он летит в плеер и подменяется обложкой
-          AlbumArt, и без слоя цвет на полёте «прыгал» бы */}
-      <CoverTint/>
+      <div className="cover-art-layer">
+        {hero.track.coverUrl ? (
+          /* без clip-path: обрезает родитель (overflow:hidden + borderRadius).
+             ⚠️ `-1px / +2px` — НЕ косметика, а подгонка кадра под реальную
+             обложку. `CoverLayer.draw` рисует картинку в битмапе с запасом
+             `w + 2*dpr` (защита от волосяной щели на прямых краях), т.е.
+             картинка на 2 css-px шире бокса, по 1px за каждую сторону.
+             клон раньше был `inset:0, width:100%` — то есть кадр на 2px
+             мельче, и в момент подмены кадр прыгал: обложка «обрезалась»
+             сразу после прилёта. здесь ровно тот же кадр, что у AlbumArt;
+             лишний px срезает overflow:hidden родителя. */
+          <img data-cover-image="" ref={imageRef} src={hero.track.coverUrl}
+            loading="eager" decoding="sync"
+            style={{
+              position:'absolute', left:-1, top:-1,
+              width:'calc(100% + 2px)', height:'calc(100% + 2px)',
+              objectFit:'cover', display:'block',
+            }}
+            onError={e=>{e.currentTarget.hidden = true}}/>
+        ) : (
+          <div style={{
+            position:'absolute', inset:0,
+            display:'flex', alignItems:'center', justifyContent:'center',
+          }}>
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
+              <path d="M9 18V5l12-2v13" stroke="rgba(255,255,255,0.13)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+              <circle cx="6" cy="18" r="3" stroke="rgba(255,255,255,0.13)" strokeWidth="1.5"/>
+              <circle cx="18" cy="16" r="3" stroke="rgba(255,255,255,0.13)" strokeWidth="1.5"/>
+            </svg>
+          </div>
+        )}
+        {/* тонировка и на клоне: он летит в плеер и подменяется обложкой
+            AlbumArt, и без слоя цвет на полёте «прыгал» бы */}
+        <CoverTint/>
+      </div>
       </div>
     </div>,
     portalTarget
@@ -6526,9 +6558,7 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
 
   /* центрированный сегмент — абсолют внутри #titlebar; «Плеер» ровно по центру окна */
   const nav = (
-    <div ref={navWrapRef} style={{position:'absolute', left:'50%', top:'50%', translate:'-50% -50%',
-      transform:`translateX(${navShift}px)`,
-      display:'flex', alignItems:'center', gap:4, WebkitAppRegion:'no-drag'}}>
+    <div className="topbar-box topbar-tabs" ref={navWrapRef} style={{transform:`translateX(${navShift}px)`}}>
       <div data-motion-position="" style={{
         position:'absolute', top:2, bottom:2, left:0,
         width: pillRect.width || 34, borderRadius:10,
@@ -6552,7 +6582,7 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
         <div style={{display:'flex', alignItems:'center', width:'100%', height:'100%'}}>
           {/* миниплеер остаётся на месте и при паузе; навигация не смещается */}
           <div className="topbar-left">
-            <div style={{WebkitAppRegion:'no-drag', flexShrink:0}}>
+            <div className="topbar-box">
               <NavIcon label={t('nav_settings')} active={navActive==='settings'} onClick={()=>onNav('settings')} size={32}
                 icon={<img src="../assets/settings.png" style={{width:17,height:17,filter:'brightness(0) invert(1)',display:'block'}}/>}/>
             </div>
@@ -6570,7 +6600,7 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
 
           {/* комнаты перед collapse списка и системными кнопками, во всех разделах */}
           <div className="topbar-right" data-in-player={inPlayer}>
-            <div className="topbar-party-slot">
+            <div className="topbar-box topbar-party-slot">
               <button type="button" className="party-trigger" ref={partyTriggerRef} onClick={onToggleParty}
                 data-tooltip={t('nav_party')} data-tooltip-preserve-case=""
                 aria-label={t('nav_party')} aria-expanded={!!partyOpen}
@@ -6578,13 +6608,15 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
                 <span className="party-icon" aria-hidden="true"/>
               </button>
             </div>
-            <button type="button" className="topbar-sidebar-toggle" data-visible={inPlayer}
-              onClick={onToggleLib} disabled={!inPlayer}
-              data-tooltip={t(libCollapsed ? 'show_player_sidebar' : 'hide_player_sidebar')}
-              aria-label={t(libCollapsed ? 'show_player_sidebar' : 'hide_player_sidebar')}
-              id="player-library-toggle" aria-controls="player-library-panel" aria-expanded={!libCollapsed} data-side={librarySide}>
-              <img src="../assets/back.png" alt="" draggable="false"/>
-            </button>
+            <div className="topbar-box topbar-sidebar-slot" data-visible={inPlayer}>
+              <button type="button" className="topbar-sidebar-toggle"
+                onClick={onToggleLib} disabled={!inPlayer}
+                data-tooltip={t(libCollapsed ? 'show_player_sidebar' : 'hide_player_sidebar')}
+                aria-label={t(libCollapsed ? 'show_player_sidebar' : 'hide_player_sidebar')}
+                id="player-library-toggle" aria-controls="player-library-panel" aria-expanded={!libCollapsed} data-side={librarySide}>
+                <img src="../assets/back.png" alt="" draggable="false"/>
+              </button>
+            </div>
           </div>
         </div>, slot)}
       {createPortal(nav, bar)}
@@ -7008,11 +7040,7 @@ function ThRow({ label, children, dim }) {
    `onDelete` рисуется поверх превью, а не под подписью: подпись у плитки
    своя, и добавление туда кнопки ломало бы высоту всех плиток в ряду —
    соседние поехали бы вниз на высоту крестика. */
-function ThemeTile({ label, theme, active, onClick, onDelete, deleteTitle, onRename, renameTitle, mica, accent }) {
-  /* mica-плитка рисует не тему, а материал: своего фона у неё нет, поэтому
-     берём тёмную подложку и два мягких пятна в цвете акцента Windows — так
-     карточка обещает ровно то, что даёт набор (полупрозрачное окно + обложки
-     в системный цвет), а не ещё один градиент. */
+function ThemeTile({ label, theme, active, onClick, onDelete, deleteTitle, onRename, renameTitle, material, accent }) {
   const ac = accent || theme.accent;
   const a2 = theme.accentGrad ? theme.accent2 : ac;
   return (
@@ -7038,12 +7066,12 @@ function ThemeTile({ label, theme, active, onClick, onDelete, deleteTitle, onRen
       }}>
       <div style={{
         position: 'relative', height: 72, overflow:'hidden',
-        backgroundColor: mica ? '#0b0b10'
+        backgroundColor: material ? '#0b0b10'
           : (theme.bgMode === 'default' ? THEME_DEFAULT.bgColor : theme.bgColor),
         /* подставляем СВОЙ акцент плитки: в самом окне здесь встаёт
            var(--accent-rgb), а в превью он был бы общим для всех плиток,
            и режим «под обложку» показывал бы у всех один и тот же фон */
-        backgroundImage: mica
+        backgroundImage: material
           ? `radial-gradient(120% 95% at 12% 0%, ${ac}55 0%, transparent 62%),`
             + `radial-gradient(95% 85% at 92% 100%, ${ac}2e 0%, transparent 60%),`
             + 'linear-gradient(140deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0.015) 46%, transparent 70%)'
@@ -7157,7 +7185,7 @@ function Segmented({ value, options, onChange, disabled, stretch, label: groupLa
       {options.map(({ v, label, icon }) => {
         const active = value === v;
         return (
-          <div key={v} onClick={() => { if (active) return; onChange(v); }}
+          <div key={v} data-segment-value={v} onClick={() => { if (active) return; onChange(v); }}
             role={groupLabel ? 'button' : undefined} aria-pressed={groupLabel ? active : undefined}
             tabIndex={groupLabel && !disabled ? 0 : undefined}
             onKeyDown={e => {
@@ -7379,7 +7407,7 @@ function CrossfadeControls({ settings, onSettings }) {
   };
   const set = (key, value) => onSettings({ ...settings, [key]: value });
   return <Card>
-    <div className="settings-crossfade-highlight" aria-hidden="true"/>
+    <div className="settings-target-highlight" aria-hidden="true"/>
     <Row label={t('crossfade')} last>
       <Switch label={t('crossfade')} on={config.seconds > 0} onChange={on => onSettings({ ...settings,
         crossfade: on ? (crossfadeSettings({ crossfade: settings.crossfadeLast ?? 5 }).seconds || 5) : 0,
@@ -7589,8 +7617,9 @@ function AppUpdateDialog({ version, status, onInstall, onDismiss }) {
 }
 
 const STUDIO_V2_RELEASE = '1.2.5';
+const ACRYLIC_RELEASE = '1.2.8';
 
-function WhatsNewDialog({ version, notes, onDismiss, onTryStudio }) {
+function WhatsNewDialog({ version, notes, onDismiss, onTry, tryLabel }) {
   const t = useLang();
   const dialogRef = useRef(null);
   const titleId = useId();
@@ -7608,8 +7637,8 @@ function WhatsNewDialog({ version, notes, onDismiss, onTryStudio }) {
       </div>
       <div className="app-update-message app-release-notes" tabIndex={0}>{notes || t('update_notes_empty')}</div>
       <div className="app-update-actions">
-        <button type="button" className={onTryStudio ? undefined : 'app-update-primary'} onClick={onDismiss}>{t('close')}</button>
-        {onTryStudio && <button type="button" className="app-update-primary" onClick={onTryStudio}>{t('update_try_studio_v2')}</button>}
+        <button type="button" className={onTry ? undefined : 'app-update-primary'} onClick={onDismiss}>{t('close')}</button>
+        {onTry && <button type="button" className="app-update-primary" onClick={onTry}>{tryLabel}</button>}
       </div>
     </dialog>
   );
@@ -7633,7 +7662,7 @@ const uiHiddenOf = s => ({ ...UI_HIDDEN_NONE, ...(s && s.uiHidden) });
 const playerLayoutOf = settings => settings.playerLayout === 'v1' ? 'v1' : 'v2';
 const fxPlacementOf = settings => settings.fxPlacement === 'window' ? 'window' : 'sidebar';
 
-function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFolder, onClearCoversCache, onClearLikesCache, appAccent, scAuth, scSessionExpired, scLogin, onScLogin, onScLogout, sec, setSec, discordStatus, winAccent, appUpdate, crossfadeFocus = 0 }) {
+function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFolder, onClearCoversCache, onClearLikesCache, appAccent, scAuth, scSessionExpired, scLogin, onScLogin, onScLogout, sec, setSec, discordStatus, winAccent, appUpdate, crossfadeFocus = 0, acrylicFocus = 0, currentTrack }) {
   const t = useLang();
   const lang = useLangCode();
   const reduced = useReducedMotion();
@@ -7646,28 +7675,41 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
     if (settingsScrollRef.current) settingsScrollRef.current.scrollTop = 0;
   }, [sec, subsection]);
   const crossfadeTargetRef = useRef(null);
+  const acrylicTargetRef = useRef(null);
   const handledCrossfadeFocus = useRef(0);
+  const handledAcrylicFocus = useRef(0);
   useEffect(() => {
-    if (!visible || sec !== 'playback' || !crossfadeFocus || handledCrossfadeFocus.current === crossfadeFocus) return;
+    if (!visible) return;
+    const acrylic = sec === 'appearance' && acrylicFocus > handledAcrylicFocus.current;
+    const crossfade = sec === 'playback' && crossfadeFocus > handledCrossfadeFocus.current;
+    if (!acrylic && !crossfade) return;
+    if (acrylic && subsection !== 'theme') {
+      setAppearanceSection('theme');
+      return;
+    }
     let highlight, stopScroll;
     const frame = requestAnimationFrame(() => {
-      const target = crossfadeTargetRef.current, scroller = settingsScrollRef.current;
+      const target = (acrylic ? acrylicTargetRef : crossfadeTargetRef).current;
+      const scroller = settingsScrollRef.current;
       if (!target || !scroller) return;
-      handledCrossfadeFocus.current = crossfadeFocus;
-      target.focus({ preventScroll: true });
+      if (acrylic) handledAcrylicFocus.current = acrylicFocus;
+      else handledCrossfadeFocus.current = crossfadeFocus;
+      const focusTarget = acrylic ? target.querySelector('[data-segment-value="acrylic"]') : target;
+      (focusTarget ?? target).focus({ preventScroll: true });
       const top = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 18;
       const targetTop = Math.max(0, top);
       scroller.scrollTo({ top: targetTop, behavior: reduced ? 'instant' : 'smooth' });
       stopScroll = () => scroller.scrollTo({ top: reducedMotionNow() ? targetTop : scroller.scrollTop, behavior: 'instant' });
-      highlight = target.querySelector('.settings-crossfade-highlight')?.animate?.([
+      highlight = target.querySelector('.settings-target-highlight')?.animate?.([
         { opacity: 0 }, { opacity: 0.2, offset: 0.12 },
         { opacity: 0.12, offset: 0.65 }, { opacity: 0 },
       ], { duration: 1600, delay: reduced ? 0 : 180, easing: 'ease-out' });
     });
     return () => { cancelAnimationFrame(frame); stopScroll?.(); highlight?.cancel(); };
-  }, [visible, sec, crossfadeFocus, reduced]);
+  }, [visible, sec, subsection, crossfadeFocus, acrylicFocus, reduced]);
   /* Материал окна выключает подсветку акцента — см. карточку акцента */
-  const micaOn = settings.windowEffect === 'mica';
+  const windowEffect = windowEffectOf(settings.windowEffect);
+  const materialOn = windowEffect !== 'off';
   const set = (k, v) => onSettings({ ...settings, [k]: v });
   /* Транспорт: битые настройки не должны давать ползунок с NaN. */
   const speed = clampNum(Number(settings.speed) || 1, SPEED_MIN, SPEED_MAX);
@@ -7682,6 +7724,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
   const tintColor = settings.coverTintColor || '#000000';
   const tintMode  = ['color', 'accent'].includes(settings.coverTintMode)
     ? settings.coverTintMode : 'cover';
+  const coverAcrylic = settings.coverEffect === 'acrylic';
   const anyHidden = Object.values(uiHidden).some(Boolean);
   const setHidden = (k, v) => onSettings(s => ({
     ...s,
@@ -7715,14 +7758,14 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
     const next = {
       ...s,
       ...(fx || {}),
-      windowEffect: fx?.windowEffect || 'off',
+      windowEffect: fx?.windowEffect ?? 'off',
       theme: cleanTheme({ ...THEME_DEFAULT, ...v, preset: presetId }),
     };
     if (v.bgMode === 'cover' && s.accentMode !== 'cover') next.accentMode = 'cover';
     /* материал несовместим с подсветкой акцента — то же правило, что у
        тумблера материала, и здесь оно должно сработать сразу, а не следующим
        эффектом: иначе сегменты акцента на кадр останутся включёнными */
-    if (next.windowEffect === 'mica') next.accentMode = 'off';
+    if (windowEffectOf(next.windowEffect) !== 'off') next.accentMode = 'off';
     return next;
   });
   const secRefs  = useRef({});
@@ -7845,17 +7888,14 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
             кружок с ореолом. Настоящий фон окна за карточкой не видно — он
             закрыт содержимым, поэтому превью и есть единственный честный
             способ показать тему до применения. */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, padding: '14px 16px 14px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, padding: '14px 16px 14px' }}>
           {THEME_PRESETS.map(p => {
-            /* «Материал» — единственный набор с побочными настройками, и
-               активен он только пока материал действительно включён: если DWM
-               его не принял (Windows 10), тумблер откатился, и подсвеченная
-               карточка врала бы про состояние окна. */
-            const isMica = p.fx?.windowEffect === 'mica';
+            const effect = p.fx?.windowEffect ?? 'off';
             return (
               <ThemeTile key={p.id} label={p.label} theme={cleanTheme({ ...THEME_DEFAULT, ...p.v })}
-                mica={isMica} accent={isMica ? (winAccent || THEME_DEFAULT.accent) : undefined}
-                active={th.preset === p.id && (!isMica || settings.windowEffect === 'mica')}
+                material={effect !== 'off'}
+                accent={effect === 'mica' ? (winAccent || THEME_DEFAULT.accent) : undefined}
+                active={th.preset === p.id && windowEffect === effect}
                 onClick={() => applyTheme(p.v, p.id, p.fx)}/>
             );
           })}
@@ -7893,7 +7933,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, padding: '0 16px 14px' }}>
             {userThemes.map(u => (
               <ThemeTile key={u.id} label={u.name} theme={cleanTheme(u.v)}
-                active={th.preset === u.id} deleteTitle={t('theme_delete')}
+                active={th.preset === u.id && windowEffect === 'off'} deleteTitle={t('theme_delete')}
                 renameTitle={t('theme_rename')} onRename={() => setThemeEditor({ id:u.id, name:u.name })}
                 onClick={() => applyTheme(cleanTheme(u.v), u.id)}
                 onDelete={() => setUserThemes(list => list.filter(x => x.id !== u.id))}/>
@@ -7933,7 +7973,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         <div style={{ padding: '14px 16px 0', fontSize: 'var(--fs-xs)', color: SN.dim, lineHeight: 1.45 }}>
           {t('accent_sub')}
         </div>
-        <Disclosure open={micaOn}>
+        <Disclosure open={materialOn}>
           <div style={{
             display:'flex', gap:8, margin:'12px 16px 0', padding:'8px 11px',
             border:`1px solid ${SN.line}`,
@@ -7966,7 +8006,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
                   радиусами и отступами. Пилл ездит по layoutId и переезжает
                   между опциями, `stretch` растягивает их на ширину колонки. */}
               <div style={{ padding:'14px 16px 0' }}>
-                <Segmented stretch id="accentSegPill" value={mode} disabled={micaOn}
+                <Segmented stretch id="accentSegPill" value={mode} disabled={materialOn}
                   onChange={id => onSettings(s => ({ ...s, accentMode: id }))}
                   options={SEGS.map(([v, label, icon]) => ({ v, label, icon }))}/>
               </div>
@@ -8100,14 +8140,36 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         </Row>
       </Card>
 
+      <div ref={acrylicTargetRef} className="settings-crossfade-target" tabIndex={-1}
+        role="group" aria-label={t('window_material')}>
+      <Card title={t('window_material')}>
+        <div className="settings-target-highlight" aria-hidden="true"/>
+        <Row label={t('window_effect')} wrap last={windowEffect !== 'acrylic'}>
+          <Segmented label={t('window_effect')} value={windowEffect}
+            options={[
+              { v:'off', label:t('window_effect_off') },
+              { v:'acrylic', label:t('window_effect_acrylic') },
+              { v:'mica', label:t('window_effect_mica') },
+            ]}
+            onChange={value => onSettings(s => ({
+              ...s, windowEffect:value, accentMode:value === 'off' ? s.accentMode : 'off',
+            }))}/>
+        </Row>
+        <Disclosure open={windowEffect === 'acrylic'}>
+          <MiniSlider label={t('window_transparency')} value={acrylicTransparencyOf(settings)} min={0} max={MAX_ACRYLIC_TRANSPARENCY}
+            display={`${acrylicTransparencyOf(settings)}%`} onChange={v => set('acrylicTransparency', v)}/>
+        </Disclosure>
+      </Card>
+      </div>
+
       <Card title={t('card_bg')}>
         <div style={{ padding: '13px 16px 12px', fontSize: 'var(--fs-xs)', color: SN.dim, lineHeight: 1.45 }}>
-          {micaOn ? t('bg_sub_mica')
+          {materialOn ? t('bg_sub_mica')
             : th.bgMode === 'cover' ? t('bg_sub_cover')
             : th.bgMode === 'default' ? t('bg_sub_default') : t('bg_sub_custom')}
         </div>
         <div style={{ padding: '0 16px 14px' }}>
-          <Segmented stretch id="bgSegPill" value={micaOn ? 'default' : th.bgMode} disabled={micaOn}
+          <Segmented stretch id="bgSegPill" value={materialOn ? 'default' : th.bgMode} disabled={materialOn}
             onChange={v => setTh({ bgMode: v })}
             options={[
               { v: 'default',  label: t('bg_seg_default') },
@@ -8130,12 +8192,12 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         </Disclosure>
         {/* Поля каждого режима. Базовый цвет у «цвета» и «градиента» общий:
             у градиента он же один из его концов. */}
-        <Disclosure open={!micaOn && ['color', 'gradient'].includes(th.bgMode)}>
+        <Disclosure open={!materialOn && ['color', 'gradient'].includes(th.bgMode)}>
           <ThRow label={t('bg_from')}>
             <ColorField value={th.bgColor} onChange={hex => setTh({ bgColor: hexOr(hex, th.bgColor) })}/>
           </ThRow>
         </Disclosure>
-        <Disclosure open={!micaOn && th.bgMode === 'gradient'}>
+        <Disclosure open={!materialOn && th.bgMode === 'gradient'}>
           <ThRow label={t('bg_to')}>
             <ColorField value={th.bgColor2} onChange={hex => setTh({ bgColor2: hexOr(hex, th.bgColor2) })}/>
           </ThRow>
@@ -8146,32 +8208,6 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         </Disclosure>
       </Card>
 
-      <Card title={t('card_window')}>
-        <Row
-          /* Плашка «только Windows 11» прямо у названия. Материал окна —
-             единственная функция в настройках, которая на другой системе
-             не просто не работает, а молча ничего не делает: DWM на Windows 10
-             и на 11 ниже 22H2 принимает атрибут и не рисует его. Поэтому
-             ограничение видно до переключения, а не после. */
-          label={<>{t('mica')}<Badge>{t('mica_only_win11')}</Badge></>}
-          sub={t('mica_sub')} last>
-          <Switch on={micaOn}
-            onChange={v => onSettings(s => {
-              const next = { ...s, windowEffect: v ? 'mica' : 'off' };
-              /* материал окна несовместим с подсветкой акцента и своим фоном
-                 (см. карточку акцента) — гасим здесь, в одном месте, чтобы
-                 правило не разъехалось по коду. обратно не трогаем: выключение
-                 материала не должно само включать акцент обратно, пользователь
-                 выберет режим сам. фон при этом не восстанавливаем — у
-                 включённого материа свой */
-              if (v) {
-                if (next.accentMode !== 'off') next.accentMode = 'off';
-                next.theme = cleanTheme({ ...(next.theme || THEME_DEFAULT), bgMode: 'default' });
-              }
-              return next;
-            })}/>
-        </Row>
-      </Card>
       <Card title={t('card_look')}>
         <MiniSlider label={t('ui_radius')} value={th.radius} min={0} max={28} step={1}
           display={`${th.radius}px`} onChange={v => setTh({ radius: v })}/>
@@ -8211,6 +8247,27 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         <MiniSlider label={t('cover_tint')} value={settings.coverTint ?? 0} min={0} max={1} step={0.02}
           display={settings.coverTint > 0 ? `${Math.round(settings.coverTint * 100)}%` : t('cover_tint_off')}
           onChange={v => set('coverTint', v)}/>
+      </Card>
+      <Card title={t('cover_effect')}>
+        <div className="settings-cover-preview">
+          <AlbumArt track={currentTrack} radius={12} instant={reduced}/>
+          <div className="settings-cover-preview-caption">
+            <div>{t('cover_preview')}</div>
+            <span>{currentTrack?.coverUrl ? currentTrack.title : t('cover_preview_empty')}</span>
+          </div>
+        </div>
+        <Row label={t('window_effect')} wrap last={!coverAcrylic}>
+          <Segmented label={t('cover_effect')} value={coverAcrylic ? 'acrylic' : 'off'}
+            options={[
+              { v:'off', label:t('window_effect_off') },
+              { v:'acrylic', label:t('window_effect_acrylic') },
+            ]}
+            onChange={value => onSettings(s => ({ ...s, coverEffect:value }))}/>
+        </Row>
+        <Disclosure open={coverAcrylic}>
+          <MiniSlider label={t('window_transparency')} value={coverTransparencyOf(settings)} min={0} max={MAX_ACRYLIC_TRANSPARENCY}
+            display={`${coverTransparencyOf(settings)}%`} onChange={v => onSettings(s => ({ ...s, coverTransparency:v }))}/>
+        </Disclosure>
       </Card>
 
     </>) : (<>
@@ -8491,7 +8548,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
           </div>
         )}
         <DisclosureLayout key={sec + subsection} reduced={reduced}
-          motionKey={[micaOn, settings.accentMode, th.accentGrad, th.bgMode, tintMode,
+          motionKey={[windowEffect, settings.accentMode, th.accentGrad, th.bgMode, tintMode, coverAcrylic,
             anyHidden, settings.discordRpc, crossfadeSettings(settings).seconds > 0,
             !!scAuth, !!settings.musicFolder, userThemes.length,
             cleanLyricsSources(settings.lyricsSources).join(',')].join('|')}
@@ -8667,9 +8724,11 @@ function SearchTrackRow({ track, isLiked, onLike, onClick, onCoverClick, onConte
            чтобы на экране оставалось только одно изображение. */
         opacity: artHidden ? 0 : 1, transition:'opacity 0.14s ease',
       }}>
-        {track.coverUrl && <img src={track.coverUrl} loading="lazy" decoding="async" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',clipPath:'inset(0 round 8px)',display:'block'}}
-          onError={e=>{e.currentTarget.style.display='none'}}/>}
-        <CoverTint/>
+        <div className="cover-art-layer">
+          {track.coverUrl && <img data-cover-image="" src={track.coverUrl} loading="lazy" decoding="async" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',clipPath:'inset(0 round 8px)',display:'block'}}
+            onError={e=>{e.currentTarget.hidden = true}}/>}
+          <CoverTint/>
+        </div>
         {isLoading
           ? <div style={{position:'absolute',inset:0,background:'rgba(0,0,0,0.55)',display:'flex',alignItems:'center',justifyContent:'center'}}>
               <div style={{width:14,height:14,border:'2px solid rgba(255,255,255,0.15)',borderTopColor:'rgba(255,255,255,0.6)',borderRadius:'50%',animation:'spin 0.75s linear infinite'}}/>
@@ -8789,13 +8848,15 @@ function PlaylistCard({ playlist, onOpen, onEdit }) {
   const pl_edit_title = t('pl_edit');
   const cover = (
     <>
-      {playlist.coverUrl
-        ? <img src={playlist.coverUrl} loading="lazy" decoding="async"
-            style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover',
-              clipPath:'inset(0 round 0 0 16px 16px)', display:'block'}}
-            onError={e => { e.currentTarget.style.display = 'none'; }}/>
-        : <img src="../assets/note.png" style={{width:24, height:24, filter:'brightness(0) invert(1)', opacity:0.13}}/>}
-      <CoverTint/>
+      <div className="cover-art-layer">
+        {playlist.coverUrl
+          ? <img data-cover-image="" src={playlist.coverUrl} loading="lazy" decoding="async"
+              style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover',
+                clipPath:'inset(0 round 0 0 16px 16px)', display:'block'}}
+              onError={e => { e.currentTarget.hidden = true; }}/>
+          : <img src="../assets/note.png" style={{width:24, height:24, filter:'brightness(0) invert(1)', opacity:0.13}}/>}
+        <CoverTint/>
+      </div>
       {/* трек-каунт бейдж */}
       <div style={{
         position:'absolute', left:7, bottom:7,
@@ -8972,11 +9033,13 @@ function PlaylistAddRow({ tr, added, onAdd, onPlay, isLoading, isError }) {
           overflow:'hidden', position:'relative',
           cursor: isLoading ? 'default' : 'pointer',
           outline: isError ? '1px solid rgba(255,80,60,0.55)' : 'none'}}>
-        {tr.coverUrl
-          ? <img src={tr.coverUrl} loading="lazy" style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', clipPath:'inset(0 round 8px)', display:'block'}}
-              onError={e => { e.currentTarget.style.display = 'none'; }}/>
-          : <img src="../assets/note.png" style={{width:10, height:10, filter:'brightness(0) invert(1)', opacity:0.2, position:'absolute', inset:0, margin:'auto'}}/>}
-        <CoverTint/>
+        <div className="cover-art-layer">
+          {tr.coverUrl
+            ? <img data-cover-image="" src={tr.coverUrl} loading="lazy" style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', clipPath:'inset(0 round 8px)', display:'block'}}
+                onError={e => { e.currentTarget.hidden = true; }}/>
+            : <img src="../assets/note.png" style={{width:10, height:10, filter:'brightness(0) invert(1)', opacity:0.2, position:'absolute', inset:0, margin:'auto'}}/>}
+          <CoverTint/>
+        </div>
         {isLoading
           ? <div style={{position:'absolute', inset:0, background:'rgba(0,0,0,0.55)', display:'flex', alignItems:'center', justifyContent:'center'}}>
               <div style={{width:12, height:12, border:'2px solid rgba(255,255,255,0.15)', borderTopColor:'rgba(255,255,255,0.6)', borderRadius:'50%', animation:'spin 0.75s linear infinite'}}/>
@@ -9345,14 +9408,16 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
               overflow:'hidden', cursor:'pointer', background:'#111116',
               boxShadow:'0 0 0 1px rgba(255,255,255,0.055)',
             }}>
-              {pendingArt ? (
-                <img src={pendingArt.dataUrl} style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', display:'block'}}/>
-              ) : playlist?.coverUrl ? (
-                <img src={playlist.coverUrl} style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', display:'block'}}/>
-              ) : (
-                <img src="../assets/note.png" style={{position:'absolute', inset:0, margin:'auto', width:22, height:22, filter:'brightness(0) invert(1)', opacity:0.16}}/>
-              )}
-              <CoverTint/>
+              <div className="cover-art-layer">
+                {pendingArt ? (
+                  <img data-cover-image="" src={pendingArt.dataUrl} style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', display:'block'}}/>
+                ) : playlist?.coverUrl ? (
+                  <img data-cover-image="" src={playlist.coverUrl} style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', display:'block'}}/>
+                ) : (
+                  <img src="../assets/note.png" style={{position:'absolute', inset:0, margin:'auto', width:22, height:22, filter:'brightness(0) invert(1)', opacity:0.16}}/>
+                )}
+                <CoverTint/>
+              </div>
               {/* hover-оверлей: камера + подсказка */}
               <div className="pl-art-hover" style={{
                 position:'absolute', inset:0, display:'flex', flexDirection:'column',
@@ -9501,11 +9566,13 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
                   overflow:'hidden', position:'relative', pointerEvents:'none',
                   /* играющий трек обведён акцентом, обложка чуть ярче */
                   boxShadow: isPlaying ? '0 0 0 1.5px rgba(var(--accent-rgb),0.75)' : 'none'}}>
-                  {tr.coverUrl
-                    ? <img src={tr.coverUrl} loading="lazy" style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', clipPath:'inset(0 round 8px)', display:'block', opacity: isPlaying ? 1 : 0.88}}
-                        onError={e => { e.currentTarget.style.display = 'none'; }}/>
-                    : <img src="../assets/note.png" style={{width:10, height:10, filter:'brightness(0) invert(1)', opacity:0.2, position:'absolute', inset:0, margin:'auto'}}/>}
-                  <CoverTint/>
+                  <div className="cover-art-layer">
+                    {tr.coverUrl
+                      ? <img data-cover-image="" src={tr.coverUrl} loading="lazy" style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', clipPath:'inset(0 round 8px)', display:'block', opacity: isPlaying ? 1 : 0.88}}
+                          onError={e => { e.currentTarget.hidden = true; }}/>
+                      : <img src="../assets/note.png" style={{width:10, height:10, filter:'brightness(0) invert(1)', opacity:0.2, position:'absolute', inset:0, margin:'auto'}}/>}
+                    <CoverTint/>
+                  </div>
                 </div>
                 <div style={{flex:1, minWidth:0}}>
                   <div style={{fontSize: 'var(--fs-sm)', color: isPlaying ? 'var(--accent)' : 'rgba(255,255,255,0.85)',
@@ -9878,12 +9945,14 @@ function SearchTopResult({ track, isLiked, onLike, onPlay, onSelect, onContextMe
         cursor: isLoading ? 'default' : 'pointer',
         opacity: artHidden ? 0 : 1, transition:'opacity 0.14s ease',
       }}>
-        {track.coverUrl
-          ? <img src={track.coverUrl} loading="lazy" decoding="async"
-              style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', clipPath:'inset(0 round 14px)', display:'block'}}
-              onError={e => { e.currentTarget.style.display = 'none'; }}/>
-          : <img src="../assets/note.png" alt="" style={{width:24, height:24, filter:'brightness(0) invert(1)', opacity:0.13}}/>}
-        <CoverTint/>
+        <div className="cover-art-layer">
+          {track.coverUrl
+            ? <img data-cover-image="" src={track.coverUrl} loading="lazy" decoding="async"
+                style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'cover', clipPath:'inset(0 round 14px)', display:'block'}}
+                onError={e => { e.currentTarget.hidden = true; }}/>
+            : <img src="../assets/note.png" alt="" style={{width:24, height:24, filter:'brightness(0) invert(1)', opacity:0.13}}/>}
+          <CoverTint/>
+        </div>
         <div className="home-card-overlay" style={{
           position:'absolute', inset:0, background:'rgba(0,0,0,0.36)',
           display:'flex', alignItems:'center', justifyContent:'center',
@@ -11149,9 +11218,11 @@ function App() {
        навязывал бы палитру, а ч/б читается как «выключить цвет», а не
        «покрасить в синий»). */
     coverTint: 0.45, coverTintMode: 'cover', coverTintColor: '#000000',
+    coverEffect: 'off', coverTransparency: 35,
     uiHidden: { ...UI_HIDDEN_NONE },   /* спрятанные куски интерфейса, см. выше */
     progressBarStyle: 'classic',
-    windowEffect: 'off',   /* 'off' | 'mica' — применяется эффектом ниже */
+    windowEffect: 'off',
+    acrylicTransparency: 45,
     lyricsSources: LYRICS_SOURCE_IDS.slice(),  /* включённые источники, сверху вниз */
     volume: 0.7,   /* gain 0..1 (не позиция ползунка) — переживает перезапуск */
     /* эквалайзер и транспорт (см. блок afx* выше). eqGains — дБ по полосам
@@ -11298,6 +11369,10 @@ function App() {
   /* null = настройки ещё не прочитаны (см. эффект включения rpc ниже) */
   const [rpcWanted, setRpcWanted] = useState(null);
   const [startupReady, setStartupReady] = useState(false);
+  const [appliedWindowEffect, setAppliedWindowEffect] = useState('off');
+  const windowEffectRequest = useRef(Promise.resolve());
+  const nativeWindowEffect = useRef(null);
+  const acrylicBackground = acrylicTint(settings);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const trackSwitchingRef  = useRef(false);
   const filteredRef       = useRef([]);
@@ -11400,6 +11475,10 @@ function App() {
   const soundCloudWaveform = useSoundCloudWaveform(scPlayingTrack, settings.soundcloudAuth, playerVisible && progressBarStyle === 'waveform');
   const playerDisplayTrack = pendingPlayerTrack || track;
   const playerLayout = playerLayoutOf(settings);
+  useLayoutEffect(() => {
+    const titlebar = document.getElementById('titlebar');
+    if (titlebar) titlebar.dataset.playerLayout = playerLayout;
+  }, [playerLayout]);
   const fxPlacement = fxPlacementOf(settings);
   const legacyPlayer = playerLayout === 'v1';
   const librarySide = legacyPlayer || settings.playerLibrarySide === 'left' ? 'left' : 'right';
@@ -11451,19 +11530,19 @@ function App() {
   useEffect(() => {
     if (!startupReady) return;
     const theme = cleanTheme(settings.theme);
-    const mica = settings.windowEffect === 'mica';
-    const mode = mica ? 'default' : theme.bgMode;
+    const mode = appliedWindowEffect === 'off' ? theme.bgMode : 'default';
     const background = mode === 'default' ? THEME_DEFAULT.bgColor : theme.bgColor;
     const midpoint = mode === 'gradient' ? mixHex(background, theme.bgColor2) : background;
     const { r, g, b } = hexToRgb(midpoint);
     window.seWerStartupTheme?.({
-      background: mica ? 'rgba(10, 10, 15, 0.10)' : background,
+      background: appliedWindowEffect === 'acrylic' ? acrylicBackground
+        : appliedWindowEffect === 'mica' ? 'rgba(10, 10, 15, 0.10)' : background,
       image: themeBgImage({ ...theme, bgMode: mode }, `${appAccent.r}, ${appAccent.g}, ${appAccent.b}`),
-      radius: `${mica ? 8 : theme.radius}px`,
+      radius: `${appliedWindowEffect === 'off' ? theme.radius : 8}px`,
       ink: 0.2126 * r + 0.7152 * g + 0.0722 * b > 145 ? '#19191f' : '#ededf4',
       accent: rgbToHex(appAccent.r, appAccent.g, appAccent.b),
     });
-  }, [startupReady, settings.theme, settings.windowEffect, appAccent]);
+  }, [startupReady, settings.theme, appliedWindowEffect, acrylicBackground, appAccent]);
 
   /* Тема → css-переменные. Единственное место, где тема покидает react и
      попадает в документ: всё остальное читает `var(...)` и потому не знает,
@@ -11480,17 +11559,12 @@ function App() {
      Иначе при градиентном акценте левый край догонял бы правый по
      полсекунды — левая половина палочки была бы старым цветом, правая
      новым, и градиент выглядел бы как полоса смаза. */
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Удерживаем прежний фон до переключения материала под подложкой.
+    if (windowEffectOf(settings.windowEffect) !== appliedWindowEffect) return;
     const t = cleanTheme(settings.theme);
     const st = document.documentElement.style;
-    const mica = settings.windowEffect === 'mica';
-    /* Материал окна рисует под собой СВОЙ фон, и наш поверх класть нельзя:
-       два слоя, и верхний просто закрывает материал. Поэтому при mica фон
-       выключается в «стандарт», а --bg-image снимается совсем — removeProperty,
-       а не запись «правильным» значением. --bg тоже снимается: его на body
-       переопределяет body.effect-mica, и наша запись на :root была бы просто
-       лишней (а при выключенном материале — ещё и мешала бы переходу). */
-    const bgMode = mica ? 'default' : t.bgMode;
+    const bgMode = appliedWindowEffect === 'off' ? t.bgMode : 'default';
     const solid  = t.bgMode === 'default' ? THEME_DEFAULT.bgColor : t.bgColor;
     if (bgMode === 'default') st.removeProperty('--bg');
     else st.setProperty('--bg', solid);
@@ -11520,7 +11594,7 @@ function App() {
       st.removeProperty('--accent2');
       st.removeProperty('--accent2-rgb');
     }
-  }, [settings.theme, settings.windowEffect]);
+  }, [settings.theme, settings.windowEffect, appliedWindowEffect]);
 
   /* режим «Выкл»: глушим все свечения — body-класс для css-правил,
      --glow-opacity для inline-глоу, LIVE_GLOW для canvas; подписчики
@@ -11561,6 +11635,11 @@ function App() {
   useEffect(() => {
     document.documentElement.style.setProperty('--cover-tint', String(settings.coverTint ?? 0));
   }, [settings.coverTint]);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute('data-cover-acrylic', settings.coverEffect === 'acrylic');
+    root.style.setProperty('--cover-image-opacity', String(1 - coverTransparencyOf(settings) / 100));
+  }, [settings.coverEffect, settings.coverTransparency]);
 
   /* цвет: ОДИН на всё приложение. В режиме «от обложки» это оттенок ТЕКУЩЕГО
      трека — переключил трек, и перекрасился весь список (переход делает
@@ -11705,6 +11784,9 @@ function App() {
         if (saved && Object.keys(saved).length) {
           setSettings(s => {
             const m = { ...s, ...saved };
+            m.windowEffect = windowEffectOf(m.windowEffect);
+            m.acrylicTransparency = acrylicTransparencyOf(m);
+            if (m.windowEffect !== 'off') m.accentMode = 'off';
             if (!['classic', 'waveform', 'live'].includes(m.progressBarStyle)) m.progressBarStyle = 'classic';
             /* миграция старого accentMode ('default'|'lavender'|...|'cover')
                на новую пару accentMode ('off'|'color'|'cover') + accentPreset */
@@ -11789,7 +11871,7 @@ function App() {
           }
         }
         if (!saved || Object.keys(saved).length === 0) {
-          setSettings(s => ({ ...s, studioV2NoticeSeen:true }));
+          setSettings(s => ({ ...s, studioV2NoticeSeen:true, acrylicNoticeSeen:true }));
         }
         setSettingsLoaded(true);
         setStartupReady(true);
@@ -11872,16 +11954,6 @@ function App() {
     try { window.electronAPI.setLoginItem?.(settings.startWithWindows); } catch {}
   }, [settings.startWithWindows]);
 
-  /* Материал окна. Настройка тянет ДВА эффекта: класс на body — оболочка
-     становится полупрозрачной (styles.css), вызов в rust — DWM рисует
-     материал под окном. Порядок здесь и есть всё «плавно»: раньше класс
-     ставился СРАЗУ, а IPC летел следом, и на те самые десятки миллисекунд
-     окно было уже прозрачным, а материала под ним ещё не было — отсюда
-     вспышка «на секунду прозрачное всё». Теперь при включении сначала
-     дожидаемся материала и только потом двигаем фон; при выключении наоборот,
-     фон первым: материал гаснет под уже непрозрачной панелью, а не сквозь
-     прозрачную. */
-  const micaFirstRef = useRef(true);
   // Показываем собранный интерфейс под заставкой перед её затуханием.
   useEffect(() => {
     if (!startupReady) return;
@@ -11890,38 +11962,39 @@ function App() {
     const id = requestAnimationFrame(() => el.classList.remove('booting'));
     return () => cancelAnimationFrame(id);
   }, [startupReady]);
+  useLayoutEffect(() => {
+    document.body.classList.toggle('effect-mica', appliedWindowEffect === 'mica');
+    document.body.classList.toggle('effect-acrylic', appliedWindowEffect === 'acrylic');
+    document.body.style.setProperty('--acrylic-tint', acrylicBackground);
+  }, [appliedWindowEffect, acrylicBackground]);
+
   useEffect(() => {
-    const on = settings.windowEffect === 'mica';
-    const setClass = v => document.body.classList.toggle('effect-mica', v);
-    /* Первое срабатывание приходит с дефолтом 'off' — настройки ещё не
-       прочитаны. Звать rust в этот момент нельзя: он снял бы материал,
-       применённый в setup по файлу настроек, и окно мигнуло бы дважды.
-       Пропускаем первый запуск — к этому моменту rust уже всё применил */
-    if (micaFirstRef.current) {
-      micaFirstRef.current = false;
-      setClass(on);
-      return;
-    }
-    /* Акцент с материалом несовместимы, и это правило обеспечивает тумблер.
-       Здесь — страховка на случай старого файла настроек, где могли прийти
-       оба значения сразу: иначе окно окажется с материалом и подсветкой, а
-       сегменты в настройках будут заблокированы при «выкл», что выглядит как
-       баг. Эффект не зациклится: в deps только windowEffect */
-    if (on && settings.accentMode && settings.accentMode !== 'off') {
-      setSettings(s => (s.accentMode === 'off' ? s : { ...s, accentMode: 'off' }));
-    }
-    if (!on) { setClass(false); window.electronAPI.setWindowEffect('off').catch(() => {}); return; }
-    window.electronAPI.setWindowEffect('mica').then(ok => {
-      if (!ok) {
-        setSettings(s => ({ ...s, windowEffect: 'off' }));
-        showToast(t('mica_unsupported'));
-        return;
+    if (!startupReady) return;
+    const effect = windowEffectOf(settings.windowEffect);
+    let stale = false;
+    windowEffectRequest.current = windowEffectRequest.current.then(async () => {
+      if (stale) return;
+      const cover = document.getElementById('window-material-cover');
+      const needsSwitch = nativeWindowEffect.current !== effect;
+      if (needsSwitch && nativeWindowEffect.current !== null && cover && !reducedMotionNow()) {
+        cover.classList.add('visible');
+        // Сменить материал Windows, пока его закрывает непрозрачная подложка.
+        getComputedStyle(cover).opacity;
+        await Promise.allSettled(cover.getAnimations().map(animation => animation.finished));
+        if (stale) return;
       }
-      /* фон двигаем следующим кадром: к этому моменту DWM уже нарисовал
-         материал, и переход идёт «по уже готовому», без кадра без фона */
-      requestAnimationFrame(() => setClass(true));
-    }).catch(() => {});
-  }, [settings.windowEffect]);
+      const ok = !needsSwitch || await window.electronAPI.setWindowEffect(effect).catch(() => false);
+      nativeWindowEffect.current = ok ? effect : 'off';
+      if (stale) return;
+      flushSync(() => setAppliedWindowEffect(ok ? effect : 'off'));
+      cover?.classList.remove('visible');
+      if (!ok && effect !== 'off') {
+        setSettings(s => s.windowEffect === effect ? { ...s, windowEffect: 'off' } : s);
+        showToast(t(effect === 'mica' ? 'mica_unsupported' : 'acrylic_unsupported'));
+      }
+    });
+    return () => { stale = true; };
+  }, [startupReady, settings.windowEffect]);
 
   /* инициализация Audio */
   useEffect(() => {
@@ -13709,14 +13782,22 @@ function App() {
   const releaseNotes = settings.pendingReleaseNotes;
   const installedVersion = appUpdate.currentVersion?.replace(/^v/, '');
   const showStudioV2 = installedVersion === STUDIO_V2_RELEASE && !settings.studioV2NoticeSeen;
+  const showAcrylic = installedVersion === ACRYLIC_RELEASE && !settings.acrylicNoticeSeen;
+  const hasInstalledReleaseNotes = typeof releaseNotes?.version === 'string'
+    && releaseNotes.version.replace(/^v/, '') === installedVersion;
   const showWhatsNew = startupReady && settingsLoaded && appUpdate.enabled && !!installedVersion
-    && (showStudioV2 || typeof releaseNotes?.version === 'string' && releaseNotes.version.replace(/^v/, '') === installedVersion);
-  const dismissWhatsNew = (tryStudio = false) => {
+    && (showStudioV2 || showAcrylic || hasInstalledReleaseNotes);
+  const dismissWhatsNew = (tryFeature = false) => {
     setSettings(s => ({ ...s, pendingReleaseNotes:null,
       ...(showStudioV2 && { studioV2NoticeSeen:true }),
-      ...(tryStudio && { playerLayout:'v2' }),
+      ...(showAcrylic && { acrylicNoticeSeen:true }),
+      ...(tryFeature && showStudioV2 && { playerLayout:'v2' }),
     }));
-    if (tryStudio) {
+    if (tryFeature && showAcrylic) {
+      setSettingsSec('appearance');
+      setAcrylicFocus(n => n + 1);
+      void handleNav('settings');
+    } else if (tryFeature && showStudioV2) {
       setHomeVisible(false);
       setPlayerVisible(true);
       setView('player');
@@ -15165,7 +15246,7 @@ function App() {
 
   const toggleExternalPanel = kind => {
     if (externalPanelRequest.current) return;
-    externalPanelRequest.current = window.electronAPI.setExternalPanel(kind, true, lang === 'en', settings.windowEffect === 'mica')
+    externalPanelRequest.current = window.electronAPI.setExternalPanel(kind, true, lang === 'en')
       .then(open => setExternalOpen(current => ({ ...current, [kind]:open })))
       .catch(error => showToast(t(error === 'panel_limit' ? 'panel_limit' : 'panel_error')))
       .finally(() => { externalPanelRequest.current = null; });
@@ -15441,6 +15522,7 @@ function App() {
 
   const [settingsSec, setSettingsSec] = useState('playback');
   const [crossfadeFocus, setCrossfadeFocus] = useState(0);
+  const [acrylicFocus, setAcrylicFocus] = useState(0);
   const plEditorRef = useRef(null);
   const navRequestRef = useRef(0);
   useEffect(() => {
@@ -15576,13 +15658,14 @@ function App() {
   const changeFx = change => setSettings(previous => applyFxChange(previous, change, partyActive));
   const externalTheme = useMemo(() => {
     const theme = cleanTheme(settings.theme);
-    const mica = settings.windowEffect === 'mica';
-    const mode = mica ? 'default' : theme.bgMode;
+    const mode = appliedWindowEffect === 'off' ? theme.bgMode : 'default';
     const accent = `${appAccent.r}, ${appAccent.g}, ${appAccent.b}`;
-    return { lang, mica, accent, radius:`${theme.radius}px`,
-      background:mode === 'default' ? THEME_DEFAULT.bgColor : theme.bgColor,
+    return { lang, effect:appliedWindowEffect, accent, radius:`${theme.radius}px`,
+      coverOpacity:settings.coverEffect === 'acrylic' ? 1 - coverTransparencyOf(settings) / 100 : null,
+      background:appliedWindowEffect === 'acrylic' ? acrylicBackground
+        : mode === 'default' ? THEME_DEFAULT.bgColor : theme.bgColor,
       image:themeBgImage({ ...theme, bgMode:mode }, accent) };
-  }, [lang, appAccent, settings.theme, settings.windowEffect]);
+  }, [lang, appAccent, settings.theme, settings.coverEffect, settings.coverTransparency, appliedWindowEffect, acrylicBackground]);
   const auth = settings.soundcloudAuth;
   const externalFx = useMemo(() => ({
     partyActive, settings:{ eqOn:settings.eqOn, eqGains:settings.eqGains, width:settings.width, speed:settings.speed },
@@ -15599,7 +15682,7 @@ function App() {
   const externalBridge = useRef(null);
   const externalLive = useRef(null);
   useLayoutEffect(() => {
-    const close = kind => window.electronAPI.setExternalPanel(kind, false, false, false).catch(() => {});
+    const close = kind => window.electronAPI.setExternalPanel(kind, false, false).catch(() => {});
     externalLive.current = {
       theme:externalTheme, content:{ equalizer:externalFx, lyrics:externalLyrics, party:externalParty }, close,
       actions:{
@@ -16238,9 +16321,11 @@ function App() {
                   <div style={{
                     position:'relative', width:26, height:26, borderRadius:7,
                     flexShrink:0, overflow:'hidden', background:'#111116'}}>
-                    <img src={stationActive.origTrack.coverUrl} style={{
-                      width:'100%', height:'100%', objectFit:'cover', display:'block'}}/>
-                    <CoverTint/>
+                    <div className="cover-art-layer">
+                      <img data-cover-image="" src={stationActive.origTrack.coverUrl} style={{
+                        width:'100%', height:'100%', objectFit:'cover', display:'block'}}/>
+                      <CoverTint/>
+                    </div>
                   </div>
                 ) : (
                   <div style={{
@@ -16303,9 +16388,11 @@ function App() {
                   <div style={{
                     position:'relative', width:26, height:26, borderRadius:7,
                     flexShrink:0, overflow:'hidden', background:'#111116'}}>
-                    <img src={playlistActive.playlist.coverUrl} style={{
-                      width:'100%', height:'100%', objectFit:'cover', display:'block'}}/>
-                    <CoverTint/>
+                    <div className="cover-art-layer">
+                      <img data-cover-image="" src={playlistActive.playlist.coverUrl} style={{
+                        width:'100%', height:'100%', objectFit:'cover', display:'block'}}/>
+                      <CoverTint/>
+                    </div>
                   </div>
                 ) : (
                   <div style={{
@@ -16472,7 +16559,7 @@ function App() {
           </PartyPlayerLayout>
         )}
 
-        <SettingsView settings={settings} onSettings={setSettings} visible={view==='settings'} onScanTracks={handleScanTracks} onClearFolder={handleClearFolder} onClearCoversCache={handleClearCoversCache} onClearLikesCache={handleClearLikesCache} appAccent={appAccent} winAccent={winAccent} appUpdate={appUpdate} scAuth={settings.soundcloudAuth||null} scSessionExpired={scError === 'expired'} scLogin={scLogin} onScLogin={handleScLogin} onScLogout={handleScLogout} sec={settingsSec} setSec={setSettingsSec} discordStatus={discordStatus} crossfadeFocus={crossfadeFocus}/>
+        <SettingsView settings={settings} onSettings={setSettings} visible={view==='settings'} onScanTracks={handleScanTracks} onClearFolder={handleClearFolder} onClearCoversCache={handleClearCoversCache} onClearLikesCache={handleClearLikesCache} appAccent={appAccent} winAccent={winAccent} appUpdate={appUpdate} scAuth={settings.soundcloudAuth||null} scSessionExpired={scError === 'expired'} scLogin={scLogin} onScLogin={handleScLogin} onScLogout={handleScLogout} sec={settingsSec} setSec={setSettingsSec} discordStatus={discordStatus} crossfadeFocus={crossfadeFocus} acrylicFocus={acrylicFocus} currentTrack={track}/>
         <ListeningHistory visible={view==='history'} entries={listeningHistory} localTracks={tracks} cloudTracks={scTracks} covers={historyCovers}
           currentKey={hasTrack ? historyTrackKey(track, scPlayingTrack ? 'sc' : 'local') : null} isPlaying={isPlaying}
           loadingId={historyLoadingId || listeningHistory.find(entry => entry.source==='sc' && String(entry.track.id)===String(loadingTrackId))?.id}
@@ -16597,9 +16684,11 @@ function App() {
           onSaved={handleDlSaved}/>
 
         {showWhatsNew && <WhatsNewDialog version={appUpdate.currentVersion}
-          notes={showStudioV2 ? t('update_studio_v2') : typeof releaseNotes?.notes === 'string' ? releaseNotes.notes : ''}
+          notes={showAcrylic ? t('update_acrylic_notes') : showStudioV2 ? t('update_studio_v2')
+            : hasInstalledReleaseNotes && typeof releaseNotes.notes === 'string' ? releaseNotes.notes : ''}
           onDismiss={() => dismissWhatsNew()}
-          onTryStudio={showStudioV2 ? () => dismissWhatsNew(true) : undefined}/>}
+          onTry={showAcrylic || showStudioV2 ? () => dismissWhatsNew(true) : undefined}
+          tryLabel={t(showAcrylic ? 'update_try_acrylic' : 'update_try_studio_v2')}/>}
         {showUpdateDialog && (
           <AppUpdateDialog version={appUpdate.availableVersion} status={appUpdate.status}
             onInstall={appUpdate.install} onDismiss={() => setDismissedUpdateVersion(appUpdate.availableVersion)}/>

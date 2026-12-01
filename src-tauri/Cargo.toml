@@ -45,6 +45,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # которую из крейта включить нельзя, поэтому Win32 напрямую.
 # Версия 0.61 — та же, что тянет tauri: в дереве и так пять версий
 # windows-sys, и лишняя шестая только раздувает сборку.
+windows-version = "0.1"
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Storage_FileSystem",

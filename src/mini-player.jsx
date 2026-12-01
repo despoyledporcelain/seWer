@@ -25,9 +25,11 @@ export function MiniPlayer({ visible, track, isPlaying, onPrev, onToggle, onNext
               <ellipse cx="6" cy="18" rx="3" ry="2.5"/>
               <ellipse cx="17" cy="16" rx="3" ry="2.5"/>
             </svg>
-            {track?.coverUrl && <img key={track.coverUrl} src={track.coverUrl} alt="" draggable={false}
-              onError={e => { e.currentTarget.hidden = true; }}/>}
-            {track?.coverUrl && <span className="mini-player-cover-tint"/>}
+            {track?.coverUrl && <span className="cover-art-layer">
+              <img data-cover-image="" key={track.coverUrl} src={track.coverUrl} alt="" draggable={false}
+                onError={e => { e.currentTarget.hidden = true; }}/>
+              <span className="mini-player-cover-tint"/>
+            </span>}
           </span>
           <span className="mini-player-meta">
             <span className="mini-player-title">{title}</span>

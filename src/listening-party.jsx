@@ -164,7 +164,7 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
         <div className="party-section-heading"><h3 className="party-eyebrow">{l.suggestions}</h3><span>{String(room.suggestions?.length || 0).padStart(2, '0')}</span></div>
         {!host && <small>{l.suggestHint}</small>}
         {!!room.suggestions?.length && <ul>{room.suggestions.map(item => <li key={item.id}>
-          {item.track.coverUrl && <img src={item.track.coverUrl} alt=""/>}
+          {item.track.coverUrl && <img className="cover-art-standalone" src={item.track.coverUrl} alt=""/>}
           <span className="party-member-meta"><strong>{item.track.title || item.track.id}</strong><span>{item.track.artist || item.name}</span></span>
           {host && <button type="button" className="party-small-action" onClick={() => onPlaySuggestion(item)}>{l.playSuggestion}</button>}
           {(host || item.memberId === room.memberId) && <button type="button" className="party-small-action" onClick={() => onRemoveSuggestion(item.id)}>{l.removeSuggestion}</button>}
