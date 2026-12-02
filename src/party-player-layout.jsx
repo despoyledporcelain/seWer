@@ -9,16 +9,20 @@ export class PartyLayout extends React.Component {
   animations = new Set();
 
   getSnapshotBeforeUpdate(previous) {
-    const { open, libraryCollapsed, libraryBelow, enabled } = this.props;
+    const { open, libraryCollapsed, libraryBelow, inlineLyrics, enabled } = this.props;
     const roomChanged = previous.open !== open;
     const libraryChanged = previous.libraryCollapsed !== libraryCollapsed;
-    if ((!roomChanged && !libraryChanged && previous.libraryBelow === libraryBelow) || !previous.enabled || !enabled) return null;
+    if ((!roomChanged && !libraryChanged && previous.libraryBelow === libraryBelow && previous.inlineLyrics === inlineLyrics)
+      || !previous.enabled || !enabled) return null;
     return snapshotPartyPlayer(this.root.current);
   }
 
   componentDidUpdate(previous, state, snapshot) {
-    if (previous.open !== this.props.open || previous.libraryCollapsed !== this.props.libraryCollapsed
-      || previous.libraryBelow !== this.props.libraryBelow
+    const roomChanged = previous.open !== this.props.open;
+    const libraryChanged = previous.libraryCollapsed !== this.props.libraryCollapsed;
+    const dockChanged = previous.libraryBelow !== this.props.libraryBelow;
+    const lyricsChanged = previous.inlineLyrics !== this.props.inlineLyrics;
+    if (roomChanged || libraryChanged || dockChanged || lyricsChanged
       || previous.enabled !== this.props.enabled
       || previous.reduced !== this.props.reduced || previous.instant !== this.props.instant) {
       if (!this.props.enabled) {
@@ -27,9 +31,10 @@ export class PartyLayout extends React.Component {
       }
       animatePartyPlayer(snapshot, this.root.current, {
         ...this.props,
-        roomChanged:previous.open !== this.props.open,
-        libraryChanged:previous.libraryCollapsed !== this.props.libraryCollapsed || previous.libraryBelow !== this.props.libraryBelow,
-        dockChanged:previous.libraryBelow !== this.props.libraryBelow,
+        instant:this.props.instant && (!lyricsChanged || roomChanged || libraryChanged || dockChanged),
+        roomChanged,
+        libraryChanged:libraryChanged || dockChanged,
+        dockChanged,
       }, this.animations);
     }
   }

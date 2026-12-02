@@ -68,7 +68,9 @@ window.electronAPI = {
   /* ── окно ─────────────────────────────────────────────────────────────── */
   minimize: () => invoke('win-minimize'),
   close: () => invoke('win-close'),
+  onWindowMoving: cb => on('window-moving', cb),
   setExternalPanel: (kind, open, english) => invoke('set-external-panel', { kind, open, english }),
+  setExternalPanelsVisibility: (visible, kinds) => invoke('set-external-panels-visibility', { visible, kinds }),
   onExternalPanelClosed: cb => on('external-panel-closed', cb),
   /* Материал окна. Возвращает bool — получилось ли: DWM на Windows 10 и на 11
      ниже 22H2 принимает вызов и не рисует ничего, и без этой проверки тумблер

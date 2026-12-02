@@ -2699,7 +2699,7 @@ function afxTransport(patch) {
 /* ── Progress Bar ────────────────────────────────────────────────────────── */
 const PLAYER_PROGRESS_ENTRANCE_MS = 280;
 
-function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlaying, visible, disabled = false, label, positionVersion, waveformPath, classic = false, signal = false, denseSignal = false, trackId, entranceDelay = 0 }) {
+function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlaying, visible, disabled = false, label, positionVersion, waveformPath, classic = false, signal = false, artworkRef, soloSignal = false, trackId, entranceDelay = 0 }) {
   const reduced = useReducedMotion();
   const seekRef          = useRef(null);
   const trackRef         = useRef(null);
@@ -2748,24 +2748,53 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
   useEffect(() => { kick(); }, [positionVersion, classic, signal]);
   useEffect(() => { if (disabled) { dragging.current = false; setActive(false); } }, [disabled]);
 
-  useEffect(() => {
-    const path = signalRef.current;
-    if (!signal || !visible || reduced || !path) return;
+  useLayoutEffect(() => {
+    const artwork = artworkRef?.current;
+    const meter = signalRef.current;
+    const rail = fillRef.current;
+    const stage = seekRef.current?.closest?.('.player-stage-media');
+    if (!signal || !visible || !artwork || !meter || !rail || !stage) return;
 
-    // Fixed visualizer gain, applied to the spectrum before mapping it to bar heights.
+    // Measure layout positions without the transforms used during panel transitions.
+    const layoutTop = element => {
+      let top = 0;
+      for (let node = element; node; node = node.offsetParent) top += node.offsetTop;
+      return top;
+    };
+    const positionMeter = () => {
+      const railTop = layoutTop(rail);
+      const gap = Math.max(0, railTop - layoutTop(artwork) - artwork.offsetHeight);
+      meter.style.setProperty('--live-center', `${railTop - layoutTop(meter.offsetParent) - gap / 2}px`);
+      meter.style.setProperty('--live-room', `${Math.max(0, gap - 8)}px`);
+    };
+    positionMeter();
+    const observer = new ResizeObserver(positionMeter);
+    observer.observe(artwork);
+    observer.observe(stage);
+    observer.observe(rail);
+    return () => observer.disconnect();
+  }, [artworkRef, signal, soloSignal, visible]);
+
+  useEffect(() => {
+    const meter = signalRef.current;
+    if (!signal || !visible || reduced || !meter) return;
+
+    const bandFrequencies = [45, 165, 450, 1250, 3500, 12000];
+    const levels = new Float32Array(bandFrequencies.length - 1);
+    const painted = new Uint8Array(levels.length);
     const signalGainDb = 20 * Math.log10(0.2);
-    const heights = new Float32Array(denseSignal ? 26 : 15);
-    const lastBand = heights.length - 1;
     let audio, tap, samples, bandEdges, frame;
-    let strokeStarts = [];
     let lastDraw = -Infinity;
     let retryAt = 0;
-    let lastPath = '';
     let refreshCapture = false;
-    const paint = value => {
-      if (value === lastPath) return;
-      lastPath = value;
-      path.setAttribute('d', value);
+    let windowMoving = false;
+    const paint = () => {
+      for (let i = 0; i < levels.length; i++) {
+        const level = Math.round(levels[i] * 100);
+        if (level === painted[i]) continue;
+        painted[i] = level;
+        meter.children[i].style.setProperty('--live-level', String(level / 100));
+      }
     };
     const draw = now => {
       frame = null;
@@ -2774,11 +2803,11 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
         tap = null;
         audio = audioRef.current;
         retryAt = 0;
-        heights.fill(0);
-        paint('');
+        levels.fill(0);
+        paint();
       }
-      if (now - lastDraw >= 32) {
-        const elapsed = Math.min(now - lastDraw, 64);
+      const elapsed = lastDraw === null ? 16 : Math.min(now - lastDraw, 32);
+      if (elapsed >= 16) {
         lastDraw = now;
         const paused = !isPlayingRef.current || audio?.paused || audio?.ended;
         const playing = audio && !paused && !audio.seeking && audio.readyState >= 2;
@@ -2795,15 +2824,15 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
             const { analyser } = tap;
             samples = new Float32Array(analyser.frequencyBinCount);
             const hzPerBin = analyser.context.sampleRate / analyser.fftSize;
-            bandEdges = Array.from({ length:heights.length + 1 }, (_, i) =>
-              Math.min(samples.length - 1, Math.max(1, Math.round(45 * (12000 / 45) ** (i / heights.length) / hzPerBin))));
+            bandEdges = bandFrequencies.map(hz =>
+              Math.min(samples.length - 1, Math.max(1, Math.round(hz / hzPerBin))));
           }
         }
         if (playing && tap) {
           const { analyser } = tap;
           analyser.getFloatFrequencyData(samples);
           const rangeDb = analyser.maxDecibels - analyser.minDecibels;
-          for (let i = 0; i < heights.length; i++) {
+          for (let i = 0; i < levels.length; i++) {
             const end = Math.max(bandEdges[i] + 1, bandEdges[i + 1]);
             let energy = 0;
             for (let bin = bandEdges[i]; bin < end; bin++) {
@@ -2811,40 +2840,27 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
               energy += Math.max(0, Math.min(1, level)) ** 2;
             }
             const level = Math.sqrt(energy / (end - bandEdges[i]));
-            const target = Math.min(25, 25 * (level * (1.12 + 0.28 * (i / lastBand))) ** 0.55);
-            const height = heights[i];
-            heights[i] += (target - height) * (1 - Math.exp(-elapsed / (target > height ? 30 : 155)));
+            const target = Math.min(1, level * (1.15 + i * 0.09));
+            const current = levels[i];
+            levels[i] += (target - current) * (1 - Math.exp(-elapsed / (target > current ? 30 : 115)));
           }
         } else {
           const decay = Math.exp(-elapsed / 85);
-          for (let i = 0; i < heights.length; i++) heights[i] *= decay;
+          for (let i = 0; i < levels.length; i++) levels[i] *= decay;
         }
-        let strokes = '';
-        const span = denseSignal ? Math.max(28, Math.min(128, Math.round(trackWRef.current / 7))) : lastBand * 2;
-        if (strokeStarts.length !== span + 1) {
-          strokeStarts = Array.from({ length:span + 1 }, (_, i) => `M${(12 + i * 616 / span).toFixed(2)} 28V`);
-        }
-        for (let i = 0; i <= span; i++) {
-          const index = i * lastBand / span;
-          const band = Math.floor(index);
-          const height = heights[band] + (heights[Math.min(lastBand, band + 1)] - heights[band]) * (index - band);
-          if (height < 0.35) continue;
-          strokes += `${strokeStarts[i]}${(28 - height).toFixed(2)}`;
-        }
-        if (!strokes && paused) heights.fill(0);
-        paint(strokes);
+        paint();
       }
       requestDraw();
     };
     const requestDraw = () => {
-      if (!document.hidden && frame == null && (isPlayingRef.current || tap || lastPath)) {
+      if (!windowMoving && !document.hidden && frame == null && (isPlayingRef.current || tap || painted.some(Boolean))) {
         frame = requestAnimationFrame(draw);
       }
     };
     const refreshSignal = () => {
       cancelAnimationFrame(frame);
       frame = null;
-      if (document.hidden) return;
+      if (document.hidden || windowMoving) return;
       // Reopen the visualizer's capture after returning from the background.
       tap?.dispose();
       tap = null;
@@ -2853,19 +2869,33 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
       refreshCapture = true;
       requestDraw();
     };
+    const stopWindowListener = window.electronAPI?.onWindowMoving?.(moving => {
+      if (windowMoving === moving) return;
+      windowMoving = moving;
+      if (moving) {
+        cancelAnimationFrame(frame);
+        frame = null;
+      } else {
+        // Continue from the frozen levels without counting time spent dragging.
+        lastDraw = null;
+        requestDraw();
+      }
+    });
     signalKickRef.current = requestDraw;
     document.addEventListener('visibilitychange', refreshSignal);
     window.addEventListener('focus', refreshSignal);
     requestDraw();
     return () => {
+      stopWindowListener?.();
       document.removeEventListener('visibilitychange', refreshSignal);
       window.removeEventListener('focus', refreshSignal);
       cancelAnimationFrame(frame);
       signalKickRef.current = null;
       tap?.dispose();
-      paint('');
+      levels.fill(0);
+      paint();
     };
-  }, [audioRef, signal, denseSignal, visible, reduced, trackId]);
+  }, [audioRef, signal, visible, reduced, trackId]);
 
   useEffect(() => {
     if (!visible) {
@@ -2904,8 +2934,8 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
           glowRef.current?.style.setProperty('--pb-glow', p.toFixed(5));
         } else {
           // Keep the waveform fixed in place and clip only the accent overlay.
-          fillRef.current.style.clipPath = `inset(0 ${((1 - p) * 100).toFixed(3)}% 0 0)`;
-          if (signalRef.current) fillRef.current.style.setProperty('--signal-progress', `${(p * 100).toFixed(3)}%`);
+          const inset = ((1 - p) * 100).toFixed(3);
+          fillRef.current.style.clipPath = `inset(0 ${inset}% 0 0${signalRef.current ? ' round var(--live-rail-radius)' : ''})`;
         }
       }
       if (thumbRef.current) thumbRef.current.style.transform =
@@ -3039,18 +3069,20 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
           data-engaged={hover || active}>
           <div ref={trackRef} className="player-wave-track" data-motion-position="">
             {!classic && !signal && waveform}
-            {signal && (
-              <svg className="player-live-signal" viewBox="0 0 640 30" preserveAspectRatio="none">
-                <path ref={signalRef} vectorEffect="non-scaling-stroke"/>
-              </svg>
-            )}
             <div ref={fillRef} className="player-wave-played"
-              style={classic ? {transform: `scaleX(${initP})`} : {clipPath: `inset(0 ${(1 - initP) * 100}% 0 0)`}}>
+              style={classic ? {transform: `scaleX(${initP})`} : {clipPath: `inset(0 ${(1 - initP) * 100}% 0 0${signal ? ' round var(--live-rail-radius)' : ''})`}}>
               {!classic && !signal && waveform}
             </div>
           </div>
+          {signal && (
+            <div ref={signalRef} className="player-live-meter" data-solo={soloSignal || undefined}>
+              {[6, 8, 11, 8, 6].map((height, i) => (
+                <span key={i} style={{'--live-rest-height': `${height}px`}}/>
+              ))}
+            </div>
+          )}
           {classic && <div key="classic-glow" ref={glowRef} className="player-classic-glow"/>}
-          {!signal && <div key="position" ref={thumbRef} className="player-wave-cursor" data-motion-position=""
+          {!classic && !signal && <div key="position" ref={thumbRef} className="player-wave-cursor" data-motion-position=""
             style={{transform: 'translate(0, -50%)'}}/>}
         </div>
       </div>
@@ -3059,7 +3091,6 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
   );
 }
 
-/* ── Thin Volume Slider ───────────────────────────────────────────────────── */
 /* шкала громкости. ползунок линеен по ПОЗИЦИИ (0..1), а gain, который идёт
    в audio.volume, проходит перцептивную степень: audio.volume линейна по
    амплитуде, а слух — нет, поэтому на тихой громкости линейный ползунок
@@ -3148,17 +3179,22 @@ const volGainToPos = g => Math.pow(Math.max(0, Math.min(1, g)), 1 / VOL_GAMMA);
 
 function PlaybackVolume({ volume, onChange, onLiveChange, label, vertical = false }) {
   const inputRef = useRef(null);
+  const railRef = useRef(null);
   const valueRef = useRef(null);
   const pointerRef = useRef(null);
   const initialPosition = useRef(volGainToPos(volume) * 100);
+
+  function showPosition(position) {
+    railRef.current.style.setProperty('--volume-position', `${position}%`);
+    valueRef.current.textContent = `${Math.round(position)}%`;
+  }
 
   useLayoutEffect(() => {
     const input = inputRef.current;
     const position = volGainToPos(volume) * 100;
     if (!input || pointerRef.current != null) return;
     input.value = String(position);
-    input.style.setProperty('--volume-position', `${position}%`);
-    valueRef.current.textContent = `${Math.round(position)}%`;
+    showPosition(position);
   }, [volume]);
 
   useEffect(() => {
@@ -3185,20 +3221,20 @@ function PlaybackVolume({ volume, onChange, onLiveChange, label, vertical = fals
         <span>{label}</span>
         <span ref={valueRef} aria-hidden="true">{Math.round(initialPosition.current)}%</span>
       </span>
-      <input ref={inputRef} type="range" min="0" max="100" step="any" defaultValue={initialPosition.current}
-        aria-label={label} aria-orientation={vertical ? 'vertical' : undefined}
-        onPointerDown={event => {
-          if (event.isPrimary && event.button === 0) pointerRef.current = event.pointerId;
-        }}
-        onChange={event => {
-          const input = event.currentTarget;
-          const position = input.valueAsNumber;
-          input.style.setProperty('--volume-position', `${position}%`);
-          valueRef.current.textContent = `${Math.round(position)}%`;
-          const gain = volPosToGain(position / 100);
-          onLiveChange(gain);
-          if (pointerRef.current == null) onChange(gain);
-        }}/>
+      <span className="player-volume-slider" ref={railRef}>
+        <input ref={inputRef} type="range" min="0" max="100" step="any" defaultValue={initialPosition.current}
+          aria-label={label} aria-orientation={vertical ? 'vertical' : undefined}
+          onPointerDown={event => {
+            if (event.isPrimary && event.button === 0) pointerRef.current = event.pointerId;
+          }}
+          onChange={event => {
+            const position = event.currentTarget.valueAsNumber;
+            showPosition(position);
+            const gain = volPosToGain(position / 100);
+            onLiveChange(gain);
+            if (pointerRef.current == null) onChange(gain);
+          }}/>
+      </span>
     </label>
   );
 }
@@ -5309,7 +5345,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
     if ((!previous || switching || openingCompact) && line) {
       list.scrollTop = line.offsetTop + line.offsetHeight / 2 - list.clientHeight / 2;
     }
-    const openingFade = openingCompact && list.animate?.(
+    const openingFade = openingCompact && !inline && list.animate?.(
       [{ opacity:0 }, { opacity:1 }],
       { duration:reduced ? 120 : 220, easing:'ease-out', fill:'backwards' },
     );
@@ -5380,7 +5416,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
         lyricsFlightRef.current = null;
       }
     };
-  }, [fullScreen, reduced, lyricsVisible, lyricsLinesHost, placementRef]);
+  }, [fullScreen, reduced, lyricsVisible, lyricsLinesHost, placementRef, inline]);
 
   useEffect(() => {
     const list = bodyRef.current;
@@ -5500,7 +5536,9 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
       /* и всё равно visibility: закрытая панель невидима, но её кнопки внутри
          ставят pointerEvents:auto и продолжали ловить клики по списку рядом */
       visibility: inPlayer && open ? 'visible' : 'hidden',
-      transition: open ? 'opacity 0.22s ease-out' : 'opacity 0.16s ease',
+      transition: inline
+        ? reduced ? 'none' : 'opacity 200ms var(--ease-out) 45ms'
+        : open ? 'opacity 0.22s ease-out' : 'opacity 0.16s ease',
     }}>
       <div className="player-lyrics-controls" data-editing={editOpen || undefined}>
       <div className="player-lyrics-toolbar">
@@ -6125,6 +6163,11 @@ function FxPanel({ open, inPlayer, settings, onChange, onOpenCrossfade, partyAct
 
 const EXTERNAL_PANEL_CHANNEL = 'sewer-external-panels';
 
+function isPlayerPanelsShortcut(event) {
+  return event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && !event.isComposing
+    && (event.code === 'KeyS' || /^[sы]$/i.test(event.key));
+}
+
 export function ExternalPanelWindow({ kind }) {
   const [snapshot, setSnapshot] = useState(null);
   const channelRef = useRef(null);
@@ -6139,14 +6182,19 @@ export function ExternalPanelWindow({ kind }) {
       else if (data?.type === 'request-ready') requestState();
     };
     requestState();
-    const closeOnEscape = event => {
-      if (event.key === 'Escape' && !event.defaultPrevented) channel.postMessage({ kind, type:'close' });
+    const handleKey = event => {
+      if (event.defaultPrevented) return;
+      if (event.key === 'Escape') channel.postMessage({ kind, type:'close' });
+      if (isPlayerPanelsShortcut(event)) {
+        event.preventDefault();
+        if (!event.repeat) channel.postMessage({ kind, type:'toggle-player-panels' });
+      }
     };
     window.addEventListener('focus', requestState);
-    window.addEventListener('keydown', closeOnEscape);
+    window.addEventListener('keydown', handleKey);
     return () => {
       window.removeEventListener('focus', requestState);
-      window.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('keydown', handleKey);
       channelRef.current = null;
       channel.close();
     };
@@ -11180,6 +11228,7 @@ function App() {
      контейнере, и вторая просто накрыла бы первую */
   const [fxOpen,       setFxOpen]       = useState(false);
   const externalPanelRequest = useRef(null);
+  const playerPanelsSnapshot = useRef(null);
   const [externalOpen, setExternalOpen] = useState({});
   const lyricsRequested = lyricsOpen || !!externalOpen.lyrics;
   const focusPlayerSearch = useRef(false);
@@ -11502,6 +11551,8 @@ function App() {
   const lyricsInSidebar = lyricsOpen && !inlineLyrics;
   const libraryBelow = !legacyPlayer && libraryDockedBelow && !lyricsInSidebar && !fxOpen && !queueOpen;
   const sidebarCollapsed = libCollapsed && !fxOpen;
+  const soloPlayer = sidebarCollapsed && !partyOpen && !lyricsOpen && !queueOpen
+    && !Object.values(externalOpen).some(Boolean);
   const partySide = librarySide === 'left' ? 'right' : 'left';
   const compactSidebars = partyOpen && !sidebarCollapsed && !libraryBelow;
   /* есть ли что показывать в плеере. Имя и мысль совпадают с локальной
@@ -15269,6 +15320,34 @@ function App() {
       .finally(() => { externalPanelRequest.current = null; });
   };
 
+  const togglePlayerPanels = () => {
+    if (view !== 'player' || !playerVisible || externalPanelRequest.current) return;
+    const previous = playerPanelsSnapshot.current;
+    const hasExternal = Object.values(externalOpen).some(Boolean);
+    if (!previous && libCollapsed && !partyOpen && !lyricsOpen && !fxOpen && !queueOpen && !hasExternal) return;
+
+    const saved = previous ?? { libCollapsed, partyOpen, lyricsOpen, fxOpen, queueOpen, external:[] };
+    playerPanelsSnapshot.current = previous ? null : saved;
+    setPartyInstant(false);
+    setQueueInstant(false);
+    setLibCollapsed(previous ? saved.libCollapsed : true);
+    setPartyOpen(previous ? saved.partyOpen : false);
+    setLyricsOpen(previous ? saved.lyricsOpen : false);
+    setFxOpen(previous ? saved.fxOpen : false);
+    setQueueOpen(previous ? saved.queueOpen : false);
+
+    if (previous ? !saved.external.length : !hasExternal) return;
+    externalPanelRequest.current = window.electronAPI.setExternalPanelsVisibility(!!previous, saved.external)
+      .then(kinds => {
+        if (!previous) saved.external = kinds;
+        if (kinds.length) {
+          setExternalOpen(current => ({ ...current, ...Object.fromEntries(kinds.map(kind => [kind, !!previous])) }));
+        }
+      })
+      .catch(() => showToast(t('panel_error')))
+      .finally(() => { externalPanelRequest.current = null; });
+  };
+
   /* панель уезжает вместе с плеером, а не остаётся висеть на чужом экране */
   useEffect(() => {
     if (!playerVisible) { setLyricsOpen(false); setFxOpen(false); }
@@ -15703,6 +15782,7 @@ function App() {
     const close = kind => window.electronAPI.setExternalPanel(kind, false, false).catch(() => {});
     externalLive.current = {
       theme:externalTheme, content:{ equalizer:externalFx, lyrics:externalLyrics, party:externalParty }, close,
+      togglePlayerPanels,
       actions:{
         equalizer:{ change:changeFx, crossfade:() => { close('equalizer'); openCrossfadeSettings(); } },
         lyrics:{
@@ -15761,6 +15841,7 @@ function App() {
       if (!Object.hasOwn(live.actions, kind)) return;
       if (type === 'ready') { ready.delete(kind); send(kind, live); }
       else if (ready.has(kind) && type === 'close') live.close(kind);
+      else if (ready.has(kind) && type === 'toggle-player-panels') live.togglePlayerPanels();
       else if (ready.has(kind) && Object.hasOwn(live.actions[kind], type) && Array.isArray(args)) {
         live.actions[kind][type](...args);
       }
@@ -15769,8 +15850,19 @@ function App() {
       ready.delete(kind);
       setExternalOpen(current => ({ ...current, [kind]:false }));
     });
+    const handleKey = event => {
+      if (event.defaultPrevented || !isPlayerPanelsShortcut(event)) return;
+      event.preventDefault();
+      if (!event.repeat) externalLive.current.togglePlayerPanels();
+    };
+    window.addEventListener('keydown', handleKey);
     channel.postMessage({ type:'request-ready' });
-    return () => { externalBridge.current = null; unsubscribe(); channel.close(); };
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      externalBridge.current = null;
+      unsubscribe();
+      channel.close();
+    };
   }, []);
   useEffect(() => {
     const bridge = externalBridge.current;
@@ -16119,7 +16211,8 @@ function App() {
         )}
 
         {(
-          <PartyPlayerLayout open={partyOpen} libraryCollapsed={sidebarCollapsed} libraryBelow={libraryBelow} instant={partyInstant}
+          <PartyPlayerLayout open={partyOpen} libraryCollapsed={sidebarCollapsed} libraryBelow={libraryBelow}
+            inlineLyrics={lyricsInPlayer} instant={partyInstant}
             enabled={view === 'player' && playerVisible && !hero && !reverseHero} className="player-layout"
             playerLayout={playerLayout} visible={playerVisible} style={{
             /* то же, что у главной: скрытый слой плеера не должен ловить
@@ -16228,7 +16321,8 @@ function App() {
                     style={{'--progress-entrance-delay': `${PLAYER_PROGRESS_ENTRANCE_MS}ms`}}>
                     <ProgressBar progressRef={progressRef} audioRef={audioRef} total={track.duration || 0}
                       waveformPath={soundCloudWaveform} classic={classicProgressBar} entranceDelay={PLAYER_PROGRESS_ENTRANCE_MS}
-                      signal={progressBarStyle === 'live'} denseSignal={!legacyPlayer} trackId={track.id} label={t('player_seek')}
+                      signal={progressBarStyle === 'live'} artworkRef={playerArtRef} soloSignal={soloPlayer && hasTrack}
+                      trackId={track.id} label={t('player_seek')}
                       onSeek={handleSeek} onSeekEnd={finishSeek} isPlaying={isPlaying} visible={playerVisible}
                       disabled={partyLocked || !hasTrack} positionVersion={partyState.room?.revision}/>
                   </div>
@@ -16497,7 +16591,7 @@ function App() {
                 <span>{activeList.length.toLocaleString(lang)}</span>
               </div>
               <div className="player-library-tools">
-                <div className="player-library-search">
+                <div className="player-library-search" data-has-query={!!search || undefined}>
                   <svg aria-hidden="true" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2"
                     viewBox="0 0 24 24">
                     <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>

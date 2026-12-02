@@ -2,6 +2,11 @@
 @property --player-sidebar-max-width { syntax:'<length>'; inherits:true; initial-value:420px; }
 
 .player-layout {
+  --player-meter-ink:var(--player-progress-ink, var(--accent));
+  --player-meter-gradient:color-mix(in oklch, var(--player-meter-ink) 50%, var(--text)),
+    var(--player-meter-ink) 48%,
+    color-mix(in oklch, var(--accent2, var(--accent)) 78%, var(--bg));
+  --player-meter-glow:color-mix(in oklch, var(--player-meter-ink) 35%, transparent);
   --player-console:color-mix(in oklch, var(--text) 7%, transparent);
   --player-muted:color-mix(in oklch, var(--text) 68%, transparent);
   --player-edge:max(16px, var(--radius));
@@ -115,7 +120,12 @@
   color:var(--text);
 }
 .player-library-heading h2 { font-size:var(--fs-lg); font-weight:700; }
-.player-library-heading span { color:var(--player-muted); font-size:var(--fs-sm); font-variant-numeric:tabular-nums; }
+.player-library-heading span {
+  color:var(--player-muted);
+  font-size:var(--fs-sm);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
 .player-library-tools {
   display:flex;
   align-items:center;
@@ -123,10 +133,11 @@
 }
 
 .player-library-search {
+  position:relative;
   display:flex;
   align-items:center;
   gap:7px;
-  flex:1;
+  flex:1 1 0;
   min-width:0;
   min-height:34px;
   padding-inline:8px;
@@ -146,14 +157,19 @@
 }
 .player-library-search input {
   flex:1;
+  width:0;
   min-width:0;
   padding-block:7px;
   font-size:var(--fs-sm);
   outline:none;
 }
+.player-library-search[data-has-query] input { padding-inline-end:23px; }
 .player-library-search input::placeholder { color:var(--player-muted); }
 .player-library-search button {
-  flex:none;
+  position:absolute;
+  inset-inline-end:5px;
+  top:50%;
+  translate:0 -50%;
   width:20px;
   height:24px;
   font-size:var(--fs-lg);
@@ -291,6 +307,7 @@
   --player-bottom-gap:var(--player-window-bottom);
   --player-inset:clamp(14px, 3.4cqw, 36px);
   --player-info-height:108px;
+  --player-inline-height:clamp(104px, 22cqh, 148px);
   --player-progress-height:48px;
   --player-play-size:clamp(49px, 10cqw, 68px);
   --player-skip-size:clamp(36px, 7cqw, 49px);
@@ -354,7 +371,11 @@
   inset:-13px;
   overflow:hidden;
   pointer-events:none;
-  border-radius:24px;
+}
+[data-player-layout="v2"] .player-artwork-glow {
+  mask-image:linear-gradient(to right, transparent, black 24px, black calc(100% - 24px), transparent),
+    linear-gradient(to bottom, transparent, black 24px, black calc(100% - 24px), transparent);
+  mask-composite:intersect;
 }
 
 [data-player-layout="v2"] .player-artwork {
@@ -400,22 +421,16 @@
 }
 .player-shared-cover[data-cover-flight] { position:fixed; inset:auto; }
 
-.player-metadata { width:100%; min-width:0; }
+.player-metadata { position:relative; width:100%; min-width:0; }
 .player-metadata[data-inline-lyrics] {
-  position:relative;
-  --player-inline-lyric-size:clamp(14px, 2.1cqw, 19px);
-  height:clamp(148px, 31vh, 228px);
-}
-[data-player-layout="v2"][data-player-compact="false"] .player-metadata[data-inline-lyrics] {
-  align-self:stretch;
-  height:auto;
+  --player-inline-lyric-size:clamp(13px, 1.9cqw, 16px);
+  height:var(--player-inline-height);
   min-height:0;
 }
 .player-metadata[data-inline-lyrics] > .player-info { visibility:hidden; }
-.player-inline-lyrics-slot { position:absolute; inset:0; }
-.player-metadata:not([data-inline-lyrics]) > .player-inline-lyrics-slot { display:none; }
-[data-player-layout="v1"] .player-metadata[data-inline-lyrics],
-[data-player-compact="true"] .player-metadata[data-inline-lyrics] { height:clamp(144px, 25vh, 178px); }
+.player-inline-lyrics-slot { position:absolute; inset:0; overflow:hidden; }
+.player-metadata:not([data-inline-lyrics]) > .player-inline-lyrics-slot { pointer-events:none; }
+.player-lyrics-panel[data-inline] .player-lyrics-toolbar { flex-wrap:wrap; }
 .player-lyrics-panel[data-inline] .lyrics-search-meter { height:22px; }
 .player-lyrics-controls { flex-shrink:0; margin:10px 12px 0; }
 .player-lyrics-panel[data-inline] .player-lyrics-controls { margin:3px 4px 0; }
@@ -462,7 +477,8 @@
 .player-lyrics-panel[data-inline] .shared-lyrics-lines { padding-inline:4px; }
 .player-lyrics-panel[data-inline] .shared-lyrics-lines .lyrics-fullscreen-line {
   font-size:var(--player-inline-lyric-size);
-  line-height:1.45;
+  line-height:1.4;
+  overflow-wrap:anywhere;
 }
 [data-player-layout="v2"] .player-metadata,
 [data-player-compact="true"] .player-metadata { grid-area:info; align-self:center; }
@@ -549,8 +565,7 @@
 [data-player-layout="v2"][data-player-library-collapsed] .player-track-title { -webkit-line-clamp:2; }
 
 @container player-card (width > 490px) {
-  [data-player-layout="v2"]:is([data-player-library-collapsed], [data-player-library-below]) .player-stage-media,
-  [data-player-layout="v2"][data-player-compact="false"] .player-stage-media:has(> .player-metadata[data-inline-lyrics]) {
+  [data-player-layout="v2"]:is([data-player-library-collapsed], [data-player-library-below]) .player-stage-media {
     grid-template-columns:minmax(0, 1.12fr) minmax(0, 1fr);
     grid-template-rows:minmax(0, 1fr) auto;
     grid-template-areas:'art info' 'progress progress';
@@ -565,6 +580,21 @@
   [data-player-layout="v2"]:is([data-player-library-collapsed], [data-player-library-below]) .player-artwork-slot { justify-items:start; }
   [data-player-layout="v2"]:is([data-player-library-collapsed], [data-player-library-below]) :is(.player-info-artist, .player-track-title, .player-empty h1) {
     text-align:start;
+  }
+
+  [data-player-layout="v2"][data-player-compact="false"] .player-stage-media:has(> .player-metadata[data-inline-lyrics]) {
+    --player-inline-gap:clamp(14px, 2.8cqw, 26px);
+    --player-inline-cover-size:max(0px, min(560px,
+      (100cqw - 2 * var(--player-inset) - var(--player-inline-gap)) * .58,
+      100cqh - var(--player-inset) - var(--player-media-bottom-inset) - var(--player-media-row-gap) - var(--player-media-progress-height)));
+    grid-template-columns:var(--player-inline-cover-size) minmax(0, 1fr);
+    grid-template-rows:minmax(0, 1fr) auto;
+    grid-template-areas:'art info' 'progress progress';
+    column-gap:var(--player-inline-gap);
+  }
+  [data-player-layout="v2"][data-player-compact="false"] .player-metadata[data-inline-lyrics] {
+    width:min(100%, var(--player-inline-cover-size));
+    height:var(--player-inline-cover-size);
   }
 }
 [data-player-layout="v2"] .player-info { min-height:0; gap:4px; }
@@ -650,10 +680,6 @@
 [data-player-layout="v2"] .player-seek { grid-area:seek; }
 [data-player-layout="v2"] .player-time:first-child { grid-area:elapsed; justify-self:start; }
 [data-player-layout="v2"] .player-time:last-child { grid-area:remaining; justify-self:end; }
-[data-player-layout="v2"] .player-live-signal {
-  stroke-width:1.35px;
-  mask-image:linear-gradient(90deg, transparent, black 4% 96%, transparent);
-}
 @media (forced-colors:none) {
   [data-player-layout="v2"] .player-wave-track { color:color-mix(in oklch, var(--text) 31%, transparent); }
   [data-player-layout="v2"] .player-wave[data-classic="true"] .player-wave-track { background:var(--player-line); }
@@ -726,11 +752,12 @@
 [data-player-layout="v2"] .player-play-icon { width:62%; }
 .player-volume {
   display:grid;
-  gap:4px;
+  gap:2px;
   width:clamp(82px, 15cqw, 126px);
   min-width:0;
   color:var(--player-control-muted, var(--player-muted));
   font-size:var(--fs-xs);
+  line-height:1;
   cursor:pointer;
 }
 .player-volume-caption {
@@ -740,26 +767,49 @@
   white-space:nowrap;
   font-variant-numeric:tabular-nums;
 }
+.player-volume-caption [aria-hidden] {
+  color:var(--player-control-ink, var(--text));
+}
+.player-volume-slider {
+  position:relative;
+  height:24px;
+}
 .player-volume input {
-  appearance:none;
+  position:absolute;
+  inset:0;
   width:100%;
-  height:16px;
+  height:100%;
   margin:0;
-  background:none;
+  border-radius:4px;
   cursor:inherit;
 }
-.player-volume input::-webkit-slider-runnable-track {
-  height:3px;
-  border-radius:3px;
-  background:linear-gradient(90deg, var(--accent) var(--volume-position, 0%), var(--player-line) var(--volume-position, 0%));
-}
-.player-volume input::-webkit-slider-thumb {
-  appearance:none;
-  width:9px;
-  height:9px;
-  margin-top:-3px;
-  border-radius:50%;
-  background:var(--player-control-ink, var(--text));
+@media (forced-colors:none) {
+  .player-volume-slider::before,
+  .player-volume-slider::after {
+    content:"";
+    position:absolute;
+    inset:50% 2px auto;
+    height:6px;
+    translate:0 -50%;
+    border-radius:999px;
+    pointer-events:none;
+  }
+  .player-volume-slider::before { background:var(--player-line); }
+  .player-volume-slider::after {
+    background:linear-gradient(180deg, var(--player-meter-gradient));
+    clip-path:inset(0 calc(100% - var(--volume-position, 0%)) 0 0 round 3px);
+  }
+  .player-volume input {
+    appearance:none;
+    background:transparent;
+  }
+  .player-volume input::-webkit-slider-runnable-track { height:16px; }
+  .player-volume input::-webkit-slider-thumb {
+    appearance:none;
+    width:4px;
+    height:16px;
+    opacity:0;
+  }
 }
 
 [data-player-compact="true"] .player-composition { --party-media-max-width:392px; }
@@ -814,9 +864,6 @@
   [data-player-layout="v2"][data-player-compact="false"] .player-stage-media {
     --player-media-row-gap:9px;
   }
-  [data-player-layout="v2"][data-player-compact="false"] .player-metadata[data-inline-lyrics] {
-    height:clamp(144px, 25vh, 178px);
-  }
 }
 
 @container player-card (height < 420px) {
@@ -825,7 +872,6 @@
     --player-artist-size:clamp(12px, 2.2cqw, 16px);
   }
   [data-player-layout="v2"][data-player-compact="true"] .player-info-title { font-size:clamp(17px, 5cqw, 24px); }
-  [data-player-layout="v2"] .player-metadata[data-inline-lyrics] { max-height:40cqh; }
 }
 
 @container (max-width:515px) {
@@ -867,7 +913,6 @@
 
 @media (forced-colors:active) {
   .player-track-highlight { outline:1px solid Highlight; outline-offset:-1px; }
-  .player-volume input { appearance:auto; }
   [data-player-layout="v2"] .player-play-button:enabled:hover .player-play-surface { background:ButtonFace; }
   .player-skip-icon, .player-toggle-icon { forced-color-adjust:none; background:ButtonText; }
   .player-transport-button[aria-pressed="true"] {

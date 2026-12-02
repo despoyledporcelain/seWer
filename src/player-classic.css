@@ -14,6 +14,9 @@
   max-width:clamp(380px, 55vw, 900px);
 }
 [data-player-layout="v1"][data-player-compact="true"] .player-composition { width:calc(100% - 24px); max-width:none; }
+[data-player-layout="v1"] .player-composition:has(.player-metadata[data-inline-lyrics]) {
+  --player-info-height:var(--player-inline-height);
+}
 [data-player-layout="v1"][data-player-compact="false"] .player-stage-media { gap:0; }
 [data-player-layout="v1"] .player-metadata { order:-1; }
 [data-player-layout="v1"] .player-info {
@@ -123,23 +126,39 @@
   padding-block:min(110px, 17vh);
   padding-inline-end:5px;
 }
-.player-classic-volume .player-volume { width:16px; place-items:stretch center; }
-.player-classic-volume .player-volume-caption { display:none; }
+.player-classic-volume .player-volume {
+  width:100%;
+  grid-template-areas:'slider' 'value';
+  grid-template-rows:minmax(0, 1fr) auto;
+  gap:6px;
+}
+.player-classic-volume .player-volume-caption {
+  grid-area:value;
+  justify-content:center;
+}
+.player-classic-volume .player-volume-caption > :first-child { display:none; }
+.player-classic-volume .player-volume-slider { grid-area:slider; height:auto; }
 .player-classic-volume input {
-  width:16px;
-  height:100%;
   writing-mode:vertical-lr;
   direction:rtl;
 }
 @media (forced-colors:none) {
-  .player-classic-volume input::-webkit-slider-runnable-track {
-    width:5px;
-    height:100%;
-    border-radius:5px;
-    background:linear-gradient(0deg, var(--accent) var(--volume-position, 0%), rgb(255 255 255 / .07) var(--volume-position, 0%));
+  .player-classic-volume .player-volume-slider::before,
+  .player-classic-volume .player-volume-slider::after {
+    inset:2px auto 2px 50%;
+    width:6px;
+    height:auto;
+    translate:-50% 0;
   }
-  .player-classic-volume input::-webkit-slider-thumb { margin:0 -2px; opacity:0; }
-  .player-classic-volume input:focus-visible:not(:where([data-tab-blocked] *))::-webkit-slider-thumb { opacity:1; }
+  .player-classic-volume .player-volume-slider::after {
+    background:linear-gradient(90deg, var(--player-meter-gradient));
+    clip-path:inset(calc(100% - var(--volume-position, 0%)) 0 0 0 round 3px);
+  }
+  .player-classic-volume input::-webkit-slider-runnable-track { width:16px; height:100%; }
+  .player-classic-volume input::-webkit-slider-thumb {
+    width:16px;
+    height:4px;
+  }
 }
 
 [data-player-layout="v1"] .player-library-panel[data-side="left"] .player-library-shell {

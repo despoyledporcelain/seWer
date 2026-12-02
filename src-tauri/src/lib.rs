@@ -16,6 +16,7 @@ mod settings;
 mod soundcloud;
 mod sc_waveform;
 mod taskbar;
+mod window_motion;
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -193,6 +194,7 @@ pub fn run() {
                полупрозрачной оболочку он делает уже после первого рендера */
             if let Some(w) = handle.get_webview_window("main") {
                 taskbar::install(&w);
+                window_motion::install(&w);
                 /* Рамку окна снимаем всегда и до всего остального: она
                    рисуется DWM поверх окна и никуда не девается, даже если
                    панель скруглена своим радиусом. Именно её видно по углам
@@ -262,6 +264,7 @@ pub fn run() {
                 win_minimize,
                 win_close,
                 set_external_panel,
+                set_external_panels_visibility,
                 dialog_select_folder,
                 dialog_select_image,
                 scan_music_folder,
@@ -447,6 +450,10 @@ async fn set_external_panel(app: AppHandle, kind: String, open: bool, english: b
     }
     let prefix = format!("panel-{kind}-");
     if let Some(panel) = external_panels(&app).find(|panel| panel.label().starts_with(&prefix)) {
+        if open && !panel.is_visible().map_err(|error| error.to_string())? {
+            panel.show().and_then(|_| panel.set_focus()).map_err(|error| error.to_string())?;
+            return Ok(true);
+        }
         panel.close().map_err(|error| error.to_string())?;
         return Ok(false);
     }
@@ -494,6 +501,35 @@ async fn set_external_panel(app: AppHandle, kind: String, open: bool, english: b
             let _ = panel.close();
             error.to_string()
         })
+}
+
+#[tauri::command(rename = "set-external-panels-visibility")]
+fn set_external_panels_visibility(window: tauri::WebviewWindow, visible: bool, kinds: Vec<String>) -> Result<Vec<String>, String> {
+    if window.label() != "main" {
+        return Err("Panel visibility belongs to the main window".into());
+    }
+
+    let mut updated = Vec::new();
+    for panel in external_panels(window.app_handle()) {
+        let Some((kind, _)) = panel.label().strip_prefix("panel-").and_then(|label| label.rsplit_once('-')) else {
+            continue;
+        };
+        let result = if visible && kinds.iter().any(|saved| saved == kind) {
+            panel.show()
+        } else if !visible && panel.is_visible().unwrap_or(false) {
+            panel.hide()
+        } else {
+            continue;
+        };
+        match result {
+            Ok(()) => updated.push(kind.to_owned()),
+            Err(error) => eprintln!("[panel] could not change visibility for {kind}: {error}"),
+        }
+    }
+    if !updated.is_empty() {
+        let _ = window.set_focus();
+    }
+    Ok(updated)
 }
 
 // ── локальная библиотека ──────────────────────────────────────────────────

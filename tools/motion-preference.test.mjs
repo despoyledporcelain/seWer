@@ -459,6 +459,14 @@ test('uncached lyrics can mount their loading meter during playback and release 
   harness.unmount();
 });
 
+function mountLiveMeter(tree) {
+  const meter = findNode(tree, node => node.props.className === 'player-live-meter');
+  assert.equal(meter.props.children.length, 5);
+  const bars = Array.from(meter.props.children, () => animationElement());
+  meter.ref.current.children = bars;
+  return () => bars.map(bar => Number(bar.style['--live-level'] || 0));
+}
+
 test('live wave reads the active audio and keeps seeking usable with reduced motion', () => {
   const begin = app.indexOf('function ProgressBar('), end = app.indexOf('const MENU_VARIANTS', begin);
   const clock = fakeClock();
@@ -487,26 +495,28 @@ test('live wave reads the active audio and keeps seeking usable with reduced mot
     },
   });
   const audio = { currentTime: 1, duration: 10, readyState: 2, bandStart: 1, bandEnd: 4 };
+  const seeks = [];
   const props = { progressRef: { current: 0.1 }, audioRef: { current: audio }, total: 10,
-    visible: true, isPlaying: false, signal: true, positionVersion: 0 };
+    visible: true, isPlaying: false, signal: true, positionVersion: 0, onSeek: value => seeks.push(value) };
   const render = () => harness.render(harness.exports.ProgressBar, props);
   const tree = render();
   assert.equal(findNode(tree, node => node.props['data-signal']).props['data-signal'], true);
-  const path = findNode(tree, node => node.type === 'path').ref.current;
-  path.setAttribute = (key, value) => { path[key] = value; };
+  const levels = mountLiveMeter(tree);
   const fill = findNode(tree, node => node.props.className === 'player-wave-played').ref.current;
   assert.equal(findNode(tree, node => node.props.className === 'player-wave-cursor'), null);
   clock.advance(48);
-  assert.equal(fill.style.clipPath, 'inset(0 90.000% 0 0)');
-  assert.equal(fill.style['--signal-progress'], '10.000%');
+  assert.equal(fill.style.clipPath, 'inset(0 90.000% 0 0 round var(--live-rail-radius))');
+  assert.deepEqual(levels(), [0, 0, 0, 0, 0]);
   assert.equal(clock.timers.size, 0);
 
+  const seek = findNode(tree, node => node.props.role === 'slider');
+  seek.props.onKeyDown({ key:'End', preventDefault() {} });
+  assert.deepEqual(seeks, [1]);
   audio.currentTime = 7.5;
   props.positionVersion++;
   render();
   clock.advance(48);
-  assert.equal(fill.style.clipPath, 'inset(0 25.000% 0 0)');
-  assert.equal(fill.style['--signal-progress'], '75.000%');
+  assert.equal(fill.style.clipPath, 'inset(0 25.000% 0 0 round var(--live-rail-radius))');
   assert.deepEqual(connected, []);
 
   reduced = false;
@@ -514,46 +524,43 @@ test('live wave reads the active audio and keeps seeking usable with reduced mot
   render();
   clock.advance(48);
   assert.deepEqual(connected, [audio]);
-  const strokes = () => Array.from(path.d.matchAll(/M([\d.]+) 28V([\d.]+)/g),
-    ([, x, top]) => ({ x: Number(x), top: Number(top) }));
-  assert.ok(strokes().some(({ top }) => top < 14));
-  assert.ok(strokes().every(({ x, top }) => x < 220 && top < 28));
+  assert.ok(levels()[0] > 0.45);
+  assert.deepEqual(levels().slice(1), [0, 0, 0, 0]);
   clock.advance(1000);
-  const atFullVolume = path.d;
+  const atFullVolume = levels();
   audio.volume = 0.03;
   clock.advance(96);
-  assert.equal(path.d, atFullVolume);
+  assert.deepEqual(levels(), atFullVolume);
 
-  const nextAudio = { ...audio, bandStart: 160, bandEnd: 240 };
+  const nextAudio = { ...audio, bandStart: 80, bandEnd: 250 };
   props.audioRef.current = nextAudio;
   clock.advance(48);
   assert.deepEqual(connected, [audio, nextAudio]);
   assert.deepEqual(released, [audio]);
-  assert.ok(strokes().some(({ top }) => top < 14));
-  assert.ok(strokes().every(({ x, top }) => x > 440 && top < 28));
+  assert.ok(levels()[4] > 0.45);
+  assert.deepEqual(levels().slice(0, 4), [0, 0, 0, 0]);
 
-  const tallestTop = () => Math.min(...strokes().map(({ top }) => top));
-  const playingTop = tallestTop();
+  const playingLevel = levels()[4];
   props.isPlaying = false;
   render();
-  assert.equal(tallestTop(), playingTop);
+  assert.equal(levels()[4], playingLevel);
   clock.advance(64);
-  assert.ok(tallestTop() > playingTop && tallestTop() < 28);
+  assert.ok(levels()[4] > 0 && levels()[4] < playingLevel);
   assert.deepEqual(released, [audio, nextAudio]);
   clock.advance(500);
-  assert.equal(path.d, '');
+  assert.deepEqual(levels(), [0, 0, 0, 0, 0]);
   assert.equal(clock.timers.size, 0);
 
   props.isPlaying = true;
   render();
   clock.advance(48);
   assert.deepEqual(connected, [audio, nextAudio, nextAudio]);
-  assert.ok(strokes().length > 0);
+  assert.ok(levels()[4] > 0);
 
   reduced = true;
   render();
   assert.deepEqual(released, [audio, nextAudio, nextAudio]);
-  assert.equal(path.d, '');
+  assert.deepEqual(levels(), [0, 0, 0, 0, 0]);
   harness.unmount();
   assert.equal(clock.timers.size, 0);
 });
@@ -563,6 +570,13 @@ test('live wave replaces a stale capture when the window returns to the foregrou
   const clock = fakeClock();
   const document = new EventTarget(), window = new EventTarget();
   const captures = [], disposed = [];
+  let onWindowMoving;
+  window.electronAPI = {
+    onWindowMoving: callback => {
+      onWindowMoving = callback;
+      return () => { onWindowMoving = undefined; };
+    },
+  };
   let resizeTrack;
   document.hidden = false;
   const audio = { currentTime: 1, duration: 10, readyState: 2 };
@@ -591,21 +605,32 @@ test('live wave replaces a stale capture when the window returns to the foregrou
   });
   const tree = harness.render(harness.exports.ProgressBar, {
     progressRef: { current: 0.1 }, audioRef: { current: audio }, total: 10,
-    visible: true, isPlaying: true, signal: true, denseSignal: true,
+    visible: true, isPlaying: true, signal: true,
   });
-  const path = findNode(tree, node => node.type === 'path').ref.current;
-  path.setAttribute = (key, value) => { path[key] = value; };
+  const levels = mountLiveMeter(tree);
   clock.advance(48);
-  const countStrokes = () => (path.d.match(/M/g) || []).length;
-  assert.equal(countStrokes(), 39);
+  assert.ok(levels().every(level => level > 0));
   resizeTrack(700);
-  clock.advance(48);
-  assert.equal(countStrokes(), 101);
-  resizeTrack(1800);
-  clock.advance(48);
-  assert.equal(countStrokes(), 129);
+  clock.advance(500);
+  assert.ok(levels().every(level => level > 0));
   assert.equal(captures.length, 1, 'resizing reuses the active capture');
   const [first] = captures;
+  const beforeMove = levels();
+  onWindowMoving(true);
+  first.stale = true;
+  audio.currentTime = 3;
+  window.dispatchEvent(new Event('focus'));
+  clock.advance(1000);
+  assert.deepEqual(levels(), beforeMove);
+  assert.equal(captures.length, 1);
+  assert.equal(findNode(tree, node => node.props.className === 'player-wave-played').ref.current.style.clipPath,
+    'inset(0 70.000% 0 0 round var(--live-rail-radius))');
+  onWindowMoving(false);
+  clock.advance(16);
+  assert.ok(levels().every((level, i) => level > 0 && level < beforeMove[i]));
+  const firstFrameBack = levels();
+  clock.advance(16);
+  assert.ok(levels().every((level, i) => level > 0 && level < firstFrameBack[i]));
   first.stale = true;
   document.hidden = true;
   document.dispatchEvent(new Event('visibilitychange'));
@@ -619,18 +644,19 @@ test('live wave replaces a stale capture when the window returns to the foregrou
   assert.equal(captures.length, 2);
   assert.equal(second.refreshCapture, true);
   assert.deepEqual(disposed, [first]);
-  assert.ok(path.d);
+  assert.ok(levels().every(level => level > 0));
 
   // Alt+Tab can return focus without a document visibility change.
   second.stale = true;
   clock.advance(1000);
-  assert.equal(path.d, '');
+  assert.deepEqual(levels(), [0, 0, 0, 0, 0]);
   window.dispatchEvent(new Event('focus'));
   clock.advance(48);
   assert.equal(captures.length, 3);
   assert.deepEqual(disposed, [first, second]);
-  assert.ok(path.d);
+  assert.ok(levels().every(level => level > 0));
   harness.unmount();
+  assert.equal(onWindowMoving, undefined);
   window.dispatchEvent(new Event('focus'));
   assert.equal(clock.timers.size, 0);
 });
@@ -835,7 +861,8 @@ test('the lyrics return to the compact slot while only the departing layer float
   const flightRef = { current: null };
   const harness = hookHarness(`export function Setup() { ${app.slice(begin, end)} }`, {}, {
     bodyRef:{ current:list }, compactLinesSlotRef:{ current:compactSlot }, fullScreen:false, reduced:false, lyricsVisible:true,
-    lyricsLinesHost, placementRef:null, document:{ body:{ append:node => { assert.equal(node, layer); layerMounted = true; } } },
+    lyricsLinesHost, placementRef:null, inline:false,
+    document:{ body:{ append:node => { assert.equal(node, layer); layerMounted = true; } } },
     lyricsLayoutRef:{ current:{ list, fullScreen:true, visible:true } }, lyricsFlightRef:flightRef,
     lyricsSourceRef:{ current:{ layer, rect:{ left:400, top:50, width:500, height:420 }, scale:1, scrollTop:90 } },
     captureMovingLyrics:{ current:null },

@@ -271,6 +271,16 @@ test('the pre-commit layout snapshot handles room switches, avoids hero flights 
   assert.equal(layout.animations.size, 5);
   assert.equal(layout.getSnapshotBeforeUpdate(layout.props), null);
   assert.equal(layout.getSnapshotBeforeUpdate({ ...previous, enabled: false }), null);
+  const lyricsScene = motionScene();
+  const withLyrics = new PartyLayout({ open:false, inlineLyrics:true, enabled:true, instant:true });
+  withLyrics.root.current = lyricsScene.root;
+  const withoutLyrics = { ...withLyrics.props, inlineLyrics:false };
+  const beforeLyrics = withLyrics.getSnapshotBeforeUpdate(withoutLyrics);
+  lyricsScene.open();
+  withLyrics.componentDidUpdate(withoutLyrics, null, beforeLyrics);
+  assert.equal(lyricsScene.art.calls.length, 1);
+  assert.equal(lyricsScene.sidebar.calls.length, 0);
+  withLyrics.componentWillUnmount();
   for (const open of [true, false]) for (const libraryCollapsed of [true, false]) {
     const state = new PartyLayout({ open, libraryCollapsed, enabled:true });
     state.root.current = s.root;
@@ -643,6 +653,48 @@ test('artist and title visibility follows player state even when metadata remoun
   assert.match(css, /\.player-info\[data-visible="true"\]\s*\{\s*opacity:1; visibility:visible; pointer-events:auto;/);
   assert.match(css, /prefers-reduced-motion:reduce[\s\S]*?\.player-info[^{}]+\{ transition:none; transform:none;/);
   assert.doesNotMatch(app, /const el = playerInfoRef\.current|gsap\.(?:fromTo|to)\(playerInfoRef/);
+});
+
+test('Ctrl+S works in both layouts and restores the player panels it hid', async () => {
+  const shortcut = app.slice(app.indexOf('function isPlayerPanelsShortcut('), app.indexOf('export function ExternalPanelWindow'));
+  const toggleStart = app.indexOf('  const togglePlayerPanels = ');
+  const toggle = app.slice(toggleStart, app.indexOf('\n  /* панель уезжает', toggleStart));
+  const externalCalls = [];
+  const transitionModes = [];
+  const context = {
+    view:'player', playerVisible:true, libCollapsed:false, partyOpen:true, lyricsOpen:true, fxOpen:false, queueOpen:true,
+    externalOpen:{ equalizer:true }, externalPanelRequest:{ current:null }, playerPanelsSnapshot:{ current:null },
+    setPartyInstant:instant => transitionModes.push(['panels', instant]),
+    setQueueInstant:instant => transitionModes.push(['queue', instant]),
+    showToast:message => assert.fail(message), t:key => key,
+    window:{ electronAPI:{ setExternalPanelsVisibility:async (visible, kinds) => {
+      externalCalls.push([visible, Array.from(kinds)]);
+      return ['equalizer'];
+    } } },
+    setExternalOpen:update => { context.externalOpen = update(context.externalOpen); },
+  };
+  for (const [setter, property] of Object.entries({
+    setLibCollapsed:'libCollapsed', setPartyOpen:'partyOpen', setLyricsOpen:'lyricsOpen',
+    setFxOpen:'fxOpen', setQueueOpen:'queueOpen',
+  })) context[setter] = value => { context[property] = value; };
+  const { isPlayerPanelsShortcut, togglePlayerPanels } = vm.runInNewContext(`${shortcut}\n${toggle}\n({ isPlayerPanelsShortcut, togglePlayerPanels });`, context);
+  assert.equal(isPlayerPanelsShortcut({ ctrlKey:true, key:'s' }), true);
+  assert.equal(isPlayerPanelsShortcut({ ctrlKey:true, key:'ы' }), true);
+  assert.equal(isPlayerPanelsShortcut({ ctrlKey:true, key:'Ы', code:'KeyS' }), true);
+  assert.equal(isPlayerPanelsShortcut({ ctrlKey:true, shiftKey:true, key:'S' }), false);
+  assert.equal(isPlayerPanelsShortcut({ ctrlKey:false, key:'s' }), false);
+
+  const local = () => [context.libCollapsed, context.partyOpen, context.lyricsOpen, context.fxOpen, context.queueOpen];
+  togglePlayerPanels();
+  await context.externalPanelRequest.current;
+  assert.deepEqual(local(), [true, false, false, false, false]);
+  assert.equal(context.externalOpen.equalizer, false);
+  togglePlayerPanels();
+  await context.externalPanelRequest.current;
+  assert.deepEqual(local(), [false, true, true, false, true]);
+  assert.equal(context.externalOpen.equalizer, true);
+  assert.deepEqual(externalCalls, [[false, []], [true, ['equalizer']]]);
+  assert.deepEqual(transitionModes, [['panels', false], ['queue', false], ['panels', false], ['queue', false]]);
 });
 
 test('party entry switches only the player view and preserves the unsaved playlist guard', () => {

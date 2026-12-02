@@ -82,6 +82,7 @@ test('player volume applies drag changes live and commits on release or keyboard
     volume: 0.7, label: 'Volume', onLiveChange: value => applied.push(value), onChange: value => committed.push(value),
   });
   const input = findNode(component, node => node.type === 'input');
+  const rail = findNode(component, node => node.props.className === 'player-volume-slider').ref.current;
   const volumeReadout = findNode(component, node => node.type === 'span' && node.ref).ref.current;
   assert.equal(volumeReadout.textContent, `${Math.round(Math.pow(0.7, 1 / 2.2) * 100)}%`);
   const element = input.ref.current;
@@ -89,6 +90,7 @@ test('player volume applies drag changes live and commits on release or keyboard
   element.valueAsNumber = 50;
   input.props.onChange({ currentTarget: element });
   assert.equal(volumeReadout.textContent, '50%');
+  assert.equal(rail.style['--volume-position'], '50%');
   assert.deepEqual(applied, [Math.pow(0.5, 2.2)]);
   assert.deepEqual(committed, []);
   listeners.get('pointerup')({ type: 'pointerup', pointerId: 3 });
