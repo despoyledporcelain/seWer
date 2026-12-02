@@ -45,6 +45,7 @@ pub struct AppState {
     sc: soundcloud::ScState,
     media_folders: Mutex<HashSet<PathBuf>>,
     library_files: Mutex<HashSet<PathBuf>>,
+    window_effect: Mutex<&'static str>,
     rpc: tokio::sync::mpsc::UnboundedSender<discord::Cmd>,
 }
 
@@ -180,6 +181,7 @@ pub fn run() {
                     .filter_map(|key| saved.get(key).and_then(Value::as_str))
                     .map(PathBuf::from).filter(|path| path.is_absolute()).collect()),
                 library_files: Mutex::default(),
+                window_effect: Mutex::new("off"),
                 rpc,
             });
             handle.asset_protocol_scope().allow_directory(settings::sc_covers_dir(), false)?;
@@ -196,15 +198,11 @@ pub fn run() {
                    панель скруглена своим радиусом. Именно её видно по углам
                    — белой в неактивном окне и чёрной в активном. */
                 backdrop::hide_border(&w);
-                let on = saved
-                    .get("windowEffect")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| s == "mica");
-                if !backdrop::apply(&w, on) {
-                    /* система не умеет. молча оставлять включённым нельзя —
-                       фронтенд откатит настройку сам, но и здесь пишем в лог,
-                       иначе причина «ничего не изменилось» не видна нигде */
-                    eprintln!("[backdrop] mica недоступна");
+                let effect = backdrop::normalize(saved.get("windowEffect").and_then(Value::as_str).unwrap_or("off"));
+                if backdrop::apply(&w, effect) {
+                    *handle.state::<AppState>().window_effect.lock().unwrap() = effect;
+                } else {
+                    eprintln!("[backdrop] {effect} недоступен");
                 }
             }
             Ok(())
@@ -374,15 +372,15 @@ fn register_media_keys(app: &AppHandle) {
 
 // ── окно ──────────────────────────────────────────────────────────────────
 
-/// Материал окна из настроек. Отвечает, получилось ли: на windows 10 и на 11
-/// ниже 22H2 DWM принимает вызов и не рисует ничего, поэтому «включилось» без
-/// проверки означало бы тумблер, который ничего не делает (см. backdrop.rs).
+/// Применяет материал к плееру и открытым панелям на UI-потоке.
 #[tauri::command(rename = "set-window-effect")]
 fn set_window_effect(window: tauri::WebviewWindow, effect: String) -> bool {
-    let mica = effect == "mica";
-    let applied = backdrop::apply(&window, mica);
+    let effect = backdrop::normalize(&effect);
+    let applied = backdrop::apply(&window, effect);
+    let active = if applied { effect } else { "off" };
+    *window.state::<AppState>().window_effect.lock().unwrap() = active;
     for panel in external_panels(window.app_handle()) {
-        backdrop::apply(&panel, mica && applied);
+        backdrop::apply(&panel, active);
     }
     applied
 }
@@ -443,7 +441,7 @@ fn place_external_panel(main: &tauri::WebviewWindow, panel: &tauri::WebviewWindo
 }
 
 #[tauri::command(rename = "set-external-panel")]
-async fn set_external_panel(app: AppHandle, kind: String, open: bool, english: bool, mica: bool) -> Result<bool, String> {
+async fn set_external_panel(app: AppHandle, kind: String, open: bool, english: bool) -> Result<bool, String> {
     if !PANEL_KINDS.contains(&kind.as_str()) {
         return Err("invalid_panel".into());
     }
@@ -480,7 +478,14 @@ async fn set_external_panel(app: AppHandle, kind: String, open: bool, english: b
     .owner(&main)
     .and_then(|builder| builder.build())
     .map_err(|error| error.to_string())?;
-    backdrop::apply(&panel, mica);
+    let (ready, applied) = tokio::sync::oneshot::channel();
+    let panel_for_effect = panel.clone();
+    panel.run_on_main_thread(move || {
+        let effect = *panel_for_effect.state::<AppState>().window_effect.lock().unwrap();
+        backdrop::apply(&panel_for_effect, effect);
+        let _ = ready.send(());
+    }).map_err(|error| error.to_string())?;
+    applied.await.map_err(|error| error.to_string())?;
     place_external_panel(&main, &panel)
         .and_then(|_| panel.show())
         .and_then(|_| panel.set_focus())

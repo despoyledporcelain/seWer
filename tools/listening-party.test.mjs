@@ -282,7 +282,7 @@ test('the pre-commit layout snapshot handles room switches, avoids hero flights 
   assert.equal(layout.animations.size, 0);
   assert.equal(s.art.calls[0].animation.cancelled, true);
   assert.match(app, /enabled=\{view === 'player' && playerVisible && !hero && !reverseHero\}/);
-  assert.match(app, /data-party-motion="info"[\s\S]*?ref=\{playerInfoRef\}/);
+  assert.match(app, /data-party-motion=\{!hasTrack \|\| lyricsInPlayer \? 'info' : undefined\}[\s\S]*?ref=\{playerInfoRef\}/);
   assert.match(app, /data-party-motion="art"/);
   assert.match(app, /className="player-progress-layout"[\s\S]*?className="player-stage-progress"/);
   assert.match(app, /data-party-motion="control"/);
@@ -527,14 +527,14 @@ test('the room view keeps real progress under the artwork and the lower controls
   assert.ok(artIndex < progressIndex && progressIndex < controls && controls < transportIndex);
   assert.match(player, /className="player-progress-layout">\s*<div className="player-stage-progress"/);
   assert.match(playerCss, /\[data-player-compact="true"\] \.player-stage-media \{[^}]*grid-template-areas:'info' 'art' 'progress'/);
-  assert.equal((app.match(/<AlbumArt /g) || []).length, 1);
+  assert.equal((app.match(/<AlbumArt track=\{coverTrack\}/g) || []).length, 1);
   assert.match(app, /data-party-shared-art=[^\n]+[\s\S]*?<AlbumArt track=\{coverTrack\}/);
   assert.equal((player.match(/<ProgressBar /g) || []).length, 1);
   assert.equal((player.match(/<PlayBtn /g) || []).length, 1);
   assert.match(player, /ref=\{playerArtRef\}/);
   assert.match(player, /ref=\{playerInfoRef\}/);
-  assert.match(player, /\{playerDisplayTrack.title \|\| t\('track_untitled'\)\}/);
-  assert.match(player, /splitArtists\(playerDisplayTrack.artist\)/);
+  assert.match(player, /\{playerTitle\}/);
+  assert.match(player, /playerArtistParts\.map/);
   assert.doesNotMatch(source, /createPortal|new Audio|AudioContext|\.play\(|setIsPlaying|scFetch|WebSocket|fetch\(/);
 });
 
@@ -597,7 +597,8 @@ test('the sidebar uses the same row height for rendering and virtual track offse
 });
 
 test('the room occupies a scrollable column of the same width on the opposite side of the library', () => {
-  assert.match(app, /className="player-party-panel" data-open=\{partyOpen\} data-side=\{librarySide === 'left' \? 'right' : 'left'\}/);
+  assert.match(app, /const partySide = librarySide === 'left' \? 'right' : 'left'/);
+  assert.match(app, /className="player-party-panel" data-open=\{partyOpen\} data-side=\{partySide\}/);
   assert.match(playerCss, /\.player-party-panel\[data-open="true"\] \{ flex-basis:var\(--player-panel-width\); \}/);
   assert.match(playerCss, /\.player-party-panel\[data-side="left"\] \{ order:-1; \}/);
   assert.match(playerCss, /\.player-party-panel\[data-side="right"\] \{ order:1; \}/);
@@ -612,12 +613,13 @@ test('artist and title visibility follows player state even when metadata remoun
   assert.ok(start > 0);
   const end = app.indexOf('</div>{/* playerInfoRef end */}', start) + '</div>'.length;
   const metadata = app.slice(start, end);
-  const compiled = transformSync(`module.exports = (${metadata});`, { loader: 'jsx', format: 'cjs' }).code;
+  const labels = app.slice(app.indexOf('  const playerTitle ='), app.indexOf('  const librarySide ='));
+  const compiled = transformSync(`${labels}\nmodule.exports = (${metadata});`, { loader: 'jsx', format: 'cjs' }).code;
   for (let i = 0; i < 40; i++) {
     const visible = i % 3 !== 0;
     const context = { module: { exports: {} }, React, playerInfoRef: { current: null }, playerVisible: visible,
-      hasTrack: true, scPlayingTrack: i % 2 ? { id: 1 } : null, pendingPlayerTrack: null, editingTitle: false,
-      playerDisplayTrack: { title: 'a favourite song', artist: 'a favourite artist' },
+      hasTrack: true, scPlayingTrack: i % 2 ? { id: 1 } : null, pendingPlayerTrack: null, editingTitle: false, legacyPlayer: false, lyricsInPlayer: false,
+      playerDisplayTrack: { title: i === 39 ? 'a'.repeat(43) : 'a favourite song', artist: i === 39 ? 'b'.repeat(34) : 'a favourite artist' },
       formatArtistDisplay: artist => artist, splitArtists: artist => [{ name: artist, sep: '' }],
       t: key => key, startPlayerTitleEdit: () => {} };
     // A fresh render each time also covers replacing the metadata DOM while
@@ -627,8 +629,14 @@ test('artist and title visibility follows player state even when metadata remoun
     assert.equal(tree.props['data-visible'], String(visible));
     assert.equal(tree.props.style, undefined);
     const html = renderToStaticMarkup(tree);
-    assert.ok(html.includes('a favourite song'));
-    assert.ok(html.includes('a favourite artist'));
+    if (i === 39) {
+      assert.match(html, /a{43}<\/button>/);
+      assert.match(html, /b{34}<\/button>/);
+    } else {
+      assert.ok(html.includes('a favourite song'));
+      assert.ok(html.includes('a favourite artist'));
+    }
+    assert.equal((html.match(/data-tooltip-overflow-only/g) || []).length, 2);
     assert.doesNotMatch(html, /player-track-loading|player_loading/);
     assert.match(html, /class="player-info-artist" data-lyrics-meta-anchor="artist"/);
   }

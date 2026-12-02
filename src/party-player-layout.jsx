@@ -41,6 +41,7 @@ export class PartyLayout extends React.Component {
   render() {
     return <div ref={this.root} className={this.props.className} style={this.props.style}
       data-player-compact={!!this.props.open && !this.props.libraryCollapsed && !this.props.libraryBelow}
+      data-player-library-collapsed={this.props.libraryCollapsed || undefined}
       data-player-library-below={this.props.libraryBelow && !this.props.libraryCollapsed || undefined}
       data-player-no-sidebars={!this.props.open && (this.props.libraryCollapsed || this.props.libraryBelow) || undefined}
       data-player-layout={this.props.playerLayout} data-player-active={this.props.visible}

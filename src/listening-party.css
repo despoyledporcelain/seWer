@@ -6,7 +6,8 @@
 }
 .party-trigger {
   position:relative; display:flex; align-items:center; justify-content:center;
-  width:32px; height:32px; flex-shrink:0; border:0; border-radius:10px;
+  width:var(--topbar-button-size); height:var(--topbar-button-size);
+  flex-shrink:0; border:0; border-radius:10px;
   background:transparent; color:rgba(237,237,244,.46);
   color:color-mix(in oklch, var(--text) 46%, transparent);
   cursor:pointer; -webkit-app-region:no-drag;

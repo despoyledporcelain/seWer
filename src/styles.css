@@ -18,8 +18,12 @@
        чтения настроек. */
     --cover-tint:     0;
     --cover-tint-rgb: 0, 0, 0;
-    --titlebar-h:  46px;
-    --topbar-left-inset: 10px;
+    --titlebar-h:  54px;
+    --player-window-edge:16px;
+    --player-window-top:8px;
+    --topbar-left-inset:var(--player-window-edge);
+    --player-surface:color-mix(in oklch, var(--text) 5%, transparent);
+    --player-line:color-mix(in oklch, var(--text) 13%, transparent);
     --ease-out: cubic-bezier(0.23,1,0.32,1);
 
     /* Оформление. Всё это перезаписывается из settings.theme эффектом в
@@ -126,6 +130,26 @@
      цвет меняется, что для материала невозможно. Поэтому альфа остаётся
      рабочим регулятором, а не косметикой. */
   body.effect-mica { --bg: rgba(10, 10, 15, 0.10); }
+  body.effect-acrylic { --bg: transparent; }
+  body.effect-acrylic #app-shell {
+    background-color: var(--acrylic-tint);
+    transition: none;
+  }
+  body.effect-acrylic #bg-fx { display:none; }
+  #window-material-cover {
+    position:absolute; inset:0; z-index:0; pointer-events:none;
+    background:#101016;
+    opacity:0;
+    transition:opacity 150ms var(--ease-out);
+  }
+  #window-material-cover.visible {
+    opacity:1;
+    transition-duration:100ms;
+  }
+  #app-shell:has(#window-material-cover.visible) { transition:none; }
+  @media (prefers-reduced-motion: reduce) {
+    #window-material-cover { transition:none; }
+  }
   /* Под материалом радиус не снимаем, а ФИКСИРУЕМ на системном: форму окна
      здесь рисует DWM (DWMWCP_ROUND в backdrop.rs), и его дуга имеет
      фиксированный радиус ~8px (системная константа, ползунком не крутится).
@@ -134,7 +158,7 @@
      панель срезала бы угол мики изнутри. Ровно 8px — и обе дуги совпадают.
      Ползунок «скругление» под материалом поэтому не действует — так же, как
      в стоковых windows-приложениях: форма задаётся системой. */
-  body.effect-mica #app-shell { border-radius:8px; }
+  :is(body.effect-mica, body.effect-acrylic) #app-shell { border-radius:8px; }
   .download-dialog-overlay {
     position:fixed; inset:0; z-index:10002;
     display:flex; align-items:center; justify-content:center;
@@ -142,7 +166,7 @@
     border-radius:var(--radius, 12px);
     -webkit-app-region:no-drag;
   }
-  body.effect-mica .download-dialog-overlay { border-radius:8px; }
+  :is(body.effect-mica, body.effect-acrylic) .download-dialog-overlay { border-radius:8px; }
   /* Виньетка затемняет края для сплошной заливки. Под материалом она съедает
      ровно то, что должно быть видно — углы, где мика заметнее всего.
      Сила — из настроек, но под материалом всегда сбивается до четверти:
@@ -217,11 +241,15 @@
   body.effect-mica #titlebar { border-bottom-color: transparent; }
   #titlebar {
     --topbar-hover-fill:rgba(255,255,255,0.07);
+    --topbar-button-size:34px;
+    --topbar-box-padding:2px;
     flex-shrink:0; height:var(--titlebar-h);
     -webkit-app-region: drag;
     position:relative;
     display:flex; align-items:center; justify-content:flex-end;
-    padding-right:8px; z-index:1000;
+    padding-block-start:var(--player-window-top);
+    padding-inline-end:var(--player-window-edge);
+    z-index:1000;
     /* фон тайтлбара по умолчанию ПРОЗРАЧНЫЙ, а не var(--bg). Тайтлбар —
        первый ребёнок #app-shell, и его заливка ложилась ПОВЕРХ оболочки:
        два непрозрачных слоя друг на друге. Отдельно это было незаметно
@@ -243,8 +271,28 @@
     flex:1; height:100%; min-width:0;
     display:flex; align-items:center;
   }
+  .topbar-box {
+    display:flex; align-items:center; justify-content:center; flex:none;
+    padding:var(--topbar-box-padding);
+    border-radius:11px;
+    background:var(--player-surface);
+    box-shadow:inset 0 0 0 1px var(--player-line);
+    -webkit-app-region:no-drag;
+  }
+  #titlebar[data-player-layout="v1"] .topbar-box {
+    background:transparent;
+    box-shadow:none;
+  }
+  .topbar-tabs {
+    position:absolute;
+    left:50%;
+    top:calc((var(--titlebar-h) + var(--player-window-top)) / 2);
+    translate:-50% -50%;
+    gap:4px;
+  }
   .topbar-nav-button {
     display:flex; align-items:center; justify-content:center; flex-shrink:0;
+    width:var(--topbar-button-size); height:var(--topbar-button-size);
     padding:0; border:0; border-radius:10px; background:transparent; cursor:pointer;
     transition:background-color 150ms ease;
   }
@@ -258,34 +306,33 @@
   .topbar-nav-button:focus-visible:not(:where([data-tab-blocked] *)),
   .topbar-sidebar-toggle:focus-visible:not(:where([data-tab-blocked] *)) { outline:1px solid var(--focus-outline); outline-offset:-2px; }
   .topbar-right {
-    --topbar-sidebar-size:30px;
-    --topbar-control-gap:3px;
+    --topbar-control-gap:5px;
     --topbar-slide-duration:150ms;
     flex:1; display:flex; align-items:center; justify-content:flex-end;
-    gap:var(--topbar-control-gap); padding-right:6px;
+    gap:var(--topbar-control-gap); padding-inline-end:var(--topbar-control-gap);
   }
   .topbar-party-slot {
     flex:none;
     transition:transform var(--topbar-slide-duration) var(--ease-out);
   }
   .topbar-right[data-in-player="false"] .topbar-party-slot {
-    transform:translateX(calc(var(--topbar-sidebar-size) + var(--topbar-control-gap)));
+    transform:translateX(calc(var(--topbar-button-size) + 2 * var(--topbar-box-padding) + var(--topbar-control-gap)));
   }
+  .topbar-sidebar-slot[data-visible="false"] { visibility:hidden; }
   .topbar-sidebar-toggle {
     display:grid;
     place-items:center;
     flex:none;
-    width:var(--topbar-sidebar-size);
-    height:var(--topbar-sidebar-size);
+    width:var(--topbar-button-size);
+    height:var(--topbar-button-size);
     padding:0;
     border:0;
     border-radius:9px;
     background:transparent;
     cursor:pointer;
     -webkit-app-region:no-drag;
-    transition:visibility 0s var(--topbar-slide-duration), background-color 150ms ease;
+    transition:background-color 150ms ease;
   }
-  .topbar-sidebar-toggle[data-visible="false"] { visibility:hidden; transition:none; }
   .topbar-sidebar-toggle img {
     width:15px;
     height:15px;
@@ -654,6 +701,24 @@
     position:absolute; inset:0; width:100%; height:100%; object-fit:cover;
   }
   .mini-player-cover img[hidden] { display:none; }
+  .mini-player-cover img[hidden] + .mini-player-cover-tint { display:none; }
+  .cover-art-layer { display:contents; }
+  img[data-cover-image][hidden] { display:none !important; }
+  [data-cover-acrylic] :has(> .cover-art-layer > img[data-cover-image]:not([hidden])) {
+    background-color:transparent !important;
+  }
+  [data-cover-acrylic] .cover-art-layer:has(> img[data-cover-image]:not([hidden])) {
+    display:block;
+    position:absolute;
+    inset:0;
+    isolation:isolate;
+    opacity:var(--cover-image-opacity, 1);
+  }
+  [data-cover-acrylic] .cover-art-standalone { opacity:var(--cover-image-opacity, 1); }
+  [data-cover-acrylic] :is(.mini-player-cover, .queue-cover, .history-cover, .player-library-cover):has(> .cover-art-layer > img[data-cover-image]:not([hidden]))
+    > :is(svg, .player-library-cover-note) {
+    visibility:hidden;
+  }
   .mini-player-cover-tint, .history-cover-tint, .queue-cover-tint {
     position:absolute; inset:0; pointer-events:none;
     background:rgb(var(--cover-tint-rgb)); mix-blend-mode:color;
@@ -804,7 +869,8 @@
   input:focus, textarea:focus { outline: none; }
   .win-btn {
     -webkit-app-region: no-drag;
-    width:32px; height:32px; flex-shrink:0; padding:0; border-radius:10px; border:none;
+    width:var(--topbar-button-size); height:var(--topbar-button-size);
+    flex-shrink:0; padding:0; border-radius:10px; border:none;
     background:none; cursor:pointer;
     display:flex; align-items:center; justify-content:center;
     color:color-mix(in oklch, var(--text) 50%, transparent);

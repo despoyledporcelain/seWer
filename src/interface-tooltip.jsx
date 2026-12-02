@@ -11,6 +11,10 @@ function tooltipAnchor(target) {
   return target instanceof Element ? target.closest(SELECTOR) : null;
 }
 
+function textOverflows(element) {
+  return element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight;
+}
+
 export function InterfaceTooltip() {
   const id = useId();
   const popup = useRef(null);
@@ -103,7 +107,9 @@ export function InterfaceTooltip() {
     function place() {
       const text = anchor.dataset.tooltip?.trim();
       const bounds = anchor.getBoundingClientRect();
-      if (!text || !bounds.width || !bounds.height) {
+      const fits = anchor.hasAttribute('data-tooltip-overflow-only') && !textOverflows(anchor)
+        && !Array.from(anchor.querySelectorAll('[data-tooltip-overflow-part]')).some(textOverflows);
+      if (!text || !bounds.width || !bounds.height || fits) {
         setAnchor(null);
         return;
       }
@@ -121,7 +127,7 @@ export function InterfaceTooltip() {
     const observer = new ResizeObserver(place);
     observer.observe(anchor);
     const labelObserver = new MutationObserver(place);
-    labelObserver.observe(anchor, { attributes: true, attributeFilter: ['data-tooltip'] });
+    labelObserver.observe(anchor, { attributes: true, attributeFilter: ['data-tooltip', 'data-tooltip-overflow-only'], childList: true, characterData: true, subtree: true });
     window.addEventListener('resize', place);
     return () => {
       observer.disconnect();

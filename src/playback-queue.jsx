@@ -26,11 +26,11 @@ function TrackDetails({ track, t }) {
   return <>
     <span className="queue-cover" aria-hidden="true">
       <QueueIcon name="note" size={15}/>
-      {track.coverUrl && failedCover !== track.coverUrl && <>
-        <img src={track.coverUrl} alt="" loading="lazy" decoding="async"
+      {track.coverUrl && failedCover !== track.coverUrl && <span className="cover-art-layer">
+        <img data-cover-image="" src={track.coverUrl} alt="" loading="lazy" decoding="async"
           onError={() => setFailedCover(track.coverUrl)}/>
         <span className="queue-cover-tint"/>
-      </>}
+      </span>}
     </span>
     <span className="queue-track-text">
       <strong data-tooltip={title}>{title}</strong>

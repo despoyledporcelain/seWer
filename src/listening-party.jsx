@@ -164,7 +164,7 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
         <div className="party-section-heading"><h3 className="party-eyebrow">{l.suggestions}</h3><span>{String(room.suggestions?.length || 0).padStart(2, '0')}</span></div>
         {!host && <small>{l.suggestHint}</small>}
         {!!room.suggestions?.length && <ul>{room.suggestions.map(item => <li key={item.id}>
-          {item.track.coverUrl && <img src={item.track.coverUrl} alt=""/>}
+          {item.track.coverUrl && <img className="cover-art-standalone" src={item.track.coverUrl} alt=""/>}
           <span className="party-member-meta"><strong>{item.track.title || item.track.id}</strong><span>{item.track.artist || item.name}</span></span>
           {host && <button type="button" className="party-small-action" onClick={() => onPlaySuggestion(item)}>{l.playSuggestion}</button>}
           {(host || item.memberId === room.memberId) && <button type="button" className="party-small-action" onClick={() => onRemoveSuggestion(item.id)}>{l.removeSuggestion}</button>}
@@ -188,7 +188,7 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
   </>;
 }
 
-export function ListeningParty({ visible, instant, state, dispatch, onClose, triggerRef, user, locale = 'ru', onCreate, onJoin, onLeave, onRetry, onLogin, onTransferHost, onPlaySuggestion, onRemoveSuggestion }) {
+export function ListeningParty({ visible, instant, state, dispatch, onClose, triggerRef, user, locale = 'ru', onCreate, onJoin, onLeave, onRetry, onLogin, onTransferHost, onPlaySuggestion, onRemoveSuggestion, dockProps }) {
   const sidebarRef = useRef(null);
   const l = partyLabels(locale);
 
@@ -196,6 +196,7 @@ export function ListeningParty({ visible, instant, state, dispatch, onClose, tri
     if (!visible) return;
     const escape = event => {
       if (event.key !== 'Escape') return;
+      if (sidebarRef.current?.parentElement?.matches('[data-player-library-dragging]:not([data-player-library-dragging="settling"])')) return;
       // An inline room must not steal Escape from lyrics, effects or title editing.
       if (!sidebarRef.current?.contains(event.target) && !triggerRef.current?.contains(event.target)) return;
       event.preventDefault();
@@ -228,6 +229,7 @@ export function ListeningParty({ visible, instant, state, dispatch, onClose, tri
   return <section id="listening-party-stage" ref={sidebarRef} className="party-sidebar"
     hidden={!visible} aria-hidden={!visible || undefined} inert={!visible ? '' : undefined}
     aria-label={l.title} tabIndex={-1} data-instant={instant ? 'true' : undefined}
+    {...dockProps}
     onKeyDownCapture={event => { if (event.key === 'Tab') event.stopPropagation(); }}>
     <PartySurface state={state} labels={l} user={user} dispatch={dispatch}
       onCreate={onCreate} onJoin={onJoin} onLeave={onLeave} onRetry={onRetry} onLogin={onLogin} onCopy={copy} onClose={close}

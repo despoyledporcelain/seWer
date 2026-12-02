@@ -6,7 +6,7 @@ import { fakeClock, findNode, hookHarness } from './motion-harness.mjs';
 const source = readFileSync(new URL('../src/player-library-shell.jsx', import.meta.url), 'utf8');
 const resizeSource = readFileSync(new URL('../src/player-sidebar-resizer.jsx', import.meta.url), 'utf8');
 
-function grip(side, reduced = false, roomOpen = false, vertical = false) {
+function grip(side, reduced = false, roomOpen = false, vertical = false, party = false) {
   const flights = [];
   const harness = hookHarness(source, { 'framer-motion': { animate(_start, _end, options) {
     const flight = {
@@ -24,7 +24,7 @@ function grip(side, reduced = false, roomOpen = false, vertical = false) {
     style:{ removeProperty() { delete this.translate; } } } : null;
   const panel = {
     offsetWidth:250, parentElement: { clientWidth:900, querySelector: selector => selector === '.player-main' ? main
-      : selector.startsWith('.player-party-panel') ? room : null },
+      : selector === (party ? '[data-player-library-panel]' : '.player-party-panel[data-open="true"]') ? room : null },
     setAttribute: (key, value) => attributes.set(key, value),
     removeAttribute: key => attributes.delete(key),
     style: { setProperty: (key, value) => styles.set(key, value), removeProperty: key => styles.delete(key) },
@@ -32,7 +32,7 @@ function grip(side, reduced = false, roomOpen = false, vertical = false) {
   let captured = null;
   const shell = {
     offsetWidth:234,
-    closest: selector => selector === '[data-player-library-panel]' ? panel : null,
+    closest: selector => selector === (party ? '.player-party-panel' : '[data-player-library-panel]') ? panel : null,
     contains: target => !target.outside,
     focus() {},
     setPointerCapture: id => { captured = id; },
@@ -41,6 +41,7 @@ function grip(side, reduced = false, roomOpen = false, vertical = false) {
   };
   const render = (nextSide, enabled = true, bottom = false) => harness.render(harness.exports.PlayerLibraryShell, {
     side:nextSide, enabled, reduced, bottom, label:'Move sidebar', onSideChange:placement => placements.push(placement),
+    party, children:party ? props => ({ props }) : undefined,
     onBottomChange:vertical ? (docked, instant) => placements.push({ docked, instant }) : undefined,
   }).props;
   const event = (clientX, clientY = 80, pointerId = 1, target = shell) => ({ button:0, clientX, clientY, pointerId, currentTarget:shell, target });
@@ -69,6 +70,19 @@ test('a strong vertical drag docks the list below the player and an upward drag 
   assert.deepEqual(placements.at(-1), { docked:false, instant:false });
   render('right').onKeyDown(key('ArrowDown'));
   assert.deepEqual(placements.at(-1), { docked:true, instant:true });
+});
+
+test('the room swaps sides and stays beside the player on downward gestures', () => {
+  const { props, render, event, key, placements } = grip('left', true, true, false, true);
+  props.onPointerDown(event(100, 80));
+  props.onPointerUp(event(370, 80));
+  assert.deepEqual(placements, ['right']);
+
+  const right = render('right');
+  right.onPointerDown(event(780, 80));
+  right.onPointerUp(event(780, 230));
+  right.onKeyDown(key('ArrowDown'));
+  assert.deepEqual(placements, ['right']);
 });
 
 test('vertical docking cancels if the pointer backs out of the threshold', () => {

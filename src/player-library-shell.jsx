@@ -28,11 +28,13 @@ function stopFlight(preview) {
   preview.flight = null;
 }
 
-function measureDock(shell) {
-  const panel = shell.closest('[data-player-library-panel]');
+function measureDock(shell, party) {
+  const panel = shell.closest(party ? '.player-party-panel' : '[data-player-library-panel]');
   const layout = panel.parentElement;
-  const room = layout.querySelector('.player-party-panel[data-open="true"]');
-  const roomShell = room?.querySelector('.party-sidebar');
+  const other = layout.querySelector(party ? '[data-player-library-panel]' : '.player-party-panel[data-open="true"]');
+  const roomShell = other?.dataset?.side === 'bottom' || (party && !other?.offsetWidth)
+    ? null : other?.querySelector(party ? '.player-library-shell' : '.party-sidebar');
+  const room = roomShell ? other : null;
   return {
     panel, room, main:layout.querySelector('.player-main'),
     mainTravel:panel.offsetWidth - (room?.offsetWidth ?? 0),
@@ -41,7 +43,7 @@ function measureDock(shell) {
   };
 }
 
-export function PlayerLibraryShell({ side, onSideChange, bottom, onBottomChange, label, enabled, partyOpen, reduced = false, children }) {
+export function PlayerLibraryShell({ side, onSideChange, bottom, onBottomChange, label, enabled, partyOpen, party = false, reduced = false, children }) {
   const dragRef = useRef(null);
   const previewRef = useRef(null);
 
@@ -107,7 +109,7 @@ export function PlayerLibraryShell({ side, onSideChange, bottom, onBottomChange,
   function startDrag(event) {
     const shell = event.currentTarget;
     if (!enabled || event.button !== 0 || dragRef.current || !shell.contains(event.target) || event.target.closest(CONTROL)) return;
-    const dock = measureDock(shell);
+    const dock = measureDock(shell, party);
     if (dock.panel.parentElement.querySelector('.player-sidebar-resizer[data-resizing]')) return;
     const { travel } = dock;
     if (travel <= 0 && !onBottomChange) return;
@@ -196,13 +198,19 @@ export function PlayerLibraryShell({ side, onSideChange, bottom, onBottomChange,
     settle(preview);
   }
 
-  return <div className="player-library-shell" data-dockable={enabled || undefined}
-    role={enabled ? 'group' : undefined} tabIndex={enabled ? 0 : undefined} aria-label={enabled ? label : undefined}
-    aria-keyshortcuts={enabled ? 'ArrowLeft ArrowRight ArrowDown ArrowUp Enter Space' : undefined}
-    onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={event => finishDrag(event, true)}
-    onPointerCancel={event => finishDrag(event, false)} onLostPointerCapture={event => finishDrag(event, false)}
-    onDragStart={event => { if (dragRef.current) event.preventDefault(); }}
-    onKeyDown={event => {
+  const dockProps = {
+    'data-dockable':enabled || undefined,
+    role:enabled ? 'group' : undefined,
+    tabIndex:enabled ? 0 : undefined,
+    'aria-label':enabled ? label : undefined,
+    'aria-keyshortcuts':enabled ? 'ArrowLeft ArrowRight ArrowDown ArrowUp Enter Space' : undefined,
+    onPointerDown:startDrag,
+    onPointerMove:moveDrag,
+    onPointerUp:event => finishDrag(event, true),
+    onPointerCancel:event => finishDrag(event, false),
+    onLostPointerCapture:event => finishDrag(event, false),
+    onDragStart:event => { if (dragRef.current) event.preventDefault(); },
+    onKeyDown:event => {
       if (!enabled || event.target !== event.currentTarget) return;
       if (event.key === 'Escape' && dragRef.current) {
         event.preventDefault();
@@ -228,7 +236,8 @@ export function PlayerLibraryShell({ side, onSideChange, bottom, onBottomChange,
         onSideChange(key === 'ArrowLeft' ? 'left' : 'right');
         if (bottom) onBottomChange(false, true);
       }
-    }}>
-    {children}
-  </div>;
+    },
+  };
+  if (party) return children(enabled ? dockProps : undefined);
+  return <div className="player-library-shell" {...dockProps}>{children}</div>;
 }

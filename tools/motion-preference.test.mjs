@@ -284,7 +284,7 @@ test('reverse shared artwork flies for 430ms and live reduction releases its scr
 
 test('settings focus cancels native smooth movement on live reduction while retaining the requested final scroll', () => {
   const normalized = app.replace(/\r\n/g, '\n');
-  const start = normalized.indexOf('  useEffect(() => {\n    if (!visible || sec !== \'playback\'');
+  const start = normalized.indexOf('  useEffect(() => {\n    if (!visible) return;\n    const acrylic =');
   const stop = normalized.indexOf('  /* Материал окна', start);
   assert.ok(start > 0 && stop > start);
   const clock = fakeClock(), scrolls = [], highlight = animationElement(); let reduced = false;
@@ -292,6 +292,7 @@ test('settings focus cancels native smooth movement on live reduction while reta
   const target = { focus: () => {}, getBoundingClientRect: () => ({ top: 150 }), querySelector: () => highlight };
   const harness = hookHarness(`export function Setup() { ${normalized.slice(start, stop)} }`, {}, {
     visible: true, sec: 'playback', crossfadeFocus: 1, handledCrossfadeFocus: { current: 0 },
+    subsection: '', acrylicFocus: 0, handledAcrylicFocus: { current: 0 },
     reduced, reducedMotionNow: () => reduced,
     crossfadeTargetRef: { current: target }, settingsScrollRef: { current: scroller },
     requestAnimationFrame: fn => clock.setTimeout(fn, 16), cancelAnimationFrame: clock.clearTimeout,

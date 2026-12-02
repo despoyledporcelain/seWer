@@ -8,14 +8,22 @@ function readPanel(root, element) {
   return { rect, opacity:opacity == null ? 1 : Number(opacity) };
 }
 
+function readMotionBox(element) {
+  const rect = element.getBoundingClientRect();
+  const kind = element.getAttribute('data-party-motion');
+  if (kind !== 'artist' && kind !== 'title') return { rect };
+  const range = element.ownerDocument.createRange();
+  range.selectNodeContents(element);
+  const line = Array.from(range.getClientRects()).find(box => box.width && box.height);
+  return { rect, line };
+}
+
 // Capture the rendered frame before React switches the grid. This also captures
 // an interrupted flight, so a quick second click reverses without a jump.
 export function snapshotPartyPlayer(root) {
   const motionElements = [...root.querySelectorAll('[data-party-motion]')]
     .filter(element => element.getAttribute('data-party-motion') !== 'art');
-  const elements = new Map(motionElements.map(element => [element, {
-    rect: element.getBoundingClientRect(),
-  }]));
+  const elements = new Map(motionElements.map(element => [element, readMotionBox(element)]));
   const library = root.querySelector('.player-library-shell');
   const libraryPanel = library?.parentElement;
   const artwork = root.querySelector('[data-party-shared-art]');
@@ -64,7 +72,7 @@ export function animatePartyPlayer(snapshot, root, { open, instant, reduced, roo
 
   // Read all final boxes together before starting compositor animations.
   const after = new Map([...snapshot.elements.keys()].filter(element => root.contains(element))
-    .map(element => [element, element.getBoundingClientRect()]));
+    .map(element => [element, readMotionBox(element)]));
   const oldArt = snapshot.artworkRect;
   if (sharedArt && sharedArt === snapshot.artwork && oldArt?.width && oldArt.height && artRect?.width && artRect.height) {
     const dx = oldArt.left - artRect.left;
@@ -77,21 +85,23 @@ export function animatePartyPlayer(snapshot, root, { open, instant, reduced, roo
       ], { duration: open ? 280 : 240, fill:'backwards' });
     }
   }
-  for (const [element, rect] of after) {
-    const { rect: old } = snapshot.elements.get(element);
+  for (const [element, { rect, line }] of after) {
+    const { rect: old, line: oldLine } = snapshot.elements.get(element);
     if (!rect.width || !rect.height || !old.width || !old.height) continue;
     const kind = element.getAttribute('data-party-motion');
     const topLeft = kind === 'surface' || kind === 'seek';
     const isControl = kind === 'control';
     const anchor = kind === 'remaining' ? 1 : topLeft || kind === 'elapsed' ? 0 : .5;
-    const dx = old.left - rect.left + (old.width - rect.width) * anchor;
-    const dy = old.top - rect.top + (isControl ? (old.height - rect.height) / 2 : 0);
-    const sx = topLeft || isControl ? old.width / rect.width : 1;
-    const sy = kind === 'surface' || isControl ? old.height / rect.height : 1;
+    const text = line && oldLine;
+    const dx = text ? oldLine.left - line.left : old.left - rect.left + (old.width - rect.width) * anchor;
+    const dy = text ? oldLine.top - line.top : old.top - rect.top + (isControl ? (old.height - rect.height) / 2 : 0);
+    const sx = text ? oldLine.height / line.height : topLeft || isControl ? old.width / rect.width : 1;
+    const sy = text ? sx : kind === 'surface' || isControl ? old.height / rect.height : 1;
     if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.001 && Math.abs(sy - 1) < 0.001) continue;
+    const origin = text ? { transformOrigin:`${line.left - rect.left}px ${line.top - rect.top}px` } : {};
     play(element, [
-      { translate:`${dx}px ${dy}px`, scale:`${sx} ${sy}` },
-      { translate:'0px 0px', scale:'1 1' },
+      { ...origin, translate:`${dx}px ${dy}px`, scale:`${sx} ${sy}` },
+      { ...origin, translate:'0px 0px', scale:'1 1' },
     ], { duration: open ? 280 : 240 });
   }
 
@@ -102,12 +112,13 @@ export function animatePartyPlayer(snapshot, root, { open, instant, reduced, roo
     const slide = parent.dataset?.side === 'right' ? 16 : bottom ? 0 : -16;
     if (visible) {
       const rect = panel.getBoundingClientRect();
-      const dx = previous ? previous.rect.left - rect.left + (dockChanged && clipped ? (previous.rect.width - rect.width) / 2 : 0) : slide;
-      const dy = previous ? previous.rect.top - rect.top + (dockChanged && clipped ? (previous.rect.height - rect.height) / 2 : 0) : bottom ? 16 : 0;
+      const movedDock = clipped && dockChanged;
+      const dx = previous ? previous.rect.left - rect.left + (movedDock ? (previous.rect.width - rect.width) / 2 : 0) : slide;
+      const dy = previous ? previous.rect.top - rect.top + (movedDock ? (previous.rect.height - rect.height) / 2 : 0) : bottom ? 16 : 0;
       play(panel, [
-        { opacity:dockChanged && clipped ? .72 : previous?.opacity ?? 0, transform:`translate(${dx}px, ${dy}px)` },
+        { opacity:previous?.opacity ?? 0, transform:`translate(${dx}px, ${dy}px)` },
         { opacity:1, transform:'translate(0, 0)' },
-      ], { duration:dockChanged && clipped ? 240 : 200, delay:previous || clipped ? 0 : 40, fill:'backwards' });
+      ], { duration:movedDock ? 240 : 200, delay:previous || clipped ? 0 : 40, fill:'backwards' });
     } else if (previous) {
       // Release layout space immediately and keep the inert panel visible until it fades out.
       const { rect, opacity } = previous;
