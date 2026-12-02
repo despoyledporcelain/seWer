@@ -11,7 +11,7 @@
   --player-muted:color-mix(in oklch, var(--text) 68%, transparent);
   --player-edge:max(16px, var(--radius));
   --player-window-bottom:20px;
-  --player-bottom-dock-height:68px;
+  --player-bottom-dock-height:108px;
   --player-sidebar-default-width:clamp(224px, 28vw, 286px);
   --player-sidebar-min-width:min(184px, 23vw);
   --player-sidebar-max-width:min(420px, 54vw);

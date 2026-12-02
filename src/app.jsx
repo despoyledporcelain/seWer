@@ -6643,7 +6643,7 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
           {/* миниплеер остаётся на месте и при паузе; навигация не смещается */}
           <div className="topbar-left">
             <div className="topbar-box">
-              <NavIcon label={t('nav_settings')} active={navActive==='settings'} onClick={()=>onNav('settings')}
+              <NavIcon label={t('nav_settings')} active={navActive==='settings'} onClick={()=>onNav('settings')} size={32}
                 icon={<img src="../assets/settings.png" style={{width:17,height:17,filter:'brightness(0) invert(1)',display:'block'}}/>}/>
             </div>
             {scAuth && !hideSource && (
@@ -8330,6 +8330,27 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         {tintMode !== 'off' && <MiniSlider label={t('cover_tint')} value={settings.coverTint ?? 0} min={0} max={1} step={0.02}
           display={settings.coverTint > 0 ? `${Math.round(settings.coverTint * 100)}%` : t('cover_tint_off')}
           onChange={v => set('coverTint', v)}/>}
+      </Card>
+      <Card title={t('cover_effect')}>
+        <div className="settings-cover-preview">
+          <AlbumArt track={currentTrack} radius={12} instant={reduced}/>
+          <div className="settings-cover-preview-caption">
+            <div>{t('cover_preview')}</div>
+            <span>{currentTrack?.coverUrl ? currentTrack.title : t('cover_preview_empty')}</span>
+          </div>
+        </div>
+        <Row label={t('window_effect')} wrap last={!coverAcrylic}>
+          <Segmented label={t('cover_effect')} value={coverAcrylic ? 'acrylic' : 'off'}
+            options={[
+              { v:'off', label:t('window_effect_off') },
+              { v:'acrylic', label:t('window_effect_acrylic') },
+            ]}
+            onChange={value => onSettings(s => ({ ...s, coverEffect:value }))}/>
+        </Row>
+        <Disclosure open={coverAcrylic}>
+          <MiniSlider label={t('window_transparency')} value={coverTransparencyOf(settings)} min={0} max={MAX_ACRYLIC_TRANSPARENCY}
+            display={`${coverTransparencyOf(settings)}%`} onChange={v => onSettings(s => ({ ...s, coverTransparency:v }))}/>
+        </Disclosure>
       </Card>
       <Card title={t('cover_effect')}>
         <div className="settings-cover-preview">
