@@ -217,6 +217,7 @@ test('playback settings keep crossfade, speed and pitch; EQ remains only in the 
   const playback = app.slice(app.indexOf('    playback: ('), app.indexOf('    lyrics: (', app.indexOf('    playback: (')));
   for (const key of ['speed', 'pitch', 'hold_pitch']) assert.ok(playback.includes(`t('${key}')`));
   assert.ok(playback.includes('<CrossfadeControls settings={settings} onSettings={onSettings}/>'));
+  assert.ok(playback.indexOf('<CrossfadeControls') < playback.indexOf("t('speed_pitch')"));
   assert.equal(playback.includes('eq'), false);
   assert.equal((playback.match(/<Card/g) || []).length, 1);
   assert.ok(app.slice(app.indexOf('function FxPanel('), app.indexOf('/* ── HomeCard')).includes('<EqFader'));
@@ -227,6 +228,54 @@ test('playback settings keep crossfade, speed and pitch; EQ remains only in the 
     assert.ok(crossfade.includes(`t('${key}')`));
   }
   assert.ok(app.includes('crossfadeSettings(settings).seconds > 0,'));
+});
+
+test('library settings put SoundCloud before the local music folder', () => {
+  const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
+  const start = app.indexOf('    account: (<>');
+  const library = app.slice(start, app.indexOf('    playback: (<>', start));
+  assert.match(library, /^    account: \(<>\s*<Card title="SoundCloud">/);
+  assert.ok(library.includes("t('card_local')"));
+});
+
+test('Standard absorbs Old and applying presets preserves unrelated settings', () => {
+  const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
+  const start = app.indexOf('const THEME_BG_MODES =');
+  const end = app.indexOf('/* Фон оболочки', start);
+  const theme = transformSync(`${app.slice(start, end)}
+    export { THEME_PRESETS, cleanTheme, cleanUserThemes, themeBackgroundColor, applyThemePreset };`, { format: 'cjs' }).code;
+  const context = {
+    module: { exports: {} },
+    hexOr: (value, fallback) => /^#[0-9a-f]{6}$/i.test(value) ? value : fallback,
+    clampNum: (value, min, max) => Math.max(min, Math.min(max, value)),
+  };
+  vm.runInNewContext(theme, context);
+  const { THEME_PRESETS, cleanTheme, cleanUserThemes, themeBackgroundColor, applyThemePreset } = context.module.exports;
+  assert.equal(THEME_PRESETS.map(preset => preset.id).join(','), 'default,cover,mica,acrylic');
+  const [standard, cover, mica, acrylic] = THEME_PRESETS;
+  const original = { windowEffect: 'mica', accentMode: 'cover', coverTransparency: 15, volume: 0.37 };
+  const standardSettings = applyThemePreset(original, standard);
+  const flat = cleanTheme({ preset: 'old', surfaceStyle: 'flat' });
+  assert.deepEqual(flat, standardSettings.theme);
+  assert.equal(cleanTheme({ preset: 'default', surfaceStyle: 'cards' }).surfaceStyle, 'flat');
+  assert.equal(standardSettings.accentMode, 'off');
+  assert.equal(standardSettings.windowEffect, 'off');
+  assert.equal(standardSettings.coverTransparency, 15);
+  assert.equal(themeBackgroundColor(flat), '#07070a');
+  const [saved] = cleanUserThemes([{ id: 'custom', name: 'Old custom', v: { ...flat, preset: null } }]);
+  assert.equal(saved.v.surfaceStyle, 'flat');
+  assert.equal(applyThemePreset({ ...original, userThemes: [saved] }, saved).theme.preset, 'custom');
+  assert.equal(applyThemePreset(standardSettings, cover).accentMode, 'cover');
+  const micaSettings = applyThemePreset(original, mica);
+  assert.equal(micaSettings.windowEffect, 'mica');
+  assert.equal(micaSettings.coverTintMode, 'accent');
+  assert.equal(micaSettings.accentMode, 'off');
+  const acrylicSettings = applyThemePreset(original, acrylic);
+  assert.equal(acrylicSettings.windowEffect, 'acrylic');
+  assert.equal(acrylicSettings.coverEffect, 'acrylic');
+  assert.equal(acrylicSettings.coverTransparency, 40);
+  assert.equal(acrylicSettings.volume, 0.37);
+  assert.equal(themeBackgroundColor(cleanTheme({ bgMode: 'color', bgColor: '#283947' })), '#283947');
 });
 
 test('disclosures animate their first opening after the content was hidden', () => {

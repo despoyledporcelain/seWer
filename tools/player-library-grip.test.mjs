@@ -278,7 +278,7 @@ test('a press without movement leaves the panel in place and keyboard placement 
 
 test('only free areas inside the enabled panel can start a drag', () => {
   const { props, render, event, key, shell, styles, placements } = grip('right');
-  for (const control of ['button', 'input', '[role="slider"]', '.player-library-search', '[data-tooltip]']) {
+  for (const control of ['button', 'input', '[role="slider"]', '[role="switch"]', '.player-library-search', '[data-no-sidebar-drag]']) {
     const target = { closest: selector => selector.split(', ').includes(control) ? target : null };
     props.onPointerDown(event(785, 80, 1, target));
     assert.equal(shell.hasPointerCapture(1), false);

@@ -385,12 +385,11 @@ test('track waveform entrance follows the player reveal and both color layers re
 test('progress clips the track waveform at the decoder position and keeps seeking available', () => {
   const begin = app.indexOf('function ProgressBar('), end = app.indexOf('const MENU_VARIANTS', begin);
   assert.ok(begin > 0 && end > begin);
-  const clock = fakeClock(), seeks = [], body = {};
+  const clock = fakeClock(), seeks = [];
   const harness = hookHarness(`${app.slice(begin, end)}\nexport { ProgressBar };`, {}, {
     useReducedMotion: () => true, isFineHover: event => isFineHover(event, () => ({ matches: true })),
     fmt: String, requestAnimationFrame: fn => clock.setTimeout(fn, 16), cancelAnimationFrame: clock.clearTimeout,
-    document: { body, addEventListener() {}, removeEventListener() {} },
-    createPortal: (node, target) => { assert.equal(target, body); return node; },
+    document: { addEventListener() {}, removeEventListener() {} },
     ResizeObserver: class { constructor(callback) { this.callback = callback; } observe(el) { el.offsetWidth = 100; this.callback(); } disconnect() {} },
   });
   const props = { progressRef: { current: 0.75 }, audioRef: { current: { duration: 100, currentTime: 75 } },
@@ -406,15 +405,11 @@ test('progress clips the track waveform at the decoder position and keeps seekin
   hit.props.onPointerEnter({ pointerType: 'mouse' }); tree = harness.render(harness.exports.ProgressBar, props);
   const rail = findNode(tree, node => node.props?.className === 'player-wave-track');
   rail.ref.current.getBoundingClientRect = () => ({ left: 180, width: 100 });
-  hit.props.onPointerMove({ pointerType:'mouse', clientX:205, currentTarget:{ getBoundingClientRect: () => ({ top:510 }) } });
-  tree = harness.render(harness.exports.ProgressBar, props);
-  const tooltip = findNode(tree, node => node.props?.className === 'player-progress-tooltip');
-  assert.equal(tooltip.props.style.left, 205);
-  assert.equal(tooltip.props.style.top, 506);
-  assert.equal(tooltip.props.children, '25');
+  assert.equal(hit.props.onPointerMove, undefined);
+  assert.equal(findNode(tree, node => node.props?.className === 'player-wave').props['data-hover'], true);
   hit.props.onPointerLeave();
   tree = harness.render(harness.exports.ProgressBar, props);
-  assert.equal(findNode(tree, node => node.props?.className === 'player-progress-tooltip'), null);
+  assert.equal(findNode(tree, node => node.props?.className === 'player-wave').props['data-hover'], false);
   hit.props.onMouseDown({ clientX: 205 }); tree = harness.render(harness.exports.ProgressBar, props);
   assert.deepEqual(seeks, [0.25]); assert.equal(rail.props['data-motion-position'], '');
   let keyHandled = false;
@@ -1060,8 +1055,9 @@ test('reduced smooth-position retains true slider fractions and cancels its spat
   });
   const result = harness.render(harness.exports.useSmoothPosition, 6, -12, 12, { current: false });
   assert.equal(result.position, target); assert.equal(target.value, 0.75); assert.deepEqual(jumps, [0.75]);
-  assert.match(app, /left: on \? 19 : 3\.5/); assert.match(app, /left: th\.accentGrad \? 16 : 3/);
-  assert.match(css, /\[role="switch"\] > div \{ transition:none !important; \}/);
+  assert.match(app, /<Switch label=\{t\('accent_second'\)\} on=\{th\.accentGrad\}/);
+  assert.match(css, /\.settings-switch\[aria-checked="true"\] \.settings-switch-thumb \{[^}]*transform:translateX\(18px\);/);
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\) \{\s*\.settings-action, \.settings-segment, \.settings-switch, \.settings-switch-thumb \{ transition:none; \}/);
   const rule = css.match(/\[data-motion-position\] \{([^}]+)\}/)?.[1];
   assert.ok(rule); assert.doesNotMatch(rule, /transform\s*:|left\s*:|top\s*:|width\s*:/);
   assert.doesNotMatch(css, /\.smooth-slider-(?:fill|thumb)[^{}]*\{[^}]*transform:none/);

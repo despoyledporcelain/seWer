@@ -46,6 +46,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # Версия 0.61 — та же, что тянет tauri: в дереве и так пять версий
 # windows-sys, и лишняя шестая только раздувает сборку.
 windows-version = "0.1"
+webview2-com = "0.39"
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Storage_FileSystem",
@@ -57,6 +58,7 @@ windows-sys = { version = "0.61", features = [
 
 windows = { version = "0.62", features = [
   "Win32_System_Com",
+  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }

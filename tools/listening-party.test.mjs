@@ -18,6 +18,7 @@ const jsx = transformSync(source, { loader: 'jsx', format: 'cjs' }).code;
 function componentContext(react = React, extras = {}) {
   const context = { module: { exports: {} }, require: name => {
     if (name === 'react') return react;
+    if (name === './MotionIcon.jsx') return () => null;
     if (name === './listening-party.js') return model;
     // Pure JSX/SSR checks inspect the ref only; the real hook has its own lifecycle tests.
     if (name === './use-motion-feedback.js') return { useSuccessFeedback: () => ({ current: null }) };
@@ -548,12 +549,21 @@ test('the room view keeps real progress under the artwork and the lower controls
   assert.doesNotMatch(source, /createPortal|new Audio|AudioContext|\.play\(|setIsPlaying|scFetch|WebSocket|fetch\(/);
 });
 
+test('the main content reserves the space below the titlebar even with no track loaded', () => {
+  const styles = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  const root = styles.match(/^\s*#root\s*\{([^}]+)\}/m)?.[1];
+  assert.ok(root, 'The player needs a sized containing block below the titlebar');
+  assert.match(root, /position:\s*relative/);
+  assert.match(root, /(?:^|;)\s*flex:\s*1\s*;/);
+  assert.match(styles, /#app-shell\.lyrics-fullscreen-open > #root\s*\{/);
+});
+
 test('Studio V2 leads the right-hand sidebar and both layouts use the original skip icons', () => {
   const start = app.indexOf('className="player-main"');
   assert.ok(start > 0 && app.indexOf('id="player-library-panel"', start) > start);
   const stage = app.slice(start, app.indexOf('</PartyPlayerLayout>', start));
-  assert.match(stage, /onClick=\{handlePrev\}[^>]*>\s*<span className="player-skip-icon player-skip-back"/);
-  assert.match(stage, /onClick=\{handleNext\}[^>]*>\s*<span className="player-skip-icon player-skip-next"/);
+  assert.match(stage, /onClick=\{handlePrev\}[^>]*>\s*<MotionIcon name="player\/previous"/);
+  assert.match(stage, /onClick=\{handleNext\}[^>]*>\s*<MotionIcon name="player\/next"/);
   assert.match(playerCss, /\.player-skip-back\s*\{[^}]*url\('\/assets\/rewind\.png'\)/);
   assert.match(playerCss, /\.player-skip-next\s*\{[^}]*url\('\/assets\/forward\.png'\)/);
   for (const control of ['like', 'shuffle', 'repeat', 'lyrics']) {
@@ -578,7 +588,7 @@ test('the heart keeps its place and reads the incoming SoundCloud track during a
   ];
   const TransportButton = () => null;
   for (const state of states) {
-    const context = { ...state, module:{ exports:{} }, React, TransportButton, LikeHeart:() => null,
+    const context = { ...state, module:{ exports:{} }, React, TransportButton, MotionIcon:() => null,
       likedIds:new Set([incoming.id]), t:key => key };
     vm.runInNewContext(code, context);
     const button = context.module.exports;
@@ -646,7 +656,7 @@ test('artist and title visibility follows player state even when metadata remoun
       assert.ok(html.includes('a favourite song'));
       assert.ok(html.includes('a favourite artist'));
     }
-    assert.equal((html.match(/data-tooltip-overflow-only/g) || []).length, 2);
+    assert.doesNotMatch(html, /data-tooltip|\stitle=/);
     assert.doesNotMatch(html, /player-track-loading|player_loading/);
     assert.match(html, /class="player-info-artist" data-lyrics-meta-anchor="artist"/);
   }

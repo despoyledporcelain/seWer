@@ -3,48 +3,187 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import * as lifecycle from '../src/motion-lifecycle.js';
 import { queueTrackKey } from '../src/playback-queue.js';
+import * as queueReorder from '../src/queue-reorder-motion.js';
 import { hookHarness, animationElement, findNode } from './motion-harness.mjs';
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const feedbackHook = readFileSync(new URL('../src/use-motion-feedback.js', import.meta.url), 'utf8');
 
-test('queue pointer capture reorders by the row under the pointer and cancels without a move', () => {
+test('the About emblem tracks a captured drag and resets it on release, cancellation or blur', () => {
+  const source = readFileSync(new URL('../src/about-emblem.jsx', import.meta.url), 'utf8');
+  const logo = '../src-tauri/icons/128x128@2x.png';
+  const harness = hookHarness(source, { './motion-lifecycle.js':lifecycle, [logo]:logo });
+  let captured;
+  const button = {
+    dataset:{}, offsetWidth:112,
+    setPointerCapture:id => { captured = id; },
+    hasPointerCapture:id => captured === id,
+    releasePointerCapture:() => { captured = undefined; },
+  };
+  const event = { isPrimary:true, button:0, pointerId:7, clientX:60, clientY:60, currentTarget:button };
+  const render = reduced => harness.render(harness.exports.AboutEmblem, { label:'seWer', reduced });
+  let tree = render(false);
+  const control = () => findNode(tree, node => node.type === 'button').props;
+  const object = () => findNode(tree, node => node.props?.className === 'about-emblem-object').ref.current;
+  const artwork = () => findNode(tree, node => node.type === 'img');
+  assert.equal(artwork().props.src, logo);
+
+  control().onPointerDown(event);
+  assert.equal(captured, 7);
+  control().onPointerMove({ ...event, clientX:220, clientY:-80 });
+  assert.equal(object().style.transform, 'translate(10px, -7px) rotate(9deg)');
+  control().onPointerUp(event);
+  assert.equal(captured, undefined);
+  assert.equal(button.dataset.held, undefined);
+  assert.equal(object().style.transform, '');
+  control().onClick({ detail:1 });
+  const image = artwork().ref.current;
+  assert.equal(image.calls.length, 0);
+
+  control().onPointerDown(event);
+  control().onPointerCancel(event);
+  control().onPointerDown(event);
+  control().onBlur(event);
+  assert.equal(button.dataset.held, undefined);
+  control().onClick({ detail:0 });
+  assert.equal(image.calls.length, 1);
+  const pulse = image.calls[0];
+  assert.equal(pulse.frames[1].transform, 'scale(0.97)');
+  image.visibleTransform = 'matrix(0.98, 0, 0, 0.98, 0, 0)';
+  control().onClick({ detail:0 });
+  assert.equal(pulse.cancelled, true);
+  const secondPulse = image.calls.at(-1);
+  assert.equal(secondPulse.frames[0].transform, image.visibleTransform);
+
+  tree = render(true);
+  assert.equal(secondPulse.cancelled, true);
+  control().onPointerDown(event);
+  control().onPointerMove({ ...event, clientX:80 });
+  assert.equal(object().style.transform, '');
+  control().onLostPointerCapture(event);
+  control().onClick({ detail:0 });
+  const reducedFeedback = image.calls.at(-1);
+  assert.ok(reducedFeedback.frames.every(frame => frame.transform === undefined));
+  assert.equal(reducedFeedback.frames.at(-1).opacity, 1);
+  harness.unmount();
+  assert.equal(reducedFeedback.cancelled, true);
+});
+
+test('queue pointer capture opens the destination gap, commits on release and clears a cancelled drag', () => {
   const source = readFileSync(new URL('../src/playback-queue.jsx', import.meta.url), 'utf8');
-  let hit, captured;
-  const document = { elementFromPoint: () => hit };
+  let captured;
   const harness = hookHarness(source + '\nexport { QueueRows };', {
-    './playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {},
-  }, { document });
+    './playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, './MotionIcon.jsx': () => null,
+    './queue-reorder-motion.js': queueReorder, 'react-dom': { flushSync: commit => commit() },
+  });
   const items = [1, 2, 3].map(id => ({ track: { id } }));
   const moves = [];
-  const render = () => harness.render(harness.exports.QueueRows, { items, limit: 3, group: 'source', t: key => key,
+  const tree = harness.render(harness.exports.QueueRows, { items, limit: 3, group: 'source', t: key => key,
+    reduced: true,
     onMove: (...args) => moves.push(args) });
-  let tree = render();
   const list = tree.ref.current;
   list.closest = () => null;
-  list.children = items.map(({ track }) => ({
-    dataset: { queueRowKey: `source:${track.id}:0` }, parentElement: list, closest() { return this; },
-  }));
+  list.getBoundingClientRect = () => ({ top: 0, bottom: 126, left: 0, right: 200 });
+  list.children = items.map((_, index) => {
+    const row = animationElement();
+    row.offsetTop = 42 * index;
+    row.offsetHeight = 42;
+    row.style.removeProperty = property => { delete row.style[property]; };
+    row.setAttribute = (name, value) => { row[name] = value; };
+    row.removeAttribute = name => { delete row[name]; };
+    return row;
+  });
   const grip = () => findNode(tree, node => node.props?.className === 'queue-icon-button queue-grip').props;
   const event = { pointerId: 7, button: 0, clientX: 10, clientY: 25,
     currentTarget: { setPointerCapture: id => { captured = id; } } };
 
   grip().onPointerDown(event);
   assert.equal(captured, 7);
-  hit = list.children[2];
   grip().onPointerMove({ ...event, clientY: 110 });
-  tree = render();
-  assert.ok(findNode(tree, node => node.props?.['data-drop'] === 'after'));
+  assert.equal(list.children[0]['data-dragging'], '');
+  assert.equal(list.children[0].style.translate, '0px 84px');
+  assert.equal(list.children[1].style.translate, '0px -42px');
+  assert.equal(list.children[2].style.translate, '0px -42px');
+  assert.deepEqual(moves, []);
   grip().onPointerUp({ ...event, clientY: 110 });
   assert.deepEqual(moves, [[items[0], items[2], 2]]);
+  assert.ok(list.children.every(row => row.style.translate === undefined));
 
   grip().onPointerDown(event);
   grip().onPointerMove({ ...event, clientY: 110 });
+  grip().onPointerMove({ ...event, clientY: 31 });
+  assert.equal(list.children[1].style.translate, undefined);
+  assert.equal(list.children[2].style.translate, undefined);
   grip().onPointerCancel(event);
   grip().onPointerUp({ ...event, clientY: 110 });
-  tree = render();
-  assert.equal(findNode(tree, node => node.props?.['data-drop'] != null), null);
+  assert.ok(list.children.every(row => row['data-dragging'] === undefined && row.style.translate === undefined));
   assert.equal(moves.length, 1);
+
+  grip().onPointerDown(event);
+  grip().onPointerMove({ ...event, clientY: 110 });
+  grip().onPointerUp({ ...event, clientY: 110, clientX: 220 });
+  assert.equal(moves.length, 1);
+});
+
+test('queue release springs from the painted positions after the DOM order changes', () => {
+  const motionSource = readFileSync(new URL('../src/queue-reorder-motion.js', import.meta.url), 'utf8');
+  const flights = [];
+  const motion = hookHarness(motionSource, {
+    'framer-motion': { animate: (_, __, options) => {
+      const flight = { ...options, stop() { this.stopped = true; } };
+      flights.push(flight);
+      return flight;
+    } },
+  }).exports;
+  const source = readFileSync(new URL('../src/playback-queue.jsx', import.meta.url), 'utf8');
+  const harness = hookHarness(source + '\nexport { QueueRows };', {
+    './playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, './MotionIcon.jsx': () => null,
+    './queue-reorder-motion.js': motion, 'react-dom': { flushSync: commit => commit() },
+  });
+  let items = [1, 2, 3].map(id => ({ track: { id } }));
+  const render = () => harness.render(harness.exports.QueueRows, { items, limit: 3, group: 'source', t: key => key,
+    onMove: (from, to, offset) => {
+      assert.equal(from, items[0]);
+      assert.equal(to, items[1]);
+      assert.equal(offset, 1);
+      list.children = [neighbor, picked, last];
+      neighbor.offsetTop = 0;
+      picked.offsetTop = 42;
+      items = [to, from, items[2]];
+      render();
+    },
+  });
+  const tree = render();
+  const list = tree.ref.current;
+  list.closest = () => null;
+  list.getBoundingClientRect = () => ({ top: 0, bottom: 126, left: 0, right: 200 });
+  const [picked, neighbor, last] = list.children = items.map((_, index) => {
+    const row = animationElement();
+    row.offsetTop = index * 42;
+    row.offsetHeight = 42;
+    row.style.removeProperty = property => { delete row.style[property]; };
+    row.setAttribute = (name, value) => { row[name] = value; };
+    row.removeAttribute = name => { delete row[name]; };
+    return row;
+  });
+  const grip = findNode(tree, node => node.props?.className === 'queue-icon-button queue-grip').props;
+  const event = { pointerId: 7, button: 0, clientX: 10, clientY: 20,
+    currentTarget: { setPointerCapture() {} } };
+  grip.onPointerDown(event);
+  grip.onPointerMove({ ...event, clientY: 50 });
+  const push = flights[0];
+  assert.equal(push.type, 'spring');
+  push.onUpdate(0.5);
+  assert.equal(neighbor.style.translate, '0px -21px');
+  assert.equal(picked.style.translate, '0px 30px');
+
+  grip.onPointerUp({ ...event, clientY: 50 });
+  assert.equal(push.stopped, true);
+  assert.deepEqual(items.map(item => item.track.id), [2, 1, 3]);
+  assert.equal(picked.style.translate, '0px -12px');
+  assert.equal(neighbor.style.translate, '0px 21px');
+  for (const flight of flights.slice(1)) flight.onComplete();
+  assert.ok(list.children.every(row => row.style.translate === undefined));
 });
 
 test('queue promotes the actual upcoming row and cancels the handoff when reduced motion turns on', () => {

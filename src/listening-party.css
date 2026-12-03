@@ -7,11 +7,14 @@
 .party-trigger {
   position:relative; display:flex; align-items:center; justify-content:center;
   width:var(--topbar-button-size); height:var(--topbar-button-size);
-  flex-shrink:0; border:0; border-radius:10px;
+  flex-shrink:0; border:0; border-radius:var(--topbar-button-radius);
   background:transparent; color:rgba(237,237,244,.46);
   color:color-mix(in oklch, var(--text) 46%, transparent);
   cursor:pointer; -webkit-app-region:no-drag;
   transition:color 160ms ease, background-color 160ms ease, transform 120ms cubic-bezier(.23,1,.32,1);
+}
+.party-trigger > .party-icon {
+  width:var(--topbar-icon-size); height:var(--topbar-icon-size);
 }
 .party-trigger[aria-expanded="true"] { color:var(--text); background:rgba(var(--accent-rgb),.11); }
 .party-trigger[data-room="true"]::after {

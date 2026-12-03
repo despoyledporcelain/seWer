@@ -1,5 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import MotionIcon from './MotionIcon.jsx';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { queueTrackKey } from './playback-queue.js';
+import { moveQueueRow, queueDropIndex, resetQueueRow, ROW_REST, stopQueueRow } from './queue-reorder-motion.js';
 import { QueueTrackMotion } from './queue-track-motion.jsx';
 import './playback-queue.css';
 
@@ -14,6 +17,7 @@ const iconPaths = {
 };
 
 export function QueueIcon({ name, size = 16 }) {
+  if (['add', 'next', 'grip', 'close'].includes(name)) return <MotionIcon name={'queue/queue-' + name} size={size}/>;
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24"
     fill="none" stroke="currentColor" strokeWidth={name === 'grip' ? 2.8 : 1.65} strokeLinecap="round" strokeLinejoin="round">
     <path d={iconPaths[name]}/>
@@ -33,17 +37,16 @@ function TrackDetails({ track, t }) {
       </span>}
     </span>
     <span className="queue-track-text">
-      <strong data-tooltip={title}>{title}</strong>
-      {track.artist && <span data-tooltip={track.artist}>{track.artist}</span>}
+      <strong>{title}</strong>
+      {track.artist && <span>{track.artist}</span>}
     </span>
   </>;
 }
 
-function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group }) {
+function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group, active = true, reduced = false }) {
   const listRef = useRef(null);
   const drag = useRef(null);
-  const [dragKey, setDragKey] = useState(null);
-  const [dropLine, setDropLine] = useState(null);
+  const settling = useRef([]);
   const occurrences = new Map();
   const rows = items.slice(0, limit).map(item => {
     const id = item.id ?? item.track.path ?? item.track.id;
@@ -52,57 +55,99 @@ function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group })
     return { key: `${group}:${id}:${occurrence}`, item };
   });
   const reorderable = !!onMove && items.length > 1;
+  const rowOrder = JSON.stringify(rows.map(row => row.key));
 
-  useEffect(() => () => {
-    if (drag.current?.frame) cancelAnimationFrame(drag.current.frame);
+  function clearMotion() {
+    const pointer = drag.current;
     drag.current = null;
-  }, []);
-
-  function hitRow(x, y) {
-    const row = document.elementFromPoint(x, y)?.closest('[data-queue-row-key]');
-    return row?.parentElement === listRef.current ? row : null;
+    if (pointer?.frame) cancelAnimationFrame(pointer.frame);
+    if (pointer?.grip.hasPointerCapture(pointer.id)) pointer.grip.releasePointerCapture(pointer.id);
+    pointer?.slots.forEach(resetQueueRow);
+    settling.current.forEach(resetQueueRow);
+    settling.current = [];
   }
 
-  function updateDrag() {
-    const pointer = drag.current;
-    const list = listRef.current;
-    if (!pointer || !list) return;
-    const target = hitRow(pointer.x, pointer.y);
-    const children = Array.from(list.children);
-    const from = children.findIndex(row => row.dataset.queueRowKey === pointer.key);
-    const to = children.indexOf(target);
-    const key = from >= 0 && to >= 0 && from !== to ? target.dataset.queueRowKey : null;
-    const edge = to > from ? 'after' : 'before';
-    setDropLine(previous => {
-      if (!key) return null;
-      return previous?.key === key && previous.edge === edge ? previous : { key, edge };
-    });
+  useLayoutEffect(() => clearMotion, [active, reduced, rowOrder]);
 
-    const scroll = list.closest('.queue-body');
-    if (pointer.frame || !scroll || from < 0) return;
-    const box = scroll.getBoundingClientRect();
-    if (pointer.x < box.left || pointer.x > box.right || pointer.y < box.top || pointer.y > box.bottom) return;
-    const step = pointer.y < box.top + 24 ? -7 : pointer.y > box.bottom - 24 ? 7 : 0;
+  function startDrag(event, index) {
+    if (event.button !== 0 || drag.current || !active) return;
+    const list = listRef.current;
+    const grip = event.currentTarget;
+    clearMotion();
+    const slots = Array.from(list.children, element => ({
+      element, top: element.offsetTop, height: element.offsetHeight, pose: ROW_REST, target: ROW_REST,
+    }));
+    grip.setPointerCapture(event.pointerId);
+    drag.current = {
+      id: event.pointerId, grip, slots, from: index, to: index, frame: 0, moved: false,
+      x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY,
+      grabOffset: event.clientY - list.getBoundingClientRect().top - slots[index].top,
+      scroll: list.closest('.queue-body'),
+    };
+  }
+
+  function updateDrag(pointer, autoScroll = true) {
+    const { slots, from, scroll, x, y } = pointer;
+    const listBox = listRef.current.getBoundingClientRect();
+    const box = scroll?.getBoundingClientRect() ?? listBox;
+    const inside = x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+    const picked = slots[from];
+    const rawTop = y - listBox.top - pointer.grabOffset;
+    const clampedTop = Math.max(slots[0].top, Math.min(slots.at(-1).top, rawTop));
+    const overshoot = rawTop - clampedTop;
+    const lateral = x - pointer.startX;
+    const loosen = distance => 12 * distance / (12 + Math.abs(distance));
+    const lean = loosen(rawTop - picked.top) * 0.045;
+    moveQueueRow(picked, {
+      x: reduced ? 0 : loosen(lateral),
+      y: clampedTop - picked.top + (reduced ? 0 : loosen(overshoot)),
+      tilt: reduced ? 0 : loosen(lateral) * 0.14 + lean,
+      lift: reduced ? 0 : 1,
+    }, true);
+
+    const overList = inside && y >= listBox.top && y <= listBox.bottom;
+    pointer.to = overList ? queueDropIndex(slots, from, rawTop) : from;
+    for (const [index, slot] of slots.entries()) {
+      if (index === from) continue;
+      const direction = index > from && index <= pointer.to ? -1 : index < from && index >= pointer.to ? 1 : 0;
+      const shift = slots[index + direction].top - slot.top;
+      if (shift !== slot.target.y) moveQueueRow(slot, shift ? { ...ROW_REST, y: shift } : ROW_REST, reduced);
+    }
+
+    if (!autoScroll || pointer.frame || !scroll || !inside) return;
+    const step = y < box.top + 24 ? -7 : y > box.bottom - 24 ? 7 : 0;
     if (!step || (step < 0 ? scroll.scrollTop <= 0 : scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 1)) return;
     pointer.frame = requestAnimationFrame(() => {
       pointer.frame = 0;
       scroll.scrollTop += step;
-      updateDrag();
+      updateDrag(pointer);
     });
   }
 
   function finishDrag(event, commit) {
     const pointer = drag.current;
     if (!pointer || pointer.id !== event.pointerId) return;
-    drag.current = null;
     if (pointer.frame) cancelAnimationFrame(pointer.frame);
-    setDragKey(null);
-    setDropLine(null);
-    if (!commit || (!pointer.moved && Math.abs(event.clientY - pointer.start) < 4)) return;
-    const from = rows.findIndex(row => row.key === pointer.key);
-    const target = hitRow(event.clientX, event.clientY);
-    const to = rows.findIndex(row => row.key === target?.dataset.queueRowKey);
-    if (from >= 0 && to >= 0 && from !== to) onMove(rows[from].item, rows[to].item, to - from);
+    if (commit && pointer.moved) {
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
+      updateDrag(pointer, false);
+    }
+    drag.current = null;
+    if (!pointer.moved) return;
+    const { from, to, slots } = pointer;
+    const moving = slots.filter(row => row.pose !== ROW_REST || row.flight);
+    moving.forEach(stopQueueRow);
+    const before = listRef.current.getBoundingClientRect().top;
+    if (commit && from !== to) flushSync(() => onMove(rows[from].item, rows[to].item, to - from));
+    const after = listRef.current.getBoundingClientRect().top;
+    settling.current = moving;
+    for (const row of moving) {
+      // Rebase the painted position against the new DOM slot before it springs to rest.
+      const y = row.pose.y + row.top - row.element.offsetTop + before - after;
+      if (!reduced) moveQueueRow(row, { ...row.pose, y }, true);
+      moveQueueRow(row, ROW_REST, reduced);
+    }
   }
 
   return <ol className="queue-list" ref={listRef}>
@@ -110,30 +155,25 @@ function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group })
       const title = item.track.title || t('track_untitled');
       const playLabel = `${t('playback_play')} · ${title}`;
       return <li key={key} className="queue-row" data-queue-row-key={key}
-        data-queue-track-key={queueTrackKey(item.track)} data-dragging={dragKey === key || undefined}
-        data-drop={dropLine?.key === key ? dropLine.edge : undefined}>
-        <button type="button" className="queue-track-button" data-tooltip={playLabel} aria-label={playLabel}
+        data-queue-track-key={queueTrackKey(item.track)}>
+        <button type="button" className="queue-track-button" aria-label={playLabel}
           disabled={locked} onClick={() => onPlay(item, index)}>
           <TrackDetails track={item.track} t={t}/>
         </button>
         {reorderable && <button type="button" className="queue-icon-button queue-grip"
-          data-tooltip={t('queue_reorder')} aria-label={`${t('queue_reorder')} · ${title}`} aria-keyshortcuts="ArrowUp ArrowDown"
-          onPointerDown={event => {
-            if (event.button !== 0 || drag.current) return;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            drag.current = { id: event.pointerId, key, start: event.clientY, frame: 0, moved: false };
-          }}
+          aria-label={`${t('queue_reorder')} · ${title}`} aria-keyshortcuts="ArrowUp ArrowDown"
+          onPointerDown={event => startDrag(event, index)}
           onPointerMove={event => {
             const pointer = drag.current;
             if (!pointer || pointer.id !== event.pointerId) return;
             if (!pointer.moved) {
-              if (Math.abs(event.clientY - pointer.start) < 4) return;
+              if (Math.abs(event.clientY - pointer.startY) < 4) return;
               pointer.moved = true;
-              setDragKey(key);
+              pointer.slots[pointer.from].element.setAttribute('data-dragging', '');
             }
             pointer.x = event.clientX;
             pointer.y = event.clientY;
-            updateDrag();
+            updateDrag(pointer);
           }}
           onPointerUp={event => finishDrag(event, true)}
           onPointerCancel={event => finishDrag(event, false)}
@@ -150,7 +190,7 @@ function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group })
               if (grip.isConnected && document.activeElement === document.body) grip.focus({ preventScroll: true });
             });
           }}><QueueIcon name="grip" size={15}/></button>}
-        {onRemove && <button type="button" className="queue-icon-button queue-remove" data-tooltip={t('queue_remove')}
+        {onRemove && <button type="button" className="queue-icon-button queue-remove"
           aria-label={`${t('queue_remove')} · ${title}`}
           onClick={() => onRemove(item, index)}><QueueIcon name="close" size={13}/></button>}
       </li>;
@@ -160,11 +200,11 @@ function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group })
 
 export function QueueToggle({ open = false, hasEntries, onClick, buttonRef, t, compact = false }) {
   const label = t(open ? 'queue_back' : 'queue_title');
-  return <button type="button" className="queue-trigger" ref={buttonRef} data-tooltip={label} aria-label={label}
+  return <button type="button" className="queue-trigger" ref={buttonRef} aria-label={label}
     aria-expanded={open} aria-controls="playback-queue"
     data-has-entries={!open && hasEntries} data-compact={compact} onClick={onClick}>
-    {open ? <span aria-hidden="true" className="queue-toggle-glyph queue-toggle-back"/>
-      : <img className="queue-toggle-glyph" src="/assets/playback-queue-icons8.png" alt="" draggable={false}/>}
+    {open ? <MotionIcon name="lyrics/fullscreen-back" size={15} className="queue-toggle-back"/>
+      : <MotionIcon name="queue/toggle" size={compact ? 13 : 14} className="queue-toggle-glyph"/>}
   </button>;
 }
 
@@ -220,6 +260,7 @@ export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, i
               onClick={() => restoreRowFocus(onClear, 0)}>{t('queue_clear')}</button>
           </div>
           <QueueRows items={entries} limit={entries.length} group="manual" t={t} locked={pausedForParty || isLoading}
+            active={active} reduced={reduced}
             onPlay={(item, index) => restoreRowFocus(() => onPlay(item), index)}
             onMove={(item, _, offset) => onMove(item, offset)}
             onRemove={(item, index) => restoreRowFocus(() => onRemove(item), index)}/>
@@ -231,6 +272,7 @@ export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, i
           {repeatOne && current ? <p className="queue-note">{t('queue_repeat_one')}</p>
             : upcoming.length > 0 ? (
               <QueueRows items={upcoming} limit={limit} group="source" t={t} locked={isLoading}
+                active={active} reduced={reduced}
                 onMove={onMoveSource} onPlay={(item, index) => restoreRowFocus(() => onPlaySource(item), entries.length + index)}/>
             ) : current ? <p className="queue-note">{t('queue_end')}</p>
               : entries.length === 0 && <p className="queue-note">{t('queue_empty')}</p>}
@@ -241,7 +283,7 @@ export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, i
       {autoplay !== undefined && <footer className="queue-footer">
         <span>{t('queue_autoplay')}</span>
         <button type="button" className="queue-autoplay" role="switch" aria-checked={autoplay}
-          aria-label={t('queue_autoplay')} data-tooltip={t('queue_autoplay_hint')}
+          aria-label={t('queue_autoplay')}
           disabled={pausedForParty} onClick={onToggleAutoplay}><span aria-hidden="true"/></button>
       </footer>}
     </section>;

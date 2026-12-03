@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { groupListeningHistory, historyDay } from './listening-history.js';
 
 export function HistoryIcon({ size = 17 }) {
-  return <span className="history-icon" style={{ width:size, height:size }} aria-hidden="true"/>;
+  return <span className="history-icon" style={{ width:size, height:size }} aria-hidden="true">
+    <span className="history-icon-hands"/>
+  </span>;
 }
 
 export function ListeningHistory({ visible, entries, currentKey, isPlaying, localTracks, cloudTracks = [], covers = {},
@@ -56,7 +58,7 @@ export function ListeningHistory({ visible, entries, currentKey, isPlaying, loca
           return <li key={entry.id}>
             <button type="button" className="history-row" data-active={active ? 'true' : 'false'}
               aria-label={`${labels.play}: ${title}`} aria-current={active ? 'true' : undefined}
-              aria-busy={loading} disabled={unavailable || loading} data-tooltip={unavailable ? labels.unavailable : title} onClick={() => onPlay(entry)}>
+              aria-busy={loading} disabled={unavailable || loading} onClick={() => onPlay(entry)}>
               <span className="history-cover" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
                   <path d="M9 18V5l11-2v13M9 8l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/>
@@ -77,8 +79,9 @@ export function ListeningHistory({ visible, entries, currentKey, isPlaying, loca
               </span>
               <span className="history-source">{entry.source === 'sc' ? 'soundcloud' : labels.local}</span>
               <span className="history-duration" aria-hidden="true">{duration ? `${Math.floor(duration / 60)}:${String(duration % 60).padStart(2, '0')}` : ''}</span>
-              <time className="history-listen-time" dateTime={new Date(entry.playedAt).toISOString()}
-                data-tooltip={dateFormat.format(entry.playedAt)}>{timeFormat.format(entry.playedAt)}</time>
+              <time className="history-listen-time" dateTime={new Date(entry.playedAt).toISOString()}>
+                {timeFormat.format(entry.playedAt)}
+              </time>
             </button>
           </li>;
         })}</ol>

@@ -11,8 +11,8 @@ use windows::{
         UI::{
             Shell::{
                 DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ITaskbarList3,
-                TaskbarList, THBF_DISABLED, THBF_ENABLED, THB_FLAGS, THB_ICON, THB_TOOLTIP,
-                THBN_CLICKED, THUMBBUTTON,
+                TaskbarList, THBF_DISABLED, THBF_ENABLED, THB_FLAGS, THB_ICON, THBN_CLICKED,
+                THUMBBUTTON,
             },
             WindowsAndMessaging::{
                 CreateIconFromResourceEx, DestroyIcon, GetSystemMetrics, RegisterWindowMessageW,
@@ -33,7 +33,6 @@ const NEXT_ICON: &[u8] = include_bytes!("../../public/assets/forward.png");
 pub(crate) struct Playback {
     enabled: bool,
     playing: bool,
-    labels: [String; 3],
 }
 
 struct Toolbar {
@@ -157,17 +156,13 @@ fn update_buttons(hwnd: HWND, playback: &Playback, added: bool) -> windows::core
         Icon::create(NEXT_ICON, size)?,
     ];
     let buttons: [THUMBBUTTON; 3] = std::array::from_fn(|index| {
-        let mut button = THUMBBUTTON {
-            dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
+        THUMBBUTTON {
+            dwMask: THB_ICON | THB_FLAGS,
             iId: index as u32,
             hIcon: icons[index].0,
             dwFlags: if playback.enabled { THBF_ENABLED } else { THBF_DISABLED },
             ..Default::default()
-        };
-        for (slot, code_unit) in button.szTip[..259].iter_mut().zip(playback.labels[index].encode_utf16()) {
-            *slot = code_unit;
         }
-        button
     });
     unsafe {
         if added {

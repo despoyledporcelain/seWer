@@ -340,7 +340,7 @@ test('history uses the provided PNG silhouette with theme-aware color in navigat
   assert.equal(icon.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   assert.match(css, /\.history-icon\s*\{[^}]*background-color:currentColor;[^}]*mask:url\('\/assets\/history\.png'\) center \/ contain no-repeat;/);
   assert.match(css, /\.history-empty > \.history-icon/);
-  assert.match(app, /id:"history"[^\n]*<HistoryIcon\/>/);
+  assert.match(app, /id:"history"[^\n]*navIcon\('history'\)/);
   const source = readFileSync(new URL('../src/listening-history.jsx', import.meta.url), 'utf8');
   assert.match(source, /className="history-icon" style=\{\{ width:size, height:size \}\} aria-hidden="true"/);
   assert.match(source, /<HistoryIcon size=\{32\}\/>/);

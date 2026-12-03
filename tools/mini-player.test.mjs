@@ -9,7 +9,7 @@ import { transformSync } from 'esbuild';
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../src/mini-player.jsx', import.meta.url), 'utf8');
-const context = { module: { exports: {} }, require: () => React };
+const context = { module: { exports: {} }, require: name => name === 'react' ? React : () => null };
 vm.runInNewContext(transformSync(source, { loader: 'jsx', format: 'cjs' }).code, context);
 const { MiniPlayer } = context.module.exports;
 const labels = { player: 'Миниплеер', previous: 'Предыдущий трек', next: 'Следующий трек',
@@ -108,7 +108,7 @@ function topbar() {
   } };
   const context = { React, MiniPlayer, useLang: () => key => key, useRef: initial => ({ current: initial }),
     useState: initial => [initial, () => {}], useLayoutEffect: effect => effects.push(effect),
-    createPortal: tree => tree, NavIcon: () => null, HistoryIcon: () => null,
+    createPortal: tree => tree, NavIcon: () => null, MotionIcon: () => null, SettingsNavIcon: () => null,
     document: { getElementById: () => fakeBar },
     ResizeObserver: class {
       constructor(callback) { this.callback = callback; this.targets = []; observers.push(this); }
@@ -162,20 +162,21 @@ test('opening from the mini player follows the existing full-player navigation r
 test('mini player preference defaults to visible, preserves old preferences and participates in show all', () => {
   const defaults = app.slice(app.indexOf('const UI_HIDDEN_NONE ='), app.indexOf('function SettingsView('));
   const setter = app.match(/const setHidden = \(k, v\) => onSettings\(s => \(\{[\s\S]*?\}\)\);/)[0];
-  let settings = { volume: 0.6, uiHidden: { source: true, sort: true } };
+  let settings = { volume: 0.6, uiHidden: { source: false, sort: true } };
   const context = { onSettings: update => { settings = update(settings); } };
   vm.runInNewContext(`${defaults}\n${setter}\nglobalThis.hiddenOf = uiHiddenOf; globalThis.setHidden = setHidden;`, context);
   for (const old of [undefined, {}, { uiHidden: null }, settings]) {
     assert.equal(context.hiddenOf(old).miniPlayer, false);
+    assert.equal(context.hiddenOf(old).sourceSwitch, true);
   }
   context.setHidden('miniPlayer', true);
   assert.equal(settings.uiHidden.miniPlayer, true);
-  assert.equal(settings.uiHidden.source, true);
-  assert.equal(settings.uiHidden.sort, true);
+  assert.equal(settings.uiHidden.sourceSwitch, true);
+  assert.equal('sort' in settings.uiHidden, false);
   // Another control may write before the mini player's next render.
-  context.setHidden('volume', true);
+  context.setHidden('history', true);
   context.setHidden('miniPlayer', false);
-  assert.equal(settings.uiHidden.volume, true);
+  assert.equal(settings.uiHidden.history, true);
   context.setHidden('miniPlayer', true);
   context.setHidden(null);
   assert.equal(Object.values(settings.uiHidden).some(Boolean), false);
@@ -184,11 +185,24 @@ test('mini player preference defaults to visible, preserves old preferences and 
 });
 
 test('appearance switch is wired to persisted UI preferences with Russian and English copy', () => {
-  assert.match(app, /<Row label=\{t\('ui_hide_mini_player'\)\} sub=\{t\('ui_hide_mini_player_sub'\)\}>\s*<Switch on=\{!!uiHidden\.miniPlayer\} onChange=\{v => setHidden\('miniPlayer', v\)\}/);
+  assert.match(app, /<Row label=\{t\('ui_hide_mini_player'\)\} sub=\{t\('ui_hide_mini_player_sub'\)\}>\s*<Switch on=\{!uiHidden\.miniPlayer\} onChange=\{v => setHidden\('miniPlayer', !v\)\}/);
   assert.match(app, /hideMiniPlayer=\{uiHidden\.miniPlayer\}/);
   for (const key of ['ui_hide_mini_player', 'ui_hide_mini_player_sub']) {
     assert.equal((app.match(new RegExp(`\\b${key}:`, 'g')) || []).length, 2);
   }
+});
+
+test('titlebar hides the source by default and omits the selected tabs and party button', () => {
+  const { TopBar } = topbar();
+  const options = { scAuth: {}, hideHistory: true, hidePlaylists: true, hideParty: true };
+  const tree = TopBar(options);
+  assert.equal(find(tree, node => node.props?.label === 'nav_local').length, 0);
+  assert.equal(find(tree, node => node.props?.label === 'nav_history' || node.props?.label === 'nav_playlists').length, 0);
+  assert.equal(find(tree, node => node.props?.['aria-label'] === 'nav_party').length, 0);
+  const visible = TopBar({ scAuth: {}, hideSource: false });
+  assert.equal(find(visible, node => node.props?.label === 'nav_local').length, 1);
+  assert.equal(find(visible, node => node.props?.label === 'nav_history' || node.props?.label === 'nav_playlists').length, 2);
+  assert.equal(find(visible, node => node.props?.['aria-label'] === 'nav_party').length, 1);
 });
 
 test('the left lane tracks actual titlebar size without moving centered navigation', () => {

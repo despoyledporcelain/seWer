@@ -68,6 +68,7 @@ window.electronAPI = {
   /* ── окно ─────────────────────────────────────────────────────────────── */
   minimize: () => invoke('win-minimize'),
   close: () => invoke('win-close'),
+  openRepository: () => invoke('open-repository'),
   onWindowMoving: cb => on('window-moving', cb),
   setExternalPanel: (kind, open, english) => invoke('set-external-panel', { kind, open, english }),
   setExternalPanelsVisibility: (visible, kinds) => invoke('set-external-panels-visibility', { visible, kinds }),

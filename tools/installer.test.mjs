@@ -9,14 +9,30 @@ const branding = read('../src-tauri/installer/branding.nsh');
 const nsis = config.bundle.windows.nsis;
 
 test('branded NSIS keeps the existing installation identity', () => {
-  assert.equal(config.productName, 'seWer Tauri');
+  assert.equal(config.productName, 'seWer');
   assert.equal(config.identifier, 'com.sewer.tauri');
   assert.equal(nsis.installMode, 'currentUser');
   assert.equal(nsis.template, 'installer/installer.nsi');
   assert.equal(nsis.installerHooks, 'installer/branding.nsh');
-  assert.ok(template.includes('Name "seWer"'));
+  assert.ok(template.includes('Name "${PRODUCTNAME}"'));
   assert.ok(template.includes('!define PRODUCTNAME "{{product_name}}"'));
-  assert.ok(template.includes('"DisplayName" "seWer"'));
+  assert.ok(template.includes('"DisplayName" "${PRODUCTNAME}"'));
+  assert.ok(template.includes('!define LEGACYPRODUCTNAME "seWer Tauri"'));
+  assert.ok(template.includes('Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${LEGACYPRODUCTNAME}'));
+  assert.ok(template.includes('"${MANUKEY}\\${LEGACYPRODUCTNAME}"'));
+  assert.ok(template.includes('$LOCALAPPDATA\\${LEGACYPRODUCTNAME}'));
+  assert.ok(template.includes('DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "${LEGACYPRODUCTNAME}"'));
+});
+
+test('installer migrates existing shortcuts even when updating without the finish page', () => {
+  const migration = template.split('!macro MigrateLegacyShortcut FOLDER')[1].split('!macroend')[0];
+  assert.ok(migration.includes('${IfNot} ${FileExists} "${FOLDER}\\${PRODUCTNAME}.lnk"'));
+  assert.ok(migration.includes('IsShortcutTarget "${FOLDER}\\${LEGACYPRODUCTNAME}.lnk" "$INSTDIR\\${MAINBINARYNAME}.exe"'));
+  assert.ok(migration.includes('Rename "${FOLDER}\\${LEGACYPRODUCTNAME}.lnk" "${FOLDER}\\${PRODUCTNAME}.lnk"'));
+  const install = template.split('Section Install')[1].split('SectionEnd')[0];
+  for (const folder of ['$DESKTOP', '$SMPROGRAMS', '$SMPROGRAMS\\$AppStartMenuFolder']) {
+    assert.ok(install.includes('!insertmacro MigrateLegacyShortcut "' + folder + '"'));
+  }
 });
 
 test('installer uses a captionless window and localized layouts with record artwork', () => {

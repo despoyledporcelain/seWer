@@ -44,12 +44,13 @@ import { checkSoundCloudFollowing } from './soundcloud-followings.js'
 import { addListeningHistory, cleanListeningHistory, historyTrackKey } from './listening-history.js'
 import { useListeningHistory } from './use-listening-history.js'
 import { useHistoryCovers } from './use-history-covers.js'
-import { HistoryIcon, ListeningHistory } from './listening-history.jsx'
+import { ListeningHistory } from './listening-history.jsx'
 import { ListeningParty, partyLabels } from './listening-party.jsx'
 import { PartyPlayerLayout } from './party-player-layout.jsx'
 import { PARTY_PLAYER_EASE } from './party-player-motion.js'
 import { PlayerLibraryShell } from './player-library-shell.jsx'
 import { PlayerSidebarResizer } from './player-sidebar-resizer.jsx'
+import { AboutEmblem } from './about-emblem.jsx'
 import './player.css'
 import './player-classic.css'
 import { initialPartyState, partyReducer, sharedPartyTrack } from './listening-party.js'
@@ -57,6 +58,11 @@ import { PartyClient } from './party-client.js'
 import { withScArtwork, resolvePartyArtwork } from './party-artwork.js'
 import { waitForPartyAudio } from './party-audio.js'
 import { createNavigationOwner, createToastOwner, createFeedbackMotion, isFineHover } from './motion-lifecycle.js'
+import { bindTopbarIconHover } from './topbar-icon-motion.js'
+import MotionIcon from './MotionIcon.jsx'
+import { INTERFACE_FONTS, INTERFACE_FONT_SIZE, importInterfaceFont, interfaceFontSize,
+  useInterfaceFont, useInterfaceFontSize } from './interface-font.js'
+import { SettingsNavIcon } from './settings-nav-icon.jsx'
 import { useSuccessFeedback } from './use-motion-feedback.js'
 import { useReducedMotion } from './use-motion-preference.js'
 import { reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from './motion-preference.js'
@@ -181,35 +187,24 @@ const THEME_DEFAULT = {
   accent2:     '#9b7dff',
   accentGrad:  false,        /* линия у верхнего края: accent → accent2 */
   bgMode:      'default',
+  surfaceStyle:'cards',
   bgColor:     '#07070a',
   bgColor2:    '#1b1030',
   bgAngle:     145,
   radius:      12,           /* скругление окна и карточек, px */
-  vignette:    0.5,          /* затемнение краёв. дефолт низкий намеренно:
-                            на полной силе виньетка читалась тёмной рамкой
-                            по всему краю окна и портила скругление */
   preset:      null,
 };
 
-/* Темы. В сетке две: стоковая и «Обложка». Ранее здесь был ещё десяток
-   раскрасок (Нуар, Лаванда, Океан…), они убраны: то же самое набирается
-   ползунками и сохраняется в «Свои темы», а наборов было столько, что
-   отличалась от соседней половина одним акцентом.
-
-   ⚠️ Тема со своим фоном обязана ставить `bgMode:'color'`, а не 'default' с
-   заполненным `bgColor`. Режим «Стандарт» — это ровно стоковый #07070a, и
-   effect фона при нём СНИМАЕТ --bg, а не пишет его. */
 const THEME_PRESETS = [
-  { id:'default', label:'Стандарт', v:{
-    bgMode:'default' } },
+  { id:'default', label:'theme_standard', v:{ bgMode:'default', surfaceStyle:'flat' }, fx:{ accentMode:'off' } },
   /* Фон под обложку. Зерно здесь выключено намеренно: шум поверх
      плавно ползущего градиента превращается в песочницу — он не
      перерисовывается вместе с ним, и при смене трека фон едет, а зерно
      остаётся на месте, и глаз это видит. */
-  { id:'cover', label:'Обложка', v:{
+  { id:'cover', label:'theme_cover', v:{
     accent:'#7cf7ff', bgMode:'cover', radius:20 } },
   /* Пресет Mica также тонирует обложки в цвет акцента Windows. */
-  { id:'mica', label:'Материал', v:{
+  { id:'mica', label:'theme_material', v:{
     bgMode:'default' }, fx:{
     windowEffect:'mica', coverTintMode:'accent',
     /* сила — как у дефолта: если у человека тонировка была выключена в ноль,
@@ -231,21 +226,83 @@ function defaultTheme() {
    битое числовое значение уносил в invalid всё, что на нём висит. */
 const numOr = (v, d, a, b) => (Number.isFinite(+v) ? clampNum(+v, a, b) : d);
 
-function cleanTheme(raw) {
+function cleanTheme(raw, userThemes = []) {
   const t = { ...THEME_DEFAULT, ...(raw && typeof raw === 'object' ? raw : {}) };
   t.accent      = hexOr(t.accent, THEME_DEFAULT.accent);
   t.accent2     = hexOr(t.accent2, t.accent);
   t.accentGrad  = !!t.accentGrad;
   t.bgMode      = THEME_BG_MODES.includes(t.bgMode) ? t.bgMode : 'default';
+  t.surfaceStyle = t.surfaceStyle === 'flat' ? 'flat' : 'cards';
   t.bgColor     = hexOr(t.bgColor, THEME_DEFAULT.bgColor);
   t.bgColor2    = hexOr(t.bgColor2, THEME_DEFAULT.bgColor2);
   t.bgAngle     = Math.round(numOr(t.bgAngle, THEME_DEFAULT.bgAngle, 0, 360));
   t.radius       = Math.round(numOr(t.radius, THEME_DEFAULT.radius, 0, 28));
-  t.vignette     = numOr(t.vignette, 1, 0, 1);
   /* пресет держим только если он ещё существует — иначе в сетке не горит
      ни одна карточка, а тема вполне может быть применена */
-  t.preset = THEME_PRESETS.some(p => p.id === t.preset) ? t.preset : null;
+  if (t.preset === 'old') t.preset = 'default';
+  if (t.preset === 'default') t.surfaceStyle = 'flat';
+  if (!THEME_PRESETS.some(p => p.id === t.preset)
+    && !(Array.isArray(userThemes) && userThemes.some(p => p?.id === t.preset))) t.preset = null;
   return t;
+}
+
+function themeAccent(settings, accentRGB) {
+  if (settings.accentMode === 'cover' && accentRGB) {
+    // boost too-dark colors so var(--accent) text stays readable
+    let { r, g, b } = accentRGB;
+    const lum = (r + g + b) / 3;
+    if (lum < 110) {
+      const k = 110 / Math.max(1, lum);
+      r = Math.min(255, Math.round(r * k));
+      g = Math.min(255, Math.round(g * k));
+      b = Math.min(255, Math.round(b * k));
+    }
+    return { r, g, b };
+  }
+  if (settings.accentMode === 'color') {
+    /* произвольный цвет из темы, а не один из пяти образцов. Раньше здесь
+       стояло `ACCENT_PRESETS[settings.accentPreset]` — те самые пять */
+    return hexToRgb(cleanTheme(settings.theme).accent) || ACCENT_PRESETS.default;
+  }
+  return ACCENT_PRESETS.default;
+}
+
+function themeCoverTint(settings, accentRGB, winAccent) {
+  let c;
+  if (settings.coverTintMode === 'color') {
+    c = hexToRgb(settings.coverTintColor || '#000000') || { r: 0, g: 0, b: 0 };
+  } else if (settings.coverTintMode === 'accent') {
+    /* системный акцент: оттенок и насыщенность берутся как есть — под
+       `mix-blend-mode: color` яркость всё равно остаётся у обложки, а
+       подкручивать системный цвет значило бы врать про «цвет Windows».
+       пока цвет не пришёл, нейтральный серый: чёрный дал бы на первом
+       кадре рывок в десатурацию */
+    c = hexToRgb(winAccent || '') || { r: 178, g: 178, b: 178 };
+  } else if (accentRGB) {
+    const hsv = rgbToHsv(accentRGB.r, accentRGB.g, accentRGB.b);
+    c = hsvToRgb(hsv.h, hsv.s < 10 ? hsv.s : 82, 55);
+  } else {
+    /* трека нет — тонировать нечем: нейтральный серый даёт мягкую
+       десатурацию вместо чужого цвета */
+    c = { r: 178, g: 178, b: 178 };
+  }
+  return c;
+}
+
+function themeBackgroundColor(theme) {
+  return theme.bgMode === 'default' ? THEME_DEFAULT.bgColor : theme.bgColor;
+}
+
+function applyThemePreset(settings, { id, v, fx }) {
+  const next = {
+    ...settings,
+    ...fx,
+    windowEffect: fx?.windowEffect ?? 'off',
+    theme: cleanTheme({ ...THEME_DEFAULT, ...v, preset: id }, settings.userThemes),
+  };
+  if (next.windowEffect !== 'off') next.accentMode = 'off';
+  else if (v.bgMode === 'cover') next.accentMode = 'cover';
+  return next;
 }
 
 /* Свои темы. Живут рядом с theme в settings.userThemes — по тем же воротам,
@@ -1194,7 +1251,6 @@ function fmtCount(n) {
 /* Год выхода трека для колонки в строке: «2019», а не полная дата.
    Ровно год, потому что колонка узкая, а месяц и день в списке из сотни
    треков — шум: разница между соседними релизами всё равно не читается.
-   Полная дата остаётся в подсказке на ячейке.
    Разбираем UTC, не локальное время: `new Date('2019-01-01')` без часового
    пояса — это полночь UTC, и на машине к востоку от Гринвича getFullYear()
    отдавала бы 2018-й год на бóльшую часть суток */
@@ -1755,7 +1811,7 @@ const STRINGS = {
     queue_remove:'Убрать из очереди', queue_playing_status:'Сейчас играет', queue_paused_status:'На паузе',
     queue_manual:'Вручную', queue_reorder:'Перетащите или используйте ↑ и ↓',
     queue_more:'Показать ещё', queue_end:'В очереди больше нет треков', queue_repeat_one:'Включён повтор трека',
-    queue_autoplay:'Автоплей', queue_autoplay_hint:'После последнего трека включить станцию похожих треков SoundCloud.',
+    queue_autoplay:'Автоплей',
     queue_party:'Воспроизведением управляет комната.',
     queue_unavailable:'Трек из очереди недоступен',
     nav_history:'История прослушиваний', history_title:'История', history_subtitle:'Прослушанное в этом приложении',
@@ -1834,8 +1890,10 @@ const STRINGS = {
     card_local:'Локальная музыка', music_folder:'Папка с музыкой', no_folder:'Не выбрана',
     remove:'Удалить', choose:'Выбрать',
     min_dur:'Мин. длительность аудиофайлов', min_dur_sub:'Файлы короче этого значения пропускаются при сканировании',
+    min_dur_decrease:'Уменьшить минимальную длительность', min_dur_increase:'Увеличить минимальную длительность',
     secs:'сек',
-    version:'Версия', repository:'Репозиторий', stack:'Стек', queue_icon_credit:'Значок очереди',
+    version:'Версия', repository:'Репозиторий', about_emblem:'Оживить значок seWer',
+    repository_error:'Не удалось открыть GitHub',
     update_idle:'Обновления', update_check:'Проверить', update_checking:'Проверяем обновления…',
     update_available:'Доступно обновление', update_install:'Обновить и перезапустить',
     update_whats_new:'Что нового', update_notes_empty:'Описание изменений для этой версии не опубликовано.',
@@ -1932,11 +1990,12 @@ const STRINGS = {
     /* ── редактор темы ── */
     card_themes:'Темы',
     theme_random:'Удиви меня', theme_reset:'Сбросить', theme_mine:'своя',
+    theme_standard:'Стандарт', theme_cover:'Обложка', theme_material:'Материал',
     theme_mine_list:'Свои темы', theme_save:'Сохранить тему', theme_delete:'Удалить тему',
     theme_name:'Название темы', theme_rename:'Переименовать тему', theme_name_save:'Сохранить',
     accent_random:'Случайный цвет',
     pick_color:'Взять цвет с экрана',
-    accent_second:'Второй цвет', accent_second_sub:'Линия у верхнего края окна перетекает из акцента во второй цвет',
+    accent_second:'Второй цвет',
     accent_quick:'Быстрый выбор',
     card_bg:'Фон',
     bg_seg_default:'Стандарт', bg_seg_color:'Цвет', bg_seg_gradient:'Градиент', bg_seg_cover:'Обложка',
@@ -1946,16 +2005,16 @@ const STRINGS = {
     bg_sub_cover:'Фон едет за обложкой трека, плавно. Нужен живой акцент — включи его одной кнопкой',
     bg_cover_turn_on:'Взять акцент тоже от обложки',
     bg_sub_mica:'Материал окна рисует свой фон — свой поверх него класть нельзя',
-    card_look:'Скругление и виньетка', appearance_interface:'Интерфейс', appearance_accent:'Акцент',
+    card_look:'Скругление', appearance_interface:'Интерфейс', appearance_accent:'Акцент',
     ui_radius:'Скругление', ui_radius_sub:'Углы карточек в настройках. Углы самого окна рисует система',
-    ui_vignette:'Виньетка', ui_vignette_sub:'Затемнение по краям окна',
-    card_ui:'Элементы интерфейса', ui_hide_sub:'Спрятать лишнее. Всё возвращается здесь же — ничего не пропадает насовсем',
+    card_ui:'Элементы интерфейса',
     progress_bar_style:'Стиль полосы прогресса', progress_bar_waveform:'Волна SoundCloud', progress_bar_classic:'Классическая', progress_bar_signal:'Живая волна',
     ui_hide_source:'Переключатель источника', ui_hide_source_sub:'Иконка папки в шапке: локальные треки ↔ облако. Переключать можно и в «Библиотеке»',
     ui_hide_mini_player:'Миниплеер в шапке', ui_hide_mini_player_sub:'Обложка и управление треком вне плеера',
-    ui_hide_volume:'Громкость в плеере', ui_hide_volume_sub:'Ползунок на панели управления. Громкость остаётся в микшере Windows',
-    ui_hide_caption:'Подпись списка', ui_hide_caption_sub:'«Все треки» и счётчик под ним',
-    ui_hide_sort:'Сортировка списка', ui_hide_sort_sub:'Чипсы «Добавлено / Артист / Название / Время»',
+    ui_show_history:'История прослушивания', ui_show_playlists:'Плейлисты', ui_show_party:'Пати-режим',
+    interface_font:'Шрифт интерфейса', interface_font_size:'Размер шрифта', interface_font_custom:'Свой шрифт',
+    interface_font_import:'Выбрать TTF', interface_font_loading:'Загрузка шрифта…',
+    interface_font_error:'Не удалось загрузить шрифт. Выбери рабочий файл TTF до 8 МБ.',
     ui_show_all:'Вернуть всё',
     source_label:'Источник', source_sub:'Какую библиотеку показывает приложение',
     source_local:'Локальные', source_sc:'Облако',
@@ -1980,7 +2039,6 @@ const STRINGS = {
     lyrics_edit:'найти текст вручную',
     lyrics_edit_artist:'артист', lyrics_edit_title:'название трека',
     lyrics_edit_find:'найти', lyrics_edit_unpin:'сбросить',
-    lyrics_src_switch:'показать текст из этого источника',
     lyrics_refresh:'найти текст заново',
     lyrics_fullscreen:'полноэкранный текст', lyrics_close:'закрыть полноэкранный текст',
     lyrics_loading:'ищем текст…', lyrics_notfound:'текст не нашёлся',
@@ -2024,7 +2082,7 @@ const STRINGS = {
     queue_remove:'Remove from queue', queue_playing_status:'Now playing', queue_paused_status:'Paused',
     queue_manual:'Added manually', queue_reorder:'Drag or use ↑ and ↓',
     queue_more:'Show more', queue_end:'No more tracks in the queue', queue_repeat_one:'Repeating the current track',
-    queue_autoplay:'Autoplay', queue_autoplay_hint:'Start a station of related SoundCloud tracks when the queue ends.',
+    queue_autoplay:'Autoplay',
     queue_party:'Playback is controlled by the room.',
     queue_unavailable:'Queued track is unavailable',
     nav_history:'Listening history', history_title:'History', history_subtitle:'Played in this app',
@@ -2092,8 +2150,10 @@ const STRINGS = {
     card_local:'Local music', music_folder:'Music folder', no_folder:'Not selected',
     remove:'Remove', choose:'Choose',
     min_dur:'Min. audio file duration', min_dur_sub:'Files shorter than this are skipped when scanning',
+    min_dur_decrease:'Decrease minimum duration', min_dur_increase:'Increase minimum duration',
     secs:'sec',
-    version:'Version', repository:'Repository', stack:'Stack', queue_icon_credit:'Queue icon',
+    version:'Version', repository:'Repository', about_emblem:'Animate the seWer icon',
+    repository_error:'Could not open GitHub',
     update_idle:'Updates', update_check:'Check for updates', update_checking:'Checking for updates…',
     update_available:'Update available', update_install:'Update and restart',
     update_whats_new:'What’s new', update_notes_empty:'Release notes are unavailable for this version.',
@@ -2187,11 +2247,12 @@ const STRINGS = {
     /* ── theme editor ── */
     card_themes:'Themes',
     theme_random:'Surprise me', theme_reset:'Reset', theme_mine:'custom',
+    theme_standard:'Standard', theme_cover:'Artwork', theme_material:'Material',
     theme_mine_list:'Your themes', theme_save:'Save theme', theme_delete:'Delete theme',
     theme_name:'Theme name', theme_rename:'Rename theme', theme_name_save:'Save',
     accent_random:'Random color',
     pick_color:'Pick a color from the screen',
-    accent_second:'Second color', accent_second_sub:'The line at the very top of the window fades from the accent into the second color',
+    accent_second:'Second color',
     accent_quick:'Quick pick',
     card_bg:'Background',
     bg_seg_default:'Default', bg_seg_color:'Solid', bg_seg_gradient:'Gradient', bg_seg_cover:'Cover',
@@ -2201,16 +2262,16 @@ const STRINGS = {
     bg_sub_cover:'The background follows the track artwork, smoothly. Needs a live accent — turn it on with one button',
     bg_cover_turn_on:'Take the accent from the cover too',
     bg_sub_mica:'Window material paints its own background — nothing can be layered on top',
-    card_look:'Corners and vignette', appearance_interface:'Interface', appearance_accent:'Accent',
+    card_look:'Corners', appearance_interface:'Interface', appearance_accent:'Accent',
     ui_radius:'Corner radius', ui_radius_sub:'Corners of the settings cards. The window corners are drawn by the system',
-    ui_vignette:'Vignette', ui_vignette_sub:'Darkens the edges of the window',
-    card_ui:'Interface elements', ui_hide_sub:'Hide the extra chrome. Everything comes back from here — nothing is lost for good',
+    card_ui:'Interface elements',
     progress_bar_style:'Progress bar style', progress_bar_waveform:'SoundCloud waveform', progress_bar_classic:'Classic', progress_bar_signal:'Live wave',
     ui_hide_source:'Source switch', ui_hide_source_sub:'Folder icon in the titlebar: local tracks ↔ cloud. You can also switch it in Library',
     ui_hide_mini_player:'Titlebar mini player', ui_hide_mini_player_sub:'Artwork and playback controls outside the player',
-    ui_hide_volume:'Player volume', ui_hide_volume_sub:'Slider on the playback controls. Volume stays available in the Windows mixer',
-    ui_hide_caption:'List caption', ui_hide_caption_sub:'“All tracks” and the counter under it',
-    ui_hide_sort:'List sorting', ui_hide_sort_sub:'“Added / Artist / Title / Time” chips',
+    ui_show_history:'Listening history', ui_show_playlists:'Playlists', ui_show_party:'Listening party',
+    interface_font:'Interface font', interface_font_size:'Font size', interface_font_custom:'Custom font',
+    interface_font_import:'Choose TTF', interface_font_loading:'Loading font…',
+    interface_font_error:'Could not load the font. Choose a valid TTF file up to 8 MB.',
     ui_show_all:'Show everything',
     source_label:'Source', source_sub:'Which library the app shows',
     source_local:'Local', source_sc:'Cloud',
@@ -2235,7 +2296,6 @@ const STRINGS = {
     lyrics_edit:'search for the lyrics by hand',
     lyrics_edit_artist:'artist', lyrics_edit_title:'track title',
     lyrics_edit_find:'search', lyrics_edit_unpin:'reset',
-    lyrics_src_switch:'show the lyrics from this source',
     lyrics_refresh:'search for the lyrics again',
     lyrics_fullscreen:'fullscreen lyrics', lyrics_close:'close fullscreen lyrics',
     lyrics_loading:'looking for lyrics…', lyrics_notfound:'lyrics not found',
@@ -2721,7 +2781,6 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
   isPlayingRef.current = isPlaying;
   const [hover, setHover]   = useState(false);
   const [active, setActive] = useState(false);
-  const [tip, setTip] = useState(null);
   const [waveReady, setWaveReady] = useState(false);
 
   const initP = useRef(progressRef.current).current;
@@ -2741,7 +2800,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
   useEffect(() => {
     visibleRef.current = visible;
     if (visible) kick();
-    else { cancelAnimationFrame(rafRef.current); rafRef.current = null; setTip(null); }
+    else { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
   }, [visible]);
 
   useEffect(() => { kick(); signalKickRef.current?.(); }, [isPlaying]);
@@ -3039,14 +3098,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
         aria-valuenow={Math.floor(progressRef.current * (total || 0))}
         aria-valuetext={fmt(Math.floor(progressRef.current * (total || 0)))} onKeyDown={onSeekKey}
         onPointerEnter={e => { if (isFineHover(e)) setHover(true); }}
-        onPointerLeave={() => { setHover(false); setTip(null); }}
-        onPointerMove={e => {
-          if (!isFineHover(e)) return;
-          const rect = trackRef.current?.getBoundingClientRect();
-          if (!rect?.width) return;
-          const p = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-          setTip({ x:e.clientX, y:e.currentTarget.getBoundingClientRect().top - 4, t:Math.floor(p * (total || 0)) });
-        }}
+        onPointerLeave={() => setHover(false)}
         aria-disabled={disabled || undefined}
         onMouseDown={e => { if (disabled) return; dragging.current = true; setActive(true); onSeek(getVal(e), true); kick(); }}
         style={{
@@ -3055,10 +3107,6 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
           display:'flex', alignItems:'center',
         }}
       >
-        {visible && tip && createPortal(
-          <div className="player-progress-tooltip" aria-hidden="true" style={{left:tip.x, top:tip.y}}>{fmt(tip.t)}</div>,
-          document.body,
-        )}
         <div className="player-wave" aria-hidden="true"
           data-signal={signal}
           data-classic={classic}
@@ -3614,8 +3662,9 @@ function AmbientGlow({ visible, off }) {
 function TransportButton({ onClick, children, active, kind, size = 52, disabled = false, concealed = false, title }) {
   const reduced = useReducedMotion();
   return (
-    <button type="button" className="player-transport-button" data-control={kind} data-party-motion="control"
-      onClick={onClick} disabled={disabled} aria-label={title} aria-pressed={active} aria-hidden={concealed || undefined} data-tooltip={title}
+    <button type="button" className="player-transport-button" data-control={kind}
+      data-party-motion="control"
+      onClick={onClick} disabled={disabled} aria-label={title} aria-pressed={active} aria-hidden={concealed || undefined}
       data-reduced-motion={reduced} style={{ width:size, height:size }}>
       <span className="player-transport-icon">{children}</span>
     </button>
@@ -3654,7 +3703,6 @@ function PlayBtn({ isPlaying, onToggle, trackKey = null, disabled = false, title
       data-reduced-motion={reduced}
       data-motion-spatial=""
       aria-label={title}
-      data-tooltip={title}
       disabled={disabled}
       onClick={onToggle}
       whileTap={disabled || reduced ? undefined : { scale: 0.95 }}
@@ -3677,7 +3725,7 @@ function PlayBtn({ isPlaying, onToggle, trackKey = null, disabled = false, title
 /* ── NavIcon ─────────────────────────────────────────────────────────────── */
 function NavIcon({ icon, label, active, onClick, noActiveBg=false }) {
   return (
-    <button type="button" className="topbar-nav-button" onClick={onClick} data-tooltip={label} aria-label={label}
+    <button type="button" className="topbar-nav-button" onClick={onClick} aria-label={label}
       data-active={active} data-active-fill={active && !noActiveBg}>
       <span className="topbar-nav-icon" aria-hidden="true">{icon}</span>
     </button>
@@ -3687,15 +3735,12 @@ function NavIcon({ icon, label, active, onClick, noActiveBg=false }) {
 /* Кнопка/плашка «случайно». две формы одного:
      icon — квадратная, в ряд чипов (плейлист) и рядом с поиском в плеере
      pill — широкая, с подписью: главный экран и шапка плеера
-   иконка assets/shuffle.png — та же, что в кнопках плеера, только ей
-   нельзя красить currentColor, поэтому фильтр brightness(0) invert(1) +
-   opacity, как у heart0/note.png. активное состояние — живой акцент. */
+   Обе формы используют ту же иконку, что и основной транспорт. */
 function ShuffleBtn({ on, onClick, variant='icon', label, disabled, h=26, field=false, style }) {
   const t = useLang();
   const body = (
-    <img src="../assets/shuffle.png" style={{
-      width: variant === 'pill' ? 13 : (field ? 13 : 12), height: variant === 'pill' ? 13 : (field ? 13 : 12),
-      filter:'brightness(0) invert(1)', display:'block',
+    <MotionIcon name="player/shuffle" size={variant === 'pill' || field ? 13 : 12} style={{
+      color:'var(--text)',
       opacity: disabled ? 0.25 : on ? 0.8 : (field ? 0.4 : 0.5),
       transition:'opacity 0.18s ease',
     }}/>
@@ -3713,7 +3758,8 @@ function ShuffleBtn({ on, onClick, variant='icon', label, disabled, h=26, field=
     const idleBg = field ? 'rgba(255,255,255,0.04)' : 'transparent';
     const hovBg  = field ? 'rgba(255,255,255,0.065)' : 'rgba(255,255,255,0.07)';
     return (
-      <div data-tooltip={label || t('shuffle_all')} onClick={disabled ? undefined : onClick}
+      <div role="button" aria-disabled={disabled || undefined}
+        aria-label={label || t('shuffle_all')} onClick={disabled ? undefined : onClick}
         style={{
           width:h, height:h, borderRadius:r, flexShrink:0,
           display:'flex', alignItems:'center', justifyContent:'center',
@@ -3729,7 +3775,7 @@ function ShuffleBtn({ on, onClick, variant='icon', label, disabled, h=26, field=
     );
   }
   return (
-    <div data-tooltip={label || t('shuffle_all')} onClick={disabled ? undefined : onClick}
+    <div role="button" aria-disabled={disabled || undefined} aria-label={label || t('shuffle_all')} onClick={disabled ? undefined : onClick}
       style={{
         display:'flex', alignItems:'center', gap:8, flexShrink:0,
         height:h, padding:'0 16px', borderRadius:Math.round(h * 0.32),
@@ -4088,7 +4134,7 @@ function TrackContextMenu({ menu, onClose, onCopyLink, onStartStation, canAddPl,
                   const dis = !!busyId;   /* loading не блокирует — см. toggleTrack */
                   return (
                     <div key={pl.id} onClick={dis ? undefined : () => toggleTrack(pl)}
-                      data-tooltip={on ? t('pl_in') : t('pl_out')}
+                      role="button" aria-label={`${pl.title} · ${on ? t('pl_in') : t('pl_out')}`}
                       style={{...itemStyle, padding:'6px 8px', gap:8,
                         background: on ? 'rgba(var(--accent-rgb),0.08)' : 'transparent',
                         cursor: dis ? 'default' : 'pointer'}}
@@ -4322,7 +4368,7 @@ function DownloadDialog({ track, scAuth, dir, onPickDir, onClose, onSaved }) {
                   иначе в диалоге было бы по два одинаковых значения */}
               <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
                 <input value={title} onChange={e => changeTitle(e.target.value)} disabled={busy}
-                  spellCheck={false} placeholder={t('dl_title')} aria-label={t('dl_title')} data-tooltip={t('dl_title')}
+                  spellCheck={false} placeholder={t('dl_title')} aria-label={t('dl_title')}
                   onFocus={e => { e.currentTarget.style.background = 'rgba(var(--accent-rgb),0.1)' }}
                   onBlur={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.045)' }}
                   style={{
@@ -4333,7 +4379,7 @@ function DownloadDialog({ track, scAuth, dir, onPickDir, onClose, onSaved }) {
                     transition: 'background 0.15s ease',
                   }}/>
                 <input value={artist} onChange={e => changeArtist(e.target.value)} disabled={busy}
-                  spellCheck={false} placeholder={t('dl_artist')} aria-label={t('dl_artist')} data-tooltip={t('dl_artist')}
+                  spellCheck={false} placeholder={t('dl_artist')} aria-label={t('dl_artist')}
                   onFocus={e => { e.currentTarget.style.background = 'rgba(var(--accent-rgb),0.1)' }}
                   onBlur={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.045)' }}
                   style={{
@@ -5559,7 +5605,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
           const pick  = altIds.has(s.id) && !used;
           return (
             <span key={s.id}
-              data-tooltip={dead ? entry.why : pick ? t('lyrics_src_switch') : undefined}
+              data-no-sidebar-drag=""
               onClick={pick ? () => onPickSource?.(s.id) : undefined}
               onMouseEnter={pick ? e => {
                 e.currentTarget.style.background = 'rgba(255,255,255,0.075)';
@@ -5610,33 +5656,29 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
         })}
         <div style={{flex:1, minWidth:4}}/>
         {synced && <button type="button" onClick={detached ? onOpenFullscreen : openFullscreen}
-          aria-label={t('lyrics_fullscreen')} data-tooltip={t('lyrics_fullscreen')} style={{
+          aria-label={t('lyrics_fullscreen')} style={{
           ...CHIP, flexShrink:0, cursor:'pointer', justifyContent:'center',
           color:'rgba(255,255,255,0.42)', transition:'background 0.18s, color 0.18s',
         }} onMouseEnter={e => { e.currentTarget.style.background='rgba(255,255,255,0.09)'; e.currentTarget.style.color='white'; }}
           onMouseLeave={e => { e.currentTarget.style.background=CHIP.background; e.currentTarget.style.color='rgba(255,255,255,0.42)'; }}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/></svg>
+          <MotionIcon name="lyrics/fullscreen" size={12}/>
         </button>}
         {/* Обновление: иконка-стрелка по кругу, тот же приём, что у retry.
             Кнопка работает в любом состоянии, а не только при ошибке —
             на обычном «нашлось не то» перечитать нужно не меньше. */}
-        <button type="button" onClick={onRefresh} aria-label={t('lyrics_refresh')} data-tooltip={t('lyrics_refresh')} style={{
+        <button type="button" onClick={onRefresh} aria-label={t('lyrics_refresh')} style={{
           ...CHIP, flexShrink:0, cursor:'pointer',
           justifyContent:'center', color:'rgba(255,255,255,0.3)',
           transition:'background 0.15s, color 0.15s',
         }}
           onMouseEnter={e => { e.currentTarget.style.background='rgba(255,255,255,0.08)'; e.currentTarget.style.color='rgba(255,255,255,0.75)'; }}
           onMouseLeave={e => { e.currentTarget.style.background=CHIP.background; e.currentTarget.style.color='rgba(255,255,255,0.3)'; }}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/>
-            <path d="M20.8 4.2v4.6h-4.6"/>
-          </svg>
+          <MotionIcon name="lyrics/refresh" size={12}/>
         </button>
         {/* Карандаш: ручной поиск. Стоит там, где раньше была кнопка
             «вернуться к трекам» — из панели чаще нужно переискать текст,
             чем выйти из неё (выход остался на Escape и на кнопке textt). */}
-        <button type="button" onClick={openEditor} aria-label={t('lyrics_edit')} data-tooltip={t('lyrics_edit')} style={{
+        <button type="button" onClick={openEditor} aria-label={t('lyrics_edit')} style={{
           ...CHIP, flexShrink:0, cursor:'pointer',
           justifyContent:'center',
           color: editOpen ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.3)',
@@ -5648,11 +5690,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
             if (editOpen) return;   /* открытую форму не гасим под курсором */
             e.currentTarget.style.background=CHIP.background; e.currentTarget.style.color='rgba(255,255,255,0.3)';
           }}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M4 20h4L19.5 8.5a2.12 2.12 0 0 0-3-3L5 17v3z"/>
-            <path d="M13.4 6.6l4 4"/>
-          </svg>
+          <MotionIcon name="lyrics/edit" size={12}/>
         </button>
       </div>
       </div>
@@ -5664,7 +5702,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
             disabled={!fullScreen} aria-label={t('lyrics_close')}
             initial={{opacity:0}} animate={{opacity:fullScreen ? 1 : 0}}
             transition={{duration:0.12, ease:[0.23,1,0.32,1]}}>
-            <img src="../assets/back.png" alt="" draggable="false"/>
+            <MotionIcon name="lyrics/fullscreen-back" size={18}/>
           </motion.button>
           <div className="lyrics-fullscreen-content">
             <div className="lyrics-fullscreen-artwork">
@@ -5745,7 +5783,7 @@ function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRef
               {/* сброс виден только когда за треком закреплена ручная пара —
                   иначе сбрасывать нечего */}
               {pinned && (
-                <div onClick={() => { onUnpin?.(); setEditOpen(false); }} data-tooltip={t('lyrics_edit_unpin')}
+                <div onClick={() => { onUnpin?.(); setEditOpen(false); }} data-no-sidebar-drag=""
                   style={{
                     flexShrink:0, cursor:'pointer', padding:'6px 9px', borderRadius:7,
                     fontSize:'var(--fs-xs)', color:'rgba(255,255,255,0.32)',
@@ -6102,12 +6140,9 @@ function FxPanel({ open, inPlayer, settings, onChange, onOpenCrossfade, partyAct
         <section className="eq-instrument" data-enabled={eqOn ? 'true' : 'false'} aria-label={t('eq')}>
           <div className="eq-heading">
             <h2>{t('eq')}</h2>
-            <button type="button" className="eq-power" onClick={toggleEq} data-tooltip={t('eq_on')}
+            <button type="button" className="eq-power" onClick={toggleEq}
               aria-label={t('eq')} aria-pressed={eqOn}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                <path d="M12 3v8M7 5.5a8 8 0 1 0 10 0"/>
-              </svg>
+              <MotionIcon name="equalizer/power" size={14}/>
             </button>
           </div>
 
@@ -6147,13 +6182,9 @@ function FxPanel({ open, inPlayer, settings, onChange, onOpenCrossfade, partyAct
             <FxSlider value={speed} min={SPEED_MIN} max={SPEED_MAX} step={0.01} origin={1}
               onChange={setSpeed} resetTo={1} label={t('speed')}/>
           </div>}
-          <button type="button" className="fx-crossfade-link" onClick={onOpenCrossfade}
-            data-tooltip={`${t('crossfade')}, ${t('settings_title')}`}>
+          <button type="button" className="fx-crossfade-link" onClick={onOpenCrossfade}>
             <span>{t('crossfade')}</span>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-              strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M3 8h10M9 4l4 4-4 4"/>
-            </svg>
+            <MotionIcon name="equalizer/open-crossfade" size={14}/>
           </button>
         </div>
       </div>
@@ -6201,6 +6232,8 @@ export function ExternalPanelWindow({ kind }) {
   }, [kind]);
 
   const { lang = 'ru', accent, background, image, radius, effect, content, coverOpacity } = snapshot ?? {};
+  useInterfaceFont(snapshot?.interfaceFont);
+  useInterfaceFontSize(snapshot?.interfaceFontSize);
   return (
     <LangContext.Provider value={lang}>
       <main className="fx-window" data-window-effect={effect} data-player-active="true"
@@ -6564,35 +6597,36 @@ function HeroClone({ hero, exiting, reverse = false, portalTarget = document.bod
    (абсолютно на окно) сегмент Плейлисты|Треки|Плеер|Поиск с горизонтальным
    пиллом, справа комнаты и collapse библиотеки (только в плеере). рендерится порталами в
    #topbar-slot и #titlebar (тайтлбар — статический html вне react-root) */
-function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPlayer, scAuth, sourceMode, onToggleSource, hideSource, hideMiniPlayer,
+function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPlayer, scAuth, sourceMode, onToggleSource, hideSource = true, hideMiniPlayer,
+  hideHistory, hidePlaylists, hideParty,
   track, hasTrack, isPlaying, onPrev, onTogglePlayback, onNext, partyOpen, partyActive, onToggleParty, partyTriggerRef, partyLocked }) {
   const t = useLang();
   const showMiniPlayer = hasTrack && !inPlayer && !hideMiniPlayer;
-  const navImg = (src, s=17) => <img src={src} style={{width:s, height:s, filter:'brightness(0) invert(1)', display:'block'}}/>;
+  const navIcon = name => <MotionIcon name={`topbar/${name}`} size="var(--topbar-icon-size)"/>;
   const NAV = [
-    { id:"playlists", label:t('nav_playlists'), icon: navImg('../assets/playlists.png') },
-    { id:"home",    label:t('nav_tracks'),  icon: navImg('../assets/tracks.png')  },
-    { id:"library", label:t('nav_player'),  icon: navImg('../assets/player.png', 19) },
-    { id:"search",  label:t('nav_search'),  icon: navImg('../assets/search.png')  },
-    { id:"history", label:t('nav_history'), icon:<span style={{color:'var(--text)', display:'flex'}}><HistoryIcon/></span> },
+    { id:"playlists", label:t('nav_playlists'), icon: navIcon('playlists') },
+    { id:"home",    label:t('nav_tracks'),  icon: navIcon('tracks')  },
+    { id:"library", label:t('nav_player'),  icon: navIcon('player') },
+    { id:"search",  label:t('nav_search'),  icon: navIcon('search')  },
+    { id:"history", label:t('nav_history'), icon:navIcon('history') },
   ];
-  const folderIcon = navImg('../assets/local.png');
+  const folderIcon = navIcon('source-folder');
 
   const navRefs = useRef({});
   const navWrapRef = useRef(null);
-  const [pillRect, setPillRect] = useState({ left: 0, width: 34, visible: false });
+  const [pillRect, setPillRect] = useState({ left: 0, width: 0, visible: false });
    /* вкладка «Плеер» стоит ровно по центру окна: сегмент смещается так,
       чтобы центр library-кнопки попал на 50% ширины (по две вкладки с краёв) */
   const [navShift, setNavShift] = useState(0);
 
   useLayoutEffect(() => {
     const el = navRefs.current[navActive];
-    if (!el || (navActive !== 'playlists' && navActive !== 'home' && navActive !== 'search' && navActive !== 'library' && navActive !== 'history')) {
+    if (!el) {
       setPillRect(p => ({ ...p, visible: false }));
       return;
     }
     setPillRect({ left: el.offsetLeft, width: el.offsetWidth, visible: true });
-  }, [navActive]);
+  }, [navActive, hideHistory, hidePlaylists]);
 
   useLayoutEffect(() => {
     const bar = document.getElementById('titlebar');
@@ -6618,18 +6652,17 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
 
   /* центрированный сегмент — абсолют внутри #titlebar; «Плеер» ровно по центру окна */
   const nav = (
-    <div className="topbar-box topbar-tabs" ref={navWrapRef} style={{transform:`translateX(${navShift}px)`}}>
-      <div data-motion-position="" style={{
-        position:'absolute', top:2, bottom:2, left:0,
-        width: pillRect.width || 34, borderRadius:10,
-        background:'rgba(178,178,178,0.11)',
+    <div className="topbar-tabs" ref={navWrapRef} style={{transform:`translateX(${navShift}px)`}}>
+      <div className="topbar-selection" aria-hidden="true" data-motion-position="" style={{
+        position:'absolute', top:0, bottom:0, left:0,
+        width: pillRect.width,
         transform:`translateX(${pillRect.left}px)`,
         opacity: pillRect.visible ? 1 : 0,
         transition:'transform 0.34s cubic-bezier(0.45,0,0.55,1), opacity 0.18s ease',
         pointerEvents:'none', zIndex:0,
       }}/>
-      {NAV.map(n => (
-        <div key={n.id} ref={el => navRefs.current[n.id] = el} style={{position:'relative', zIndex:1}}>
+      {NAV.filter(n => !(n.id === 'history' && hideHistory) && !(n.id === 'playlists' && hidePlaylists)).map(n => (
+        <div className="topbar-box" key={n.id} ref={el => navRefs.current[n.id] = el} style={{position:'relative', zIndex:1}}>
           <NavIcon icon={n.icon} label={n.label} active={navActive===n.id} onClick={()=>onNav(n.id)} noActiveBg={true}/>
         </div>
       ))}
@@ -6643,11 +6676,11 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
           {/* миниплеер остаётся на месте и при паузе; навигация не смещается */}
           <div className="topbar-left">
             <div className="topbar-box">
-              <NavIcon label={t('nav_settings')} active={navActive==='settings'} onClick={()=>onNav('settings')} size={32}
-                icon={<img src="../assets/settings.png" style={{width:17,height:17,filter:'brightness(0) invert(1)',display:'block'}}/>}/>
+              <NavIcon label={t('nav_settings')} active={navActive==='settings'} onClick={()=>onNav('settings')}
+                icon={<SettingsNavIcon name="system"/>}/>
             </div>
             {scAuth && !hideSource && (
-              <div style={{WebkitAppRegion:'no-drag', flexShrink:0}}>
+              <div className="topbar-box">
                 <NavIcon label={t('nav_local')} active={sourceMode==='local'} onClick={onToggleSource} icon={folderIcon}/>
               </div>
             )}
@@ -6660,21 +6693,19 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
 
           {/* комнаты перед collapse списка и системными кнопками, во всех разделах */}
           <div className="topbar-right" data-in-player={inPlayer}>
-            <div className="topbar-box topbar-party-slot">
+            {!hideParty && <div className="topbar-box topbar-party-slot">
               <button type="button" className="party-trigger" ref={partyTriggerRef} onClick={onToggleParty}
-                data-tooltip={t('nav_party')} data-tooltip-preserve-case=""
                 aria-label={t('nav_party')} aria-expanded={!!partyOpen}
                 aria-controls="listening-party-stage" data-room={partyActive ? 'true' : 'false'}>
-                <span className="party-icon" aria-hidden="true"/>
+                <MotionIcon name="topbar/party" size="var(--topbar-icon-size)"/>
               </button>
-            </div>
+            </div>}
             <div className="topbar-box topbar-sidebar-slot" data-visible={inPlayer}>
               <button type="button" className="topbar-sidebar-toggle"
                 onClick={onToggleLib} disabled={!inPlayer}
-                data-tooltip={t(libCollapsed ? 'show_player_sidebar' : 'hide_player_sidebar')}
                 aria-label={t(libCollapsed ? 'show_player_sidebar' : 'hide_player_sidebar')}
                 id="player-library-toggle" aria-controls="player-library-panel" aria-expanded={!libCollapsed} data-side={librarySide}>
-                <img src="../assets/back.png" alt="" draggable="false"/>
+                <MotionIcon name="topbar/sidebar-toggle" size={16}/>
               </button>
             </div>
           </div>
@@ -6701,85 +6732,34 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
    тона означала вычитку всего SettingsView. Прозрачности, а не hex: поверх
    материала окна подложки складываются с тем, что видно сквозь окно. */
 const SN = {
-  panel: 'rgba(255,255,255,0.032)',  /* подложка группы настроек */
-  line:  'rgba(255,255,255,0.05)',   /* разделитель, когда HIDE_DIVIDERS выключен */
-  hi:    'rgba(255,255,255,0.78)',   /* подпись строки */
-  mid:   'rgba(255,255,255,0.46)',   /* вторичный текст, значение */
-  dim:   'rgba(255,255,255,0.3)',    /* пояснение под строкой */
-  faint: 'rgba(255,255,255,0.2)',    /* надзаголовок группы */
-  fill:  'rgba(255,255,255,0.05)',   /* заливка кнопки/сегмента в покое */
+  line: 'color-mix(in oklch, var(--text) 6%, transparent)',
+  hi: 'color-mix(in oklch, var(--text) 88%, transparent)',
+  mid: 'color-mix(in oklch, var(--text) 72%, transparent)',
+  dim: 'color-mix(in oklch, var(--text) 60%, transparent)',
+  faint: 'color-mix(in oklch, var(--text) 52%, transparent)',
+  fill: 'color-mix(in oklch, var(--text) 7%, transparent)',
 };
 
-/* Иконки разделов инлайном, а не картинками из public/assets. Те — разно­
-   весная дутона с цветом, и их приходилось выбеливать фильтром
-   `brightness(0) invert(1)`, из-за чего выбранный пункт нельзя было покрасить
-   в акцент: белым оставалась и иконка, и подпись. Один штрих 1.7px у всех
-   шести — и цвет достаётся из currentColor. */
-function SettingsIcon({ size = 15, children }) {
+function Card({ title, children }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
-      style={{ display: 'block', flexShrink: 0 }}>{children}</svg>
-  );
-}
-
-/* Группа настроек. `title` необязателен: у первой карточки раздела он
-   дублировал бы пункт боковой навигации, поэтому там его не передают.
-   Скругление берётся из --radius, то есть живёт тем же ползунком, что и
-   углы окна: раньше радиус был зашит в 14px и не поддавался ничему. */
-function Card({ title, children, style }) {
-  return (
-    <div style={{ marginBottom: 20, ...style }}>
-      {title && (
-        <div style={{
-          fontSize: 'var(--fs-eyebrow)', letterSpacing: '0.1em', textTransform: 'uppercase',
-          color: SN.faint, marginBottom: 9, paddingLeft: 3,
-        }}>{title}</div>
-      )}
-      <div data-disclosure-surface="" style={{ position: 'relative', isolation: 'isolate', borderRadius: 'var(--radius, 14px)' }}>
-        <div data-disclosure-background="" aria-hidden="true" style={{ background: SN.panel }}/>
-        {children}
-      </div>
+    <div className="settings-card" data-disclosure-surface="">
+      <div className="settings-card-background" data-disclosure-background="" aria-hidden="true"/>
+      {title && <h2 className="settings-card-title">{title}</h2>}
+      {children}
     </div>
   );
 }
 
-/* Строка настройки: подпись и пояснение слева, контрол справа.
-   `dim` гасит всю строку целиком — так помечаются пункты, которые сейчас
-   не применимы (материал окна гасит подсветку акцента). */
-function Row({ label, sub, badge, children, last, dim, wrap }) {
+function Row({ label, sub, badge, children, last, dim, wrap, lead }) {
   return (
-    <div style={{
-      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16,
-      flexWrap: wrap ? 'wrap' : undefined,
-      padding: '13px 16px',
-      borderBottom: (last || HIDE_DIVIDERS) ? 'none' : `1px solid ${SN.line}`,
-      opacity: dim ? 0.4 : 1, transition: 'opacity 0.22s ease',
-    }}>
-      <div style={{ minWidth: 0, flex: 1 }}>
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-          fontSize: 'var(--fs-md)', color: SN.hi, lineHeight: 1.3,
-        }}>
-          {label}
-          {badge}
-        </div>
-        {sub && (
-          /* Ограничение ширины держит строку в читаемых 65 знаках: колонка
-             узкая, и без него длинный абзац уходил в две-три строки. В px,
-             а не в ch — на 11px Proxima Soft один ch около 5.5px, и 44ch
-             давали 240px, то есть вдвое уже того, что нужно. */
-          <div style={{
-            fontSize: 'var(--fs-xs)', color: SN.dim, marginTop: 3,
-            lineHeight: 1.45, maxWidth: 360,
-          }}>{sub}</div>
-        )}
+    <div className="settings-row" data-wrap={wrap || undefined} data-dim={dim || undefined}
+      data-lead={lead || undefined}
+      style={{ borderBottom: last || HIDE_DIVIDERS ? 'none' : `1px solid ${SN.line}` }}>
+      <div className="settings-row-copy">
+        <div className="settings-row-label">{label}{badge}</div>
+        {sub && <div className="settings-row-description">{sub}</div>}
       </div>
-      {children && (
-        <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
-          {children}
-        </div>
-      )}
+      {children && <div className="settings-row-control">{children}</div>}
     </div>
   );
 }
@@ -6824,18 +6804,10 @@ function MiniSlider({ label, value, min, max, step = 1, onChange, display, disab
     target.set(sliderFraction(+e.currentTarget.value, min, max));
   };
   return (
-    <div style={{
-      padding: '12px 16px 14px', opacity: disabled ? 0.4 : 1,
-      transition: 'opacity 0.22s ease',
-    }}>
-      <div style={{
-        display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
-        gap: 12, marginBottom: 9,
-      }}>
-        <span style={{ fontSize: 'var(--fs-md)', color: SN.hi }}>{label}</span>
-        <span style={{
-          fontSize: 'var(--fs-xs)', color: SN.mid, fontVariantNumeric: 'tabular-nums',
-        }}>{display ?? value}</span>
+    <div className="settings-slider" data-dim={disabled || undefined}>
+      <div className="settings-slider-header">
+        <span>{label}</span>
+        <span className="settings-slider-value">{display ?? value}</span>
       </div>
       <div className="smooth-slider" ref={rail} data-disabled={disabled || undefined}>
         <div className="smooth-slider-track" aria-hidden="true">
@@ -7016,7 +6988,7 @@ function EyedropperButton({ onChange }) {
     } catch { /* отменили — ничего не делаем */ }
   };
   return (
-    <div role="button" tabIndex={0} data-tooltip={t('pick_color')} aria-label={t('pick_color')}
+    <div role="button" tabIndex={0} aria-label={t('pick_color')}
       onClick={pick}
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } }}
       onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; e.currentTarget.style.color = 'rgba(255,255,255,0.9)'; }}
@@ -7025,15 +6997,9 @@ function EyedropperButton({ onChange }) {
         width: 30, height: 28, flexShrink: 0, borderRadius: 8, cursor: 'pointer',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         color: 'rgba(255,255,255,0.62)', background: 'rgba(255,255,255,0.05)',
-        border: '1px solid rgba(255,255,255,0.09)',
         transition: 'background 0.15s ease, color 0.15s ease',
       }}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-        strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <path d="m2 22 1-1h3l9-9"/>
-        <path d="M3 21v-3l9-9"/>
-        <path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/>
-      </svg>
+      <MotionIcon name="settings/color-eyedropper" size={14}/>
     </div>
   );
 }
@@ -7092,141 +7058,59 @@ function ThRow({ label, children, dim }) {
   );
 }
 
-/* Плитка темы в сетке. Общая для наборов и для сохранённых — отличаются
-   только подпись и наличие крестика, а превью и подсветка должны быть
-   ровно одни и те же, иначе «своя» тема выглядела бы как другая карточка
-   из другого списка.
-
-   `onDelete` рисуется поверх превью, а не под подписью: подпись у плитки
-   своя, и добавление туда кнопки ломало бы высоту всех плиток в ряду —
-   соседние поехали бы вниз на высоту крестика. */
-function ThemeTile({ label, theme, active, onClick, onDelete, deleteTitle, onRename, renameTitle, material, accent }) {
-  const ac = accent || theme.accent;
-  const a2 = theme.accentGrad ? theme.accent2 : ac;
+function ThemeTile({ label, settings, coverUrl, coverAccent, winAccent, active, onClick, onDelete, deleteTitle, onRename, renameTitle }) {
+  const theme = settings.theme;
+  const effect = windowEffectOf(settings.windowEffect);
+  const { r, g, b } = themeAccent(settings, coverAccent);
+  const accent = rgbToHex(r, g, b);
+  const tint = themeCoverTint(settings, coverAccent, winAccent);
   return (
-    <div data-tooltip={label} role="button" data-motion-spatial=""
-      onClick={onClick}
-      style={{
-        position: 'relative', padding: 0, cursor: 'pointer', borderRadius: 11, overflow: 'hidden',
-        /* двухслойное кольцо: внутреннее цвета подложки отделяет карточку от
-           соседей, внешнее — сам выбор */
-        boxShadow: active
-          ? '0 0 0 2px rgba(10,10,14,0.9), 0 0 0 3.5px var(--accent)'
-          : 'inset 0 0 0 1px rgba(255,255,255,0.07)',
-        transform: active ? 'translateY(-1px)' : 'none',
-        transition: 'box-shadow 0.2s ease, transform 0.2s ease',
-      }}
-      onMouseEnter={e => {
-        if (active) return;
-        e.currentTarget.style.boxShadow = 'inset 0 0 0 1px rgba(255,255,255,0.16)';
-      }}
-      onMouseLeave={e => {
-        if (active) return;
-        e.currentTarget.style.boxShadow = 'inset 0 0 0 1px rgba(255,255,255,0.07)';
-      }}>
-      <div style={{
-        position: 'relative', height: 72, overflow:'hidden',
-        backgroundColor: material ? '#0b0b10'
-          : (theme.bgMode === 'default' ? THEME_DEFAULT.bgColor : theme.bgColor),
-        /* подставляем СВОЙ акцент плитки: в самом окне здесь встаёт
-           var(--accent-rgb), а в превью он был бы общим для всех плиток,
-           и режим «под обложку» показывал бы у всех один и тот же фон */
-        backgroundImage: material
-          ? `radial-gradient(120% 95% at 12% 0%, ${ac}55 0%, transparent 62%),`
-            + `radial-gradient(95% 85% at 92% 100%, ${ac}2e 0%, transparent 60%),`
-            + 'linear-gradient(140deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0.015) 46%, transparent 70%)'
-          : themeBgImage(theme, rgbTriplet(theme.accent)),
-      }}>
-        <div className="theme-preview" aria-hidden="true" style={{ '--tile-accent':ac, '--tile-accent-end':a2 }}>
-          <span className="theme-preview-art"/>
-          <span className="theme-preview-title"/>
-          <span className="theme-preview-artist"/>
-          <span className="theme-preview-progress"/>
-        </div>
-      </div>
-      <div style={{
-        padding: '6px 8px 7px', fontSize: 'var(--fs-xs)', overflow:'hidden', whiteSpace:'nowrap', textOverflow:'ellipsis',
-        fontWeight: active ? 600 : 500,
-        color: active ? 'rgba(255,255,255,0.94)' : SN.mid,
-        background: active ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.022)',
-        transition: 'color 0.18s ease, background 0.18s ease',
-      }}>{label}</div>
-      {onRename && <button type="button" className="theme-rename" aria-label={renameTitle} data-tooltip={renameTitle}
-        onClick={event => { event.stopPropagation(); onRename(); }}>
-        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
-          <path d="M3 10.5 10.5 3l2.5 2.5L5.5 13H3zM9.5 4l2.5 2.5"/>
-        </svg>
+    <div className="theme-tile" data-active={active || undefined}>
+      <button type="button" className="theme-tile-select" aria-pressed={active} onClick={onClick}>
+        <span className="theme-tile-scene" data-material={effect} aria-hidden="true" style={{
+          '--tile-accent':accent,
+          '--tile-accent-end':theme.accentGrad ? theme.accent2 : accent,
+          '--tile-wallpaper':winAccent || '#66758c',
+          '--tile-bg':effect === 'acrylic' ? acrylicTint(settings)
+            : effect === 'mica' ? 'rgba(10, 10, 15, 0.10)' : themeBackgroundColor(theme),
+          '--tile-image':effect === 'off' ? themeBgImage(theme, rgbTriplet(accent)) : 'none',
+          '--tile-cover-opacity':settings.coverEffect === 'acrylic' ? 1 - coverTransparencyOf(settings) / 100 : 1,
+          '--tile-tint':rgbToHex(tint.r, tint.g, tint.b),
+          '--tile-tint-opacity':settings.coverTintMode === 'off' ? 0 : (settings.coverTint ?? 0),
+          '--tile-radius':Math.max(2, theme.radius * 0.44) + 'px',
+        }}>
+          <span className="theme-preview">
+            <span className="theme-preview-bar"><i/><i/><i/></span>
+            <span className="theme-preview-main" data-glow={settings.accentMode !== 'off' && settings.ambientGlow !== false || undefined}>
+              <span className="theme-preview-art">
+                {coverUrl && <img key={coverUrl} alt="" draggable={false} src={coverUrl} onError={event => { event.currentTarget.hidden = true; }}/>}
+              </span>
+              <span className="theme-preview-title"/>
+              <span className="theme-preview-progress"/>
+            </span>
+            <span className="theme-preview-library"><i/><i/><i/></span>
+          </span>
+        </span>
+        <span className="theme-tile-label">{label}</span>
+      </button>
+      {onRename && <button type="button" className="theme-rename" aria-label={renameTitle} onClick={onRename}>
+        <MotionIcon name="settings/theme-rename" size={11}/>
       </button>}
-      {onDelete && (
-        <div role="button" data-tooltip={deleteTitle} aria-label={deleteTitle}
-          onClick={e => { e.stopPropagation(); onDelete(); }}
-          style={{
-            position: 'absolute', right: 5, top: 5, width: 20, height: 20, borderRadius: 6,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            cursor: 'pointer', color: 'rgba(255,255,255,0.5)',
-            /* затемнение кружка под крестиком, иначе на светлом превью он
-               не читался бы — подпись темы может быть любой */
-            background: 'rgba(10,10,14,0.55)',
-            transition: 'color 0.15s ease, background 0.15s ease',
-          }}
-          onMouseEnter={e => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,90,80,0.8)'; }}
-          onMouseLeave={e => { e.currentTarget.style.color = 'rgba(255,255,255,0.5)'; e.currentTarget.style.background = 'rgba(10,10,14,0.55)'; }}>
-          <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor"
-            strokeWidth="1.6" strokeLinecap="round">
-            <path d="M2 2l6 6M8 2l-6 6"/>
-          </svg>
-        </div>
-      )}
+      {onDelete && <button type="button" className="theme-delete" aria-label={deleteTitle} onClick={onDelete}>
+        <MotionIcon name="settings/theme-delete" size={9}/>
+      </button>}
     </div>
   );
 }
 
-/* Тумблер. Включённое состояние — заливка акцентом: раньше трек был
-   `rgba(255,255,255,0.5)`, то есть тем же серым, что и галочка рядом, и
-   «включено» читалось только по форме. Заливка акцентом работает и при
-   режиме «от обложки»: appAccent поднят по светлоте до 110 (см. App), так
-   что тёмная обложка не даёт чёрный тумблер.
-   `disabled` гасит только курсор и клик: гасить ещё и заливку нельзя —
-   строка вокруг уже приглушена через Row dim, и две прозрачности подряд
-   уронили бы тумблер в невидимость. */
 function Switch({ on, onChange, disabled, label }) {
   return (
-    <div role="switch" aria-checked={!!on} aria-disabled={disabled || undefined}
-      aria-label={label} tabIndex={label && !disabled ? 0 : undefined}
-      onKeyDown={e => {
-        if (label && !disabled && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onChange(!on); }
-      }}
-      onClick={() => { if (!disabled) onChange(!on); }}
-      style={{
-        width: 36, height: 21, borderRadius: 11, flexShrink: 0, position: 'relative',
-        cursor: disabled ? 'default' : 'pointer',
-        background: on ? 'var(--accent)' : 'rgba(255,255,255,0.11)',
-        /* ореол домножается на --glow-strength, иначе ползунок «сила свечений»
-           в «Оформлении» двигал бы всё, кроме тумблеров */
-        boxShadow: on ? '0 0 10px rgba(var(--accent-rgb),calc(0.28 * var(--glow-strength,1)))' : 'none',
-        transition: 'background 0.24s ease, box-shadow 0.24s ease',
-      }}>
-      <div style={{
-        position: 'absolute', top: 3.5, width: 14, height: 14, borderRadius: '50%',
-        background: '#fff', boxShadow: '0 1px 3px rgba(0,0,0,0.4)',
-        left: on ? 19 : 3.5,
-        transition: 'left 0.24s cubic-bezier(0.32,0.72,0,1)',
-      }}/>
-    </div>
+    <button type="button" className="settings-switch" role="switch" aria-checked={!!on}
+      aria-label={label} disabled={disabled} onClick={() => onChange(!on)}>
+      <span className="settings-switch-thumb" aria-hidden="true"/>
+    </button>
   );
 }
-
-/* Сегменты: выбор из двух-трёх вариантов. Пилл ездит по `layoutId`, поэтому
-   переключение не мигает. Активный сегмент — подложка акцентом плюс
-   светлая подпись: сам акцент в текст не пускаем, он приглушён и на мелком
-   кегле теряется, зато подложка работает на любой светлоте.
-
-   ⚠️ У пилла НЕТ обводки (`inset 0 0 0 1px`). Раньше она была, и на
-   прозрачном акценте читалась как рамка вокруг выбранного пункта — на
-   светлой теме или при слабом свечении это выглядело клетчатой таблицей,
-   а не выбором. Убрана по просьбе. Взамен подложка поднята с 0.15 до 0.2:
-   раньше часть контраста пилла давала рамка, и без неё он был бы заметно
-   бледнее соседей. */
 /* Каждая подложка живёт у своего пункта. Никаких общих layoutId:
    активный чип только проявляется на месте, в том числе при входе в раздел. */
 function SelectionFill({ active, className = '', style }) {
@@ -7236,64 +7120,25 @@ function SelectionFill({ active, className = '', style }) {
 
 function Segmented({ value, options, onChange, disabled, stretch, label: groupLabel }) {
   return (
-    <div role={groupLabel ? 'group' : undefined} aria-label={groupLabel} style={{
-      display: stretch ? 'flex' : 'inline-flex',
-      gap: 2, padding: 3, borderRadius: 11, background: 'rgba(255,255,255,0.04)',
-      opacity: disabled ? 0.4 : 1, pointerEvents: disabled ? 'none' : 'auto',
-      transition: 'opacity 0.2s ease',
-    }}>
+    <div className="settings-segmented" role={groupLabel ? 'group' : undefined} aria-label={groupLabel}
+      data-stretch={stretch || undefined} data-disabled={disabled || undefined}>
       {options.map(({ v, label, icon }) => {
         const active = value === v;
         return (
-          <div key={v} data-segment-value={v} onClick={() => { if (active) return; onChange(v); }}
-            role={groupLabel ? 'button' : undefined} aria-pressed={groupLabel ? active : undefined}
-            tabIndex={groupLabel && !disabled ? 0 : undefined}
-            onKeyDown={e => {
-              if (groupLabel && !disabled && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onChange(v); }
-            }}
-            style={{
-              position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              gap: 6, padding: '6px 13px', borderRadius: 9, cursor: 'pointer',
-              flex: stretch ? 1 : undefined,
-              color: active ? 'rgba(255,255,255,0.92)' : SN.mid,
-              transition: 'color 0.18s ease',
-            }}>
-            <SelectionFill active={active} style={{
-              position: 'absolute', inset: 0, borderRadius: 9,
-              background: 'rgba(var(--accent-rgb),0.2)',
-            }}/>
-            <span style={{
-              position: 'relative', display: 'flex', alignItems: 'center', gap: 6,
-              fontSize: 'var(--fs-sm)', fontWeight: active ? 600 : 500, whiteSpace: 'nowrap',
-            }}>{icon}{label}</span>
-          </div>
+          <button type="button" key={v} className="settings-segment" data-segment-value={v}
+            aria-pressed={active} disabled={disabled} onClick={() => { if (!active) onChange(v); }}>
+            <SelectionFill active={active} className="settings-segment-fill"/>
+            <span className="settings-segment-label">{icon}{label}</span>
+          </button>
         );
       })}
     </div>
   );
 }
 
-/* Кнопка. Три тона: спокойная, главная и опасная. Раньше на экране было пять
-   разных кнопок — свой радиус, отступ и цвет у входа, выхода, очистки кэша,
-   выбора папки и удаления. */
-function Btn({ children, tone = 'quiet', onClick, disabled, title }) {
-  const T = {
-    quiet:  { bg: SN.fill,                            hov: 'rgba(255,255,255,0.09)', fg: SN.mid },
-    accent: { bg: 'rgba(var(--accent-rgb),0.12)',      hov: 'rgba(var(--accent-rgb),0.2)',  fg: 'var(--accent)' },
-    danger: { bg: 'rgba(255,84,84,0.09)',              hov: 'rgba(255,84,84,0.17)',      fg: 'rgba(255,110,100,0.92)' },
-  }[tone];
-  return (
-    <div role="button" data-tooltip={title} onClick={disabled ? undefined : onClick}
-      style={{
-        background: T.bg, color: T.fg, fontSize: 'var(--fs-sm)', fontWeight: 500,
-        padding: '6px 14px', borderRadius: 9, flexShrink: 0,
-        cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1,
-        transition: 'background 0.15s, color 0.15s, opacity 0.15s',
-      }}
-      onMouseEnter={e => { if (!disabled) e.currentTarget.style.background = T.hov; }}
-      onMouseLeave={e => { if (!disabled) e.currentTarget.style.background = T.bg; }}
-    >{children}</div>
-  );
+function Btn({ children, tone = 'quiet', onClick, disabled }) {
+  return <button type="button" className="settings-action" data-tone={tone}
+    disabled={disabled} onClick={onClick}>{children}</button>;
 }
 
 function SoundCloudLoginButton({ onClick, pending, again }) {
@@ -7329,21 +7174,13 @@ function SoundCloudLikesNotice({ error, login, loading, onLogin, onRetry }) {
 /* Степпер числовой настройки. Раньше был свёрстан прямо в строке и не умел
    показывать, что уже на минимуме: − жал бесконечно. */
 function Stepper({ value, onChange, step = 5, min = 0, label }) {
+  const t = useLang();
   const btn = (dir, glyph) => {
     const edge = dir < 0 ? value <= min : false;
     return (
-      <div onClick={() => { if (!edge) onChange(value + dir * step); }}
-        style={{
-          width: 26, height: 26, borderRadius: 8, display: 'flex', alignItems: 'center',
-          justifyContent: 'center', cursor: edge ? 'default' : 'pointer',
-          background: SN.fill,
-          color: edge ? 'rgba(255,255,255,0.14)' : SN.mid,
-          fontSize: 15, lineHeight: 1, paddingBottom: 2,
-          transition: 'background 0.15s, color 0.15s',
-        }}
-        onMouseEnter={e => { if (!edge) e.currentTarget.style.background = 'rgba(255,255,255,0.09)'; }}
-        onMouseLeave={e => { if (!edge) e.currentTarget.style.background = SN.fill; }}
-      >{glyph}</div>
+      <button type="button" className="settings-action settings-stepper-button"
+        aria-label={t(dir < 0 ? 'min_dur_decrease' : 'min_dur_increase')}
+        disabled={edge} onClick={() => onChange(value + dir * step)}>{glyph}</button>
     );
   };
   return (
@@ -7468,7 +7305,7 @@ function CrossfadeControls({ settings, onSettings }) {
   const set = (key, value) => onSettings({ ...settings, [key]: value });
   return <Card>
     <div className="settings-target-highlight" aria-hidden="true"/>
-    <Row label={t('crossfade')} last>
+    <Row label={t('crossfade')} lead last>
       <Switch label={t('crossfade')} on={config.seconds > 0} onChange={on => onSettings({ ...settings,
         crossfade: on ? (crossfadeSettings({ crossfade: settings.crossfadeLast ?? 5 }).seconds || 5) : 0,
         crossfadeLast: config.seconds || settings.crossfadeLast || 5,
@@ -7476,8 +7313,7 @@ function CrossfadeControls({ settings, onSettings }) {
     </Row>
     <div className="crossfade-presets" role="group" aria-label={t('crossfade')}>
       {CROSSFADE_PRESETS.map(preset => <button type="button" key={preset.id} className="crossfade-preset"
-        aria-pressed={matched === preset.id} onClick={() => setPreset(preset)}
-        data-tooltip={`${t('crossfade_curve')}: ${t('crossfade_' + preset.curve)} · ${t('crossfade_intro')}: ${preset.intro ? `${preset.intro} ${t('sec')}` : t('off')}`}>
+        aria-pressed={matched === preset.id} onClick={() => setPreset(preset)}>
         <span>{t('crossfade_' + preset.id)}</span>
         <span className="crossfade-preset-duration">{preset.seconds} {t('sec')}</span>
       </button>)}
@@ -7542,7 +7378,7 @@ function SourceArrows({ i, count, onMove, upTitle, downTitle }) {
         const edge = i + dir < 0 || i + dir >= count;
         return (
           <div key={dir} onClick={() => { if (!edge) onMove(i, dir); }}
-            data-tooltip={dir < 0 ? upTitle : downTitle}
+            role="button" aria-label={dir < 0 ? upTitle : downTitle}
             style={{
               width: 18, height: 12, borderRadius: 4,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -7605,7 +7441,7 @@ function LyricsSettings({ settings, onSettings }) {
             <span style={{ fontSize: 'var(--fs-md)', color: SN.hi }}>{s.label}</span>
             {s.synced && <Badge>{t('lyrics_synced')}</Badge>}
           </div>
-          <Switch on onChange={() => toggle(s.id)}/>
+          <Switch on onChange={() => toggle(s.id)} label={s.label}/>
         </div>
       ))}
 
@@ -7631,7 +7467,7 @@ function LyricsSettings({ settings, onSettings }) {
               <span style={{ flex: 1, minWidth: 0, fontSize: 'var(--fs-md)', color: SN.mid }}>
                 {s.label}
               </span>
-              <Switch on={false} onChange={() => toggle(s.id)}/>
+              <Switch on={false} onChange={() => toggle(s.id)} label={s.label}/>
             </div>
           ))}
       </Disclosure>
@@ -7710,19 +7546,20 @@ function WhatsNewDialog({ version, notes, onDismiss, onTry, tryLabel }) {
    настроек: все ключи читаются одним смыслом («этот кусок скрыт»), и
    «вернуть всё» получается одной записью.
 
-   Ключи: source — переключатель источника в шапке, volume — вертикальная
-   громкость в плеере, miniPlayer — миниплеер в шапке, caption — подпись и счётчик списка, sort — чипсы
-   сортировки. Функциональных тупиков нет: источник переключается в «Библиотеке»,
-   громкость остаётся в микшере Windows, управление треками — в плеере,
-   а подпись и чипсы — только оформление. */
-const UI_HIDDEN_NONE = { source:false, miniPlayer:false, volume:false, caption:false, sort:false };
-/* файл настроек может быть старее ключа: недостающее добираем дефолтом, иначе
-   `settings.uiHidden.source` — это TypeError на первом же запуске */
-const uiHiddenOf = s => ({ ...UI_HIDDEN_NONE, ...(s && s.uiHidden) });
+   Новый ключ sourceSwitch отделяет явно сохранённый выбор от старого
+   значения source, которое по умолчанию показывало кнопку. */
+const UI_HIDDEN_NONE = { sourceSwitch:false, miniPlayer:false, history:false, playlists:false, party:false };
+const uiHiddenOf = s => ({
+  sourceSwitch:s?.uiHidden?.sourceSwitch !== false,
+  miniPlayer:s?.uiHidden?.miniPlayer === true,
+  history:s?.uiHidden?.history === true,
+  playlists:s?.uiHidden?.playlists === true,
+  party:s?.uiHidden?.party === true,
+});
 const playerLayoutOf = settings => settings.playerLayout === 'v1' ? 'v1' : 'v2';
 const fxPlacementOf = settings => settings.fxPlacement === 'window' ? 'window' : 'sidebar';
 
-function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFolder, onClearCoversCache, onClearLikesCache, appAccent, scAuth, scSessionExpired, scLogin, onScLogin, onScLogout, sec, setSec, discordStatus, winAccent, appUpdate, crossfadeFocus = 0, acrylicFocus = 0, currentTrack }) {
+function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFolder, onClearCoversCache, onClearLikesCache, appAccent, coverAccent, scAuth, scSessionExpired, scLogin, onScLogin, onScLogout, onOpenRepository, sec, setSec, discordStatus, winAccent, appUpdate, crossfadeFocus = 0, acrylicFocus = 0, currentTrack }) {
   const t = useLang();
   const lang = useLangCode();
   const reduced = useReducedMotion();
@@ -7770,7 +7607,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
   /* Материал окна выключает подсветку акцента — см. карточку акцента */
   const windowEffect = windowEffectOf(settings.windowEffect);
   const materialOn = windowEffect !== 'off';
-  const set = (k, v) => onSettings({ ...settings, [k]: v });
+  const set = (k, v) => onSettings(current => ({ ...current, [k]: v }));
   /* Транспорт: битые настройки не должны давать ползунок с NaN. */
   const speed = clampNum(Number(settings.speed) || 1, SPEED_MIN, SPEED_MAX);
   const pitch = Math.round(clampNum(Number(settings.pitch) || 0, -PITCH_MAX, PITCH_MAX));
@@ -7790,13 +7627,31 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
     ...s,
     uiHidden: k === null ? { ...UI_HIDDEN_NONE } : { ...uiHiddenOf(s), [k]: v },
   }));
+  const fontInput = useRef(null);
+  const [fontImport, setFontImport] = useState('idle');
+  const fontSelection = settings.interfaceFont === 'custom' && settings.customInterfaceFont
+    ? 'custom' : INTERFACE_FONTS.includes(settings.interfaceFont) ? settings.interfaceFont : INTERFACE_FONTS[0];
+  const chooseFont = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setFontImport('loading');
+    try {
+      const customInterfaceFont = await importInterfaceFont(file);
+      onSettings(current => ({ ...current, interfaceFont:'custom', customInterfaceFont }));
+      setFontImport('idle');
+    } catch {
+      setFontImport('error');
+    }
+  };
   /* Тема. Значение нормализуется на КАЖДОМ чтении, а не только на записи:
      мусор из старого settings.json (или из чужой вставки) обязан молча
      чиниться, иначе любой потребитель ниже получил бы NaN в градиенте.
      Сама запись — через setTh, и он же гасит метку пресета, если правка
      пришла мимо карточки: иначе подсветка осталась бы на наборе, которого
      в теме уже нет. */
-  const th = cleanTheme(settings.theme);
+  const th = cleanTheme(settings.theme, settings.userThemes);
+  const currentPreset = THEME_PRESETS.find(p => p.id === th.preset);
   const setTh = patch => onSettings(s => {
     const next = { ...(s.theme || THEME_DEFAULT), ...patch };
     if (!Object.prototype.hasOwnProperty.call(patch, 'preset')) next.preset = null;
@@ -7809,83 +7664,20 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
   const setUserThemes = fn => onSettings(s => ({
     ...s, userThemes: cleanUserThemes(fn(cleanUserThemes(s.userThemes))),
   }));
-  /* Применение набора. Отдельная функция, а не setTh, потому что тема
-     «Обложка» живая только вместе с акцентом от обложки: её фон считается
-     от --accent-rgb, и при зафиксированном акценте он был бы просто
-     одноцветной подложкой — то есть набор вёл бы себя не так, как
-     обещает. */
-  const applyTheme = (v, presetId, fx) => onSettings(s => {
-    const next = {
-      ...s,
-      ...(fx || {}),
-      windowEffect: fx?.windowEffect ?? 'off',
-      theme: cleanTheme({ ...THEME_DEFAULT, ...v, preset: presetId }),
-    };
-    if (v.bgMode === 'cover' && s.accentMode !== 'cover') next.accentMode = 'cover';
-    /* материал несовместим с подсветкой акцента — то же правило, что у
-       тумблера материала, и здесь оно должно сработать сразу, а не следующим
-       эффектом: иначе сегменты акцента на кадр останутся включёнными */
-    if (windowEffectOf(next.windowEffect) !== 'off') next.accentMode = 'off';
-    return next;
-  });
-  const secRefs  = useRef({});
-  const [pill, setPill] = useState({ top:0, height:0 });
-
-  useLayoutEffect(() => {
-    const el = secRefs.current[sec];
-    if (!el) return;
-    const parent = el.parentElement;
-    const pr = parent.getBoundingClientRect();
-    const er = el.getBoundingClientRect();
-    setPill({ top: er.top - pr.top, height: er.height });
-  }, [sec]);
-
-  /* Иконки разделов. Набор из assets разношёрстный и цветной, поэтому раньше
-     их приходилось выбеливать фильтром — и выбранный пункт нельзя было
-     покрасить в акцент. Теперь это штриховые иконки на currentColor, и
-     активный пункт красится целиком: и иконка, и подпись. */
+  const applyTheme = preset => onSettings(s => applyThemePreset(s, preset));
+  const previewTheme = (preset, active) => active ? { ...settings, theme:th } : applyThemePreset(settings, preset);
   const SECS = [
-    { id:'playback', label:t('sec_playback'),
-      icon:<SettingsIcon><path d="M4 9.5h3L11.5 6v12L7 14.5H4z"/><path d="M15 9.2a4 4 0 0 1 0 5.6"/><path d="M17.6 6.6a7.6 7.6 0 0 1 0 10.8"/></SettingsIcon> },
-    { id:'account', label:t('sec_library'),
-      icon:<SettingsIcon><path d="M3.5 7h6l2 2h9v10h-17z"/></SettingsIcon> },
-    { id:'lyrics',   label:t('sec_lyrics'),
-      icon:<SettingsIcon><path d="M4.5 6.5h15"/><path d="M4.5 12h15"/><path d="M4.5 17.5h9"/></SettingsIcon> },
-    { id:'appearance', label:t('sec_appearance'),
-      icon:<SettingsIcon><circle cx="12" cy="12" r="8.2"/><path d="M12 3.8a8.2 8.2 0 0 1 0 16.4z" fill="currentColor" stroke="none"/></SettingsIcon> },
-    { id:'discord',  label:t('sec_discord'),
-      icon:<DiscordIcon size={15} fill="currentColor"/> },
-    { id:'system',   label:t('sec_system'),
-      icon:<SettingsIcon><path d="M4 8.5h9"/><path d="M18.5 8.5H20"/><path d="M4 15.5h4"/><path d="M13.5 15.5H20"/><circle cx="15.2" cy="8.5" r="2.3"/><circle cx="10.2" cy="15.5" r="2.3"/></SettingsIcon> },
-    { id:'about',    label:t('sec_about'),
-      icon:<SettingsIcon><circle cx="12" cy="12" r="8.4"/><path d="M12 11.2v5.4"/><path d="M12 7.8v.6"/></SettingsIcon> },
+    { id:'playback', label:t('sec_playback'), icon:'playback' },
+    { id:'account', label:t('sec_library'), icon:'library' },
+    { id:'lyrics', label:t('sec_lyrics'), icon:'lyrics' },
+    { id:'appearance', label:t('sec_appearance'), icon:'appearance' },
+    { id:'discord', label:t('sec_discord') },
+    { id:'system', label:t('sec_system'), icon:'system' },
+    { id:'about', label:t('sec_about'), icon:'about' },
   ];
 
   const content = {
-    /* Без надзаголовка у первой карточки: раздел уже назван в навигации, и
-       два одинаковых слова подряд читались как сбой. */
     account: (<>
-      <Card title={t('card_local')}>
-        <Row label={t('music_folder')}
-          sub={settings.musicFolder
-            ? settings.musicFolder.length > 42
-              ? '...' + settings.musicFolder.slice(-42)
-              : settings.musicFolder
-            : t('no_folder')}>
-          <Disclosure inline open={!!settings.musicFolder} style={{ marginLeft: settings.musicFolder ? 0 : -7 }}>
-            <Btn tone="danger" onClick={() => onClearFolder()}>{t('remove')}</Btn>
-          </Disclosure>
-          <Btn onClick={async () => {
-            const folder = await window.electronAPI.selectMusicFolder();
-            if (folder) { set('musicFolder', folder); onScanTracks(folder); }
-          }}>{t('choose')}</Btn>
-        </Row>
-        <Row label={t('min_dur')} sub={t('min_dur_sub')} last>
-          <Stepper value={settings.minDuration ?? 30} min={0}
-            onChange={v => set('minDuration', v)}
-            label={`${settings.minDuration ?? 30} ${t('secs')}`}/>
-        </Row>
-      </Card>
       <Card title="SoundCloud">
         {scAuth && !scSessionExpired ? (
           <div style={{ display:'flex', alignItems:'center', gap:13, padding:'14px 16px' }}>
@@ -7905,10 +7697,6 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
                 fontSize: 'var(--fs-md)', fontWeight: 600, color: 'rgba(255,255,255,0.88)',
                 whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
               }}>{scAuth.username || t('unknown')}</div>
-              <div style={{
-                fontSize: 'var(--fs-eyebrow)', color: SN.dim, letterSpacing: '0.09em',
-                textTransform: 'uppercase', marginTop: 3,
-              }}>soundcloud</div>
             </div>
             <Btn onClick={onScLogout}>{t('logout')}</Btn>
           </div>
@@ -7936,9 +7724,34 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
           </Row>
         </Disclosure>
       </Card>
+      <Card title={t('card_local')}>
+        <Row label={t('music_folder')}
+          sub={settings.musicFolder
+            ? settings.musicFolder.length > 42
+              ? '...' + settings.musicFolder.slice(-42)
+              : settings.musicFolder
+            : t('no_folder')}>
+          <Disclosure inline open={!!settings.musicFolder} style={{ marginLeft: settings.musicFolder ? 0 : -7 }}>
+            <Btn tone="danger" onClick={() => onClearFolder()}>{t('remove')}</Btn>
+          </Disclosure>
+          <Btn onClick={async () => {
+            const folder = await window.electronAPI.selectMusicFolder();
+            if (folder) { set('musicFolder', folder); onScanTracks(folder); }
+          }}>{t('choose')}</Btn>
+        </Row>
+        <Row label={t('min_dur')} sub={t('min_dur_sub')} last>
+          <Stepper value={settings.minDuration ?? 30} min={0}
+            onChange={v => set('minDuration', v)}
+            label={`${settings.minDuration ?? 30} ${t('secs')}`}/>
+        </Row>
+      </Card>
       <ClearCacheCard onClearCoversCache={onClearCoversCache} onClearLikesCache={onClearLikesCache}/>
     </>),
     playback: (<>
+      <div ref={crossfadeTargetRef} className="settings-crossfade-target" tabIndex={-1}
+        role="group" aria-label={t('crossfade')}>
+        <CrossfadeControls settings={settings} onSettings={onSettings}/>
+      </div>
       <Card title={t('speed_pitch')}>
         <MiniSlider label={t('speed')} value={speed} min={SPEED_MIN} max={SPEED_MAX} step={0.01}
           display={`${speed.toFixed(2)}×`}
@@ -7953,10 +7766,6 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
           display={`${pitch > 0 ? '+' : ''}${pitch} ${t('semitones')}`}
           onChange={v => set('pitch', v)}/>
       </Card>
-      <div ref={crossfadeTargetRef} className="settings-crossfade-target" tabIndex={-1}
-        role="group" aria-label={t('crossfade')}>
-        <CrossfadeControls settings={settings} onSettings={onSettings}/>
-      </div>
     </>),
     lyrics: (
       <LyricsSettings settings={settings} onSettings={onSettings}/>
@@ -7964,20 +7773,13 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
     appearance: appearanceSection === 'theme' ? (<>
 
       <Card title={t('card_themes')}>
-        {/* Сетка наборов. Превью рисует ровно то, что получится у оболочки:
-            тот же фон (цвет + тот же градиент), полоска акцента внизу и
-            кружок с ореолом. Настоящий фон окна за карточкой не видно — он
-            закрыт содержимым, поэтому превью и есть единственный честный
-            способ показать тему до применения. */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, padding: '14px 16px 14px' }}>
+        <div className="settings-theme-presets">
           {THEME_PRESETS.map(p => {
-            const effect = p.fx?.windowEffect ?? 'off';
+            const active = th.preset === p.id && windowEffect === (p.fx?.windowEffect ?? 'off');
             return (
-              <ThemeTile key={p.id} label={p.label} theme={cleanTheme({ ...THEME_DEFAULT, ...p.v })}
-                material={effect !== 'off'}
-                accent={effect === 'mica' ? (winAccent || THEME_DEFAULT.accent) : undefined}
-                active={th.preset === p.id && windowEffect === effect}
-                onClick={() => applyTheme(p.v, p.id, p.fx)}/>
+              <ThemeTile key={p.id} label={t(p.label)} settings={previewTheme(p, active)}
+                coverUrl={currentTrack?.coverUrl} coverAccent={coverAccent} winAccent={winAccent}
+                active={active} onClick={() => applyTheme(p)}/>
             );
           })}
         </div>
@@ -8007,18 +7809,19 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
             maxLength={24} aria-label={t('theme_name')} placeholder={t('theme_name')} value={themeEditor.name}
             onChange={event => setThemeEditor(current => ({ ...current, name:event.target.value }))}
             onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setThemeEditor(null); } }}/>
-          <button type="submit" disabled={!themeEditor.name.trim()}>{t('theme_name_save')}</button>
+          <button type="submit" className="settings-action" disabled={!themeEditor.name.trim()}>{t('theme_name_save')}</button>
           <button type="button" onClick={() => setThemeEditor(null)}>{t('cancel')}</button>
         </form>}
         <Disclosure open={userThemes.length > 0}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, padding: '0 16px 14px' }}>
-            {userThemes.map(u => (
-              <ThemeTile key={u.id} label={u.name} theme={cleanTheme(u.v)}
-                active={th.preset === u.id && windowEffect === 'off'} deleteTitle={t('theme_delete')}
+            {userThemes.map(u => {
+              const active = th.preset === u.id && windowEffect === 'off';
+              return <ThemeTile key={u.id} label={u.name} settings={previewTheme(u, active)}
+                coverUrl={currentTrack?.coverUrl} coverAccent={coverAccent} winAccent={winAccent}
+                active={active} deleteTitle={t('theme_delete')}
                 renameTitle={t('theme_rename')} onRename={() => setThemeEditor({ id:u.id, name:u.name })}
-                onClick={() => applyTheme(cleanTheme(u.v), u.id)}
-                onDelete={() => setUserThemes(list => list.filter(x => x.id !== u.id))}/>
-            ))}
+                onClick={() => applyTheme(u)} onDelete={() => setUserThemes(list => list.filter(x => x.id !== u.id))}/>;
+            })}
           </div>
         </Disclosure>
         {/* Нижний ряд навыков. «Удиви меня» собирает тему из новых цветов и
@@ -8029,9 +7832,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
           padding: '11px 16px', borderTop: `1px solid ${SN.line}`,
         }}>
           <span style={{ fontSize: 'var(--fs-xs)', color: SN.faint }}>
-            {th.preset
-              ? THEME_PRESETS.find(p => p.id === th.preset)?.label ?? userThemes.find(p => p.id === th.preset)?.name ?? t('theme_mine')
-              : t('theme_mine')}
+            {currentPreset ? t(currentPreset.label) : userThemes.find(p => p.id === th.preset)?.name ?? t('theme_mine')}
           </span>
           <div style={{ display: 'flex', gap: 7 }}>
             <Btn tone="accent" onClick={() => {
@@ -8045,7 +7846,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
                 radius: [0, 8, 12, 16, 20, 26][Math.floor(Math.random() * 6)],
               });
             }}>{t('theme_random')}</Btn>
-            <Btn onClick={() => setTh({ ...THEME_DEFAULT })}>{t('theme_reset')}</Btn>
+            <Btn onClick={() => applyTheme(THEME_PRESETS[0])}>{t('theme_reset')}</Btn>
           </div>
         </div>
       </Card>
@@ -8057,7 +7858,6 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         <Disclosure open={materialOn}>
           <div style={{
             display:'flex', gap:8, margin:'12px 16px 0', padding:'8px 11px',
-            border:`1px solid ${SN.line}`,
             borderRadius:9, background:'rgba(255,255,255,0.028)',
             fontSize:'var(--fs-xs)', color:'rgba(255,255,255,0.34)', lineHeight:1.45,
           }}>
@@ -8113,23 +7913,8 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
                       }}>
                         <span style={{ fontSize: 'var(--fs-xs)', color: SN.mid }}>{t('accent_second')}</span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                          <div role="switch" aria-checked={th.accentGrad} data-tooltip={t('accent_second_sub')}
-                            onClick={() => setTh({ accentGrad: !th.accentGrad })}
-                            style={{
-                              width: 32, height: 19, borderRadius: 10, cursor: 'pointer', position: 'relative',
-                              flexShrink: 0,
-                              background: th.accentGrad ? 'var(--accent)' : 'rgba(255,255,255,0.11)',
-                              boxShadow: th.accentGrad
-                                ? '0 0 10px rgba(var(--accent-rgb),calc(0.28 * var(--glow-strength,1)))' : 'none',
-                              transition: 'background 0.24s ease, box-shadow 0.24s ease',
-                            }}>
-                            <div style={{
-                              position: 'absolute', top: 3, width: 13, height: 13, borderRadius: '50%',
-                              background: '#fff', boxShadow: '0 1px 3px rgba(0,0,0,0.4)',
-                              left: th.accentGrad ? 16 : 3,
-                              transition: 'left 0.24s cubic-bezier(0.32,0.72,0,1)',
-                            }}/>
-                          </div>
+                          <Switch label={t('accent_second')} on={th.accentGrad}
+                            onChange={value => setTh({ accentGrad: value })}/>
                           {/* Пикер показываем только когда второй цвет реально
                               на что-то влияет: выключенный кубик с полем рядом
                               читался как «уже задано», но не влияло ни на что */}
@@ -8166,19 +7951,21 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
                            бы с кнопки при любой ручной правке цвета */
                         const active = th.accent.toLowerCase() === hex;
                         return (
-                          <div key={key} role="button" data-tooltip={label} data-motion-spatial=""
+                          <div key={key} role="button" aria-label={label} data-motion-spatial=""
                             onClick={() => setTh({ accent: hex })}
                             style={{
                               width: 26, height: 26, borderRadius: '50%', cursor: 'pointer', flexShrink: 0,
                               background: hex,
-                              boxShadow: active
-                                ? `0 0 0 2px rgba(10,10,14,0.9), 0 0 0 3.5px ${hex}`
-                                : `0 2px 6px ${hex}38`,
-                              transition: 'box-shadow 0.22s ease, transform 0.18s ease',
+                              display:'grid', placeItems:'center',
+                              transition: 'transform 0.18s ease',
                             }}
                             onPointerEnter={e => { if (!active && !reduced && isFineHover(e)) e.currentTarget.style.transform = 'scale(1.12)'; }}
                             onPointerLeave={e => { e.currentTarget.style.transform = 'none'; }}
-                          />
+                          >
+                            {active && <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                              <path d="m3.5 8 3 3 6-6" fill="none" stroke="#18181e" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                            </svg>}
+                          </div>
                         );
                       })}
                     </div>
@@ -8216,7 +8003,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
             карточки, а не висит на общей подложке с палитрой. */}
         <Row label={t('art_glow')} sub={t('art_glow_sub')} last
           dim={settings.accentMode === 'off'}>
-          <Switch on={!!settings.ambientGlow} disabled={settings.accentMode === 'off'}
+          <Switch label={t('art_glow')} on={!!settings.ambientGlow} disabled={settings.accentMode === 'off'}
             onChange={v => set('ambientGlow', v)}/>
         </Row>
       </Card>
@@ -8295,11 +8082,6 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         <div style={{ padding: '0 16px 11px', fontSize: 'var(--fs-xs)', color: SN.dim, lineHeight: 1.45 }}>
           {t('ui_radius_sub')}
         </div>
-        <MiniSlider label={t('ui_vignette')} value={th.vignette} min={0} max={1} step={0.02}
-          display={`${Math.round(th.vignette * 100)}%`} onChange={v => setTh({ vignette: v })}/>
-        <div style={{
-          padding: '0 16px 15px', fontSize: 'var(--fs-xs)', color: SN.dim, lineHeight: 1.45,
-        }}>{t('ui_vignette_sub')}</div>
       </Card>
 
     </>) : appearanceSection === 'covers' ? (<>
@@ -8330,8 +8112,6 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         {tintMode !== 'off' && <MiniSlider label={t('cover_tint')} value={settings.coverTint ?? 0} min={0} max={1} step={0.02}
           display={settings.coverTint > 0 ? `${Math.round(settings.coverTint * 100)}%` : t('cover_tint_off')}
           onChange={v => set('coverTint', v)}/>}
-      </Card>
-      <Card title={t('cover_effect')}>
         <div className="settings-cover-preview">
           <AlbumArt track={currentTrack} radius={12} instant={reduced}/>
           <div className="settings-cover-preview-caption">
@@ -8339,27 +8119,8 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
             <span>{currentTrack?.coverUrl ? currentTrack.title : t('cover_preview_empty')}</span>
           </div>
         </div>
-        <Row label={t('window_effect')} wrap last={!coverAcrylic}>
-          <Segmented label={t('cover_effect')} value={coverAcrylic ? 'acrylic' : 'off'}
-            options={[
-              { v:'off', label:t('window_effect_off') },
-              { v:'acrylic', label:t('window_effect_acrylic') },
-            ]}
-            onChange={value => onSettings(s => ({ ...s, coverEffect:value }))}/>
-        </Row>
-        <Disclosure open={coverAcrylic}>
-          <MiniSlider label={t('window_transparency')} value={coverTransparencyOf(settings)} min={0} max={MAX_ACRYLIC_TRANSPARENCY}
-            display={`${coverTransparencyOf(settings)}%`} onChange={v => onSettings(s => ({ ...s, coverTransparency:v }))}/>
-        </Disclosure>
       </Card>
       <Card title={t('cover_effect')}>
-        <div className="settings-cover-preview">
-          <AlbumArt track={currentTrack} radius={12} instant={reduced}/>
-          <div className="settings-cover-preview-caption">
-            <div>{t('cover_preview')}</div>
-            <span>{currentTrack?.coverUrl ? currentTrack.title : t('cover_preview_empty')}</span>
-          </div>
-        </div>
         <Row label={t('window_effect')} wrap last={!coverAcrylic}>
           <Segmented label={t('cover_effect')} value={coverAcrylic ? 'acrylic' : 'off'}
             options={[
@@ -8419,41 +8180,56 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
       </Card>
       <Card title={t('card_ui')}>
         <Row label={t('ui_hide_source')} sub={t('ui_hide_source_sub')}>
-          <Switch on={!!uiHidden.source} onChange={v => setHidden('source', v)}/>
+          <Switch on={!uiHidden.sourceSwitch} onChange={v => setHidden('sourceSwitch', !v)} label={t('ui_hide_source')}/>
         </Row>
         <Row label={t('ui_hide_mini_player')} sub={t('ui_hide_mini_player_sub')}>
-          <Switch on={!!uiHidden.miniPlayer} onChange={v => setHidden('miniPlayer', v)}/>
+          <Switch on={!uiHidden.miniPlayer} onChange={v => setHidden('miniPlayer', !v)} label={t('ui_hide_mini_player')}/>
         </Row>
-        <Row label={t('ui_hide_volume')} sub={t('ui_hide_volume_sub')}>
-          <Switch on={!!uiHidden.volume} onChange={v => setHidden('volume', v)}/>
-        </Row>
-        <Row label={t('ui_hide_caption')} sub={t('ui_hide_caption_sub')}>
-          <Switch on={!!uiHidden.caption} onChange={v => setHidden('caption', v)}/>
-        </Row>
-        <Row label={t('ui_hide_sort')} sub={t('ui_hide_sort_sub')} last={!anyHidden}>
-          <Switch on={!!uiHidden.sort} onChange={v => setHidden('sort', v)}/>
-        </Row>
+        {['history', 'playlists', 'party'].map(key => {
+          const label = t(`ui_show_${key}`);
+          return <Row key={key} label={label} last={key === 'party' && !anyHidden}>
+            <Switch on={!uiHidden[key]} onChange={v => setHidden(key, !v)} label={label}/>
+          </Row>;
+        })}
         <Disclosure open={anyHidden}>
           <div style={{ padding: '2px 16px 14px' }}>
             <Btn onClick={() => setHidden(null)}>{t('ui_show_all')}</Btn>
           </div>
         </Disclosure>
       </Card>
+      <Card>
+        <Row label={t('interface_font')} wrap>
+          <select className="settings-font-select" aria-label={t('interface_font')} value={fontSelection}
+            disabled={fontImport === 'loading'} onChange={event => {
+              setFontImport('idle');
+              set('interfaceFont', event.target.value);
+            }}>
+            {INTERFACE_FONTS.map(name => <option key={name} value={name}>{name}</option>)}
+            {settings.customInterfaceFont && <option value="custom">
+              {settings.customInterfaceFont.name || t('interface_font_custom')}
+            </option>}
+          </select>
+          <input ref={fontInput} type="file" accept=".ttf" hidden onChange={chooseFont}/>
+          <Btn disabled={fontImport === 'loading'} onClick={() => fontInput.current?.click()}>
+            {t(fontImport === 'loading' ? 'interface_font_loading' : 'interface_font_import')}
+          </Btn>
+        </Row>
+        {fontImport === 'error' && <p className="settings-font-error" role="alert">{t('interface_font_error')}</p>}
+        <MiniSlider label={t('interface_font_size')} value={interfaceFontSize(settings.interfaceFontSize)}
+          min={INTERFACE_FONT_SIZE.min} max={INTERFACE_FONT_SIZE.max}
+          display={`${interfaceFontSize(settings.interfaceFontSize)}%`}
+          onChange={value => set('interfaceFontSize', interfaceFontSize(value))}/>
+      </Card>
 
     </>),
     /* секция discord вынесена из оформления: это интеграция, а не вид */
     discord: (
       <Card>
-        <Row label={t('discord_rpc')} sub={t('discord_rpc_sub')} last={!settings.discordRpc}>
+        <Row label={t('discord_rpc')} sub={t('discord_rpc_sub')} lead last={!settings.discordRpc}>
           <Switch label={t('discord_rpc')} on={!!settings.discordRpc} onChange={v => set('discordRpc', v)}/>
         </Row>
-        {/* Раскрывающийся блок. Раньше он лежал вложенной карточкой с отступом
-            и скруглением — читался как отдельный экран внутри экрана. Теперь
-            это подряд идущие строки на одной подложке, и единственный намёк на
-            уровень — чуть более светлая заливка: пунктов внутри нет, они все
-            принадлежат тумблеру выше. */}
         <Disclosure open={settings.discordRpc}>
-        <div style={{ background: 'rgba(255,255,255,0.022)', borderRadius: '0 0 var(--radius, 14px) var(--radius, 14px)' }}>
+        <div>
           {/* статус подключения. без него «RPC включён, но ничего не видно»
              и «Discord не запущен» выглядят одинаково — а это разные вещи,
              и чинить их надо по-разному (перезапустить клиент vs ждать) */}
@@ -8496,7 +8272,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
               ]}/>
           </Row>
           <Row label={t('discord_cover')} sub={t('discord_cover_sub')} last>
-            <Switch on={!!settings.discordCover} onChange={v => set('discordCover', v)}/>
+            <Switch on={!!settings.discordCover} onChange={v => set('discordCover', v)} label={t('discord_cover')}/>
           </Row>
         </div>
         </Disclosure>
@@ -8514,48 +8290,41 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
       </Card>
       <Card title={t('card_startup')}>
         <Row label={t('start_windows')}>
-          <Switch on={!!settings.startWithWindows} onChange={v => set('startWithWindows', v)}/>
+          <Switch on={!!settings.startWithWindows} onChange={v => set('startWithWindows', v)} label={t('start_windows')}/>
         </Row>
         <Row label={t('minimize_tray')} last>
-          <Switch on={!!settings.minimizeToTray} onChange={v => set('minimizeToTray', v)}/>
+          <Switch on={!!settings.minimizeToTray} onChange={v => set('minimizeToTray', v)} label={t('minimize_tray')}/>
         </Row>
       </Card>
     </>),
     about: (
       <Card>
-        <Row label={t('version')}>
-          <span style={{ fontSize: 'var(--fs-sm)', color: SN.mid, fontVariantNumeric: 'tabular-nums' }}>{appUpdate.currentVersion ?? '—'}</span>
-        </Row>
+        <div className="settings-about-header">
+          <AboutEmblem label={t('about_emblem')} reduced={reduced}/>
+          <div>
+            <h2 className="settings-about-name">seWer</h2>
+            <div className="settings-about-version" style={{ color: SN.mid }}>
+              {t('version')} {appUpdate.currentVersion ?? '—'}
+            </div>
+          </div>
+        </div>
         {appUpdate.enabled && (
           <Row wrap label={<span role="status">{t(`update_${updateStatus}`)}{updateStatus === 'available' && ` · ${availableVersion}`}</span>}>
-            <button type="button" className="settings-update-button" disabled={updateBusy}
+            <button type="button" className="settings-action" data-tone="accent" disabled={updateBusy}
               onClick={availableVersion ? appUpdate.install : () => appUpdate.checkNow(true)}>
               {t(availableVersion ? 'update_install' : 'update_check')}
             </button>
           </Row>
         )}
-        <Row label={t('repository')}>
-          {/* ссылка: раньше это был блок текста, у которого прочерк курсора
-             выдавал, что он кликабельный, — теперь это кнопка, и видно сразу */}
-          <Btn title="https://github.com/despoyledporcelain/sewer-tauri"
-            onClick={() => window.open('https://github.com/despoyledporcelain/sewer-tauri','_blank','noopener')}>
-            GitHub
-          </Btn>
-        </Row>
-        <Row label={t('stack')}>
-          <span style={{ fontSize: 'var(--fs-sm)', color: SN.mid }}>Tauri v2 · Rust · React</span>
-        </Row>
-        <Row label={t('queue_icon_credit')} last>
-          <Btn title="https://icons8.com" onClick={() => window.open('https://icons8.com','_blank','noopener')}>
-            Icons8
-          </Btn>
+        <Row label={t('repository')} last>
+          <Btn onClick={onOpenRepository}>GitHub</Btn>
         </Row>
       </Card>
     ),
   };
 
   return (
-    <div style={{
+    <div className="settings-view" data-surface-style={th.surfaceStyle} style={{
       ...stackRoot(visible, 0.28),
       display:'flex',
       /* Только прозрачность, БЕЗ translateY. Панель — предок `layoutId`-пилла
@@ -8566,51 +8335,21 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
          visibility/pointerEvents — из stackRoot: скрытая панель не должна
          ловить клики у видимой вкладки. */
     }}>
-      {/* левая навигация */}
-      <div style={{
-        width:200, flexShrink:0, height:'100%',
-        padding:'34px 12px 20px',
-        display:'flex', flexDirection:'column',
-      }}>
-        <div style={{
-          fontSize: 'var(--fs-xl)', fontWeight:600, letterSpacing:'-0.025em',
-          color:'rgba(255,255,255,0.85)', marginBottom:24, paddingLeft:11,
-        }}>{t('settings_title')}</div>
-        <div style={{ display:'flex', flexDirection:'column', gap:1, position:'relative' }}>
-          {/* Пилл выбранного раздела. Заливка акцентом вместо общего серого:
-              выбранный пункт теперь виден и по цвету, а не только по насыщенности
-              подписи, и совпадает с подсветкой сегментов справа. */}
-          <div data-motion-position="" style={{
-            position:'absolute', left:0, right:0, borderRadius:9, pointerEvents:'none',
-            background:'rgba(var(--accent-rgb),0.12)',
-            boxShadow:'inset 0 0 0 1px rgba(var(--accent-rgb),0.16)',
-            top: pill.top, height: pill.height,
-            transition:'top 0.26s cubic-bezier(0.4,0,0.2,1), height 0.26s cubic-bezier(0.4,0,0.2,1)',
-          }}/>
-          {SECS.map(s => {
-            const active = sec === s.id;
-            return (
-              <button type="button" key={s.id} ref={el => { secRefs.current[s.id] = el; }}
-                className="settings-nav-button" aria-current={active ? 'page' : undefined}
-                style={{
-                  display:'flex', alignItems:'center', gap:10,
-                  marginTop:s.id === 'appearance' || s.id === 'system' ? 8 : 0,
-                  padding:'9px 11px', borderRadius:9, cursor:'pointer',
-                  color: active ? 'var(--accent)' : 'rgba(255,255,255,0.38)',
-                  transition:'color 0.18s ease',
-                  position:'relative', zIndex:1,
-                }}
-                onMouseEnter={e => { if (!active) e.currentTarget.style.color = 'rgba(255,255,255,0.66)'; }}
-                onMouseLeave={e => { if (!active) e.currentTarget.style.color = 'rgba(255,255,255,0.38)'; }}
-                onClick={() => setSec(s.id)}>
-                {/* иконка гаснет отдельно от подписи: иначе невыбранные пункты
-                    выглядят так же тяжело, как выбранный */}
-                <span style={{ opacity: active ? 1 : 0.75, transition:'opacity 0.18s ease' }}>{s.icon}</span>
-                <span style={{ fontSize: 'var(--fs-md)', fontWeight: active ? 500 : 400 }}>{s.label}</span>
-              </button>
-            );
-          })}
-        </div>
+      <div className="settings-sidebar">
+        <div className="settings-sidebar-title">{t('settings_title')}</div>
+        <nav className="settings-nav scroll-thin" aria-label={t('settings_title')}>
+          {SECS.map(({ id, label, icon }) => (
+            <button type="button" key={id} className="settings-nav-button"
+              aria-current={sec === id ? 'page' : undefined} onClick={() => setSec(id)}>
+              <span className="settings-nav-icon" aria-hidden="true">
+                {icon
+                  ? <SettingsNavIcon name={icon}/>
+                  : <MotionIcon name="settings/discord" size="var(--settings-nav-icon-size)"/>}
+              </span>
+              <span className="settings-nav-label">{label}</span>
+            </button>
+          ))}
+        </nav>
       </div>
 
       {/* правый контент */}
@@ -8767,21 +8506,11 @@ function HomeGridSkeleton({ coverRadius = '3%' }) {
 }
 
 function SearchTrackRow({ track, isLiked, onLike, onClick, onCoverClick, onContextMenu, isLoading, isError, hideDividers, artHidden }) {
-  const t = useLang();
-  const lang = React.useContext(LangContext);
   const [hov, setHov] = useState(false);
   const [popKey, setPopKey] = useState(0);
   const lc = fmtCount(track.likesCount);
   const pc = fmtCount(track.playCount);
   const yr = fmtYear(track.releasedAt);
-  /* полная дата в подсказке — год в колонке слишком мал, чтобы сказать,
-     вышел трек в январе или в декабре. время выставляем UTC: разбираем
-     дату, полученную от soundcloud, — сдвиг на часы тут не нужен, а
-     локальная зона машины могла бы переставить её на соседние сутки */
-  const fullDate = track.releasedAt
-    ? new Date(track.releasedAt).toLocaleDateString(lang, {
-        year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })
-    : null;
   return (
     <div onPointerEnter={e => { if (isFineHover(e)) setHov(true); }} onPointerLeave={()=>setHov(false)}
       onContextMenu={event => openTrackContext(event, track, onContextMenu)}
@@ -8853,7 +8582,7 @@ function SearchTrackRow({ track, isLiked, onLike, onClick, onCoverClick, onConte
         {/* прослушивания. при нуле fmtCount отдаёт null, и раньше ячейка
             просто исчезала — теперь иконка и тире остаются на месте,
             приглушённые, чтобы колонка не схлопывалась */}
-        <div data-tooltip={track.playCount ? track.playCount.toLocaleString() : undefined} style={{
+        <div style={{
           display:'flex', alignItems:'center', justifyContent:'flex-end', gap:5,
           width:48, color:'rgba(255,255,255,0.34)',
         }}>
@@ -8868,15 +8597,14 @@ function SearchTrackRow({ track, isLiked, onLike, onClick, onCoverClick, onConte
         {/* год выхода. при отсутствии даты — пусто, а не тире: тире
             читалось бы как «нет данных» о треке, который тут может и не
             быть вовсе (акустика с чужого канала) */}
-        <div data-tooltip={fullDate} style={{
+        <div style={{
           width:32, textAlign:'right', flexShrink:0,
           fontSize: 'var(--fs-xs)', fontVariantNumeric:'tabular-nums',
           color:'rgba(255,255,255,0.3)',
         }}>{yr || ''}</div>
         {/* длительность / недоступен. само слово «недоступен» убрано — в
-            колонке шириной 34px оно не влезало и вылезало за неё; тире
-            читается однозначно, а точный текст остаётся в подсказке */}
-        <div data-tooltip={isError ? t('unavailable') : fmt(track.duration)} style={{
+            колонке шириной 34px оно не влезало */}
+        <div style={{
           width:34, textAlign:'right', flexShrink:0,
           fontSize: 'var(--fs-xs)', fontVariantNumeric:'tabular-nums',
           color: isError ? 'rgba(255,80,80,0.7)' : 'rgba(255,255,255,0.34)',
@@ -8887,7 +8615,6 @@ function SearchTrackRow({ track, isLiked, onLike, onClick, onCoverClick, onConte
           колонка лайков тоже не дёргается при смене разрядности */}
       {onLike && (
         <div onClick={e=>{e.stopPropagation(); if (!isLiked) setPopKey(k=>k+1); onLike();}}
-          data-tooltip={t('likes')}
           /* отступы по вертикали — минимальная зона нажатия: сердце 13px
              на тач-экране мелкая цель. по горизонтали место не растёт,
              ширина зафиксирована */
@@ -8963,7 +8690,7 @@ function PlaylistCard({ playlist, onOpen, onEdit }) {
       {playlist.isOwn && (
         <div className="home-card-like" style={{position:'absolute', right:6, bottom:6,
           width:26, height:26, display:'flex', alignItems:'center', justifyContent:'center'}}
-          data-tooltip={pl_edit_title}
+          role="button" aria-label={pl_edit_title}
           onClick={e => { e.stopPropagation(); onEdit(playlist); }}>
           {/* ассет чёрный на прозрачном → инвертим в белый, как note.png.
               100x100 → 14px, object-fit:contain чтобы не обрезало наконечник */}
@@ -9062,7 +8789,7 @@ function PlaylistsView({ visible, scAuth, playlists, loading, error, creating,
                 </div>
               )}
               {/* создать плейлист */}
-              <div onClick={() => !creating && onCreate()} data-tooltip={t('pl_new_title')} style={{
+              <div onClick={() => !creating && onCreate()} role="button" aria-label={t('pl_new_title')} style={{
                 marginLeft:'auto', width:28, height:28, borderRadius:9, flexShrink:0,
                 display:'flex', alignItems:'center', justifyContent:'center',
                 color:'rgba(255,255,255,0.35)', cursor:creating ? 'default' : 'pointer',
@@ -9468,7 +9195,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
               намеренно не перенесён — он сделан для поверхности-героя, на фоне
               страницы только шумит, здесь тихая иконка без подложки */}
           <div style={{display:'flex', alignItems:'center', gap:14, marginBottom:24}}>
-            <div onClick={close} data-tooltip={t('back')} style={{
+            <div onClick={close} role="button" aria-label={t('back')} style={{
               width:28, height:28, borderRadius:9, flexShrink:0,
               display:'flex', alignItems:'center', justifyContent:'center',
               background:'transparent', cursor:'pointer', transition:'background 0.15s',
@@ -9485,7 +9212,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
                 одна строка [выход][обложка][название/счётчик][сохранить].
                 высотой строка всё равно меряется по обложке, так что размер
                 не съедает контент, а identity-блок читается увереннее */}
-            <div onClick={pickArtwork} data-tooltip={t('ed_art_pick')} style={{
+            <div onClick={pickArtwork} role="button" aria-label={t('ed_art_pick')} style={{
               width:112, height:112, borderRadius:12, flexShrink:0, position:'relative',
               overflow:'hidden', cursor:'pointer', background:'#111116',
               boxShadow:'0 0 0 1px rgba(255,255,255,0.055)',
@@ -9500,10 +9227,9 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
                 )}
                 <CoverTint/>
               </div>
-              {/* hover-оверлей: камера + подсказка */}
               <div className="pl-art-hover" style={{
-                position:'absolute', inset:0, display:'flex', flexDirection:'column',
-                alignItems:'center', justifyContent:'center', gap:4,
+                position:'absolute', inset:0, display:'flex',
+                alignItems:'center', justifyContent:'center',
                 background:'rgba(8,8,12,0.6)',
                 opacity:0, transition:'opacity 0.16s ease',
               }}>
@@ -9512,8 +9238,6 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
                   <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
                   <circle cx="12" cy="13" r="4"/>
                 </svg>
-                <span style={{fontSize: 'var(--fs-eyebrow)', letterSpacing:'0.1em', textTransform:'uppercase',
-                  color:'rgba(255,255,255,0.75)', fontWeight:600}}>{t('ed_art_pick')}</span>
               </div>
             </div>
             <div style={{flex:1, minWidth:0}}>
@@ -9666,7 +9390,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
                 <div style={{fontSize: 'var(--fs-xs)', color:'rgba(255,255,255,0.28)', fontVariantNumeric:'tabular-nums', flexShrink:0}}>
                   {fmt(tr.duration)}
                 </div>
-                <div onClick={() => removeTrack(tr.id)} data-tooltip={t('ed_track_del')} style={{
+                <div onClick={() => removeTrack(tr.id)} role="button" aria-label={t('ed_track_del')} style={{
                   width:26, height:26, borderRadius:8, flexShrink:0,
                   display:'flex', alignItems:'center', justifyContent:'center',
                   color:'rgba(255,255,255,0.25)', cursor:'pointer',
@@ -9804,7 +9528,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
             {confirmDel ? (
               <div style={{display:'flex', alignItems:'center', gap:8}}>
                 <span style={{fontSize: 'var(--fs-xs)', color:'rgba(255,80,60,0.8)'}}>{t('pl_del_sure')}</span>
-                <div onClick={doDelete} data-tooltip={t('pl_del')} style={{
+                <div onClick={doDelete} role="button" aria-label={t('pl_del')} style={{
                   width:24, height:24, borderRadius:8,
                   display:'flex', alignItems:'center', justifyContent:'center',
                   background:'rgba(255,80,60,0.14)', color:'rgba(255,105,90,0.95)',
@@ -9823,7 +9547,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
                 </div>
               </div>
             ) : (
-              <div onClick={() => setConfirmDel(true)} data-tooltip={t('pl_del')} style={{
+              <div onClick={() => setConfirmDel(true)} style={{
                 display:'flex', alignItems:'center', gap:6, padding:'6px 10px', borderRadius:8,
                 cursor:'pointer', userSelect:'none',
                 color:'rgba(255,255,255,0.28)', fontSize: 'var(--fs-xs)',
@@ -9875,7 +9599,7 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
                   {t('ed_unsaved')}
                 </div>
                 {playlist?.title && (
-                  <div data-tooltip={playlist.title} style={{fontSize: 'var(--fs-xs)', color:'rgba(255,255,255,0.25)',
+                  <div style={{fontSize: 'var(--fs-xs)', color:'rgba(255,255,255,0.25)',
                     marginTop:4, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>
                     {playlist.title}
                   </div>
@@ -10080,8 +9804,7 @@ function SearchTopResult({ track, isLiked, onLike, onPlay, onSelect, onContextMe
           карточка широкая, и без него вся правая половина пустует. Инлайновый
           opacity перебивает `.home-card-like { opacity:0 }` из стилей. */}
       {onLike && (
-        <div data-tooltip={t('likes')}
-          onClick={e => { e.stopPropagation(); if (!isLiked) setPopKey(k => k + 1); onLike(); }}
+        <div onClick={e => { e.stopPropagation(); if (!isLiked) setPopKey(k => k + 1); onLike(); }}
           style={{
             position:'relative', width:36, height:36, flexShrink:0, borderRadius:'50%',
             display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer',
@@ -10505,7 +10228,7 @@ const SearchView = React.forwardRef(function SearchView({ visible, scAuth, liked
                 border:'2px solid rgba(255,255,255,0.14)', borderTopColor:'rgba(255,255,255,0.5)',
                 animation:'spin 0.7s linear infinite'}}/>
             : query && (
-              <div onClick={clear} data-tooltip={T('del')}
+              <div onClick={clear} role="button" aria-label={T('del')}
                 style={{
                   position:'absolute', right: idle ? 18 : 15, top:'50%', translate:'0 -50%',
                   width: idle ? 20 : 19, height: idle ? 20 : 19, borderRadius:'50%',
@@ -10544,7 +10267,7 @@ const SearchView = React.forwardRef(function SearchView({ visible, scAuth, liked
                   {T('search_recent')}
                 </div>
                 <div style={{flex:1, height:1, background:'rgba(255,255,255,0.05)'}}/>
-                <div onClick={clearRecent} data-tooltip={T('search_recent_clear')}
+                <div onClick={clearRecent}
                   style={{
                     fontSize:'var(--fs-xs)', color:'rgba(255,255,255,0.22)',
                     cursor:'pointer', padding:'3px 9px', borderRadius:999, flexShrink:0,
@@ -10944,7 +10667,7 @@ const ArtistView = React.forwardRef(function ArtistView({ artist, visible, onClo
       overflow: 'hidden',
     }}>
       <div style={{ position: 'relative', flexShrink: 0 }}>
-        <button type="button" className="artist-back" onClick={onClose} data-tooltip={t('back')} aria-label={t('back')}
+        <button type="button" className="artist-back" onClick={onClose} aria-label={t('back')}
           tabIndex={visible ? 0 : -1}>
           <img src="../assets/back.png" alt="" draggable="false"/>
         </button>
@@ -11302,7 +11025,9 @@ function App() {
        «покрасить в синий»). */
     coverTint: 0.45, coverTintMode: 'cover', coverTintColor: '#000000',
     coverEffect: 'off', coverTransparency: 35,
-    uiHidden: { ...UI_HIDDEN_NONE },   /* спрятанные куски интерфейса, см. выше */
+    uiHidden: uiHiddenOf(),
+    interfaceFont: 'Proxima Soft',
+    interfaceFontSize: INTERFACE_FONT_SIZE.default,
     progressBarStyle: 'classic',
     windowEffect: 'off',
     acrylicTransparency: 45,
@@ -11369,10 +11094,11 @@ function App() {
     const btns = document.querySelectorAll('#titlebar .win-btn');
     const titles = [t('minimize'), t('close')];
     btns.forEach((button, i) => {
-      button.dataset.tooltip = titles[i];
       button.setAttribute('aria-label', titles[i]);
     });
   }, [lang]);
+
+  useEffect(() => bindTopbarIconHover(document.getElementById('titlebar')), []);
 
   const customTitlesRef = useRef({});
   customTitlesRef.current = settings.customTitles || {};
@@ -11457,6 +11183,9 @@ function App() {
   const nativeWindowEffect = useRef(null);
   const acrylicBackground = acrylicTint(settings);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const interfaceFont = settings.interfaceFont === 'custom' ? settings.customInterfaceFont : settings.interfaceFont;
+  useInterfaceFont(interfaceFont);
+  useInterfaceFontSize(settings.interfaceFontSize);
   const trackSwitchingRef  = useRef(false);
   const filteredRef       = useRef([]);
   const libraryScanRef    = useRef(0);
@@ -11596,43 +11325,7 @@ function App() {
 
   // computed app-wide accent: cover-derived when mode='cover', preset when 'color',
   // дефолтный серый когда 'off' (и пока у cover-режима нет извлечённого цвета)
-  const appAccent = useMemo(() => {
-    if (settings.accentMode === 'cover' && accentRGB) {
-      // boost too-dark colors so var(--accent) text stays readable
-      let { r, g, b } = accentRGB;
-      const lum = (r + g + b) / 3;
-      if (lum < 110) {
-        const k = 110 / Math.max(1, lum);
-        r = Math.min(255, Math.round(r * k));
-        g = Math.min(255, Math.round(g * k));
-        b = Math.min(255, Math.round(b * k));
-      }
-      return { r, g, b };
-    }
-    if (settings.accentMode === 'color') {
-      /* произвольный цвет из темы, а не один из пяти образцов. Раньше здесь
-         стояло `ACCENT_PRESETS[settings.accentPreset]` — те самые пять */
-      return hexToRgb(cleanTheme(settings.theme).accent) || ACCENT_PRESETS.default;
-    }
-    return ACCENT_PRESETS.default;
-  }, [settings.accentMode, settings.theme, accentRGB]);
-
-  useEffect(() => {
-    if (!startupReady) return;
-    const theme = cleanTheme(settings.theme);
-    const mode = appliedWindowEffect === 'off' ? theme.bgMode : 'default';
-    const background = mode === 'default' ? THEME_DEFAULT.bgColor : theme.bgColor;
-    const midpoint = mode === 'gradient' ? mixHex(background, theme.bgColor2) : background;
-    const { r, g, b } = hexToRgb(midpoint);
-    window.seWerStartupTheme?.({
-      background: appliedWindowEffect === 'acrylic' ? acrylicBackground
-        : appliedWindowEffect === 'mica' ? 'rgba(10, 10, 15, 0.10)' : background,
-      image: themeBgImage({ ...theme, bgMode: mode }, `${appAccent.r}, ${appAccent.g}, ${appAccent.b}`),
-      radius: `${appliedWindowEffect === 'off' ? theme.radius : 8}px`,
-      ink: 0.2126 * r + 0.7152 * g + 0.0722 * b > 145 ? '#19191f' : '#ededf4',
-      accent: rgbToHex(appAccent.r, appAccent.g, appAccent.b),
-    });
-  }, [startupReady, settings.theme, appliedWindowEffect, acrylicBackground, appAccent]);
+  const appAccent = useMemo(() => themeAccent(settings, accentRGB), [settings.accentMode, settings.theme, accentRGB]);
 
   /* Тема → css-переменные. Единственное место, где тема покидает react и
      попадает в документ: всё остальное читает `var(...)` и потому не знает,
@@ -11655,9 +11348,9 @@ function App() {
     const t = cleanTheme(settings.theme);
     const st = document.documentElement.style;
     const bgMode = appliedWindowEffect === 'off' ? t.bgMode : 'default';
-    const solid  = t.bgMode === 'default' ? THEME_DEFAULT.bgColor : t.bgColor;
-    if (bgMode === 'default') st.removeProperty('--bg');
-    else st.setProperty('--bg', solid);
+    const solid = appliedWindowEffect === 'off' ? themeBackgroundColor(t) : THEME_DEFAULT.bgColor;
+    if (bgMode !== 'default') st.setProperty('--bg', solid);
+    else st.removeProperty('--bg');
     if (bgMode === 'color' || bgMode === 'default') st.removeProperty('--bg-image');
     else st.setProperty('--bg-image', themeBgImage({ ...t, bgMode }));
     /* Меню и диалоги используют реальную палитру активного фона. Для
@@ -11666,12 +11359,11 @@ function App() {
     const popBgColor = bgMode === 'cover'
       ? `color-mix(in srgb, ${THEME_DEFAULT.bgColor} 88%, var(--accent))`
       : bgMode === 'gradient' ? mixHex(t.bgColor, t.bgColor2)
-        : bgMode === 'color' ? t.bgColor : THEME_DEFAULT.bgColor;
+        : solid;
     /* Небольшая альфа пропускает фон темы и DWM-материал под Mica, не
        добавляя второго blur-слоя поверх системного эффекта. */
     st.setProperty('--pop-bg', `color-mix(in srgb, ${popBgColor} 72%, transparent)`);
     st.setProperty('--radius', `${t.radius}px`);
-    st.setProperty('--vignette', String(t.vignette));
     /* Второй цвет полоски прогресса (см. #accent-fill в styles.css) отдельного
        класса не требует: правый край градиента ссылается на --accent2-rgb с
        fallback на --accent-rgb. Пока «второй цвет» выключен, переменная снята
@@ -11742,25 +11434,8 @@ function App() {
      картинки оттенка нет, принудительная насыщенность дала бы случайный
      красный. */
   useEffect(() => {
-    let c;
-    if (settings.coverTintMode === 'color') {
-      c = hexToRgb(settings.coverTintColor || '#000000') || { r: 0, g: 0, b: 0 };
-    } else if (settings.coverTintMode === 'accent') {
-      /* системный акцент: оттенок и насыщенность берутся как есть — под
-         `mix-blend-mode: color` яркость всё равно остаётся у обложки, а
-         подкручивать системный цвет значило бы врать про «цвет Windows».
-         пока цвет не пришёл, нейтральный серый: чёрный дал бы на первом
-         кадре рывок в десатурацию */
-      c = hexToRgb(winAccent || '') || { r: 178, g: 178, b: 178 };
-    } else if (accentRGB) {
-      const hsv = rgbToHsv(accentRGB.r, accentRGB.g, accentRGB.b);
-      c = hsvToRgb(hsv.h, hsv.s < 10 ? hsv.s : 82, 55);
-    } else {
-      /* трека нет — тонировать нечем: нейтральный серый даёт мягкую
-         десатурацию вместо чужого цвета */
-      c = { r: 178, g: 178, b: 178 };
-    }
-    document.documentElement.style.setProperty('--cover-tint-rgb', `${c.r}, ${c.g}, ${c.b}`);
+    const { r, g, b } = themeCoverTint(settings, accentRGB, winAccent);
+    document.documentElement.style.setProperty('--cover-tint-rgb', [r, g, b].join(', '));
   }, [settings.coverTintMode, settings.coverTintColor, accentRGB, winAccent]);
 
   // push accent to CSS var so var(--accent) works everywhere
@@ -11899,10 +11574,10 @@ function App() {
               const hex = rgbToHex(p.r, p.g, p.b);
               m.theme = { ...THEME_DEFAULT, accent: hex, accent2: hex };
             }
-            m.theme = cleanTheme(m.theme);
             /* свои темы: тот же фильтр, что у всего остального — мусор из
                старого файла не должен ни упасть в рендер, ни затереть id */
             m.userThemes = cleanUserThemes(m.userThemes);
+            m.theme = cleanTheme(m.theme, m.userThemes);
             /* Одноразовая миграция дефолтов темы. Маркер берём из `saved`, а НЕ из
                слитого `m`: сливание идёт как `{...s, ...saved}`, и в нём
                marker уже стоял бы из начального состояния — то есть всегда
@@ -12035,7 +11710,21 @@ function App() {
       window.electronAPI.saveSettings(latestSettingsRef.current).catch(() => {});
     };
     window.addEventListener('beforeunload', flush);
-    return () => window.removeEventListener('beforeunload', flush);
+    let reloading = false;
+    const reload = async event => {
+      event.preventDefault();
+      if (reloading) return;
+      reloading = true;
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = 0;
+      await window.electronAPI.saveSettings(latestSettingsRef.current).catch(() => {});
+      window.location.reload();
+    };
+    window.addEventListener('sewer:reload-request', reload);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      window.removeEventListener('sewer:reload-request', reload);
+    };
     /* settings в зависимостях нет намеренно: ref обновляется на каждом
      рендере, а слушатель достаточно подписать один раз */
   }, [settingsLoaded]);
@@ -12044,12 +11733,10 @@ function App() {
     try { window.electronAPI.setLoginItem?.(settings.startWithWindows); } catch {}
   }, [settings.startWithWindows]);
 
-  // Показываем собранный интерфейс под заставкой перед её затуханием.
+  // Заставка открывает готовый интерфейс после окончания ролика.
   useEffect(() => {
     if (!startupReady) return;
-    const el = document.getElementById('app-shell');
-    if (!el) return;
-    const id = requestAnimationFrame(() => el.classList.remove('booting'));
+    const id = requestAnimationFrame(() => window.dispatchEvent(new Event('sewer:startup-ready')));
     return () => cancelAnimationFrame(id);
   }, [startupReady]);
   useLayoutEffect(() => {
@@ -12319,17 +12006,11 @@ function App() {
 
   const taskbarEnabled = !partyLocked && Boolean(scPlayingTrack || track.path);
   useEffect(() => {
-    const labels = STRINGS[lang] ?? STRINGS.ru;
     window.electronAPI?.setTaskbarPlayback?.({
       enabled: taskbarEnabled,
       playing: isPlaying,
-      labels: [
-        labels.playback_previous,
-        labels[isPlaying ? 'playback_pause' : 'playback_play'],
-        labels.playback_next,
-      ],
     })?.catch(console.error);
-  }, [taskbarEnabled, isPlaying, lang]);
+  }, [taskbarEnabled, isPlaying]);
 
   /* Карточка-источник остаётся скрыта, пока единственный AlbumArt не долетит
      до слота плеера. Ошибка или медленная загрузка не должны блокировать
@@ -15778,12 +15459,13 @@ function App() {
     const theme = cleanTheme(settings.theme);
     const mode = appliedWindowEffect === 'off' ? theme.bgMode : 'default';
     const accent = `${appAccent.r}, ${appAccent.g}, ${appAccent.b}`;
-    return { lang, effect:appliedWindowEffect, accent, radius:`${theme.radius}px`,
+    return { lang, interfaceFont, interfaceFontSize:settings.interfaceFontSize,
+      effect:appliedWindowEffect, accent, radius:`${theme.radius}px`,
       coverOpacity:settings.coverEffect === 'acrylic' ? 1 - coverTransparencyOf(settings) / 100 : null,
       background:appliedWindowEffect === 'acrylic' ? acrylicBackground
-        : mode === 'default' ? THEME_DEFAULT.bgColor : theme.bgColor,
+        : appliedWindowEffect === 'mica' ? THEME_DEFAULT.bgColor : themeBackgroundColor(theme),
       image:themeBgImage({ ...theme, bgMode:mode }, accent) };
-  }, [lang, appAccent, settings.theme, settings.coverEffect, settings.coverTransparency, appliedWindowEffect, acrylicBackground]);
+  }, [lang, interfaceFont, settings.interfaceFontSize, appAccent, settings.theme, settings.coverEffect, settings.coverTransparency, appliedWindowEffect, acrylicBackground]);
   const auth = settings.soundcloudAuth;
   const externalFx = useMemo(() => ({
     partyActive, settings:{ eqOn:settings.eqOn, eqGains:settings.eqGains, width:settings.width, speed:settings.speed },
@@ -16026,7 +15708,8 @@ function App() {
         inPlayer={view==='player'} scAuth={settings.soundcloudAuth||null}
         track={playerDisplayTrack} hasTrack={hasTrack} isPlaying={isPlaying} onPrev={handlePrev} onNext={handleNext}
         onTogglePlayback={togglePlayback}
-        sourceMode={sourceMode} onToggleSource={handleToggleSource} hideSource={uiHidden.source}
+        sourceMode={sourceMode} onToggleSource={handleToggleSource} hideSource={uiHidden.sourceSwitch}
+        hideHistory={uiHidden.history} hidePlaylists={uiHidden.playlists} hideParty={uiHidden.party}
         hideMiniPlayer={uiHidden.miniPlayer} partyOpen={externalOpen.party || (partyOpen && view === 'player')} partyActive={partyActive} partyLocked={partyLocked}
         onToggleParty={toggleParty} partyTriggerRef={partyTriggerRef}/>
 
@@ -16064,10 +15747,6 @@ function App() {
             {!showWelcome && <div style={{
               display:'flex', alignItems:'center', gap:14, marginBottom:22,
             }}>
-              {/* порядок: подпись слева, поиск по центру, действие справа.
-                  подпись можно спрятать (Оформление → Элементы интерфейса):
-                  при этом поиск остаётся один и встаёт по центру сам */}
-              {!uiHidden.caption && (
               <div style={{flexShrink:0, lineHeight:1.3}}>
                 <div style={{fontSize: 'var(--fs-eyebrow)', fontWeight:500, color:'rgba(255,255,255,0.22)',
                   letterSpacing:'0.12em', textTransform:'uppercase'}}>
@@ -16084,7 +15763,6 @@ function App() {
                   </div>
                 ) : null}
               </div>
-              )}
               {/* обёртка flex:1 центрирует поле между подписью и кнопкой —
                   на самом инпуте flex:1 прижимал его влево */}
               <div style={{flex:1, display:'flex', justifyContent:'center', minWidth:0}}>
@@ -16122,9 +15800,7 @@ function App() {
                   )}
               </div>
               </div>
-              {/* чипсы сортировки можно спрятать: сортировка остаётся той,
-                  что выбрана, и вернуть ряд — там же в «Оформлении» */}
-              {sourceMode !== 'sc' && !uiHidden.sort && (
+              {sourceMode !== 'sc' && (
                 <div style={{display:'flex', gap:3, flexShrink:0}}>
                   {[['added',t('sort_added')],['artist',t('sort_artist')],['title',t('sort_title')],['duration',t('sort_dur')]].map(([k,label]) => (
                     <button key={k} onClick={() => setSort(k)} style={{
@@ -16294,8 +15970,7 @@ function App() {
                       </div>
                     ) : (
                       <>
-                        <div className="player-info-artist" data-lyrics-meta-anchor="artist" data-party-motion={lyricsInPlayer ? undefined : 'artist'} data-tooltip={playerArtist}
-                          data-tooltip-overflow-only="" data-tooltip-preserve-case="">
+                        <div className="player-info-artist" data-lyrics-meta-anchor="artist" data-party-motion={lyricsInPlayer ? undefined : 'artist'}>
                           {playerArtistParts
                             ? playerArtistParts.map(({ name, sep }, i) => {
                                 const isUploader = playerDisplayTrack.uploaderUsername
@@ -16303,7 +15978,7 @@ function App() {
                                   : i === 0;
                                 return (
                                   <React.Fragment key={i}>
-                                    <button type="button" className="player-artist-link" data-tooltip-overflow-part="" onClick={() => handleOpenArtist(
+                                    <button type="button" className="player-artist-link" onClick={() => handleOpenArtist(
                                       isUploader
                                         ? { id: playerDisplayTrack.artistId, username: name, avatarUrl: playerDisplayTrack.artistAvatarUrl }
                                         : { username: name }
@@ -16325,8 +16000,7 @@ function App() {
                               onBlur={() => { if (!editCancelRef.current) commitEdit(); editCancelRef.current = false; }}/>
                           ) : (
                             <button type="button" className="player-track-title" data-party-motion={lyricsInPlayer ? undefined : 'title'}
-                              data-tooltip={playerTitle} data-tooltip-overflow-only=""
-                              data-tooltip-preserve-case="" aria-label={`${t('player_find_track')} · ${playerTitle}`}
+                              aria-label={`${t('player_find_track')} · ${playerTitle}`}
                               onClick={event => { if (event.shiftKey) startPlayerTitleEdit(); else revealPlayerTrack(); }}>
                               {playerTitle}
                             </button>
@@ -16356,42 +16030,42 @@ function App() {
                   <div className="player-transport-actions">
                     <TransportButton kind="like" active={playerTrackLiked} concealed={!playerLikeTrack}
                       disabled={!playerLikeTrack || !!pendingPlayerTrack}
-                      size="calc(var(--player-like-size, var(--player-action-size)) + 4px)" title={t(playerTrackLiked ? 'player_unlike' : 'player_like')}
+                      size="calc(var(--player-action-size) + 4px)" title={t(playerTrackLiked ? 'player_unlike' : 'player_like')}
                       onClick={() => handleLike(playerLikeTrack)}>
-                      <LikeHeart liked={playerTrackLiked} size={21} style={{translate:'0 -1px'}}/>
+                      <MotionIcon name="player/diamond-heart" size="var(--player-emphasis-icon-size)"/>
                     </TransportButton>
                     <TransportButton kind="shuffle" active={shuffle} disabled={partyLocked}
                       size="var(--player-action-size)" title={t('shuffle_all')}
                       onClick={() => hasTrack ? togglePlaybackShuffle() : handleShuffleToggle(activeQueueList())}>
-                      <span className="player-toggle-icon player-shuffle-icon" aria-hidden="true"/>
+                      <MotionIcon name="player/shuffle" size="var(--player-action-icon-size)"/>
                     </TransportButton>
                     <TransportButton kind="repeat" active={repeat !== 'off'} disabled={partyLocked}
                       size="var(--player-action-size)" title={t('player_repeat_' + repeat)}
                       onClick={() => { if (partyCanControl()) setRepeat(r => r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'); }}>
-                      <span className={`player-toggle-icon ${repeat === 'one' ? 'player-repeat-one-icon' : 'player-repeat-icon'}`} aria-hidden="true"/>
+                      <MotionIcon name={repeat === 'one' ? 'player/repeat-one' : 'player/repeat'} size="var(--player-action-icon-size)"/>
                     </TransportButton>
                     <TransportButton kind="lyrics" active={lyricsRequested} disabled={inlineLyrics && !hasTrack} size="var(--player-action-size)"
                       title={t('player_lyrics')} onClick={handleToggleLyrics}>
-                      <span className="player-toggle-icon player-lyrics-icon" aria-hidden="true"/>
+                      <MotionIcon name="player/lyrics" size="var(--player-action-icon-size)"/>
                     </TransportButton>
                   </div>
                   <div className="player-transport-main">
-                    <TransportButton onClick={handlePrev} disabled={partyLocked} size="var(--player-skip-size)" title={t('playback_previous')}>
-                      <span className="player-skip-icon player-skip-back" aria-hidden="true"/>
+                    <TransportButton kind="previous" onClick={handlePrev} disabled={partyLocked} size="var(--player-skip-size)" title={t('playback_previous')}>
+                      <MotionIcon name="player/previous" size="var(--player-skip-icon-size)"/>
                     </TransportButton>
                     <PlayBtn isPlaying={isPlaying} onToggle={togglePlayback} disabled={partyLocked || !hasTrack}
                       title={partyLocked ? partyLabels(lang).followsHost : t(isPlaying ? 'playback_pause' : 'playback_play')}
                       trackKey={scPlayingTrack ? 'sc:'+scPlayingTrack.id : (hasTrack ? 'loc:'+track.id : null)}/>
-                    <TransportButton onClick={handleNext} disabled={partyLocked} size="var(--player-skip-size)" title={t('playback_next')}>
-                      <span className="player-skip-icon player-skip-next" aria-hidden="true"/>
+                    <TransportButton kind="next" onClick={handleNext} disabled={partyLocked} size="var(--player-skip-size)" title={t('playback_next')}>
+                      <MotionIcon name="player/next" size="var(--player-skip-icon-size)"/>
                     </TransportButton>
                   </div>
                   <div className="player-transport-tools">
                     <TransportButton kind="effects" active={fxOpen || !!externalOpen.equalizer} size="var(--player-action-size)"
                       title={t('eq')} onClick={handleToggleFx}>
-                      <span className="player-toggle-icon player-equalizer-icon" aria-hidden="true"/>
+                      <MotionIcon name="player/equalizer" size="var(--player-emphasis-icon-size)"/>
                     </TransportButton>
-                    {!legacyPlayer && !uiHidden.volume && <PlaybackVolume volume={volume} onChange={handleVolumeCommit}
+                    {!legacyPlayer && <PlaybackVolume volume={volume} onChange={handleVolumeCommit}
                       onLiveChange={handleVolumeLive} label={t('player_volume')}/>}
                   </div>
                 </div>
@@ -16499,7 +16173,7 @@ function App() {
                   }}>{stationActive.origTrack.title}</div>
                 </div>
                 {!libraryBelow && <QueueToggle compact buttonRef={queueToggleRef} hasEntries={queueHasEntries} onClick={toggleQueue} t={t}/>}
-                <div onClick={handleExitStation} data-tooltip={t('station_exit')} style={{
+                <div onClick={handleExitStation} role="button" aria-label={t('station_exit')} style={{
                   width:26, height:26, borderRadius:8, flexShrink:0,
                   display:'flex', alignItems:'center', justifyContent:'center',
                   color:'rgba(255,255,255,0.32)', cursor:'pointer',
@@ -16552,7 +16226,7 @@ function App() {
                       название, под ним мета: счётчик треков и суммарная
                       длительность списка H:MM:SS (tabular-nums, иначе цифры
                       разъезжаются при пересчёте) */}
-                  <div data-tooltip={playlistActive.playlist.title} style={{
+                  <div style={{
                     fontSize: 'var(--fs-sm)', color:'rgba(255,255,255,0.78)', fontWeight:500,
                     overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap',
                   }}>{playlistActive.playlist.title}</div>
@@ -16574,7 +16248,7 @@ function App() {
                   disabled={!playlistActive.tracks.length}/>
                 {playlistActive.playlist.isOwn && (
                   <div onClick={() => handleOpenPlEditor(playlistActive.playlist, 'player')}
-                    data-tooltip={t('pl_edit')} style={{
+                    role="button" aria-label={t('pl_edit')} style={{
                     width:26, height:26, borderRadius:8, flexShrink:0,
                     display:'flex', alignItems:'center', justifyContent:'center',
                     color:'rgba(255,255,255,0.32)', cursor:'pointer',
@@ -16588,7 +16262,7 @@ function App() {
                     </svg>
                   </div>
                 )}
-                <div onClick={handleExitPlaylist} data-tooltip={t('back')} style={{
+                <div onClick={handleExitPlaylist} role="button" aria-label={t('back')} style={{
                   width:26, height:26, borderRadius:8, flexShrink:0,
                   display:'flex', alignItems:'center', justifyContent:'center',
                   color:'rgba(255,255,255,0.32)', cursor:'pointer',
@@ -16607,10 +16281,6 @@ function App() {
             <motion.div key="lib-search" className="player-library-toolbar"
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}>
-              <div className="player-library-heading">
-                <h2>{t('nav_tracks')}</h2>
-                <span>{activeList.length.toLocaleString(lang)}</span>
-              </div>
               <div className="player-library-tools">
                 <div className="player-library-search" data-has-query={!!search || undefined}>
                   <svg aria-hidden="true" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2"
@@ -16627,7 +16297,7 @@ function App() {
                     <button type="button" aria-label={t('player_clear_search')} onClick={() => {
                       setSearch('');
                       libSearchRef.current?.focus();
-                    }}>×</button>
+                    }}><MotionIcon name="player/search-clear" size={14}/></button>
                   )}
                 </div>
                 <QueueToggle buttonRef={queueToggleRef} hasEntries={queueHasEntries} onClick={toggleQueue} t={t}/>
@@ -16697,7 +16367,7 @@ function App() {
               document.getElementById('player-library-toggle')?.focus({ preventScroll:true });
             }}/>
         </div>
-        {legacyPlayer && !uiHidden.volume && (
+        {legacyPlayer && (
           <div className="player-classic-volume" data-motion-spatial="">
             <PlaybackVolume vertical volume={volume} onChange={handleVolumeCommit} onLiveChange={handleVolumeLive} label={t('player_volume')}/>
           </div>
@@ -16705,7 +16375,8 @@ function App() {
           </PartyPlayerLayout>
         )}
 
-        <SettingsView settings={settings} onSettings={setSettings} visible={view==='settings'} onScanTracks={handleScanTracks} onClearFolder={handleClearFolder} onClearCoversCache={handleClearCoversCache} onClearLikesCache={handleClearLikesCache} appAccent={appAccent} winAccent={winAccent} appUpdate={appUpdate} scAuth={settings.soundcloudAuth||null} scSessionExpired={scError === 'expired'} scLogin={scLogin} onScLogin={handleScLogin} onScLogout={handleScLogout} sec={settingsSec} setSec={setSettingsSec} discordStatus={discordStatus} crossfadeFocus={crossfadeFocus} acrylicFocus={acrylicFocus} currentTrack={track}/>
+        <SettingsView settings={settings} onSettings={setSettings}
+          onOpenRepository={() => window.electronAPI.openRepository().catch(() => showToast(t('repository_error')))} visible={view==='settings'} onScanTracks={handleScanTracks} onClearFolder={handleClearFolder} onClearCoversCache={handleClearCoversCache} onClearLikesCache={handleClearLikesCache} appAccent={appAccent} coverAccent={accentRGB} winAccent={winAccent} appUpdate={appUpdate} scAuth={settings.soundcloudAuth||null} scSessionExpired={scError === 'expired'} scLogin={scLogin} onScLogin={handleScLogin} onScLogout={handleScLogout} sec={settingsSec} setSec={setSettingsSec} discordStatus={discordStatus} crossfadeFocus={crossfadeFocus} acrylicFocus={acrylicFocus} currentTrack={track}/>
         <ListeningHistory visible={view==='history'} entries={listeningHistory} localTracks={tracks} cloudTracks={scTracks} covers={historyCovers}
           currentKey={hasTrack ? historyTrackKey(track, scPlayingTrack ? 'sc' : 'local') : null} isPlaying={isPlaying}
           loadingId={historyLoadingId || listeningHistory.find(entry => entry.source==='sc' && String(entry.track.id)===String(loadingTrackId))?.id}

@@ -1,3 +1,4 @@
+import MotionIcon from './MotionIcon.jsx';
 import React, { useEffect, useRef } from 'react';
 import { validPartyCode } from './listening-party.js';
 import './listening-party.css';
@@ -80,7 +81,7 @@ function Icon({ name, size = 16 }) {
     exit: <><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M10 12h11m-4-4 4 4-4 4"/></>,
     headphones: <><path d="M4 14v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="12" width="4" height="8" rx="2"/><rect x="17" y="12" width="4" height="8" rx="2"/></>,
   };
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  return <svg data-hover-glyph="" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
@@ -108,19 +109,19 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
     <header className="party-header">
       <span className="party-header-title"><span className="party-icon" aria-hidden="true"/>{l.title}</span>
       {(room || state.busy) && <span className="party-connection" role="status">{l[state.connection] || l.connecting}</span>}
-      <button type="button" className="party-icon-button party-close" onClick={onClose} aria-label={l.close} data-tooltip={l.close}><Icon name="close" size={12}/></button>
+      <button type="button" className="party-icon-button party-close" onClick={onClose} aria-label={l.close}><MotionIcon name="party/close" size={12}/></button>
     </header>
 
     {state.screen === 'lobby' && <div className="party-lobby">
       <h2>{l.headline}</h2><p>{l.subtitle}</p>
       <div className="party-lobby-actions">
-        <button type="button" className="party-button party-button-primary" onClick={onCreate} disabled={state.busy} aria-busy={state.busy}><Icon name="plus" size={14}/>{state.busy ? l.creating : l.create}</button>
-        <button type="button" className="party-button party-button-secondary" disabled={state.busy} onClick={() => dispatch({ type: 'show-join' })}>{l.join}<Icon name="arrow" size={13}/></button>
+        <button type="button" className="party-button party-button-primary" onClick={onCreate} disabled={state.busy} aria-busy={state.busy}><MotionIcon name="party/plus" size={14}/>{state.busy ? l.creating : l.create}</button>
+        <button type="button" className="party-button party-button-secondary" disabled={state.busy} onClick={() => dispatch({ type: 'show-join' })}>{l.join}<MotionIcon name="party/arrow" size={13}/></button>
       </div>
     </div>}
 
     {state.screen === 'join' && <div className="party-join">
-      <button type="button" className="party-back" disabled={state.busy} onClick={() => dispatch({ type: 'back' })}><Icon name="back" size={13}/>{l.back}</button>
+      <button type="button" className="party-back" disabled={state.busy} onClick={() => dispatch({ type: 'back' })}><MotionIcon name="party/back" size={13}/>{l.back}</button>
       <h2>{l.joinTitle}</h2><p>{l.joinSubtitle}</p>
       <form onSubmit={event => { event.preventDefault(); onJoin(); }}>
         <label className="party-eyebrow" htmlFor="party-code-input">{l.codeLabel}</label>
@@ -145,7 +146,7 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
       <div className="party-section-heading"><h3 className="party-eyebrow">{l.people}</h3><span>{String(members.length).padStart(2, '0')}</span></div>
       <ul>
         {members.map(member => <li key={member.id}><PartyAvatar user={member}/><span className="party-member-meta"><strong>{member.name}</strong><span>{member.id === room?.memberId ? `${l.you} · ` : ''}{member.role ? l[member.role] : l.you}</span></span>{host && member.role !== 'host' && <button type="button" className="party-small-action" onClick={() => onTransferHost(member.id)}>{l.transfer}</button>}</li>)}
-        {(!room || host && members.length < 8) && <li className="party-empty-seat"><span className="party-avatar party-avatar-invite" aria-hidden="true"><Icon name="plus" size={15}/></span><span className="party-member-meta"><strong>{l.friendSeat}</strong><span>{l.inviteFriend}</span></span></li>}
+        {(!room || host && members.length < 8) && <li className="party-empty-seat"><span className="party-avatar party-avatar-invite" aria-hidden="true"><MotionIcon name="party/plus" size={15}/></span><span className="party-member-meta"><strong>{l.friendSeat}</strong><span>{l.inviteFriend}</span></span></li>}
       </ul>
     </div>}
 
@@ -154,8 +155,8 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
         <span className="party-eyebrow">{l.invitation}</span>
         <div className="party-invite-code">
           <span className="party-room-code" aria-label={l.codeLabel}>{room.code.slice(0, 3)} {room.code.slice(3)}</span>
-          <button type="button" className="party-copy-button" onClick={onCopy} aria-label={state.copied ? l.copied : l.copy} data-tooltip={state.copied ? l.copied : l.copy}>
-            <span ref={copiedFeedbackRef} className="party-copy-icon"><Icon name={state.copied ? 'check' : 'copy'} size={14}/></span>
+          <button type="button" className="party-copy-button" onClick={onCopy} aria-label={state.copied ? l.copied : l.copy}>
+            <span ref={copiedFeedbackRef} className="party-copy-icon"><MotionIcon name={state.copied ? 'party/check' : 'party/copy'} size={14}/></span>
           </button>
         </div>
         {copyStatus && <span className="party-copy-status" role="status">{copyStatus}</span>}
@@ -175,13 +176,13 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
           <span>{host ? l.confirmEnd : l.confirmLeave}</span>
           <button type="button" disabled={state.connection === 'leaving'} onClick={() => dispatch({ type: 'cancel-leave' })}>{l.stay}</button>
           <button type="button" className="party-leave-yes" disabled={state.connection === 'leaving'} onClick={onLeave}>{state.connection === 'leaving' ? l.leaving : host ? l.end : l.leave}</button>
-        </div> : <button type="button" className="party-leave" onClick={() => dispatch({ type: 'confirm-leave' })}><Icon name="exit" size={12}/>{host ? l.end : l.leave}</button>}
+        </div> : <button type="button" className="party-leave" onClick={() => dispatch({ type: 'confirm-leave' })}><MotionIcon name="party/exit" size={12}/>{host ? l.end : l.leave}</button>}
       </div>
     </>}
 
     {(error || room && !host) && <footer className="party-footer">
       {error ? <><small className="party-error" role="alert">{l[`error_${error}`] || l.error_connection_failed}</small>
-        {error === 'login_required' ? <button type="button" className="party-back" onClick={onLogin}>{l.login}<Icon name="arrow" size={12}/></button>
+        {error === 'login_required' ? <button type="button" className="party-back" onClick={onLogin}>{l.login}<MotionIcon name="party/arrow" size={12}/></button>
           : state.playbackError && <button type="button" className="party-back" onClick={onRetry}>{l.retry}</button>}</>
         : <small>{l.followsHost}</small>}
     </footer>}

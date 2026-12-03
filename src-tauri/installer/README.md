@@ -7,7 +7,8 @@ and progress log still use NSIS validation and status reporting. The package
 uses Windows' language selection and falls back to English.
 
 Keep the existing installation and removal sections when updating the
-template. The registry identity remains `seWer Tauri` so the installer
-can find existing copies.
+template. `PRODUCTNAME` supplies the display name and shortcut names.
+`LEGACYPRODUCTNAME` preserves the installation folder, registry keys, and
+Windows startup entry for existing copies.
 
 Run `npm run app:build` to package the installer.

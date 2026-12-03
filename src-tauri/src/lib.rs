@@ -62,22 +62,6 @@ fn http_client() -> reqwest::Client {
         .expect("http client")
 }
 
-/* ⚠️ Про имя в tauri.conf.json. Приложение зовётся «seWer» (заголовок окна,
-   подпись трея, тексты), но `productName` там остался «seWer Tauri» — и это
-   обязательно, а не недосмотр.
-
-   NSIS берёт имя программы для установки из `productName`, а НЕ из
-   `identifier`. Это имя становится сразу тремя вещами: папкой установки
-   (`%LOCALAPPDATA%\seWer Tauri`), ключом `Uninstall` в реестре и именем
-   .exe-инсталлятора. По ключу установщик находит предыдущую копию и заменяет
-   её. Стоило переименовать `productName` в «seWer» — установщик поставил бы
-   вторую копию в другую папку, а старая осталась бы жить рядом.
-
-   По той же причине `identifier` возвращён к `com.sewer.tauri`: с ним
-   установщик узнаёт прежнюю сборку, а запись автозапуска в реестре остаётся
-   по тому же ключу и не плодит нового. Настройки лежат в
-   `%APPDATA%\sewer-tauri` (захардкожено в settings.rs, см. там), поэтому
-   переименование их не тронуло. */
 fn minimize_to_tray() -> bool {
     settings::load_settings()
         .get("minimizeToTray")
@@ -163,10 +147,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                // Сохраняет существующий ключ Run при переименовании приложения.
+                .app_name("seWer Tauri")
+                .build(),
+        )
         .setup(move |app| {
             let handle = app.handle().clone();
             let rpc = discord::spawn(handle.clone(), http.clone());
@@ -193,6 +179,7 @@ pub fn run() {
                непрозрачным: настройка читается фронтендом асинхронно, а
                полупрозрачной оболочку он делает уже после первого рендера */
             if let Some(w) = handle.get_webview_window("main") {
+                route_splash_shortcut(&w);
                 taskbar::install(&w);
                 window_motion::install(&w);
                 /* Рамку окна снимаем всегда и до всего остального: она
@@ -263,6 +250,7 @@ pub fn run() {
                 sc_waveform::sc_waveform,
                 win_minimize,
                 win_close,
+                open_repository,
                 set_external_panel,
                 set_external_panels_visibility,
                 dialog_select_folder,
@@ -315,7 +303,6 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
        identifier), и если бы id остался «sewer-prism», старая копия, если
        она ещё где-то запущена, делила бы с новой один трей иконку */
     let mut builder = TrayIconBuilder::with_id("sewer-tauri")
-        .tooltip("seWer")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main(app),
@@ -345,6 +332,47 @@ fn show_main(app: &AppHandle) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+    }
+}
+
+#[cfg(windows)]
+fn route_splash_shortcut(window: &tauri::WebviewWindow) {
+    use webview2_com::{
+        AcceleratorKeyPressedEventHandler,
+        Microsoft::Web::WebView2::Win32::ICoreWebView2AcceleratorKeyPressedEventArgs2,
+    };
+    use windows::{
+        core::Interface,
+        Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_R, VK_SHIFT},
+    };
+
+    let result = window.with_webview(|webview| {
+        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut key = 0;
+            unsafe {
+                args.VirtualKey(&mut key)?;
+                let pressed = |key| GetKeyState(key) < 0;
+                if key == u32::from(VK_R.0)
+                    && pressed(i32::from(VK_CONTROL.0))
+                    && !pressed(i32::from(VK_MENU.0))
+                    && !pressed(i32::from(VK_SHIFT.0))
+                {
+                    // Let the page save pending settings before asking WebView2 to reload.
+                    if let Ok(args) = args.cast::<ICoreWebView2AcceleratorKeyPressedEventArgs2>() {
+                        args.SetIsBrowserAcceleratorKeyEnabled(false)?;
+                    }
+                }
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        if let Err(error) = unsafe { webview.controller().add_AcceleratorKeyPressed(&handler, &mut token) } {
+            eprintln!("[startup-splash] {error}");
+        }
+    });
+    if let Err(error) = result {
+        eprintln!("[startup-splash] {error}");
     }
 }
 
@@ -400,6 +428,29 @@ fn win_minimize(app: AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.minimize();
     }
+}
+
+#[tauri::command(rename = "open-repository")]
+fn open_repository() -> Result<(), String> {
+    use windows::{
+        core::{w, PCWSTR},
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            w!("https://github.com/despoyledporcelain/seWer"),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        return Err("Could not open the repository".into());
+    }
+    Ok(())
 }
 
 #[tauri::command(rename = "win-close")]

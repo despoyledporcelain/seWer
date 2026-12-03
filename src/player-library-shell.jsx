@@ -3,7 +3,7 @@ import { animate } from 'framer-motion';
 
 const DRAG_THRESHOLD = 5;
 const VERTICAL_DOCK_THRESHOLD = 128;
-const CONTROL = 'button, a, input, textarea, select, label, [contenteditable], [role="button"], [role="slider"], [data-tooltip], [data-no-sidebar-drag], .player-library-search';
+const CONTROL = 'button, a, input, textarea, select, label, [contenteditable], [role="button"], [role="slider"], [role="switch"], [data-no-sidebar-drag], .player-library-search';
 const DOCK_SPRING = { type:'spring', stiffness:440, damping:30, mass:0.7 };
 const REST = { x:0, y:0, angle:0, scaleX:1, scaleY:1, mainX:0 };
 

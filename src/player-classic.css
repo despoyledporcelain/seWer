@@ -29,13 +29,13 @@
 [data-player-layout="v1"] .player-info-artist {
   margin-bottom:5px;
   color:color-mix(in oklch, var(--player-control-ink, var(--text)) 28%, transparent);
-  font-size:clamp(12px, 1.5vw, 16px);
+  font-size:calc(clamp(12px, 1.5vw, 16px) * var(--ui-font-scale));
   line-height:20px;
   text-align:center;
 }
 [data-player-layout="v1"] .player-info-title,
 [data-player-layout="v1"] .player-empty h1 {
-  font-size:clamp(18px, 2.6vw, 28px);
+  font-size:calc(clamp(18px, 2.6vw, 28px) * var(--ui-font-scale));
   font-weight:600;
   letter-spacing:-.022em;
   line-height:1.2;
@@ -67,7 +67,7 @@
   width:100%;
   margin-bottom:14px;
   color:rgb(255 255 255 / .28);
-  font-size:clamp(15px, 2vw, 24px);
+  font-size:calc(clamp(15px, 2vw, 24px) * var(--ui-font-scale));
 }
 [data-player-layout="v1"] .player-open-library { display:none; }
 
@@ -85,11 +85,11 @@
 [data-player-layout="v1"] .player-timeline:is([data-engaged="true"], :focus-within) .player-time { color:rgb(255 255 255 / .5); }
 
 [data-player-layout="v1"] .player-transport-deck {
-  --player-action-size:clamp(26px, 9.5cqw, 5.2vw);
-  --player-action-icon-size:clamp(18px, 2.2vw, 26px);
-  --player-skip-size:clamp(36px, 12cqw, 6.6vw);
-  --player-skip-icon-size:clamp(25px, 3.2vw, 36px);
-  --player-like-size:27px;
+  --player-action-size:clamp(32px, 9.5cqw, 5.2vw);
+  --player-action-icon-size:clamp(22px, 2.7vw, 30px);
+  --player-skip-size:clamp(42px, 12cqw, 7.2vw);
+  --player-skip-icon-size:clamp(29px, 3.6vw, 40px);
+  --player-emphasis-icon-size:30px;
   display:flex;
   justify-content:center;
   gap:clamp(2px, 1.65cqw, 8px);
@@ -110,9 +110,11 @@
   flex:0 0 var(--player-action-size);
 }
 [data-player-layout="v1"][data-player-compact="true"] .player-transport-deck {
-  --player-action-size:clamp(24px, 8cqw, 32px);
-  --player-skip-size:clamp(28px, 9cqw, 40px);
-  --player-skip-icon-size:clamp(16px, 5cqw, 23px);
+  --player-action-size:clamp(29px, 8cqw, 35px);
+  --player-action-icon-size:21px;
+  --player-skip-size:clamp(34px, 10cqw, 46px);
+  --player-skip-icon-size:clamp(22px, 6cqw, 28px);
+  --player-emphasis-icon-size:25px;
   flex-wrap:wrap;
   gap:3px;
 }
@@ -176,7 +178,6 @@
   box-shadow:none;
 }
 [data-player-layout="v1"] .player-library-toolbar { padding:12px 10px 8px; }
-[data-player-layout="v1"] .player-library-heading { display:none; }
 [data-player-layout="v1"] .player-library-tools { gap:6px; }
 [data-player-layout="v1"] .player-library-search {
   min-height:34px;
