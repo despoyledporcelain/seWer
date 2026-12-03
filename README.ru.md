@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/logo.png" width="112" height="112" alt="Иконка seWer">
+  <img src="docs/sewer-app-icon.png" width="112" height="112" alt="Иконка seWer">
   <h1>seWer</h1>
   <p>SoundCloud и музыка с компьютера в одном плеере для Windows.</p>
   <p>
