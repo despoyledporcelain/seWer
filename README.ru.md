@@ -1,75 +1,50 @@
-
 <div align="center">
-
-  <img src="docs/logo.png" width="100" alt="seWer">
-
+  <img src="docs/logo.png" width="112" height="112" alt="Иконка seWer">
   <h1>seWer</h1>
-
-  <p>SoundCloud, вне браузера.</p>
-
+  <p>SoundCloud и музыка с компьютера в одном плеере для Windows.</p>
   <p>
-    <a href="README.md">English</a> · <b>Русский</b>
+    <a href="https://github.com/despoyledporcelain/seWer/releases/latest"><strong>Скачать для Windows</strong></a>
+    · <a href="#возможности">Возможности</a>
+    · <a href="README.md">English</a>
   </p>
-
-  <a href="https://github.com/despoyledporcelain/sewer-tauri/releases/latest">
-    <img src="https://img.shields.io/badge/Скачать-seWer-18181b?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать seWer">
-  </a>
-
-  <br><br>
-
-  <img src="https://img.shields.io/github/v/release/despoyledporcelain/sewer-tauri?style=flat-square&color=27272a&label=release">
-  <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-27272a?style=flat-square">
-  <img src="https://img.shields.io/badge/architecture-x64-27272a?style=flat-square">
-  <img src="https://img.shields.io/github/downloads/despoyledporcelain/sewer-tauri/total?style=flat-square&color=27272a">
-
-  <br><br>
-
-  <img src="docs/screenshot1.png" width="100%" alt="Интерфейс seWer">
-
+  <p>
+    <img src="https://img.shields.io/github/v/release/despoyledporcelain/seWer?style=flat-square&color=27272a&label=release" alt="Последний релиз">
+    <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-27272a?style=flat-square" alt="Windows 10 и 11, x64">
+  </p>
 </div>
 
-<br>
-
-## О проекте
-
-**seWer** — неофициальный десктопный клиент SoundCloud для Windows с минималистичным интерфейсом, гибкой настройкой воспроизведения и персонализацией оформления.
-
-Твоя музыка, твоё пространство — без браузера.
+![Плеер seWer с открытой библиотекой](docs/screenshot1.png)
 
 ## Возможности
 
-| | |
-|:---|:---|
-| **Совместное прослушивание** | Создавайте комнаты и слушайте музыку вместе с друзьями. |
-| **Пользовательские темы** | Создавайте собственное оформление плеера. |
-| **Умное перемешивание** | Интеллектуальное перемешивание треков. |
-| **Продвинутый кроссфейд** | Плавные переходы между треками с тонкой настройкой. |
-| **Тексты песен** | Интеграция с LRCLIB и Genius. |
-| **Скачивание треков** | Сохранение музыки непосредственно на устройство. |
-| **Локальная библиотека** | Локальная музыка и SoundCloud в одном месте. |
-| **Эквалайзер** | Тонкая настройка звучания. |
-| **Скорость воспроизведения** | Изменение скорости треков в реальном времени. |
-| **Windows 11 Mica** | Оформление в стиле системного материала Windows 11. |
-| **Discord Rich Presence** | Отображение прослушиваемой музыки в Discord. |
+### Вся музыка в одном месте
+
+Открывайте SoundCloud и локальную библиотеку в одном плеере. Добавляйте треки из обоих источников в очередь и скачивайте музыку на компьютер.
+
+### Воспроизведение под себя
+
+- **Кроссфейд** с настройкой плавных переходов между треками.
+- **Умное перемешивание** с видимым порядком следующих треков в очереди.
+- **Эквалайзер и скорость воспроизведения** с настройкой на ходу.
+
+### Тексты и совместное прослушивание
+
+- **Тексты песен** из LRCLIB и Genius. Если есть таймкоды, строки идут в такт с треком.
+- **Комнаты** для синхронного прослушивания с друзьями.
+- **Discord Rich Presence** показывает, какой трек вы слушаете.
+
+### Своё оформление
+
+Создавайте темы, подбирайте акцент под обложку трека и включайте Mica или Acrylic, если Windows поддерживает эти материалы.
 
 ## Установка
 
-Скачайте последнюю версию из раздела [GitHub Releases](https://github.com/despoyledporcelain/sewer-tauri/releases/latest) и запустите установщик.
-
-**Системные требования:** Windows 10 или 11, x64.
+Скачайте свежий установщик из [GitHub Releases](https://github.com/despoyledporcelain/seWer/releases/latest) и запустите его на Windows 10 или 11 (x64).
 
 ## Обратная связь
 
-Нашли ошибку или хотите предложить улучшение?
-
-Создайте [Issue](https://github.com/despoyledporcelain/sewer-tauri/issues).
-
-<br>
+[Создайте задачу на GitHub](https://github.com/despoyledporcelain/seWer/issues), чтобы сообщить об ошибке или предложить улучшение.
 
 ---
 
-<div align="center">
-  <sub>seWer — made for listening.</sub>
-  <br>
-  <sub>Независимый проект, не связанный с SoundCloud.</sub>
-</div>
+seWer — независимый клиент SoundCloud. Значок очереди и значки Plumpy для настроек предоставлены [Icons8](https://icons8.com).
