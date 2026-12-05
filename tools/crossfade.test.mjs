@@ -163,7 +163,12 @@ const queueEnd = app.indexOf('  handleNextRef.current = handleNext;', queueStart
 assert.ok(queueStart >= 0 && queueEnd > queueStart, 'App queue test anchors must exist');
 const resultsStart = app.indexOf('  function handleSearchResultsLoaded(');
 const resultsEnd = app.indexOf('  function showToast(', resultsStart);
-const source = app.slice(queueStart, queueEnd) + app.slice(resultsStart, resultsEnd) + app.slice(start, end);
+const invalidateDeckLoad = app.match(/^  function invalidateDeckLoad\(\) \{[\s\S]*?^  }/m)[0];
+const selectionStart = app.indexOf('  async function handleScTrackClick(');
+const selectionEnd = app.indexOf('  function partyCanControl()', selectionStart);
+assert.ok(selectionStart > 0 && selectionEnd > selectionStart);
+const source = app.slice(queueStart, queueEnd) + app.slice(resultsStart, resultsEnd) + app.slice(start, end)
+  + invalidateDeckLoad + '\n' + app.slice(selectionStart, selectionEnd);
 const { queueSource, queueTrackKey, moveQueueItem, moveQueuedTrack } = await import('../src/playback-queue.js');
 const ref = current => ({ current });
 const trackList = (local = true) => Array.from({ length: 4 }, (_, i) => ({ id: i + 1,
@@ -188,7 +193,7 @@ function transport({ local = true, tracks = trackList(local), settings = {}, sta
     filteredRef: ref(tracks), filteredScRef: ref(tracks), searchRef: ref(''),
     stationQueueRef: ref(null), playlistQueueRef: ref(null), searchQueueRef: ref(null),
     shuffleOnRef: ref(false), repeatRef: ref('off'), scAuthRef: ref({ token: 'token' }),
-    audioRef: ref(current), deckBRef: ref(standby), deckBHlsRef: ref(null), hlsRef: ref(null),
+    audioRef: ref(current), deckBRef: ref(standby), deckBHlsRef: ref(null), hlsRef: ref(null), deckLoadRef: ref(null),
     xfadeRef: ref(null), xfadePrimeRef: ref(null), outgoingRef: ref(null),
     partyClientRef: ref(null), pausePartyPlayback: () => { current.pause(); context.setIsPlaying(false); },
     xfadeRafRef: ref(0), crossfadeRafRef: ref(0), xfadeTickRef: ref(null),
@@ -214,7 +219,8 @@ function transport({ local = true, tracks = trackList(local), settings = {}, sta
   vm.runInNewContext(`${source}\nglobalThis.engine = { xfadeTick, startCrossfade,
     primeNextPlayback, peekNextPlayback, primeStillValid, abortCrossfade, finishCrossfade,
     handleDeckEnded, handleDeckTime, restorePlaybackVolume, handleDeckPlayback, handleNext,
-    upcomingSourceTracks, movePlaybackSourceTrack, handleSearchResultsLoaded };`, context);
+    upcomingSourceTracks, movePlaybackSourceTrack, handleSearchResultsLoaded,
+    handleScTrackClick, invalidateDeckLoad };`, context);
   context.xfadeTickRef.current = context.engine.xfadeTick;
   return Object.assign(context, {
     tracks, frames,
@@ -232,6 +238,54 @@ function transport({ local = true, tracks = trackList(local), settings = {}, sta
     },
   });
 }
+
+function soundCloudSelection() {
+  const context = transport({ local: false });
+  return Object.assign(context, {
+    scReqRef: ref(0), partyCanSelect: () => true,
+    isScSessionCurrent: auth => context.scAuthRef.current === auth,
+    setPendingPlayerTrack: () => {}, clearPendingPlayerTrack: () => {},
+    setLoadingTrackId: id => { context.state.loading = id; },
+    destroyHls: () => {},
+  });
+}
+
+test('a late rejection from the old SoundCloud play cannot stop the replacement', async () => {
+  const context = soundCloudSelection();
+  const audio = context.audioRef.current;
+  const [first, second] = context.tracks;
+  let rejectOld;
+  audio.pendingPlay = new Promise((_, reject) => { rejectOld = reject; });
+  await context.engine.handleScTrackClick(first, 0);
+  const old = context.deckLoadRef.current;
+  audio.pendingPlay = null;
+  await context.engine.handleScTrackClick(second, 1);
+  rejectOld(new Error('old stream aborted'));
+  await flush();
+  assert.equal(old.signal.aborted, true);
+  assert.equal(context.state.scTrack.id, second.id);
+  assert.equal(context.state.loading, null);
+  assert.equal(context.isPlayingRef.current, true);
+});
+
+test('a late HLS import cannot commit an obsolete queue selection or clear the current loader', async () => {
+  const context = soundCloudSelection();
+  const [first, second] = context.tracks;
+  let finishHls;
+  context.loadHls = () => new Promise(resolve => { finishHls = resolve; });
+  let committed = false;
+  const queue = { pending: () => true, start: () => { committed = true; } };
+  const selecting = context.engine.handleScTrackClick({ ...first, streamUrl: null, hlsUrl: 'hls:first' }, 0, false, 0, 1, queue);
+  await flush();
+  assert.equal(typeof finishHls, 'function');
+  context.audioRef.current.pendingPlay = new Promise(() => {});
+  await context.engine.handleScTrackClick(second, 1);
+  finishHls({ isSupported: () => false });
+  await selecting;
+  assert.equal(committed, false);
+  assert.equal(context.state.scTrack.id, second.id);
+  assert.equal(context.state.loading, second.id);
+});
 
 test('a fresh SoundCloud search replaces upcoming tracks and preserves the current track as an anchor', () => {
   const ctx = transport({ local:false });
@@ -458,7 +512,7 @@ test('playing restores stale volume but never overrides an active crossfade enve
 });
 
 test('a playing event wakes the audio graph even when RPC waiting state has not changed', () => {
-  const begin = app.indexOf('function bindDeck(');
+  const begin = app.indexOf('const DECK_PLAYBACK_EVENTS');
   const finish = app.indexOf('/* Звук правится', begin);
   assert.ok(begin >= 0 && finish > begin);
   let resumes = 0, playing = 0;

@@ -417,7 +417,7 @@ function replayHarness(overrides = {}) {
   const ref = current => ({ current });
   const context = { historyTrackKey, track: cloud, scPlayingTrack: cloud, tracks: [local], trackRef: ref(cloud),
     partyCanSelect: () => true,
-    historyRequestRef: ref(0), scReqRef: ref(0), scAuthRef: ref({ token: 'auth', clientId: 'client', userId: 1 }),
+    historyRequestRef: ref(0), scReqRef: ref(0), deckLoadRef: ref(null), scAuthRef: ref({ token: 'auth', clientId: 'client', userId: 1 }),
     scCacheMapRef: ref(new Map()), scTracksRef: ref([]), xfadeRef: ref(null), xfadePrimeRef: ref(null),
     trackSwitchingRef: ref(false), stationQueueRef: ref(['old station']), playlistQueueRef: ref(['old playlist']),
     searchQueueRef: ref(null), queueRunRef: ref(null), localPlaybackQueueRef: ref(null), scPlaybackOriginRef: ref(null),
@@ -433,7 +433,8 @@ function replayHarness(overrides = {}) {
     mapScTrack: raw => ({ ...raw, streamUrl: 'fresh-api-stream' }),
     handleScTrackClick: async track => { state.played.push(track); },
     window: { electronAPI: { scFetch: async () => ({ data: { id: 43, title: 'fresh song' } }) } }, ...overrides };
-  vm.runInNewContext(`${app.slice(start, end)}\nglobalThis.replay = handleHistoryPlay;`, context);
+  const invalidateDeckLoad = app.match(/^  function invalidateDeckLoad\(\) \{[\s\S]*?^  }/m)[0];
+  vm.runInNewContext(`${invalidateDeckLoad}\n${app.slice(start, end)}\nglobalThis.replay = handleHistoryPlay;`, context);
   return { ...context, state };
 }
 

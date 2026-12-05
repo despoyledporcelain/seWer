@@ -30,8 +30,11 @@ export function fileSrc(path) {
 const on = (event, cb) => {
   let unlisten = null
   let dead = false
-  listen(event, e => cb(e.payload)).then(f => (dead ? f() : (unlisten = f)))
+  listen(event, e => { if (!dead) cb(e.payload) })
+    .then(f => (dead ? f() : (unlisten = f)))
+    .catch(error => log(`[event] ${event}: ${error}`))
   return () => {
+    if (dead) return
     dead = true
     unlisten?.()
   }
@@ -91,6 +94,8 @@ window.electronAPI = {
 
   /* ── настройки ────────────────────────────────────────────────────────── */
   loadSettings: () => invoke('load-settings'),
+  onSettingsFlush: cb => on('settings-flush', cb),
+  finishSettingsFlush: requestId => invoke('finish-settings-flush', { requestId }),
   /* Логируем не каждый save, а смену наличия токена: именно по нему видно,
      доехала ли авторизация до диска. */
   saveSettings: data => {

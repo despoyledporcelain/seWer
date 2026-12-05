@@ -224,10 +224,10 @@ impl ScState {
         self.session.lock().expect("sc session").signed_out = signed_out;
     }
 
-    pub fn save_settings(&self, mut data: Value) {
+    pub fn save_settings(&self, mut data: Value) -> std::io::Result<()> {
         let mut session = self.session.lock().expect("sc session");
         session.update_settings(&mut data);
-        settings::save_settings(&data);
+        settings::save_settings(&data)
     }
 
     fn blocked_for(&self) -> Option<Duration> {
@@ -1324,8 +1324,9 @@ pub async fn recover_session(
     replacement.apply(auth);
     let credentials = (replacement.token.clone(), replacement.client_id.clone());
     session.replacement = Some(replacement);
-    settings::save_settings(&saved);
-    settings::log("[sc-session] verified replacement for the saved account");
+    if settings::save_settings(&saved).is_ok() {
+        settings::log("[sc-session] verified replacement for the saved account");
+    }
     Some(credentials)
 }
 

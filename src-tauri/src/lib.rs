@@ -22,7 +22,7 @@ mod window_motion;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -50,7 +50,16 @@ pub struct AppState {
     window_effect: Mutex<&'static str>,
     hyperglass: Mutex<Option<hyperglass::Glass>>,
     rpc: tokio::sync::mpsc::UnboundedSender<discord::Cmd>,
+    close_request: Mutex<Option<CloseRequest>>,
 }
+
+struct CloseRequest {
+    id: u32,
+    force_exit: bool,
+    acknowledge: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+static CLOSE_REQUEST_ID: AtomicU32 = AtomicU32::new(0);
 
 fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
@@ -85,6 +94,52 @@ fn close_external_panels(app: &AppHandle) {
 /// или трей-«Выйти» во время очистки не должен запускать вторую задачу выхода
 /// и второй `discord::Cmd::SetEnabled(false)`.
 static EXITING: AtomicBool = AtomicBool::new(false);
+
+fn request_close(app: &AppHandle, force_exit: bool) {
+    if EXITING.load(Ordering::SeqCst) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let mut pending = state.close_request.lock().unwrap();
+    if let Some(request) = pending.as_mut() {
+        request.force_exit |= force_exit;
+        return;
+    }
+    let id = CLOSE_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+    let (acknowledge, finished) = tokio::sync::oneshot::channel();
+    *pending = Some(CloseRequest { id, force_exit, acknowledge: Some(acknowledge) });
+    drop(pending);
+
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if handle.emit_to("main", "settings-flush", id).is_ok() {
+            let _ = tokio::time::timeout(Duration::from_millis(750), finished).await;
+        }
+        let state = handle.state::<AppState>();
+        let force_exit = state.close_request.lock().unwrap().take().is_some_and(|request| request.force_exit);
+        if !force_exit && minimize_to_tray() {
+            close_external_panels(&handle);
+            if let Some(window) = handle.get_webview_window("main") {
+                let _ = window.hide();
+            }
+        } else {
+            exit_now(&handle);
+        }
+    });
+}
+
+#[tauri::command(rename = "finish-settings-flush")]
+fn finish_settings_flush(window: tauri::WebviewWindow, state: State<'_, AppState>, request_id: u32) {
+    if window.label() != "main" {
+        return;
+    }
+    let mut pending = state.close_request.lock().unwrap();
+    if let Some(request) = pending.as_mut().filter(|request| request.id == request_id) {
+        if let Some(acknowledge) = request.acknowledge.take() {
+            let _ = acknowledge.send(());
+        }
+    }
+}
 
 /// Выход с очисткой присутствия. Electron делал это в before-quit с
 /// preventDefault: библиотека discord не имеет таймаута на запрос, и
@@ -173,6 +228,7 @@ pub fn run() {
                 window_effect: Mutex::new("off"),
                 hyperglass: Mutex::new(None),
                 rpc,
+                close_request: Mutex::default(),
             });
             handle.asset_protocol_scope().allow_directory(settings::sc_covers_dir(), false)?;
 
@@ -240,12 +296,7 @@ pub fn run() {
                     return;
                 }
                 api.prevent_close();
-                if minimize_to_tray() {
-                    close_external_panels(window.app_handle());
-                    let _ = window.hide();
-                } else {
-                    exit_now(window.app_handle());
-                }
+                request_close(window.app_handle(), false);
             }
         })
         .invoke_handler({
@@ -263,6 +314,7 @@ pub fn run() {
                 get_cover_art,
                 load_settings,
                 save_settings,
+                finish_settings_flush,
                 renderer_log,
                 set_login_item,
                 sc_login,
@@ -311,7 +363,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main(app),
-            "quit" => exit_now(app),
+            "quit" => request_close(app, true),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -488,17 +540,7 @@ fn open_repository() -> Result<(), String> {
 
 #[tauri::command(rename = "win-close")]
 fn win_close(app: AppHandle) {
-    /* тот же путь, что и крестик: minimizeToTray решает, прячемся мы или
-       закрываемся. close() сам вызвал бы CloseRequested ещё раз, поэтому
-       решение принимаем здесь */
-    if minimize_to_tray() {
-        close_external_panels(&app);
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.hide();
-        }
-    } else {
-        exit_now(&app);
-    }
+    request_close(&app, false);
 }
 
 fn place_external_panel(main: &tauri::WebviewWindow, panel: &tauri::WebviewWindow) -> tauri::Result<()> {
@@ -728,8 +770,10 @@ fn load_settings() -> Value {
 }
 
 #[tauri::command(rename = "save-settings")]
-fn save_settings(state: State<'_, AppState>, data: Value) {
-    state.sc.save_settings(data);
+async fn save_settings(app: AppHandle, data: Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().sc.save_settings(data).map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command(rename = "set-login-item")]

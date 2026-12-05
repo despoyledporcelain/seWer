@@ -461,7 +461,7 @@ test('room readiness seeks across the full track and waits for decoded data at t
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 function loaderHarness({ scFetch, resolveScUrl, loadHls, scCheckCovers, scCacheCover } = {}) {
   const audio = new Audio(), states = {}, calls = [];
-  const context = { scAuthRef: ref({ token: 'own-auth', clientId: 'own-client', userId: 1 }), scReqRef: ref(0),
+  const context = { scAuthRef: ref({ token: 'own-auth', clientId: 'own-client', userId: 1 }), scReqRef: ref(0), deckLoadRef: ref(null),
     partyClientRef: ref({ active: true }), xfadeRef: ref(null), xfadePrimeRef: ref(null),
     trackSwitchingRef: ref(false), scPlayingTrackRef: ref(null), trackRef: ref(null), audioRef: ref(audio),
     scTracksRef: ref([]), scCacheMapRef: ref(new Map()), hlsRef: ref(null), HOT_STORE: {},
@@ -476,7 +476,8 @@ function loaderHarness({ scFetch, resolveScUrl, loadHls, scCheckCovers, scCacheC
       scFetch: async (...args) => { calls.push(args); return scFetch ? scFetch(...args) : { data: { id: 123 } }; } } },
   };
   const start = app.indexOf('  async function loadPartySoundCloudTrack('), end = app.indexOf('  partyCallbacksRef.current =', start);
-  vm.runInNewContext(`${app.slice(start, end)}\nglobalThis.load = loadPartySoundCloudTrack;`, context);
+  const invalidateDeckLoad = app.match(/^  function invalidateDeckLoad\(\) \{[\s\S]*?^  }/m)[0];
+  vm.runInNewContext(`${invalidateDeckLoad}\n${app.slice(start, end)}\nglobalThis.load = loadPartySoundCloudTrack;`, context);
   return { context, audio, states, calls, load: context.load };
 }
 

@@ -59,12 +59,13 @@ pub fn load_settings() -> Value {
         .unwrap_or_else(|| Value::Object(Default::default()))
 }
 
-pub fn save_settings(data: &Value) {
-    if let Ok(json) = serde_json::to_vec(data) {
-        if let Err(error) = atomic_write(&settings_file(), &json) {
-            log(&format!("[settings] ошибка записи: {error}"));
-        }
+pub fn save_settings(data: &Value) -> io::Result<()> {
+    let result = serde_json::to_vec(data).map_err(io::Error::other)
+        .and_then(|json| atomic_write(&settings_file(), &json));
+    if let Err(error) = &result {
+        log(&format!("[settings] ошибка записи: {error}"));
     }
+    result
 }
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {

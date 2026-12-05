@@ -29,6 +29,7 @@ import './bridge.js'
 import { fileSrc } from './bridge.js'
 import { authenticateSoundCloud, soundCloudLikesError } from './soundcloud-login.js'
 import { useAppUpdate } from './use-app-update.js'
+import { createSettingsWriter } from './settings-writer.js'
 /* порядок перемешивания: перестановка + курсор в одном месте (src/shuffle.js) */
 import { Shuffle } from './shuffle.js'
 import { discordSnapshot, updateDiscordPlayback } from './discord-presence.js'
@@ -2511,21 +2512,27 @@ const AFX_SCHEMA = 14;
 
 /* перевесить обработчики деки так, чтобы после подмены модуля на элементе не
    остались прежние: иначе timeupdate обрабатывался бы дважды, трижды, ... */
-function bindDeck(el, onTime, onEnded, onPlayback) {
+const DECK_PLAYBACK_EVENTS = ['playing', 'pause', 'waiting', 'seeking', 'seeked', 'ratechange', 'loadedmetadata', 'durationchange', 'ended', 'emptied', 'timeupdate'];
+
+function unbindDeck(el) {
   if (el.__sewTime)  el.removeEventListener('timeupdate', el.__sewTime);
   if (el.__sewEnded) el.removeEventListener('ended',      el.__sewEnded);
+  if (el.__sewRpc) for (const event of DECK_PLAYBACK_EVENTS) el.removeEventListener(event, el.__sewRpc);
+  el.__sewTime = el.__sewEnded = el.__sewRpc = null;
+}
+
+function bindDeck(el, onTime, onEnded, onPlayback) {
+  unbindDeck(el);
   el.__sewTime  = onTime;
   el.__sewEnded = onEnded;
   el.addEventListener('timeupdate', onTime);
   el.addEventListener('ended',      onEnded);
-  const events = ['playing', 'pause', 'waiting', 'seeking', 'seeked', 'ratechange', 'loadedmetadata', 'durationchange', 'ended', 'emptied', 'timeupdate'];
-  if (el.__sewRpc) for (const event of events) el.removeEventListener(event, el.__sewRpc);
   el.__sewRpc = event => {
     const changed = updateDiscordPlayback(el, event.type);
     if (event.type === 'playing') afxResume();
     if (changed || event.type === 'playing') onPlayback?.(event);
   };
-  for (const event of events) el.addEventListener(event, el.__sewRpc);
+  for (const event of DECK_PLAYBACK_EVENTS) el.addEventListener(event, el.__sewRpc);
 }
 
 /* Звук правится ОДНИМ AudioContext на приложение: два контекста дали бы две
@@ -11227,6 +11234,13 @@ function App() {
   const homeScrollRef     = useRef(null);
   const scTracksRef       = useRef([]);
   const scAuthRef         = useRef(null);
+  const signedOutAuthRef = useRef(null);
+  const likesRequestRef = useRef(0);
+  const coversGenerationRef = useRef(0);
+  const likeWritesRef = useRef(new Map());
+  const playlistsRequestRef = useRef(0);
+  const openPlaylistRequestRef = useRef(0);
+  const isScSessionCurrent = useCallback(auth => scAuthRef.current === auth && signedOutAuthRef.current !== auth, []);
   const scLoginPendingRef = useRef(false);
   const scFreshLoginRef   = useRef(null);
   const scCacheRef        = useRef([]);
@@ -11273,6 +11287,12 @@ function App() {
   /* токен текущей загрузки SC-трека: handleScTrackClick делает await'ы, и без
      guard'а два быстрых клика давали гонку — включался не тот трек */
   const scReqRef          = useRef(0);
+  const deckLoadRef = useRef(null);
+  function invalidateDeckLoad() {
+    deckLoadRef.current?.abort();
+    deckLoadRef.current = null;
+    return ++scReqRef.current;
+  }
   const stationQueueRef   = useRef(null);
   const playlistQueueRef  = useRef(null);
   const playlistsRef      = useRef(null);
@@ -11733,83 +11753,51 @@ function App() {
     })();
   }, []);
 
-  /* Сохраняем настройки при изменении — с отложкой.
-   *
-   * ⚠️ Раньше здесь стоял прямой вызов на каждое изменение state, и это было
-   * почти незаметно: настройки меняли раз в минуту. С редактором темы так
-   * перестало быть — протяжка по квадрату цвета даёт изменение на КАЖДЫЙ
-   * сдвиг мыши, то есть 60 раз в секунду, и каждый раз шла запись JSON на
-   * диск через ipc. Отсюда было «всё приложение перекрашивается и лагает».
-   *
-   * Отложка в 350мс: правка цвета идёт непрерывно, а на диск должно уехать
-   * одно состояние после того, как пользователь отпустит мышь. Таймер
-   * перезаписывается, поэтому за 350мс тишины уедет ровно последняя запись,
-   * а не каждая.
-   *
-   * ⚠️ Пишем в ref, а не в замыкание: значение `settings` на момент
-   * постановки таймера устареет уже на первом же кадре, и на диск уехал
-   * бы ПЕРВЫЙ цвет, а не последний.
-   *
-   * Про сам лаг. Запись на диск была лишь половиной: каждое движение мыши по
-   * пикеру ещё и пересобирало весь интерфейс, потому что состояние настроек
-   * лежит в App и меняет его целиком. Пикер поэтому обновляет цвет не на
-   * каждое событие мыши, а раз в кадр (см. ColorPad). */
+  // The debounce, reload, updater and native close share one ordered writer.
   const saveTimerRef = useRef(0);
-  /* Последние настройки — отдельным ref'ом. Слушатель закрытия подписан
-     один раз, поэтому из его замыкания он видел бы настройки ПЕРВОГО
-     рендера, и на диск уехал бы дефолтный акцент вместо того, что
-     человек выбрал секунду назад. Ref обновляется на каждом рендере, и
-     сброс читает всегда актуальное значение. */
-  const latestSettingsRef = useRef(settings);
-  latestSettingsRef.current = settings;
-  // До чтения файла settings содержит дефолты, включая пустую авторизацию.
-  useEffect(() => {
-    if (!settingsLoaded) return;
-    saveTimerRef.current = setTimeout(() => {
-      saveTimerRef.current = 0;
-      window.electronAPI.saveSettings(latestSettingsRef.current).catch(() => {});
-    }, 350);
-    return () => {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = 0;
-    };
+  const settingsWriter = useRef(null);
+  if (!settingsWriter.current) settingsWriter.current = createSettingsWriter(data => window.electronAPI.saveSettings(data));
+  const flushSettings = useCallback(() => {
+    clearTimeout(saveTimerRef.current);
+    return settingsWriter.current.flush();
+  }, []);
+  const reportSettingsError = error => console.error('[settings]', error);
+  useLayoutEffect(() => {
+    if (settingsLoaded) settingsWriter.current.update(settings);
   }, [settings, settingsLoaded]);
-  /* Сброс отложки при закрытии окна: без него последнее изменение
-     съедалось бы, если закрыть плеер быстрее, чем прошло 350мс. Закрывают
-     его сразу, это кнопка в тайтлбаре.
-     ⚠️ В webview beforeunload срабатывает ненадёжно (окно закрывает rust,
-     а не документ), поэтому это подстраховка, а не основной путь. */
   useEffect(() => {
     if (!settingsLoaded) return;
-    const flush = () => {
-      if (!saveTimerRef.current) return;
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = 0;
-      window.electronAPI.saveSettings(latestSettingsRef.current).catch(() => {});
-    };
-    window.addEventListener('beforeunload', flush);
+    saveTimerRef.current = setTimeout(() => flushSettings().catch(reportSettingsError), 350);
+    return () => clearTimeout(saveTimerRef.current);
+  }, [settings, settingsLoaded, flushSettings]);
+  useEffect(() => {
+    const api = window.electronAPI;
+    const flush = () => flushSettings().catch(reportSettingsError);
+    const off = api?.onSettingsFlush?.(async requestId => {
+      await flush();
+      await api.finishSettingsFlush(requestId).catch(reportSettingsError);
+    });
     let reloading = false;
     const reload = async event => {
       event.preventDefault();
       if (reloading) return;
       reloading = true;
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = 0;
-      await window.electronAPI.saveSettings(latestSettingsRef.current).catch(() => {});
+      await flush();
       window.location.reload();
     };
+    window.addEventListener('beforeunload', flush);
     window.addEventListener('sewer:reload-request', reload);
     return () => {
+      off?.();
       window.removeEventListener('beforeunload', flush);
       window.removeEventListener('sewer:reload-request', reload);
     };
-    /* settings в зависимостях нет намеренно: ref обновляется на каждом
-     рендере, а слушатель достаточно подписать один раз */
-  }, [settingsLoaded]);
+  }, [flushSettings]);
 
   useEffect(() => {
+    if (!settingsLoaded) return;
     try { window.electronAPI.setLoginItem?.(settings.startWithWindows); } catch {}
-  }, [settings.startWithWindows]);
+  }, [settingsLoaded, settings.startWithWindows]);
 
   // Заставка начинает движение, когда тема и материал окна уже применены.
   useEffect(() => {
@@ -11935,22 +11923,23 @@ function App() {
     if (standby && standby !== audio) bindDeck(standby, handleDeckTime(standby), handleDeckEnded(standby), handleDeckPlayback(standby));
 
     return () => {
-      if (audio.__sewTime)  audio.removeEventListener('timeupdate', audio.__sewTime);
-      if (audio.__sewEnded) audio.removeEventListener('ended',      audio.__sewEnded);
-      audio.__sewTime = audio.__sewEnded = null;
-      if (audio.__sewRpc) {
-        for (const event of ['playing', 'pause', 'waiting', 'seeking', 'seeked', 'ratechange', 'loadedmetadata', 'durationchange', 'ended', 'emptied', 'timeupdate']) audio.removeEventListener(event, audio.__sewRpc);
-        audio.__sewRpc = null;
+      for (const deck of new Set([audioRef.current, deckBRef.current, outgoingRef.current?.audio, audio])) {
+        if (!deck) continue;
+        unbindDeck(deck);
+        if (!hotSwapping && deck.__sewTransport) {
+          deck.removeEventListener('loadstart', deck.__sewTransport);
+          deck.__sewTransport = null;
+        }
       }
       /* подмена модуля: элемент и граф продолжают жить, обработчики заново
          навесит следующий mount. всё, что ниже, оборвало бы трек — а значит
          обрывало бы музыку на каждой правке файла */
       if (hotSwapping) return;
+      invalidateDeckLoad();
+      clearTimeout(errorTimerRef.current);
       abortCrossfade();
       audioRef.current?.pause();
       if (audioRef.current) audioRef.current.src = '';
-      if (audio.__sewTransport) audio.removeEventListener('loadstart', audio.__sewTransport);
-      audio.__sewTransport = null;
       destroyHls();
       cancelAnimationFrame(xfadeRafRef.current);
       /* вторая дека жила своей жизнью и про этот cleanup ничего не знала:
@@ -12032,27 +12021,30 @@ function App() {
     const want = track.path ? fileSrc(track.path) : '';
     if (HOT_STORE.trackSrc === want && audio.__sewTrackPath === track.path) return;
     abortCrossfade();
-    ++scReqRef.current; // a pending SoundCloud URL must not replace this local track
+    invalidateDeckLoad(); // a pending SoundCloud URL must not replace this local track
     HOT_STORE.trackSrc = want;
     discordLocalStartRef.current = null;
     destroyHls(); // если был HLS — уничтожить при переключении на локальный трек
     if (track.path) {
-      audio.src = fileSrc(track.path);
+      const load = new AbortController();
+      deckLoadRef.current = load;
+      const isCurrent = () => !load.signal.aborted && audioRef.current === audio && audio.__sewTrackPath === track.path;
       audio.__sewTrackPath = track.path;
-      audio.load();
       audio.addEventListener('loadedmetadata', () => {
-        if (audio.__sewTrackPath !== track.path || audioRef.current !== audio) return;
+        if (!isCurrent()) return;
         const dur = Math.floor(audio.duration);
         if (Number.isFinite(dur) && dur > 0) setTracks(prev => prev.map(t => t.path === track.path ? { ...t, duration: dur } : t));
-      }, { once: true });
+      }, { once: true, signal: load.signal });
+      audio.src = want;
+      audio.load();
       if (isPlayingRef.current) {
         restorePlaybackVolume(audio);
         const start = audio.play();
         discordLocalStartRef.current = start;
         start.then(() => {
-          if (audioRef.current === audio && audio.__sewTrackPath === track.path) restorePlaybackVolume(audio);
+          if (isCurrent()) restorePlaybackVolume(audio);
         }).catch(() => {
-          if (audioRef.current === audio && audio.__sewTrackPath === track.path) setIsPlaying(false);
+          if (isCurrent()) setIsPlaying(false);
         }).finally(() => {
           if (discordLocalStartRef.current !== start) return;
           discordLocalStartRef.current = null;
@@ -12074,8 +12066,13 @@ function App() {
     const audio = audioRef.current;
     if (!audio) return;
     if (isPlaying) {
+      const request = scReqRef.current;
+      let active = true;
       restorePlaybackVolume(audio);
-      audio.play().catch(() => setIsPlaying(false));
+      audio.play().catch(() => {
+        if (active && request === scReqRef.current && audioRef.current === audio && isPlayingRef.current) setIsPlaying(false);
+      });
+      return () => { active = false; };
     } else {
       /* Пауза посреди перекрытия: уходящая дека встаёт на паузу и
          выбрасывается, следующая остаётся текущей. Раньше её просто не
@@ -12128,9 +12125,10 @@ function App() {
   useEffect(() => {
     const api = window.electronAPI;
     if (!api?.onMediaPlayPause) return;
-    api.onMediaPlayPause(() => togglePlayback());
-    api.onMediaNext(() => handleNextRef.current?.());
-    api.onMediaPrev(() => handlePrevRef.current?.());
+    const offPlayPause = api.onMediaPlayPause(() => togglePlayback());
+    const offNext = api.onMediaNext?.(() => handleNextRef.current?.());
+    const offPrev = api.onMediaPrev?.(() => handlePrevRef.current?.());
+    return () => { offPlayPause?.(); offNext?.(); offPrev?.(); };
   }, []);
 
   const taskbarEnabled = !partyLocked && Boolean(scPlayingTrack || track.path);
@@ -12595,7 +12593,7 @@ function App() {
 
   function startQueuedLocal(track) {
     if (xfadeRef.current || xfadePrimeRef.current) abortCrossfade();
-    ++scReqRef.current;
+    invalidateDeckLoad();
     trackSwitchingRef.current = false;
     setLoadingTrackId(null);
     setPendingPlayerTrack(null);
@@ -12603,9 +12601,12 @@ function App() {
     if (scPlayingTrackRef.current) destroyHls();
     if (!scPlayingTrackRef.current && index === trackIdx && audioRef.current?.__sewTrackPath === track.path) {
       const audio = audioRef.current;
+      const request = scReqRef.current;
       audio.currentTime = 0;
       restorePlaybackVolume(audio);
-      audio.play().catch(() => setIsPlaying(false));
+      audio.play().catch(() => {
+        if (request === scReqRef.current && audioRef.current === audio) setIsPlaying(false);
+      });
       discordProgressRef.current = 0;
       pushDiscord(0);
     }
@@ -12992,12 +12993,22 @@ function App() {
   }, []);
 
   const handleClearCoversCache = useCallback(async () => {
+    ++coversGenerationRef.current;
+    const auth = scAuthRef.current;
     await window.electronAPI.scClearCoversCache();
+    if (scAuthRef.current !== auth) return;
     setScTracks(t => t.map(tr => ({ ...tr, coverUrl: null })));
   }, []);
 
   const handleClearLikesCache = useCallback(async () => {
+    const auth = scAuthRef.current;
+    ++likesRequestRef.current;
+    ++coversGenerationRef.current;
+    likeWritesRef.current.clear();
     await window.electronAPI.scClearLikesCache();
+    if (scAuthRef.current !== auth) return;
+    setScLoading(false);
+    setScUpdating(false);
     setScTracks([]);
     scCacheRef.current = [];
     scCacheMapRef.current = new Map();
@@ -13015,9 +13026,12 @@ function App() {
   }, []);
 
   const loadScLikes = useCallback(async (auth, opts = {}) => {
-    if (!auth?.token) return;
-    const current = () => scAuthRef.current?.token === auth.token;
+    if (!auth?.token || !isScSessionCurrent(auth)) return;
+    const request = ++likesRequestRef.current;
+    const current = () => isScSessionCurrent(auth) && request === likesRequestRef.current;
     const setLoading = opts.silent ? setScUpdating : setScLoading;
+    if (opts.silent) setScLoading(false);
+    else setScUpdating(false);
     setLoading(true);
     setScError(null);
     const all = [];
@@ -13051,7 +13065,7 @@ function App() {
       window.electronAPI.scSaveLikesCache(all).catch(() => {});
       const withCache = all.map(t => cached[t.id] ? withScArtwork(t, cached[t.id]) : t);
       setScTracks(withCache);
-      loadScCovers(withCache.filter(t => !cached[t.id]));
+      loadScCovers(withCache.filter(t => !cached[t.id]), auth);
     } catch (e) {
       if (current()) setScError('unavailable');
       console.error('loadScLikes:', e);
@@ -13060,37 +13074,42 @@ function App() {
     }
   }, []);
 
-  const loadScCovers = useCallback(async (tracksArr) => {
+  const loadScCovers = useCallback(async (tracksArr, auth) => {
+    const generation = coversGenerationRef.current;
+    const current = () => isScSessionCurrent(auth) && generation === coversGenerationRef.current;
     const pending = tracksArr.filter(t => t.coverUrl);
     if (!pending.length) return;
     let next = 0;
     let covers = new Map();
     const flush = () => {
-      if (!covers.size) return;
+      if (!current() || !covers.size) return;
       const batch = covers;
       covers = new Map();
-      setScTracks(prev => prev.map(track => {
-        const coverUrl = batch.get(track.id);
-        return coverUrl && coverUrl !== track.coverUrl ? withScArtwork(track, coverUrl) : track;
+      setScTracks(prev => !current() ? prev : prev.map(track => {
+        const cover = batch.get(track.id);
+        return cover && cover.remote === track.coverUrl ? withScArtwork(track, cover.local) : track;
       }));
     };
     async function worker() {
-      while (next < pending.length) {
+      while (current() && next < pending.length) {
         const t = pending[next++];
         try {
           const local = await window.electronAPI.scCacheCover(t.id, t.coverUrl);
-          if (local) covers.set(t.id, local);
+          if (local && current()) covers.set(t.id, { remote: t.coverUrl, local });
         } catch {}
         if (covers.size >= 20) flush();
       }
     }
     await Promise.all(Array.from({ length: Math.min(6, pending.length) }, worker));
     flush();
-  }, []);
+  }, [isScSessionCurrent]);
 
   const incrementalScUpdate = useCallback(async (auth) => {
     if (!auth?.userId) { loadScLikes(auth, { silent: true }); return; }
-    const current = () => scAuthRef.current?.token === auth.token;
+    if (!isScSessionCurrent(auth)) return;
+    const request = ++likesRequestRef.current;
+    const current = () => isScSessionCurrent(auth) && request === likesRequestRef.current;
+    setScLoading(false);
     setScUpdating(true);
     setScError(null);
     const knownIds = new Set(scCacheRef.current.map(t => t.id));
@@ -13116,7 +13135,7 @@ function App() {
         url = res.data.next_href || null;
         pages++;
       }
-      if (!foundKnown) { await loadScLikes(auth, { silent: true }); return; }
+      if (!foundKnown) { setScUpdating(false); await loadScLikes(auth, { silent: true }); return; }
       if (newest.length > 0) {
         const cachedCovers = await window.electronAPI.scCheckCovers(newest.map(t => t.id)).catch(() => ({}));
         if (!current()) return;
@@ -13125,7 +13144,7 @@ function App() {
         scCacheRef.current = [...newest, ...scCacheRef.current];
         newest.forEach(t => scCacheMapRef.current.set(t.id, t));
         window.electronAPI.scSaveLikesCache(scCacheRef.current).catch(() => {});
-        loadScCovers(newestWithCovers.filter(t => !cachedCovers[t.id]));
+        loadScCovers(newestWithCovers.filter(t => !cachedCovers[t.id]), auth);
       }
     } catch (e) {
       if (current()) setScError('unavailable');
@@ -13136,8 +13155,10 @@ function App() {
   }, [loadScLikes, loadScCovers]);
 
   const initScLikes = useCallback(async (auth) => {
+    const request = ++likesRequestRef.current;
+    const current = () => isScSessionCurrent(auth) && request === likesRequestRef.current;
     const cache = await window.electronAPI.scLoadLikesCache().catch(() => null);
-    if (scAuthRef.current?.token !== auth.token) return;
+    if (!current()) return;
     const cacheValid = cache && cache.length > 0
       && Object.prototype.hasOwnProperty.call(cache[0], 'hlsUrl')
       && Object.prototype.hasOwnProperty.call(cache[0], 'permalinkUrl');
@@ -13145,7 +13166,7 @@ function App() {
       scCacheRef.current = cache;
       scCacheMapRef.current = new Map(cache.map(t => [t.id, t]));
       const cachedCovers = await window.electronAPI.scCheckCovers(cache.map(t => t.id)).catch(() => ({}));
-      if (scAuthRef.current?.token !== auth.token) return;
+      if (!current()) return;
       /* applyScTitles обязателен: кэш идёт в state напрямую, минуя mapScTrack,
          поэтому переименования в нём не было и после перезапуска название
          откатывалось к оригиналу */
@@ -13153,7 +13174,7 @@ function App() {
         cache.map(t => cachedCovers[t.id] ? withScArtwork(t, cachedCovers[t.id]) : t));
       setScTracks(withCovers);
       setScLoading(false);
-      loadScCovers(withCovers.filter(t => t.coverUrl && !t.coverUrl.startsWith('file:')));
+      loadScCovers(withCovers.filter(t => t.coverUrl && !t.coverUrl.startsWith('file:')), auth);
       incrementalScUpdate(auth);
     } else {
       loadScLikes(auth);
@@ -13165,6 +13186,8 @@ function App() {
     setScError(null);
     setScLoading(false);
     setScUpdating(false);
+    setPlaylistsLoading(false);
+    setCreatingPlaylist(false);
     if (!auth?.token) {
       setScTracks([]);
       scCacheRef.current = [];
@@ -13176,6 +13199,18 @@ function App() {
       initScLikes(auth);
     }
   }, [settings.soundcloudAuth]);
+
+  function resetScPlaylistCache() {
+    ++playlistsRequestRef.current;
+    ++openPlaylistRequestRef.current;
+    playlistsRef.current = null;
+    membersBusyRef.current = {};
+    plMembersRef.current = {};
+    setPlaylists(null);
+    setPlaylistsLoading(false);
+    setCreatingPlaylist(false);
+    setPlMembers({});
+  }
 
   const handleScLogin = useCallback(async () => {
     if (scLoginPendingRef.current) return;
@@ -13192,8 +13227,7 @@ function App() {
       scCacheRef.current = [];
       scCacheMapRef.current = new Map();
       window.electronAPI.scSaveLikesCache([]).catch(() => {});
-      setPlaylists(null);
-      playlistsRef.current = null;
+      resetScPlaylistCache();
     }
     setPlaylistsError(null);
     scFreshLoginRef.current = auth;
@@ -13207,13 +13241,22 @@ function App() {
   const handleScLogout = useCallback(async () => {
     if (scLoginPendingRef.current) return;
     scLoginPendingRef.current = true;
+    signedOutAuthRef.current = scAuthRef.current;
+    likeWritesRef.current.clear();
+    if (trackSwitchingRef.current && !partyClientRef.current?.active) {
+      invalidateDeckLoad();
+      trackSwitchingRef.current = false;
+      setLoadingTrackId(null);
+      setPendingPlayerTrack(null);
+    }
     try { await window.electronAPI.scLogout(); }
     catch (e) { console.error('scLogout:', e); }
     finally { scLoginPendingRef.current = false; }
     scCacheRef.current = [];
     scCacheMapRef.current = new Map();
     setScLogin({ pending: false, error: null });
-    try { window.electronAPI.scSaveLikesCache([]); } catch {}
+    resetScPlaylistCache();
+    window.electronAPI.scSaveLikesCache([]).catch(() => {});
     setSettings(s => ({ ...s, soundcloudAuth: null, sourceMode: 'local' }));
   }, []);
   const handleToggleSource = useCallback(() => setSettings(s => ({ ...s, sourceMode: s.sourceMode === 'sc' ? 'local' : 'sc' })), []);
@@ -13232,14 +13275,17 @@ function App() {
      Ошибки не глотаем: при полном фейле показываем в интерфейсе + console для
      девтулзов, playlistsRef не заполняем — «повторить» сработает */
   const loadPlaylists = useCallback(async (auth, force = false) => {
-    if (!auth) return;
+    if (!auth || !isScSessionCurrent(auth)) return;
     if (!force && playlistsRef.current) return;
+    const request = ++playlistsRequestRef.current;
+    const current = () => isScSessionCurrent(auth) && request === playlistsRequestRef.current;
     setPlaylistsLoading(true);
     setPlaylistsError(null);
     try {
       let userId = auth.userId;
       if (!userId) {
         const me = await window.electronAPI.scFetch('https://api-v2.soundcloud.com/me', auth.token, auth.clientId);
+        if (!current()) return;
         if (me.data?.id) userId = me.data.id;
         else {
           setPlaylistsError(`${STRINGS[langRef.current]?.userid_err ?? 'user id'}: ${me.error ?? '—'}`);
@@ -13252,7 +13298,7 @@ function App() {
         let url = startUrl;
         let pages = 0;
         let lastErr = null;
-        while (url && pages < maxPages) {
+        while (current() && url && pages < maxPages) {
           const res = await window.electronAPI.scFetch(url, auth.token, auth.clientId);
           if (res.error) { lastErr = res.error; break; }
           const col = res.data?.collection;
@@ -13269,19 +13315,23 @@ function App() {
       /* свои плейлисты */
       let own = await fetchAll(
         `https://api-v2.soundcloud.com/users/${userId}/playlists?limit=50`, p => p);
+      if (!current()) return;
       if (own.error) {
         console.error('[seWer] users/playlists →', own.error);
         const viaMe = await fetchAll('https://api-v2.soundcloud.com/me/playlists?limit=50', p => p);
+        if (!current()) return;
         if (!viaMe.error) own = viaMe;
       }
       /* лайкнутые плейлисты (+ фолбэк через общий список лайков) */
       let liked = await fetchAll(
         `https://api-v2.soundcloud.com/users/${userId}/playlist_likes?limit=50`,
         it => it?.playlist ?? it);
+      if (!current()) return;
       if (liked.error || liked.items.length === 0) {
         const mixed = await fetchAll(
           `https://api-v2.soundcloud.com/users/${userId}/likes?limit=200`,
           it => it?.playlist ?? null, 20);
+        if (!current()) return;
         if (mixed.error || mixed.items.length === 0) {
           if (liked.error) console.error('[seWer] playlist_likes →', liked.error, '| likes →', mixed.error);
           if (liked.error && mixed.error) liked = { items: [], error: liked.error };
@@ -13316,10 +13366,10 @@ function App() {
         console.log('[seWer] album probe · titles:         ', JSON.stringify(all.map(p => `${p?.title}|${p?.set_type}|${p?.is_album}`)));
       }
     } catch (e) {
-      setPlaylistsError(String(e));
+      if (current()) setPlaylistsError(String(e));
       console.error('[seWer] loadPlaylists:', e);
     } finally {
-      setPlaylistsLoading(false);
+      if (current()) setPlaylistsLoading(false);
     }
   }, []);
 
@@ -13335,9 +13385,12 @@ function App() {
   const handleOpenPlaylist = useCallback(async (pl) => {
     const auth = scAuthRef.current;
     if (!auth) return;
+    const request = ++openPlaylistRequestRef.current;
+    const playbackRequest = scReqRef.current;
     let tracks = pl.tracks || [];
     if (tracks.length < (pl.trackCount || 0)) {
       const full = await fetchPlaylistTracks(pl.id, auth, STRINGS[langRef.current]?.no_title ?? 'Без названия');
+      if (!isScSessionCurrent(auth) || request !== openPlaylistRequestRef.current || playbackRequest !== scReqRef.current) return;
       if (full.length) { /* пустой результат не затирает встроенные */
         tracks = full;
         const withTracks = { ...pl, tracks };
@@ -13367,7 +13420,7 @@ function App() {
   /* создать пустой свой плейлист → сразу в редактор */
   const handleCreatePlaylist = useCallback(async () => {
     const auth = scAuthRef.current;
-    if (!auth || creatingPlaylist) return;
+    if (!auth || !isScSessionCurrent(auth) || creatingPlaylist) return;
     setCreatingPlaylist(true);
     try {
       const res = await window.electronAPI.scFetch(
@@ -13375,6 +13428,7 @@ function App() {
         auth.token, auth.clientId, 'POST',
         { playlist: { title: STRINGS[langRef.current]?.pl_new_title ?? 'Новый плейлист', tracks: [], sharing: 'private' } }
       );
+      if (!isScSessionCurrent(auth)) return;
       if (res.error || !res.data?.id) { showToast(t('pl_create_err')); return; }
       const pl = { ...mapScPlaylist(res.data, auth), isOwn: true }; /* создали — значит наше */
       playlistsRef.current = [pl, ...(playlistsRef.current || [])];
@@ -13382,9 +13436,9 @@ function App() {
       setEditingPlaylist({ playlist: pl, from: 'playlists' });
       setView('playlistEditor');
     } catch {
-      showToast(t('pl_create_err'));
+      if (isScSessionCurrent(auth)) showToast(t('pl_create_err'));
     } finally {
-      setCreatingPlaylist(false);
+      if (isScSessionCurrent(auth)) setCreatingPlaylist(false);
     }
   }, [creatingPlaylist, t]);
 
@@ -13400,9 +13454,10 @@ function App() {
      живо обновляем кеш списка и активную очередь, если плейлист играет */
   const handleAddToPlaylist = useCallback(async (track, pl) => {
     const auth = scAuthRef.current;
-    if (!auth || !pl?.id || track?.id == null) return 'error';
+    if (!auth || !isScSessionCurrent(auth) || !pl?.id || track?.id == null) return 'error';
     const cur = await window.electronAPI.scFetch(
       `https://api-v2.soundcloud.com/playlists/${pl.id}`, auth.token, auth.clientId);
+    if (!isScSessionCurrent(auth)) return 'error';
     if (cur.error || !cur.data?.id) {
       showToast(cur.blocked ? t('sc_blocked') : t('pl_add_err'));
       return 'error';
@@ -13418,6 +13473,7 @@ function App() {
     const res = await window.electronAPI.scFetch(
       `https://api-v2.soundcloud.com/playlists/${pl.id}`, auth.token, auth.clientId, 'PUT',
       { playlist: { ...raw, tracks: ids, track_count: ids.length } });
+    if (!isScSessionCurrent(auth)) return 'error';
     if (res.error) {
       showToast(res.blocked ? t('sc_blocked') : t('pl_add_err'));
       return 'error';
@@ -13444,9 +13500,10 @@ function App() {
      поэтому тот же приём — свежий GET, фильтруем id, PUT обратно */
   const handleRemoveFromPlaylist = useCallback(async (track, pl) => {
     const auth = scAuthRef.current;
-    if (!auth || !pl?.id || track?.id == null) return 'error';
+    if (!auth || !isScSessionCurrent(auth) || !pl?.id || track?.id == null) return 'error';
     const cur = await window.electronAPI.scFetch(
       `https://api-v2.soundcloud.com/playlists/${pl.id}`, auth.token, auth.clientId);
+    if (!isScSessionCurrent(auth)) return 'error';
     if (cur.error || !cur.data?.id) {
       showToast(cur.blocked ? t('sc_blocked') : t('pl_rm_err'));
       return 'error';
@@ -13458,6 +13515,7 @@ function App() {
     const res = await window.electronAPI.scFetch(
       `https://api-v2.soundcloud.com/playlists/${pl.id}`, auth.token, auth.clientId, 'PUT',
       { playlist: { ...raw, tracks: next, track_count: next.length } });
+    if (!isScSessionCurrent(auth)) return 'error';
     if (res.error) {
       showToast(res.blocked ? t('sc_blocked') : t('pl_rm_err'));
       return 'error';
@@ -13490,11 +13548,12 @@ function App() {
   /* ПКМ → «новый плейлист»: создаём приватный сразу с этим треком */
   const handleCreatePlaylistWithTrack = useCallback(async (track) => {
     const auth = scAuthRef.current;
-    if (!auth || track?.id == null) return 'error';
+    if (!auth || !isScSessionCurrent(auth) || track?.id == null) return 'error';
     const res = await window.electronAPI.scFetch(
       'https://api-v2.soundcloud.com/playlists', auth.token, auth.clientId, 'POST',
       { playlist: { title: STRINGS[langRef.current]?.pl_new_title ?? 'Новый плейлист', tracks: [track.id], sharing: 'private' } }
     );
+    if (!isScSessionCurrent(auth)) return 'error';
     if (res.error || !res.data?.id) { showToast(res.blocked ? t('sc_blocked') : t('pl_create_err')); return 'error'; }
     const pl = { ...mapScPlaylist(res.data, auth), isOwn: true };
     playlistsRef.current = [pl, ...(playlistsRef.current || [])];
@@ -13522,7 +13581,7 @@ function App() {
      вечно, и без .catch() — отклонённый промис навсегда оставлял busy=true */
   const ensurePlaylistMembers = useCallback((list) => {
     const auth = scAuthRef.current;
-    if (!auth) return;
+    if (!auth || !isScSessionCurrent(auth)) return;
     const pending = [];
     for (const p of (list || [])) {
       if (!p?.isOwn || p.id == null) continue;
@@ -13533,11 +13592,14 @@ function App() {
     }
     for (let i = 0; i < pending.length; i += 4) {
       for (const p of pending.slice(i, i + 4)) {
-        membersBusyRef.current[p.id] = true;
+        const request = {};
+        membersBusyRef.current[p.id] = request;
         plMembersRef.current = { ...plMembersRef.current, [p.id]: { pending: true } };
         setPlMembers(plMembersRef.current);
         const settle = entry => {
+          if (membersBusyRef.current[p.id] !== request) return;
           delete membersBusyRef.current[p.id];
+          if (!isScSessionCurrent(auth) || !plMembersRef.current[p.id]?.pending) return;
           plMembersRef.current = { ...plMembersRef.current, [p.id]: entry };
           setPlMembers(plMembersRef.current);
         };
@@ -13592,11 +13654,12 @@ function App() {
      прослушивания, закрываем редактор; возвращает true/false для редактора */
   const handleDeletePlaylist = useCallback(async (pl) => {
     const auth = scAuthRef.current;
-    if (!auth || !pl?.id) return false;
+    if (!auth || !isScSessionCurrent(auth) || !pl?.id) return false;
     const res = await window.electronAPI.scFetch(
       `https://api-v2.soundcloud.com/playlists/${pl.id}`,
       auth.token, auth.clientId, 'DELETE'
     );
+    if (!isScSessionCurrent(auth)) return false;
     if (res.error) { showToast(t('pl_del_err')); return false; }
     playlistsRef.current = (playlistsRef.current || []).filter(p => p.id !== pl.id);
     setPlaylists(playlistsRef.current);
@@ -13671,13 +13734,9 @@ function App() {
   useEffect(() => () => toastOwnerRef.current.cancel(), []);
   const appUpdate = useAppUpdate(async (version, notes) => {
     if (!settingsLoaded) return;
-    clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = 0;
     const pendingReleaseNotes = { version, notes:typeof notes === 'string' ? notes.trim().slice(0, 12000) : '' };
-    const nextSettings = { ...latestSettingsRef.current, pendingReleaseNotes };
-    latestSettingsRef.current = nextSettings;
-    setSettings(s => ({ ...s, pendingReleaseNotes }));
-    await window.electronAPI.saveSettings(nextSettings);
+    flushSync(() => setSettings(s => ({ ...s, pendingReleaseNotes })));
+    await flushSettings();
   });
   const releaseNotes = settings.pendingReleaseNotes;
   const installedVersion = appUpdate.currentVersion?.replace(/^v/, '');
@@ -14230,7 +14289,7 @@ function App() {
     if (historyTrackKey(track, scPlayingTrack ? 'sc' : 'local') === entry.key) {
       // Resuming a local selection also cancels a pending SC request.
       if (entry.source === 'local') {
-        ++scReqRef.current;
+        invalidateDeckLoad();
         trackSwitchingRef.current = false;
         setLoadingTrackId(null);
       }
@@ -14244,7 +14303,7 @@ function App() {
       setPendingPlayerTrack(null);
       const idx = tracks.findIndex(local => local.path?.toLowerCase() === entry.track.path.toLowerCase());
       if (idx < 0) { setHistoryLoadingId(null); showToast(t('history_unavailable')); return; }
-      ++scReqRef.current;
+      invalidateDeckLoad();
       if (xfadeRef.current || xfadePrimeRef.current) abortCrossfade();
       trackSwitchingRef.current = false;
       setLoadingTrackId(null);
@@ -14305,7 +14364,7 @@ function App() {
        и без guard'а два быстрых клика давали гонку: первый запрос резолвился
        вторым и перебивал setScPlayingTrack — включался не тот трек, на который
        кликнули. Сейчас устаревший запрос просто выходит. */
-    const req = ++scReqRef.current;
+    const req = invalidateDeckLoad();
     const stale = () => req !== scReqRef.current;
     /* Явное переключение отменяет идущее перекрытие и сбрасывает префетч:
        он сделан для ДРУГОГО следующего трека. Откатывать позицию очереди
@@ -14327,7 +14386,7 @@ function App() {
        заканчивается ничем (нет авторизации, поток не резолвился, ошибка). */
     setLoadingTrackId(scTrack.id);
     const auth = scAuthRef.current;
-    if (!auth) { clearPendingPlayerTrack(scTrack.id); trackSwitchingRef.current = false; setLoadingTrackId(null); setIsPlaying(false); return; }
+    if (!auth || !isScSessionCurrent(auth)) { clearPendingPlayerTrack(scTrack.id); trackSwitchingRef.current = false; setLoadingTrackId(null); setIsPlaying(false); return; }
 
     if (!autoSkip && shuffleOnRef.current) {
       /* Клик по треку в перемешанном режиме: он встаёт первым, остальное
@@ -14407,7 +14466,7 @@ function App() {
     const r = await resolveScUrl(scTrack, true);
     /* успел протухнуть, пока грузили: не снимаем индикатор загрузки и не
        трогаем markError — этим занимается тот запрос, который актуален */
-    if (stale() || scAuthRef.current?.token !== auth.token) return;
+    if (stale() || !isScSessionCurrent(auth)) return;
 
     const resolvedUrl = r?.url || null;
     const isHls = !!r?.isHls;
@@ -14425,6 +14484,17 @@ function App() {
     if (!resolvedUrl) {
       rejectSelection();
       return;
+    }
+
+    let Hls;
+    if (isHls) {
+      try { Hls = await loadHls(); }
+      catch {
+        if (!stale() && isScSessionCurrent(auth)) rejectSelection();
+        return;
+      }
+      if (stale() || !isScSessionCurrent(auth)) return;
+      if (queued && !queued.pending()) { rejectSelection(true); return; }
     }
 
     const resolved = { ...scTrack, resolvedUrl };
@@ -14447,50 +14517,57 @@ function App() {
     HOT_STORE.trackSrc = null;
     audio.__sewTrackPath = null;
 
+    const load = new AbortController();
+    deckLoadRef.current = load;
+    const isCurrent = () => !stale() && !load.signal.aborted && audioRef.current === audio && isScSessionCurrent(auth);
+    const play = async () => {
+      if (!isCurrent()) return;
+      setIsPlaying(true);
+      try {
+        await audio.play();
+      } catch {
+        if (isCurrent()) setIsPlaying(false);
+      } finally {
+        if (isCurrent()) {
+          trackSwitchingRef.current = false;
+          setLoadingTrackId(null);
+        }
+      }
+    };
+    const updateDuration = value => {
+      const duration = Math.floor(value);
+      if (!isCurrent() || !Number.isFinite(duration) || duration <= 0) return;
+      setScPlayingTrack(previous => previous?.id === scTrack.id ? { ...previous, duration } : previous);
+    };
+
     restorePlaybackVolume(audio);
     audio.addEventListener('playing', () => {
-      if (stale() || audioRef.current !== audio || scPlayingTrackRef.current?.id !== scTrack.id) return;
+      if (!isCurrent()) return;
       trackSwitchingRef.current = false;
       restorePlaybackVolume(audio);
-    }, { once: true });
+    }, { once: true, signal: load.signal });
 
-    if (isHls) {
-      const Hls = await loadHls();
-      /* после await: за это время могли кликнуть другой трек (req сменился)
-         или уйти из плеера. Тогда смонтированный hls повис бы на живом
-         элементе и тянул буфер чужого трека. */
-      if (stale()) { setLoadingTrackId(null); return; }
-      if (!Hls.isSupported()) {
-        audio.src = resolvedUrl;
-        audio.load();
-        audio.play().then(() => setLoadingTrackId(null)).catch(() => { setLoadingTrackId(null); setIsPlaying(false); });
-        setIsPlaying(true);
-        return;
-      }
+    if (Hls?.isSupported()) {
       const hls = new Hls({ backBufferLength: 30, maxBufferLength: 30, maxMaxBufferLength: 60 });
       hlsRef.current = hls;
+      const onManifest = () => {
+        hls.off(Hls.Events.MANIFEST_PARSED, onManifest);
+        void play();
+      };
+      const onLevel = (_, data) => updateDuration(data.details.totalduration);
+      hls.on(Hls.Events.MANIFEST_PARSED, onManifest);
+      hls.on(Hls.Events.LEVEL_LOADED, onLevel);
+      load.signal.addEventListener('abort', () => {
+        hls.off(Hls.Events.MANIFEST_PARSED, onManifest);
+        hls.off(Hls.Events.LEVEL_LOADED, onLevel);
+      }, { once: true });
       hls.loadSource(resolvedUrl);
       hls.attachMedia(audio);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (stale() || audioRef.current !== audio) return;
-        audio.play().then(() => setLoadingTrackId(null)).catch(() => { setLoadingTrackId(null); setIsPlaying(false); });
-        setIsPlaying(true);
-      });
-      hls.on(Hls.Events.LEVEL_LOADED, (_, data) => {
-        if (stale() || audioRef.current !== audio || scPlayingTrackRef.current?.id !== scTrack.id) return;
-        const dur = Math.floor(data.details.totalduration || 0);
-        if (dur) setScPlayingTrack(prev => prev ? { ...prev, duration: dur } : prev);
-      });
     } else {
+      audio.addEventListener('loadedmetadata', () => updateDuration(audio.duration), { once: true, signal: load.signal });
       audio.src = resolvedUrl;
       audio.load();
-      audio.addEventListener('loadedmetadata', () => {
-        if (stale() || audioRef.current !== audio || scPlayingTrackRef.current?.id !== scTrack.id) return;
-        const dur = Math.floor(audio.duration);
-        if (Number.isFinite(dur) && dur > 0) setScPlayingTrack(prev => prev ? { ...prev, duration: dur } : prev);
-      }, { once: true });
-      audio.play().then(() => setLoadingTrackId(null)).catch(() => { setLoadingTrackId(null); setIsPlaying(false); });
-      setIsPlaying(true);
+      void play();
     }
   }
 
@@ -14544,7 +14621,7 @@ function App() {
   async function loadPartySoundCloudTrack(shared, { signal, position }) {
     const auth = scAuthRef.current;
     if (!auth) throw new Error('login_required');
-    const req = ++scReqRef.current;
+    const req = invalidateDeckLoad();
     const stale = () => signal.aborted || req !== scReqRef.current || !partyClientRef.current?.active
       || auth.token !== scAuthRef.current?.token || auth.userId !== scAuthRef.current?.userId;
     if (xfadeRef.current || xfadePrimeRef.current) abortCrossfade();
@@ -14564,7 +14641,7 @@ function App() {
     setMiniProgress(0);
     const aborted = () => {
       if (req !== scReqRef.current) return;
-      ++scReqRef.current;
+      invalidateDeckLoad();
       pausePartyPlayback(); destroyHls();
       trackSwitchingRef.current = false;
       setLoadingTrackId(null);
@@ -14632,7 +14709,7 @@ function App() {
   }
   partyCallbacksRef.current = { load: loadPartySoundCloudTrack, pause: pausePartyPlayback, play: playPartyPlayback, seek: seekPartyPlayback,
     empty: () => {
-      ++scReqRef.current;
+      invalidateDeckLoad();
       pausePartyPlayback(); destroyHls();
       scPlayingTrackRef.current = null; trackRef.current = BLANK_TRACK;
       setScPlayingTrack(null); setTrackIdx(-1);
@@ -14650,7 +14727,7 @@ function App() {
       seek: position => partyCallbacksRef.current.seek(position),
       empty: () => partyCallbacksRef.current.empty(),
       onActive: role => {
-        ++scReqRef.current;
+        invalidateDeckLoad();
         ++historyRequestRef.current;
         abortCrossfade();
         afxTransport({ speed: 1, pitch: 0, preserve: settingsRef.current.shiftPitch === false });
@@ -14869,32 +14946,49 @@ function App() {
 
   const handleLike = useCallback(async (track) => {
     const auth = scAuthRef.current;
-    if (!auth) return;
-    const already = scTracksRef.current.some(t => t.id === track.id);
+    if (!auth || !isScSessionCurrent(auth)) return;
+    let write = likeWritesRef.current.get(track.id);
+    if (write?.auth !== auth) {
+      const current = scCacheMapRef.current.has(track.id);
+      write = { auth, confirmed: current, desired: current, pending: null };
+      likeWritesRef.current.set(track.id, write);
+    }
+    const liked = !write.desired;
+    write.desired = liked;
     /* оптимистично: сердце заливается сразу, при ошибке API откатываем */
     const apply = (liked) => {
       if (liked) {
-        setScTracks(prev => [track, ...prev]);
-        scCacheRef.current = [track, ...scCacheRef.current];
+        setScTracks(prev => prev.some(t => t.id === track.id) ? prev : [track, ...prev]);
+        if (!scCacheMapRef.current.has(track.id)) scCacheRef.current = [track, ...scCacheRef.current];
         scCacheMapRef.current.set(track.id, track);
       } else {
         setScTracks(prev => prev.filter(t => t.id !== track.id));
         scCacheRef.current = scCacheRef.current.filter(t => t.id !== track.id);
         scCacheMapRef.current.delete(track.id);
       }
-      window.electronAPI.scSaveLikesCache(scCacheRef.current);
     };
-    apply(!already);
-    const res = await window.electronAPI.scFetch(
-      `https://api-v2.soundcloud.com/users/${auth.userId}/track_likes/${track.id}`,
-      auth.token, auth.clientId, already ? 'DELETE' : 'PUT'
-    );
-    if (res.error) {
-      apply(already);
-      showToast((res.error === 403 || res.error === 429) ? t('sc_blocked')
-        : already ? t('unlike_err') : t('like_err'));
+    apply(liked);
+    const pending = Promise.resolve(write.pending).then(async () => {
+      if (!isScSessionCurrent(auth) || likeWritesRef.current.get(track.id) !== write || liked === write.confirmed) return;
+      const result = await window.electronAPI.scFetch(
+        `https://api-v2.soundcloud.com/users/${auth.userId}/track_likes/${track.id}`,
+        auth.token, auth.clientId, liked ? 'PUT' : 'DELETE'
+      ).catch(error => ({ error }));
+      if (!result?.error) write.confirmed = liked;
+      return result?.error;
+    });
+    write.pending = pending;
+    const error = await pending;
+    if (write.pending !== pending || likeWritesRef.current.get(track.id) !== write) return;
+    likeWritesRef.current.delete(track.id);
+    if (!isScSessionCurrent(auth)) return;
+    if (write.desired !== write.confirmed) {
+      apply(write.confirmed);
+      showToast((error === 403 || error === 429) ? t('sc_blocked')
+        : liked ? t('like_err') : t('unlike_err'));
     }
-  }, []);
+    window.electronAPI.scSaveLikesCache(scCacheRef.current).catch(() => {});
+  }, [isScSessionCurrent]);
 
   const handleFollow = useCallback(async (userId, currentlyFollowing) => {
     const auth = scAuthRef.current;
