@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { queueTrackKey } from './playback-queue.js';
 import { moveQueueRow, queueDropIndex, resetQueueRow, ROW_REST, stopQueueRow } from './queue-reorder-motion.js';
 import { QueueTrackMotion } from './queue-track-motion.jsx';
+import { useTrackCover } from './track-artwork.js';
 import './playback-queue.css';
 
 const iconPaths = {
@@ -26,13 +27,14 @@ export function QueueIcon({ name, size = 16 }) {
 
 function TrackDetails({ track, t }) {
   const [failedCover, setFailedCover] = useState(null);
+  const cover = useTrackCover(track);
   const title = track.title || t('track_untitled');
   return <>
     <span className="queue-cover" aria-hidden="true">
       <QueueIcon name="note" size={15}/>
-      {track.coverUrl && failedCover !== track.coverUrl && <span className="cover-art-layer">
-        <img data-cover-image="" src={track.coverUrl} alt="" loading="lazy" decoding="async"
-          onError={() => setFailedCover(track.coverUrl)}/>
+      {cover && failedCover !== cover && <span className="cover-art-layer">
+        <img data-cover-image="" src={cover} alt="" loading="lazy" decoding="async"
+          onError={() => setFailedCover(cover)}/>
         <span className="queue-cover-tint"/>
       </span>}
     </span>

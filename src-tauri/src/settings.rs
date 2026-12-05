@@ -46,6 +46,10 @@ pub fn sc_covers_dir() -> PathBuf {
     data_dir().join("sc_covers")
 }
 
+pub fn local_covers_dir() -> PathBuf {
+    data_dir().join("local_covers")
+}
+
 pub fn sc_likes_file() -> PathBuf {
     data_dir().join("sc_likes.json")
 }

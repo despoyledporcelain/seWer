@@ -27,6 +27,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
+use futures_util::{stream, StreamExt};
+use rayon::prelude::*;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -47,6 +50,7 @@ pub struct AppState {
     sc: soundcloud::ScState,
     media_folders: Mutex<HashSet<PathBuf>>,
     library_files: Mutex<HashSet<PathBuf>>,
+    local_covers: library::LocalCoverCache,
     window_effect: Mutex<&'static str>,
     hyperglass: Mutex<Option<hyperglass::Glass>>,
     rpc: tokio::sync::mpsc::UnboundedSender<discord::Cmd>,
@@ -225,12 +229,14 @@ pub fn run() {
                     .filter_map(|key| saved.get(key).and_then(Value::as_str))
                     .map(PathBuf::from).filter(|path| path.is_absolute()).collect()),
                 library_files: Mutex::default(),
+                local_covers: library::LocalCoverCache::new(settings::local_covers_dir()),
                 window_effect: Mutex::new("off"),
                 hyperglass: Mutex::new(None),
                 rpc,
                 close_request: Mutex::default(),
             });
             handle.asset_protocol_scope().allow_directory(settings::sc_covers_dir(), false)?;
+            handle.asset_protocol_scope().allow_directory(settings::local_covers_dir(), false)?;
 
             build_tray(&handle)?;
             register_media_keys(&handle);
@@ -311,7 +317,8 @@ pub fn run() {
                 dialog_select_folder,
                 dialog_select_image,
                 scan_music_folder,
-                get_cover_art,
+                get_local_covers,
+                get_inline_cover,
                 load_settings,
                 save_settings,
                 finish_settings_flush,
@@ -323,6 +330,7 @@ pub fn run() {
                 net_fetch,
                 sc_check_covers,
                 sc_cache_cover,
+                sc_cache_covers,
                 sc_clear_covers_cache,
                 sc_clear_likes_cache,
                 sc_load_likes_cache,
@@ -710,19 +718,31 @@ async fn scan_music_folder(app: AppHandle, folder_path: Option<String>, min_dura
         .unwrap_or_default()
 }
 
-#[tauri::command(rename = "get-cover-art")]
-async fn get_cover_art(app: AppHandle, file_path: String) -> Option<String> {
+#[tauri::command(rename = "get-local-covers")]
+async fn get_local_covers(app: AppHandle, paths: Vec<String>) -> HashMap<String, Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let path = Path::new(&file_path).canonicalize().ok()?;
         let state = app.state::<AppState>();
-        if !state.library_files.lock().ok()?.contains(&path) {
-            return None;
-        }
-        library::cover_art(path.to_str()?)
+        paths.into_par_iter().take(32).filter_map(|input| {
+            let path = Path::new(&input).canonicalize().ok()?;
+            if !state.library_files.lock().ok()?.contains(&path) {
+                return None;
+            }
+            state.local_covers.get(&path).map(|cover| (input, cover))
+        }).collect()
     })
         .await
-        .ok()
-        .flatten()
+    .unwrap_or_default()
+}
+
+#[tauri::command(rename = "get-inline-cover")]
+async fn get_inline_cover(app: AppHandle, path: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&path).canonicalize().ok()?;
+        if !app.state::<AppState>().library_files.lock().ok()?.contains(&path) {
+            return None;
+        }
+        library::inline_cover(&path)
+    }).await.ok().flatten()
 }
 
 /// выбор картинки для обложки плейлиста: сразу читаем в data url,
@@ -889,9 +909,26 @@ async fn sc_cache_cover(
     Ok(library::cache_cover(&id, &url).await)
 }
 
+#[derive(Deserialize)]
+struct SoundCloudCoverRequest {
+    id: Value,
+    url: String,
+}
+
+#[tauri::command(rename = "sc-cache-covers")]
+async fn sc_cache_covers(covers: Vec<SoundCloudCoverRequest>) -> HashMap<String, String> {
+    stream::iter(covers.into_iter().take(24))
+        .filter_map(|cover| async move { Some((library::cover_cache_id(&cover.id)?, cover)) })
+        .map(|(key, cover)| async move { library::cache_cover(&cover.id, &cover.url).await.map(|path| (key, path)) })
+        .buffer_unordered(6)
+        .filter_map(std::future::ready)
+        .collect()
+        .await
+}
+
 #[tauri::command(rename = "sc-clear-covers-cache")]
-fn sc_clear_covers_cache() -> usize {
-    library::clear_covers_cache()
+async fn sc_clear_covers_cache() -> usize {
+    tauri::async_runtime::spawn_blocking(library::clear_covers_cache).await.unwrap_or_default()
 }
 
 #[tauri::command(rename = "sc-clear-likes-cache")]

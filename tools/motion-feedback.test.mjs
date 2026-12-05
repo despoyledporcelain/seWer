@@ -74,7 +74,7 @@ test('queue pointer capture opens the destination gap, commits on release and cl
   let captured;
   const harness = hookHarness(source + '\nexport { QueueRows };', {
     './playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, './MotionIcon.jsx': () => null,
-    './queue-reorder-motion.js': queueReorder, 'react-dom': { flushSync: commit => commit() },
+    './queue-reorder-motion.js': queueReorder, 'react-dom': { flushSync: commit => commit() }, './track-artwork.js': {},
   });
   const items = [1, 2, 3].map(id => ({ track: { id } }));
   const moves = [];
@@ -138,7 +138,7 @@ test('queue release springs from the painted positions after the DOM order chang
   const source = readFileSync(new URL('../src/playback-queue.jsx', import.meta.url), 'utf8');
   const harness = hookHarness(source + '\nexport { QueueRows };', {
     './playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, './MotionIcon.jsx': () => null,
-    './queue-reorder-motion.js': motion, 'react-dom': { flushSync: commit => commit() },
+    './queue-reorder-motion.js': motion, 'react-dom': { flushSync: commit => commit() }, './track-artwork.js': {},
   });
   let items = [1, 2, 3].map(id => ({ track: { id } }));
   const render = () => harness.render(harness.exports.QueueRows, { items, limit: 3, group: 'source', t: key => key,

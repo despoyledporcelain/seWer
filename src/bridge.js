@@ -89,7 +89,13 @@ window.electronAPI = {
   selectMusicFolder: () => invoke('dialog-select-folder'),
   scanMusicFolder: (folder, minDuration) =>
     invoke('scan-music-folder', { folderPath: folder ?? null, minDuration: minDuration ?? null }),
-  getCoverArt: filePath => invoke('get-cover-art', { filePath }),
+  getLocalCovers: async paths => {
+    const covers = await invoke('get-local-covers', { paths })
+    for (const [path, cover] of Object.entries(covers)) {
+      covers[path] = cover ? asset(cover) : await invoke('get-inline-cover', { path }).catch(() => null)
+    }
+    return covers
+  },
   selectImage: () => invoke('dialog-select-image'),
 
   /* ── настройки ────────────────────────────────────────────────────────── */
@@ -192,6 +198,10 @@ window.electronAPI = {
   scClearLikesCache: () => invoke('sc-clear-likes-cache'),
   scLoadLikesCache: () => invoke('sc-load-likes-cache'),
   scSaveLikesCache: data => invoke('sc-save-likes-cache', { data }),
+  scCacheCovers: async covers => {
+    const cached = await invoke('sc-cache-covers', { covers })
+    return Object.fromEntries(Object.entries(cached).map(([id, path]) => [id, asset(path)]))
+  },
   scDownloadTrack: t => invoke('sc-download-track', { t }),
   scHasFfmpeg: () => invoke('sc-has-ffmpeg'),
   onDownloadProgress: cb => on('download-progress', cb),

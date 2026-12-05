@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useDeferredValue, useId, useReducer } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useDeferredValue, useId, useReducer, useSyncExternalStore } from 'react'
 /* createPortal шёл через глобальный ReactDOM из cdn-скрипта; в es-модуле
    глобала нет, поэтому импортируем точечно. Правка в PATCHES — замена
    ReactDOM.createPortal на createPortal. */
@@ -30,6 +30,8 @@ import { fileSrc } from './bridge.js'
 import { authenticateSoundCloud, soundCloudLikesError } from './soundcloud-login.js'
 import { useAppUpdate } from './use-app-update.js'
 import { createSettingsWriter } from './settings-writer.js'
+import { createLyricLine, lyricTimeline, watchLyricPosition } from './lyric-clock.js'
+import { createTrackArtwork, TrackArtworkContext, useTrackCover } from './track-artwork.js'
 /* порядок перемешивания: перестановка + курсор в одном месте (src/shuffle.js) */
 import { Shuffle } from './shuffle.js'
 import { discordSnapshot, updateDiscordPlayback } from './discord-presence.js'
@@ -46,7 +48,6 @@ import { lyricsListFlight } from './lyrics-transition.js'
 import { checkSoundCloudFollowing } from './soundcloud-followings.js'
 import { addListeningHistory, cleanListeningHistory, historyTrackKey } from './listening-history.js'
 import { useListeningHistory } from './use-listening-history.js'
-import { useHistoryCovers } from './use-history-covers.js'
 import { ListeningHistory } from './listening-history.jsx'
 import { ListeningParty, partyLabels } from './listening-party.jsx'
 import { PartyPlayerLayout } from './party-player-layout.jsx'
@@ -3815,6 +3816,7 @@ function ShuffleBtn({ on, onClick, variant='icon', label, disabled, h=26, field=
 /* ── TrackRow ────────────────────────────────────────────────────────────── */
 const TrackRow = React.memo(function TrackRow({ track, isActive, isLoading, isError, onClick, onContextMenu }) {
   const t = useLang();
+  const cover = useTrackCover(track);
   const [showSpinner, setShowSpinner] = useState(false);
   useEffect(() => {
     if (!isLoading) { setShowSpinner(false); return; }
@@ -3828,8 +3830,8 @@ const TrackRow = React.memo(function TrackRow({ track, isActive, isLoading, isEr
       onContextMenu={event => openTrackContext(event, track, onContextMenu)}>
       <span className="player-library-cover" aria-hidden="true">
         <img className="player-library-cover-note" src="/assets/note.png" alt=""/>
-        {track.coverUrl && <span className="cover-art-layer">
-          <img data-cover-image="" key={track.coverUrl} src={track.coverUrl} className="player-library-cover-image"
+        {cover && <span className="cover-art-layer">
+          <img data-cover-image="" key={cover} src={cover} className="player-library-cover-image"
             alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.hidden = true; }}/>
         </span>}
       </span>
@@ -4737,7 +4739,7 @@ function SourceMark({ busy, dead }) {
    (крестфейд + сдвиг), иначе на первом открытии был бы мгновенный
    переход вместо анимации.
    `state` = { status:'loading'|'ready'|'empty', lines, synced, source }.
-   `activeLine` считает App (см. rAF-эффект) — здесь только отрисовка.
+   Подсветка приходит из подписки на позицию текста.
 
    ⚠️ `onRefresh` и `onRetry` — это ОДНО И ТО ЖЕ действие (перезапуск
    поиска). Смысла в двух кнопках нет: у `onRetry` меняется только подпись
@@ -4927,12 +4929,13 @@ function AudioMeter({ audioRef, playing, reduced, trackId }) {
   </span>;
 }
 
-function LyricsPanel({ open, inPlayer, state, activeLine, onSeek, onRetry, onRefresh, sources, audioRef, detached, placementRef, inline,
+function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefresh, sources, audioRef, detached, placementRef, inline,
                        fullscreenRequest, onOpenFullscreen,
                        query, pinned, onFindLyrics, onUnpin, onPickSource, track,
                        coverTrack: coverTrackProp, isPlaying, coverInstant, coverVisible, onCoverReady, artEntranceRef, entryHero, exitHero,
                        playerInfoRef,
                        onEntryCoverFlightStart, onEntryCoverFlightComplete, onExitCoverFlightComplete }) {
+  const activeLine = useSyncExternalStore(lyricLine.subscribe, lyricLine.getSnapshot);
   const t = useLang();
   const reduced = useReducedMotion();
   const bodyRef  = useRef(null);
@@ -6263,6 +6266,7 @@ function FxPanel({ open, inPlayer, settings, onChange, onOpenCrossfade, partyAct
 }
 
 const EXTERNAL_PANEL_CHANNEL = 'sewer-external-panels';
+const ARTIST_PROFILE_CACHE_LIMIT = 128;
 
 function isPlayerPanelsShortcut(event) {
   return event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && !event.isComposing
@@ -6271,6 +6275,7 @@ function isPlayerPanelsShortcut(event) {
 
 export function ExternalPanelWindow({ kind }) {
   const [snapshot, setSnapshot] = useState(null);
+  const [lyricLine] = useState(createLyricLine);
   const channelRef = useRef(null);
   const triggerRef = useRef(null);
   const send = (type, ...args) => channelRef.current?.postMessage({ kind, type, args });
@@ -6279,8 +6284,14 @@ export function ExternalPanelWindow({ kind }) {
     channelRef.current = channel;
     const requestState = () => channel.postMessage({ kind, type:'ready' });
     channel.onmessage = ({ data }) => {
-      if (data?.type === 'state' && data.kind === kind) setSnapshot(data.snapshot);
-      else if (data?.type === 'request-ready') requestState();
+      if (data?.kind === kind) {
+        if (data.type === 'state') {
+          if (kind === 'lyrics') lyricLine.set(data.snapshot.activeLine ?? -1);
+          setSnapshot(data.snapshot);
+        } else if (kind === 'lyrics' && data.type === 'lyric-line') {
+          lyricLine.set(data.line);
+        }
+      } else if (data?.type === 'request-ready') requestState();
     };
     requestState();
     const handleKey = event => {
@@ -6299,7 +6310,7 @@ export function ExternalPanelWindow({ kind }) {
       channelRef.current = null;
       channel.close();
     };
-  }, [kind]);
+  }, [kind, lyricLine]);
 
   const { lang = 'ru', accent, background, image, radius, effect, content, coverOpacity } = snapshot ?? {};
   useInterfaceFont(snapshot?.interfaceFont);
@@ -6313,7 +6324,7 @@ export function ExternalPanelWindow({ kind }) {
       }}>
         {content && kind === 'equalizer' && <FxPanel open inPlayer {...content}
           onChange={change => send('change', change)} onOpenCrossfade={() => send('crossfade')}/>}
-        {content && kind === 'lyrics' && <LyricsPanel detached open inPlayer {...content}
+        {content && kind === 'lyrics' && <LyricsPanel detached open inPlayer {...content} lyricLine={lyricLine}
           onOpenFullscreen={() => send('fullscreen')}
           onSeek={time => send('seek', time)} onRetry={() => send('refresh')} onRefresh={() => send('refresh')}
           onPickSource={id => send('source', id)} onFindLyrics={(artist, title) => send('find', artist, title)}
@@ -6349,7 +6360,8 @@ const HomeCard = React.memo(function HomeCard({ track, onSelect, onContextMenu, 
   const [popKey, setPopKey] = useState(0);
   const [artNearViewport, setArtNearViewport] = useState(false);
   const artworkNode = useRef(null);
-  const hasArtwork = !!track.coverUrl;
+  const cover = useTrackCover(track, showArtwork && artNearViewport);
+  const hasArtwork = !!cover;
   useEffect(() => {
     const node = artworkNode.current;
     const root = node?.closest('.scroll-home');
@@ -6401,7 +6413,7 @@ const HomeCard = React.memo(function HomeCard({ track, onSelect, onContextMenu, 
       }}>
         <div className="cover-art-layer">
           {hasArtwork ? (showDetails &&
-            <img data-cover-image="" key={track.coverUrl} src={track.coverUrl} decoding="async" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',clipPath:`inset(0 round 0 0 ${coverRadius} ${coverRadius})`,display:'block'}}
+            <img data-cover-image="" key={cover} src={cover} decoding="async" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',clipPath:`inset(0 round 0 0 ${coverRadius} ${coverRadius})`,display:'block'}}
               onError={e=>{e.currentTarget.hidden = true}}/>
           ) : showDetails && (
             <img src="../assets/note.png" style={{width:24,height:24,filter:'brightness(0) invert(1)',opacity:0.13}}/>
@@ -10567,7 +10579,12 @@ const ArtistView = React.forwardRef(function ArtistView({ artist, visible, onClo
     if (!visible || !scAuth || (!artist?.id && !artist?.username)) return;
     const cacheKey = artist.id ? String(artist.id) : artist.username?.toLowerCase();
     const cached = artistCacheRef?.current?.get(cacheKey);
-    if (cached) { setFetched(cached); return; }
+    if (cached) {
+      artistCacheRef.current.delete(cacheKey);
+      artistCacheRef.current.set(cacheKey, cached);
+      setFetched(cached);
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
@@ -10595,12 +10612,16 @@ const ArtistView = React.forwardRef(function ArtistView({ artist, visible, onClo
           followersCount: u.followers_count,
           bannerUrl: u.visuals?.visuals?.[0]?.visual_url || null,
         };
-        artistCacheRef?.current?.set(cacheKey, data);
+        const cache = artistCacheRef?.current;
+        if (cache) {
+          cache.set(cacheKey, data);
+          if (cache.size > ARTIST_PROFILE_CACHE_LIMIT) cache.delete(cache.keys().next().value);
+        }
         setFetched(data);
       } catch {}
     })();
     return () => { cancelled = true; };
-  }, [visible, artist?.id, artist?.username]);
+  }, [visible, artist?.id, artist?.username, scAuth, artistCacheRef]);
 
   const profileId = fetched?.id || artist?.id || null;
   const playbackKey = `${profileId}:${tab}`;
@@ -11009,6 +11030,7 @@ function App() {
   const setView = useCallback(destination => navigationRef.current.commit(destination), []);
   useEffect(() => () => navigationRef.current.cancel(), []);
   const [tracks,        setTracks]        = useState([]);
+  const [trackArtwork] = useState(() => createTrackArtwork(paths => window.electronAPI.getLocalCovers(paths)));
   const [trackIdx,      setTrackIdx]      = useState(-1);   /* -1 = трек не выбран */
   const [pendingPlayerTrack, setPendingPlayerTrack] = useState(null);
   const [isPlaying,     setIsPlaying]     = useState(false);
@@ -11055,7 +11077,7 @@ function App() {
   const lyricsRequested = lyricsOpen || !!externalOpen.lyrics;
   const focusPlayerSearch = useRef(false);
   const [lyrics,       setLyrics]       = useState(null);   /* { status, lines, synced, source, alts } */
-  const [lyricsActive, setLyricsActive] = useState(-1);
+  const [lyricLine] = useState(createLyricLine);
   /* id источника, выбранного кликом по плашке в шапке панели. null — тот,
      что победил по приоритету. Живёт в App, а не в панели, потому что по
      выбранному тексту считаются и подсветка строки, и перемотка по строке. */
@@ -11375,7 +11397,11 @@ function App() {
 
      ⚠️ `|| tracks[0]` из старого выражения убран СОЗНАТЕЛЬНО: именно он
      молча подставлял первый трек, даже когда индекс пуст. */
-  const track = scPlayingTrack || (trackIdx >= 0 ? tracks[trackIdx] : null) || BLANK_TRACK;
+  const currentTrack = scPlayingTrack || (trackIdx >= 0 ? tracks[trackIdx] : null) || BLANK_TRACK;
+  const currentCover = useTrackCover(currentTrack, true, trackArtwork);
+  const track = useMemo(() => currentCover && currentCover !== currentTrack.coverUrl
+    ? currentTrack.path ? { ...currentTrack, coverUrl: currentCover } : withScArtwork(currentTrack, currentCover)
+    : currentTrack, [currentTrack, currentCover]);
   const progressBarStyle = settings.progressBarStyle;
   const classicProgressBar = progressBarStyle === 'classic';
   const soundCloudWaveform = useSoundCloudWaveform(scPlayingTrack, settings.soundcloudAuth, playerVisible && progressBarStyle === 'waveform');
@@ -11745,8 +11771,8 @@ function App() {
           if (libraryScanRef.current === scanId && local.length > 0) {
             const ct = saved.customTitles || {};
             const withCustom = local.map(t => ct[t.path] ? { ...t, title: ct[t.path] } : t);
+            trackArtwork.replaceLibrary(withCustom);
             setTracks(withCustom);
-            loadCovers(withCustom, scanId);
           }
         }
       } catch { setStartupReady(true); }
@@ -12940,39 +12966,6 @@ function App() {
     setEditingTitle(false);
   };
 
-  async function loadCovers(tracksArr, scanId) {
-    const pending = tracksArr.filter(t => t.path);
-    let next = 0;
-    let covers = new Map();
-    let nextFlush = performance.now() + 100;
-    const isCurrent = () => libraryScanRef.current === scanId;
-
-    const flush = () => {
-      if (!isCurrent() || !covers.size) return;
-      const batch = covers;
-      covers = new Map();
-      nextFlush = performance.now() + 100;
-      setTracks(prev => isCurrent() ? prev.map(track => {
-        const coverUrl = batch.get(track.path);
-        return coverUrl ? { ...track, coverUrl } : track;
-      }) : prev);
-    };
-
-    async function worker() {
-      while (isCurrent() && next < pending.length) {
-        const t = pending[next++];
-        try {
-          const url = await window.electronAPI.getCoverArt(t.path);
-          if (url && isCurrent()) covers.set(t.path, url);
-        } catch {}
-        if (performance.now() >= nextFlush) flush();
-      }
-    }
-
-    await Promise.all(Array.from({ length: Math.min(16, pending.length) }, worker));
-    flush();
-  }
-
   const handleScanTracks = useCallback(async (folder) => {
     const scanId = ++libraryScanRef.current;
     try {
@@ -12982,18 +12975,19 @@ function App() {
       const withCustom = local.map(t => ct[t.path] ? { ...t, title: ct[t.path] } : t);
       const playingPath = trackRef.current?.path;
       const nextIndex = playingPath ? withCustom.findIndex(t => t.path === playingPath) : -1;
+      trackArtwork.replaceLibrary(withCustom);
       setTracks(withCustom);
       setTrackIdx(nextIndex);
       if (playingPath && nextIndex < 0) {
         setIsPlaying(false);
         progressRef.current = 0;
       }
-      loadCovers(withCustom, scanId);
     } catch {}
   }, []);
 
   const handleClearCoversCache = useCallback(async () => {
     ++coversGenerationRef.current;
+    trackArtwork.clearCloud();
     const auth = scAuthRef.current;
     await window.electronAPI.scClearCoversCache();
     if (scAuthRef.current !== auth) return;
@@ -13004,6 +12998,7 @@ function App() {
     const auth = scAuthRef.current;
     ++likesRequestRef.current;
     ++coversGenerationRef.current;
+    trackArtwork.clearCloud();
     likeWritesRef.current.clear();
     await window.electronAPI.scClearLikesCache();
     if (scAuthRef.current !== auth) return;
@@ -13016,6 +13011,7 @@ function App() {
 
   const handleClearFolder = useCallback(() => {
     ++libraryScanRef.current;
+    trackArtwork.replaceLibrary([]);
     setSettings(s => ({ ...s, musicFolder: null }));
     setTracks([]);
     setTrackIdx(-1);
@@ -13077,32 +13073,13 @@ function App() {
   const loadScCovers = useCallback(async (tracksArr, auth) => {
     const generation = coversGenerationRef.current;
     const current = () => isScSessionCurrent(auth) && generation === coversGenerationRef.current;
-    const pending = tracksArr.filter(t => t.coverUrl);
-    if (!pending.length) return;
-    let next = 0;
-    let covers = new Map();
-    const flush = () => {
-      if (!current() || !covers.size) return;
-      const batch = covers;
-      covers = new Map();
-      setScTracks(prev => !current() ? prev : prev.map(track => {
-        const cover = batch.get(track.id);
-        return cover && cover.remote === track.coverUrl ? withScArtwork(track, cover.local) : track;
-      }));
-    };
-    async function worker() {
-      while (current() && next < pending.length) {
-        const t = pending[next++];
-        try {
-          const local = await window.electronAPI.scCacheCover(t.id, t.coverUrl);
-          if (local && current()) covers.set(t.id, { remote: t.coverUrl, local });
-        } catch {}
-        if (covers.size >= 20) flush();
-      }
+    const pending = tracksArr.filter(track => track.coverUrl?.startsWith('https:') && !trackArtwork.cloudCover(track.id, track.coverUrl));
+    for (let start = 0; start < pending.length && current(); start += 24) {
+      const batch = pending.slice(start, start + 24).map(track => ({ id: track.id, url: track.coverUrl }));
+      const cached = await window.electronAPI.scCacheCovers(batch).catch(() => ({}));
+      if (current()) trackArtwork.addCloud(batch, cached);
     }
-    await Promise.all(Array.from({ length: Math.min(6, pending.length) }, worker));
-    flush();
-  }, [isScSessionCurrent]);
+  }, [isScSessionCurrent, trackArtwork]);
 
   const incrementalScUpdate = useCallback(async (auth) => {
     if (!auth?.userId) { loadScLikes(auth, { silent: true }); return; }
@@ -13183,6 +13160,7 @@ function App() {
 
   useEffect(() => {
     const auth = settings.soundcloudAuth;
+    trackArtwork.clearCloud();
     setScError(null);
     setScLoading(false);
     setScUpdating(false);
@@ -14277,7 +14255,6 @@ function App() {
   useListeningHistory({ track: hasTrack ? track : null, source: scPlayingTrack ? 'sc' : 'local', audioRef,
     playingRef: isPlayingRef, switchingRef: trackSwitchingRef, onListen: onHistoryListen });
   const listeningHistory = useMemo(() => cleanListeningHistory(settings.listeningHistory), [settings.listeningHistory]);
-  const historyCovers = useHistoryCovers({ visible: view === 'history', entries: listeningHistory, auth: settings.soundcloudAuth });
   const [historyLoadingId, setHistoryLoadingId] = useState(null);
   const [historyErrorId, setHistoryErrorId] = useState(null);
   const historyRequestRef = useRef(0);
@@ -14756,6 +14733,11 @@ function App() {
     partyClientRef.current?.start(kind, { code: partyState.draft, user: scAuthRef.current, track: scPlayingTrackRef.current });
   };
 
+  const withVisibleArtwork = item => {
+    const coverUrl = item.path ? trackArtwork.localCover(item.path)
+      : trackArtwork.cloudCover(item.id, item.coverUrl);
+    return coverUrl ? { ...item, coverUrl } : item;
+  };
   async function selectTrack(t) {
     if (!partyCanSelect(!!t.path)) return;
     const startPlayLocal = (idx) => {
@@ -14815,7 +14797,7 @@ function App() {
     if (artEl && par) {
       const startRect = artEl.getBoundingClientRect();
       const targetRect = { left: par.left, top: par.top, size: par.width };
-      beginHeroFlight({ track: t, startRect, targetRect, corners: cssCorners(artEl) });
+      beginHeroFlight({ track: withVisibleArtwork(t), startRect, targetRect, corners: cssCorners(artEl) });
       setHomeVisible(false);
       setPlayerVisible(true);
       setView('player');
@@ -15327,7 +15309,7 @@ function App() {
     if (!lyricsRequested) return;
     const req = ++lyricsReqRef.current;
     const order = cleanLyricsSources(settingsRef.current?.lyricsSources);
-    setLyricsActive(-1);
+    lyricLine.set(-1);
     /* выбранный кликом по плашке источник относится к прошлому тексту */
     setLyricsAlt(null);
     /* Кеш проверяем ПЕРВЫМ, до проверки источников: найденный текст лежит
@@ -15422,7 +15404,7 @@ function App() {
      панель сбрасывает скролл — со старым номером она встала бы не туда. */
   const handleLyricsPickSource = useCallback((id) => {
     setLyricsAlt(id || null);
-    setLyricsActive(-1);
+    lyricLine.set(-1);
   }, []);
 
   /* Ручная пара из карандаша. Закрепляется за ТРЕКОМ и живёт в настройках,
@@ -15466,62 +15448,18 @@ function App() {
     return v ? { ...lyrics, lines: v.lines, synced: !!v.synced, source: v.source } : lyrics;
   }, [lyrics, lyricsAlt]);
 
-  /* активная строка. rAF нужен, чтобы догонять play/pause/seek и
-     переключение скорости: timeupdate даёт 4 отсчёта в секунду, и на 2×
-     подсветка отставала бы на полсекунды. setState с bailout'ом не даёт
-     ререндерить App каждый кадр: значение меняется на строку пару раз за
-     трек, не 60 раз в секунду */
+  const lyricAudio = audioRef.current;
   useEffect(() => {
     if (!lyricsRequested || lyricsView?.status !== 'ready' || !lyricsView.synced) {
-      if (lyricsActive !== -1) setLyricsActive(-1);
+      lyricLine.set(-1);
       return;
     }
-    let raf = 0;
-    let lastTime = NaN;
-    let lastLine;
-    const tick = () => {
-      /* Время берём С ЭЛЕМЕНТА, а не через progressRef × duration. Причин
-         две, и обе ощутимы:
-         · progressRef обновляется событием timeupdate, то есть примерно
-           четыре раза в секунду. На 2× это шаг в полсекунды медиа —
-           подсветка и отстаёт, и прыгает. currentTime читается каждый кадр;
-         · progressRef — доля от `audio.duration`, а метки в LRC размечены
-           по длительности из метаданных. Если они расходятся (округление,
-           другой битрейт, обрезка), подсветка уезжает ПРОПОРЦИОНАЛЬНО и к
-           концу трека расходится на секунды.
-         currentTime — ровно та шкала, в которой размечен текст, и от
-         скорости воспроизведения она не зависит: элемент сам отдаёт её в
-         секундах медиа, при 2× просто идёт вдвое быстрее. поэтому ускорил
-         трек — подсветка едет с ним, а не живёт по своим часам. */
-      const el  = audioRef.current;
-      const dur = track.duration || 0;
-      const t   = el && el.duration > 0 ? el.currentTime
-                : dur > 0 ? progressRef.current * dur
-                : -1;
-      if (t >= 0 && t !== lastTime) {
-        lastTime = t;
-        const ls = lyricsView.lines;
-        /* Ищем строку с САМОЙ ПОЗДНЕЙ меткой, которая уже наступила.
-           Просто «последняя, что ≤ t, до первого перелёта» — не то же
-           самое: в LRC попадаются строки не по порядку, и обрыв на первой
-           «будущей» оставлял бы подсветку на предыдущей, хотя ниже уже
-           есть подходящая. Сотня строк за кадр — ничто. */
-        let idx = -1, best = -Infinity;
-        for (let i = 0; i < ls.length; i++) {
-          const lt = ls[i].t;
-          if (lt == null || lt > t) continue;     /* секция или ещё не время */
-          if (lt >= best) { best = lt; idx = i; }
-        }
-        if (idx !== lastLine) {
-          lastLine = idx;
-          setLyricsActive(idx);
-        }
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [lyricsRequested, lyricsView, track.id]);
+    return watchLyricPosition({
+      audio: lyricAudio ?? audioRef.current, duration: track.duration || 0,
+      getProgress: () => progressRef.current,
+      findLine: lyricTimeline(lyricsView.lines), setLine: lyricLine.set,
+    });
+  }, [lyricsRequested, lyricsView, lyricAudio, track.id, track.duration, lyricLine]);
 
   const handleLyricsSeek = useCallback((t) => {
     const el = audioRef.current;
@@ -15707,10 +15645,10 @@ function App() {
     partyActive, settings:{ eqOn:settings.eqOn, eqGains:settings.eqGains, speed:settings.speed, spatial:settings.spatial },
   }), [partyActive, settings.eqOn, settings.eqGains, settings.speed, settings.spatial]);
   const externalLyrics = useMemo(() => ({
-    state:lyricsView, activeLine:lyricsActive, sources:settings.lyricsSources,
+    state:lyricsView, sources:settings.lyricsSources,
     query:{ artist:lyricsQuery.artist, title:lyricsQuery.title },
     pinned:lyricsPinned, track:{ id:track.id, title:track.title, artist:track.artist },
-  }), [lyricsView, lyricsActive, settings.lyricsSources, lyricsQuery.artist, lyricsQuery.title,
+  }), [lyricsView, settings.lyricsSources, lyricsQuery.artist, lyricsQuery.title,
     lyricsPinned, track.id, track.title, track.artist]);
   const externalParty = useMemo(() => ({
     state:partyState, user:auth ? { username:auth.username, name:auth.name, avatarUrl:auth.avatarUrl } : null,
@@ -15771,9 +15709,13 @@ function App() {
       const previous = ready.get(kind);
       if (previous?.theme === live.theme && previous.content === content) return;
       ready.set(kind, { theme:live.theme, content });
-      channel.postMessage({ type:'state', kind, snapshot:{ ...live.theme, content } });
+      const activeLine = kind === 'lyrics' ? lyricLine.getSnapshot() : undefined;
+      channel.postMessage({ type:'state', kind, snapshot:{ ...live.theme, content, activeLine } });
     };
     externalBridge.current = { ready, send };
+    const unsubscribeLine = lyricLine.subscribe(() => {
+      if (ready.has('lyrics')) channel.postMessage({ type:'lyric-line', kind:'lyrics', line:lyricLine.getSnapshot() });
+    });
     channel.onmessage = ({ data }) => {
       const live = externalLive.current;
       const { kind, type, args } = data ?? {};
@@ -15800,6 +15742,7 @@ function App() {
     return () => {
       window.removeEventListener('keydown', handleKey);
       externalBridge.current = null;
+      unsubscribeLine();
       unsubscribe();
       channel.close();
     };
@@ -15927,6 +15870,7 @@ function App() {
   if (!track) return null;
 
   return (
+    <TrackArtworkContext.Provider value={trackArtwork}>
     <LangContext.Provider value={lang}>
     <div style={{
       display:'flex', width:'100%', height:'100%',
@@ -16573,7 +16517,7 @@ function App() {
           <div className="lyrics-lines-host" ref={sidebarLyricsSlotRef}/>
           <LyricsPanel open={lyricsInPlayer || lyricsInSidebar && !libCollapsed}
             inline={inlineLyrics} placementRef={inlineLyrics ? playerLyricsSlotRef : sidebarLyricsSlotRef}
-            inPlayer={view === 'player' && playerVisible} state={lyricsView} activeLine={lyricsActive}
+            inPlayer={view === 'player' && playerVisible} state={lyricsView} lyricLine={lyricLine}
             fullscreenRequest={lyricsFullscreenRequest}
             audioRef={audioRef}
             playerInfoRef={playerInfoRef}
@@ -16614,7 +16558,8 @@ function App() {
 
         <SettingsView settings={settings} onSettings={setSettings}
           onOpenRepository={() => window.electronAPI.openRepository().catch(() => showToast(t('repository_error')))} visible={view==='settings'} onScanTracks={handleScanTracks} onClearFolder={handleClearFolder} onClearCoversCache={handleClearCoversCache} onClearLikesCache={handleClearLikesCache} appAccent={appAccent} coverAccent={accentRGB} winAccent={winAccent} appUpdate={appUpdate} scAuth={settings.soundcloudAuth||null} scSessionExpired={scError === 'expired'} scLogin={scLogin} onScLogin={handleScLogin} onScLogout={handleScLogout} sec={settingsSec} setSec={setSettingsSec} discordStatus={discordStatus} crossfadeFocus={crossfadeFocus} acrylicFocus={acrylicFocus} currentTrack={track}/>
-        <ListeningHistory visible={view==='history'} entries={listeningHistory} localTracks={tracks} cloudTracks={scTracks} covers={historyCovers}
+        <ListeningHistory visible={view==='history'} entries={listeningHistory} localTracks={tracks} cloudTracks={scTracks} auth={auth}
+          coverRevision={coversGenerationRef.current}
           currentKey={hasTrack ? historyTrackKey(track, scPlayingTrack ? 'sc' : 'local') : null} isPlaying={isPlaying}
           loadingId={historyLoadingId || listeningHistory.find(entry => entry.source==='sc' && String(entry.track.id)===String(loadingTrackId))?.id}
           errorId={historyErrorId || listeningHistory.find(entry => entry.source==='sc' && String(entry.track.id)===String(errorTrackId))?.id}
@@ -16751,6 +16696,7 @@ function App() {
       </div>
     </div>
     </LangContext.Provider>
+    </TrackArtworkContext.Provider>
   );
 }
 

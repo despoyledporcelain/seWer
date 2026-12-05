@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { groupListeningHistory, historyDay } from './listening-history.js';
+import { useHistoryCovers } from './use-history-covers.js';
+import { useTrackCover } from './track-artwork.js';
 
 export function HistoryIcon({ size = 17 }) {
   return <span className="history-icon" style={{ width:size, height:size }} aria-hidden="true">
@@ -7,9 +9,19 @@ export function HistoryIcon({ size = 17 }) {
   </span>;
 }
 
-export function ListeningHistory({ visible, entries, currentKey, isPlaying, localTracks, cloudTracks = [], covers = {},
+function HistoryCoverImage({ track, fallback }) {
+  const cover = useTrackCover(track) || fallback;
+  return cover ? <span className="cover-art-layer">
+    <img data-cover-image="" key={cover} src={cover} alt="" loading="lazy" draggable={false}
+      onError={event => { event.currentTarget.hidden = true; }}/>
+    <span className="history-cover-tint"/>
+  </span> : null;
+}
+
+export function ListeningHistory({ visible, entries, currentKey, isPlaying, localTracks, cloudTracks = [], auth, coverRevision,
   loadingId, errorId, onPlay, onClear, locale = 'ru-RU', labels }) {
   const [confirmClear, setConfirmClear] = useState(false);
+  const covers = useHistoryCovers({ visible, entries, auth, revision: coverRevision });
   useEffect(() => { if (!visible || !entries.length) setConfirmClear(false); }, [visible, entries.length]);
   const groups = useMemo(() => groupListeningHistory(entries), [entries]);
   const localByPath = useMemo(() => new Map(localTracks.map(track => [track.path?.toLowerCase(), track])), [localTracks]);
@@ -50,8 +62,9 @@ export function ListeningHistory({ visible, entries, currentKey, isPlaying, loca
           const active = entry.id === activeId;
           const loading = entry.id === loadingId;
           const failed = entry.id === errorId;
-          const cover = local?.coverUrl || covers[entry.key]
-            || (entry.source === 'sc' && cloudById.get(String(entry.track.id))?.coverUrl) || entry.track.coverUrl;
+          const cloud = entry.source === 'sc' && cloudById.get(String(entry.track.id));
+          const coverTrack = local || (covers[entry.key] ? null : cloud);
+          const fallback = covers[entry.key] || entry.track.coverUrl;
           const title = track.title || labels.untitled;
           const artist = unavailable ? labels.unavailable : failed ? labels.playError : track.artist;
           const duration = Number.isFinite(track.duration) && track.duration > 0 ? Math.floor(track.duration) : 0;
@@ -63,11 +76,7 @@ export function ListeningHistory({ visible, entries, currentKey, isPlaying, loca
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
                   <path d="M9 18V5l11-2v13M9 8l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/>
                 </svg>
-                {cover && <span className="cover-art-layer">
-                  <img data-cover-image="" key={cover} src={cover} alt="" loading="lazy" draggable={false}
-                    onError={event => { event.currentTarget.hidden = true; }}/>
-                  <span className="history-cover-tint"/>
-                </span>}
+                <HistoryCoverImage track={coverTrack} fallback={fallback}/>
                 <span className="history-cover-action" data-on={loading || (active && isPlaying) ? 'true' : 'false'}>
                   {loading ? <span className="history-spinner"/> : active && isPlaying
                     ? <span className="history-playing"><i/><i/><i/></span>

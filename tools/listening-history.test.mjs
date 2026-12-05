@@ -144,12 +144,16 @@ test('cancelled history artwork loads cannot publish late results or start more 
   assert.deepEqual(covers, []);
 });
 
-test('artwork hook loads only in the history tab and drops updates after cleanup', () => {
+test('artwork hook loads only in the history tab, discards late results and prunes cleared history', async () => {
   const effects = [], loads = [], writes = [];
   const api = {};
-  const context = { module: { exports: {} }, window: { electronAPI: api }, require: id => id === 'react' ? {
-    useState: () => [{}, update => { writes.push(update({})); }], useEffect: effect => effects.push(effect),
-  } : { loadHistoryCovers: (entries, options) => { loads.push({ entries, ...options }); } } };
+  const retained = { current: { revision: 0, covers: {} } };
+  const context = { module: { exports: {} }, window: { electronAPI: api }, queueMicrotask,
+    require: id => id === 'react' ? {
+      useState: () => [{}, next => { writes.push(next); }], useEffect: effect => effects.push(effect),
+      useRef: () => retained,
+    } : id === './listening-history.js' ? history
+      : { loadHistoryCovers: (entries, options) => { loads.push({ entries, ...options }); } } };
   const source = readFileSync(new URL('../src/use-history-covers.js', import.meta.url), 'utf8');
   vm.runInNewContext(transformSync(source, { format: 'cjs' }).code, context);
   const render = context.module.exports.useHistoryCovers;
@@ -162,12 +166,15 @@ test('artwork hook loads only in the history tab and drops updates after cleanup
   assert.equal(loads[0].api, api);
   assert.equal(loads[0].auth.token, 'app-token');
   loads[0].onCover('sc:42', cachedCover);
+  await Promise.resolve();
   assert.equal(writes[0]['sc:42'], cachedCover);
   cleanup();
   assert.equal(loads[0].cancelled(), true);
   loads[0].onCover('sc:43', cachedCover);
   assert.equal(writes.length, 1);
-  assert.match(app, /cloudTracks=\{scTracks\} covers=\{historyCovers\}/);
+  render({ visible: true, entries: [] }); effects.pop()();
+  assert.equal(Object.keys(writes.at(-1)).length, 0);
+  assert.match(app, /cloudTracks=\{scTracks\} auth=\{auth\}/);
 });
 
 function recorderScene(track = cloud) {
@@ -319,7 +326,8 @@ function viewHarness() {
   const context = { module: { exports: {} }, require: id => id === 'react' ? {
     ...React, useState: () => [state.confirmClear, value => { state.confirmClear = value; }],
     useEffect: () => {}, useMemo: fn => fn(),
-  } : history };
+  } : id === './use-history-covers.js' ? { useHistoryCovers: () => state.covers || {} }
+    : id === './track-artwork.js' ? { useTrackCover: track => track?.coverUrl } : history };
   vm.runInNewContext(transformSync(readFileSync(new URL('../src/listening-history.jsx', import.meta.url), 'utf8'),
     { loader: 'jsx', format: 'cjs' }).code, context);
   return { render: props => context.module.exports.ListeningHistory(props), state };
@@ -382,15 +390,16 @@ test('history renders restored disk covers, current library artwork and late loc
   const h = viewHarness();
   const entry = historyEntry({ ...cloud, coverUrl: null }, 'sc', stamp);
   const props = { ...viewProps, entries: [entry] };
-  assert.equal(find(h.render(props), node => node.type === 'img').length, 0);
-  const restored = h.render({ ...props, covers: { 'sc:42': cachedCover } });
-  assert.equal(find(restored, node => node.type === 'img')[0].props.src, cachedCover);
+  assert.doesNotMatch(renderToStaticMarkup(h.render(props)), /data-cover-image/);
+  h.state.covers = { 'sc:42': cachedCover };
+  assert.ok(renderToStaticMarkup(h.render(props)).includes(cachedCover));
+  h.state.covers = {};
   const live = h.render({ ...props, cloudTracks: [{ ...cloud, coverUrl: cachedCover }] });
-  assert.equal(find(live, node => node.type === 'img')[0].props.src, cachedCover);
+  assert.ok(renderToStaticMarkup(live).includes(cachedCover));
   const localCover = 'data:image/jpeg;base64,localcover';
   const file = h.render({ ...viewProps, entries: [historyEntry(local, 'local', stamp)],
     localTracks: [{ ...local, coverUrl: localCover }] });
-  assert.equal(find(file, node => node.type === 'img')[0].props.src, localCover);
+  assert.ok(renderToStaticMarkup(file).includes(localCover));
 });
 
 test('clearing local history requires inline confirmation and can be cancelled', () => {

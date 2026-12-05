@@ -43,7 +43,7 @@ export function historyEntry(track, source, playedAt = Date.now()) {
     id: source === 'sc' ? trackId(track) : text(String(track.id ?? ''), 120),
     title: text(track.title), artist: text(track.artist),
     duration: Number.isFinite(Number(track.duration)) ? Math.min(86400, Math.max(0, Number(track.duration))) : 0,
-    coverUrl: historyArtwork(track.coverUrl),
+    coverUrl: source === 'sc' ? historyArtwork(track.coverUrl) : null,
     ...(source === 'local' ? { path: text(track.path, 4096) } : {}),
   };
   return { id: `${playedAt}:${key}`, key, source, playedAt, track: snapshot };
