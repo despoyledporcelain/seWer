@@ -7,43 +7,52 @@ import { fakeClock } from './motion-harness.mjs';
 
 const splashScript = readFileSync(new URL('../public/startup-splash.js', import.meta.url), 'utf8');
 
-function splashHarness({ matches = false, hash = '', fail = false } = {}) {
+function splashHarness({ matches = false, hash = '', fail = false, pending = false, themed = false, webm = true } = {}) {
   const clock = fakeClock();
   const shell = { inert: true };
   const motion = Object.assign(new EventTarget(), { matches });
   const window = new EventTarget();
-  const starts = [];
+  let starts = 0, reloads = 0, fetches = 0, fetchSignal, completeBlob, asset;
+  const revoked = [];
   const video = Object.assign(new EventTarget(), {
-    dataset: { src: '/assets/seWer-logo-animation-v2.mp4' },
-    currentTime: 0,
-    ended: false,
-    play() { starts.push(this.currentTime); this.ended = false; return Promise.resolve(); },
+    dataset: { src: '/assets/seWer-startup.mp4', transparentSrc: '/assets/seWer-startup-transparent.webm' },
+    canPlayType: () => webm ? 'probably' : '',
+    play() { starts++; return Promise.resolve(); },
     pause() {},
   });
   const classes = new Set();
   const splash = {
     querySelector: () => video,
-    classList: { add: value => classes.add(value), remove: value => classes.delete(value) },
+    classList: { add: value => classes.add(value) },
     remove() { this.removed = true; },
   };
-  let fetches = 0, reloads = 0;
   vm.runInNewContext(splashScript, {
-    window, Event, location: { hash, reload: () => { reloads++; } }, matchMedia: () => motion,
+    window, Event, AbortController, location: { hash, reload: () => { reloads++; } }, matchMedia: () => motion,
     document: { getElementById: id => id === 'app-shell' ? shell : splash },
-    fetch: async () => { fetches++; return { ok: !fail, blob: async () => ({}) }; },
-    URL: { createObjectURL: () => 'blob:splash', revokeObjectURL() {} },
+    getComputedStyle: () => ({ getPropertyValue: () => themed ? 'transparent' : '' }),
+    fetch: async (src, { signal }) => {
+      asset = src;
+      fetches++;
+      fetchSignal = signal;
+      return { ok: !fail, blob: () => pending ? new Promise(resolve => { completeBlob = resolve; }) : Promise.resolve({}) };
+    },
+    URL: { createObjectURL: () => 'blob:splash', revokeObjectURL: url => revoked.push(url) },
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
   });
   return {
-    shell, video, starts, splash, clock,
+    shell, splash, clock, video, revoked,
+    asset: () => asset,
+    starts: () => starts,
     fetches: () => fetches,
+    fetchAborted: () => fetchSignal.aborted,
+    completeBlob: () => completeBlob({}),
     reloads: () => reloads,
     onReloadRequest: listener => window.addEventListener('sewer:reload-request', listener),
     hidden: () => classes.has('is-hidden'),
     ready: () => window.dispatchEvent(new Event('sewer:startup-ready')),
-    ended() {
-      video.ended = true;
-      video.dispatchEvent(new Event('ended'));
+    reduceMotion() {
+      motion.matches = true;
+      motion.dispatchEvent(Object.assign(new Event('change'), { matches: true }));
     },
     shortcut(repeat = false) {
       const event = new Event('keydown', { cancelable: true });
@@ -55,26 +64,36 @@ function splashHarness({ matches = false, hash = '', fail = false } = {}) {
 
 const settleSplash = () => new Promise(resolve => setImmediate(resolve));
 
-test('startup waits for the full clip and Ctrl+R reloads without replaying on the old page', async () => {
+test('startup waits for the applied appearance and full video before revealing the player', async () => {
   const splash = splashHarness();
+  splash.clock.advance(5000);
+  assert.equal(splash.fetches(), 0);
+  assert.equal(splash.hidden(), false);
   splash.ready();
   await settleSplash();
-  assert.deepEqual(splash.starts, [0]);
-  splash.video.currentTime = 3.59;
-  splash.video.dispatchEvent(new Event('timeupdate'));
-  assert.equal(splash.hidden(), false);
+  assert.equal(splash.starts(), 1);
+  assert.equal(splash.asset(), '/assets/seWer-startup.mp4');
+  assert.equal(splash.video.src, 'blob:splash');
   assert.equal(splash.shell.inert, true);
-  splash.ended();
+  splash.video.dispatchEvent(new Event('ended'));
   assert.equal(splash.hidden(), true);
   assert.equal(splash.shell.inert, false);
-
+  assert.deepEqual(splash.revoked, ['blob:splash']);
   assert.equal(splash.shortcut(), true);
-  assert.equal(splash.hidden(), true);
   assert.equal(splash.shortcut(true), true);
-  await settleSplash();
-  assert.deepEqual(splash.starts, [0]);
-  assert.equal(splash.fetches(), 1);
+  assert.equal(splash.starts(), 1);
+  assert.equal(splash.clock.timers.size, 0);
   assert.equal(splash.reloads(), 1);
+});
+
+test('themed window surfaces use the alpha video when supported and otherwise use the MP4', async () => {
+  const themed = splashHarness({ themed: true });
+  const fallback = splashHarness({ themed: true, webm: false });
+  themed.ready();
+  fallback.ready();
+  await settleSplash();
+  assert.equal(themed.asset(), '/assets/seWer-startup-transparent.webm');
+  assert.equal(fallback.asset(), '/assets/seWer-startup.mp4');
 });
 
 test('the app can defer Ctrl+R while writing settings', () => {
@@ -86,16 +105,20 @@ test('the app can defer Ctrl+R while writing settings', () => {
   assert.equal(splash.reloads(), 0);
 });
 
-test('startup waits for the player if the clip ends first', async () => {
-  const splash = splashHarness();
-  await settleSplash();
-  splash.ended();
-  assert.equal(splash.hidden(), false);
+test('enabling reduced motion cancels a pending video and ignores late media', async () => {
+  const splash = splashHarness({ pending: true });
   splash.ready();
+  await settleSplash();
+  splash.reduceMotion();
+  splash.completeBlob();
+  await settleSplash();
   assert.equal(splash.hidden(), true);
+  assert.equal(splash.fetchAborted(), true);
+  assert.equal(splash.starts(), 0);
+  assert.equal(splash.clock.timers.size, 0);
 });
 
-test('a failed or stalled clip still reveals the player', async () => {
+test('video errors reveal the player and progress resets the startup watchdog', async () => {
   const failed = splashHarness({ fail: true });
   failed.ready();
   await settleSplash();
@@ -104,19 +127,24 @@ test('a failed or stalled clip still reveals the player', async () => {
   const stalled = splashHarness();
   stalled.ready();
   await settleSplash();
-  stalled.clock.advance(8000);
+  stalled.clock.advance(4200);
+  stalled.video.dispatchEvent(new Event('timeupdate'));
+  stalled.clock.advance(4200);
+  assert.equal(stalled.hidden(), false);
+  stalled.clock.advance(300);
   assert.equal(stalled.hidden(), true);
+  assert.deepEqual(stalled.revoked, ['blob:splash']);
 });
 
 test('reduced motion and external panels skip loading the startup video', () => {
   const reduced = splashHarness({ matches: true });
   reduced.ready();
-  reduced.shortcut();
   assert.equal(reduced.hidden(), true);
   assert.equal(reduced.fetches(), 0);
 
   const panel = splashHarness({ hash: '#panel-lyrics' });
   assert.equal(panel.splash.removed, true);
+  panel.ready();
   assert.equal(panel.fetches(), 0);
 });
 

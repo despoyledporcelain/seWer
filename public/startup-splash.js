@@ -8,69 +8,57 @@
   const shell = document.getElementById('app-shell');
   const video = splash.querySelector('video');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let ready = false;
-  let playing = false;
+  const playback = new AbortController();
+  const { signal } = playback;
   let stallTimer;
   let videoSource;
 
-  function revealWhenReady() {
-    if (!ready || playing) return;
+  function finish() {
+    if (signal.aborted) return;
+    playback.abort();
+    clearTimeout(stallTimer);
+    video.pause();
+    if (videoSource) URL.revokeObjectURL(videoSource);
     shell.inert = false;
     splash.classList.add('is-hidden');
   }
 
-  function finish() {
-    if (!playing) return;
-    playing = false;
-    clearTimeout(stallTimer);
-    video.pause();
-    if (videoSource) URL.revokeObjectURL(videoSource);
-    revealWhenReady();
-  }
-
-  // Only time out if the local video stops making progress.
   function watchProgress() {
-    if (!playing) return;
     clearTimeout(stallTimer);
-    stallTimer = setTimeout(finish, 8000);
-  }
-
-  async function loadVideo() {
-    // Tauri serves bundled files whole. A blob makes seeking independent of HTTP ranges.
-    const response = await fetch(video.dataset.src);
-    if (!response.ok) throw new Error('Could not load startup video');
-    return URL.createObjectURL(await response.blob());
+    stallTimer = setTimeout(finish, 4500);
   }
 
   async function play() {
-    if (reducedMotion.matches) return;
-    playing = true;
-    shell.inert = true;
-    splash.classList.remove('is-hidden');
+    if (reducedMotion.matches) {
+      finish();
+      return;
+    }
+    splash.classList.add('is-playing');
+    video.addEventListener('ended', finish, { signal });
+    video.addEventListener('error', finish, { signal });
+    video.addEventListener('timeupdate', watchProgress, { signal });
+    reducedMotion.addEventListener('change', event => { if (event.matches) finish(); }, { signal });
     watchProgress();
+
     try {
-      const source = await loadVideo();
-      if (!playing) {
-        URL.revokeObjectURL(source);
-        return;
-      }
-      videoSource = source;
-      video.src = source;
+      const themed = Boolean(getComputedStyle(splash).getPropertyValue('--startup-surface').trim());
+      const useAlpha = themed && video.canPlayType('video/webm; codecs="vp9"');
+      if (themed && !useAlpha) splash.classList.add('is-opaque');
+      const src = useAlpha ? video.dataset.transparentSrc : video.dataset.src;
+      // Tauri serves bundled assets whole, so use a blob for media playback without range requests.
+      const response = await fetch(src, { signal });
+      if (!response.ok) throw new Error('Could not load startup video');
+      const blob = await response.blob();
+      if (signal.aborted) return;
+      videoSource = URL.createObjectURL(blob);
+      video.src = videoSource;
       await video.play();
     } catch {
       finish();
     }
   }
 
-  window.addEventListener('sewer:startup-ready', () => {
-    ready = true;
-    revealWhenReady();
-  }, { once: true });
-  video.addEventListener('ended', () => { if (video.ended) finish(); });
-  video.addEventListener('error', finish);
-  video.addEventListener('timeupdate', watchProgress);
-  reducedMotion.addEventListener('change', event => { if (event.matches) finish(); });
-
+  window.addEventListener('sewer:startup-ready', play, { once: true });
   window.addEventListener('keydown', event => {
     if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.code !== 'KeyR') return;
     event.preventDefault();
@@ -78,6 +66,4 @@
       location.reload();
     }
   });
-
-  play();
 })();

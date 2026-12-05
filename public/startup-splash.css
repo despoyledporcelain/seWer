@@ -1,0 +1,59 @@
+#app-shell[inert] > :is(#titlebar, #root, #accent-top) {
+  opacity: 0;
+}
+
+#startup-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 10003;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius, 12px);
+  overflow: hidden;
+  background: black;
+}
+
+#startup-splash.is-playing {
+  background: var(--startup-surface, black);
+}
+
+:is(.effect-mica, .effect-acrylic) #startup-splash {
+  --startup-surface: transparent;
+  border-radius: 8px;
+}
+
+#startup-splash.is-opaque {
+  background: black;
+}
+
+#startup-splash.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 200ms var(--ease-out, cubic-bezier(.23, 1, .32, 1)), visibility 0s 200ms;
+}
+
+.startup-video {
+  position: relative;
+  display: block;
+  width: min(700px, 100vw, 118vh);
+  aspect-ratio: 5 / 4;
+  visibility: hidden;
+}
+
+.is-playing .startup-video { visibility: visible; }
+
+body:not(.glow-off) #startup-splash.is-playing::before {
+  content: "";
+  position: absolute;
+  width: min(720px, 100vw, 122vh);
+  aspect-ratio: 5 / 4;
+  background: linear-gradient(90deg, var(--accent, white), var(--accent2, var(--accent, white)));
+  mask-image: radial-gradient(ellipse closest-side, black, transparent 98%);
+  opacity: .12;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #startup-splash.is-hidden { transition: none; }
+  .is-playing .startup-video { visibility: hidden; }
+}

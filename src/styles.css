@@ -386,7 +386,7 @@
     display:block;
     width:100%;
     height:100%;
-    mask-image:linear-gradient(to bottom, black 65%, rgb(0 0 0 / .32) 65%);
+    mask-image:linear-gradient(to bottom, black 66.667%, rgb(0 0 0 / .7) 66.667%, rgb(0 0 0 / .48) 100%);
   }
   @media (prefers-reduced-motion: no-preference) {
     .player-wave-pattern[data-entrance="wait"] { visibility:hidden; }
@@ -424,50 +424,37 @@
   .player-wave[data-empty="true"] .player-wave-cursor { visibility:hidden; }
 
   .player-wave[data-signal="true"] {
-    --live-rail-radius:4px;
-    --live-rail-bottom:2px;
-    height:40px;
+    --live-bar-height:26px;
+    height:28px;
   }
-  .player-wave[data-signal="true"] .player-wave-track {
-    filter:drop-shadow(0 0 3px var(--player-meter-glow));
-  }
-  .player-wave[data-signal="true"] .player-wave-track::before,
-  .player-wave[data-signal="true"] .player-wave-played {
-    position:absolute;
-    inset:auto 0 var(--live-rail-bottom);
-    height:calc(2 * var(--live-rail-radius));
-    border-radius:999px;
-  }
-  .player-wave[data-signal="true"] .player-wave-track::before {
-    content:"";
-    background:var(--player-line);
-  }
-  .player-wave[data-signal="true"] .player-wave-played {
-    background:linear-gradient(180deg, var(--player-meter-gradient));
+  .player-wave[data-signal="true"][data-solo] {
+    --live-bar-height:32px;
+    height:34px;
   }
   .player-live-meter {
-    --live-height:min(var(--live-max-height, 24px), var(--live-room, 24px));
-    position:absolute;
-    inset:var(--live-center, 12px) 0 auto;
-    translate:0 -50%;
-    display:flex;
-    justify-content:center;
-    gap:var(--live-bar-gap, 4px);
-    height:var(--live-height);
+    display:grid;
+    grid-template-columns:repeat(var(--live-count), minmax(0, 1fr));
+    place-items:center;
+    height:100%;
+    opacity:.32;
   }
   .player-live-meter > span {
-    --live-rest:min(var(--live-height), calc(var(--live-rest-height) * var(--live-rest-scale, 1)));
-    --live-trim:calc((var(--live-height) - var(--live-rest)) * (1 - var(--live-level, 0)) / 2);
-    width:var(--live-bar-width, 6px);
-    clip-path:inset(var(--live-trim) 0 round 999px);
-    background:linear-gradient(155deg, var(--player-meter-gradient));
-    opacity:calc(.56 + .44 * var(--live-level, 0));
+    width:min(46%, 5px);
+    height:var(--live-bar-height);
+    transform:scaleY(calc(.3 + var(--live-energy, 0) * .56));
+    border-radius:999px;
+    background:linear-gradient(158deg, var(--player-meter-gradient));
+    box-shadow:inset 0 1px 0 color-mix(in oklch, var(--text) 45%, transparent);
   }
-  .player-live-meter[data-solo] {
-    --live-max-height:42px;
-    --live-bar-width:9px;
-    --live-bar-gap:6px;
-    --live-rest-scale:1.55;
+  .player-wave-played .player-live-meter { opacity:1; }
+  .player-wave[data-signal="true"] .player-wave-cursor {
+    width:1px;
+    height:20px;
+    opacity:0;
+  }
+  .player-wave[data-signal="true"][data-engaged="true"] .player-wave-cursor,
+  .player-seek:focus-visible .player-wave[data-signal="true"] .player-wave-cursor {
+    opacity:.85;
   }
 
   .player-wave[data-classic="true"] {
@@ -507,11 +494,9 @@
     .player-wave-track { forced-color-adjust:none; color:GrayText; }
     .player-wave-played { color:Highlight; }
     .player-wave-cursor { forced-color-adjust:none; background:CanvasText; }
-    .player-wave[data-signal="true"] .player-wave-track { filter:none; }
-    .player-wave[data-signal="true"] .player-wave-track::before { background:GrayText; }
-    .player-wave[data-signal="true"] .player-wave-played { background:Highlight; }
-    .player-live-meter { forced-color-adjust:none; }
-    .player-live-meter > span { background:CanvasText; opacity:1; }
+    .player-live-meter { forced-color-adjust:none; opacity:1; }
+    .player-live-meter > span { background:GrayText; }
+    .player-wave-played .player-live-meter > span { background:Highlight; }
     .player-wave[data-classic="true"] .player-wave-track { background:GrayText; }
     .player-wave[data-classic="true"] .player-wave-played { background:Highlight; }
   }

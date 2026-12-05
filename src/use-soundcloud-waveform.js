@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 const paths = new Map();
-const BAR_COUNT = 180;
+const BAR_COUNT = 144;
 
 export function makeSoundCloudWaveformPath(samples) {
   if (!samples?.length) return null;
@@ -15,9 +15,19 @@ export function makeSoundCloudWaveformPath(samples) {
     return Math.sqrt(energy / (end - start));
   });
 
+  // Keep the track's envelope, but give a compressed master room to show its small differences.
+  const sorted = [...levels].sort((a, b) => a - b);
+  const percentile = fraction => sorted[Math.round(fraction * (bars - 1))];
+  const quiet = percentile(.15);
+  const peak = Math.max(32, percentile(.98));
+  const floor = Math.max(0, quiet - Math.max(10, (peak - quiet) * .35));
+  const span = Math.max(28, peak - floor);
+  const contrast = .84 * quiet / peak;
+
   return levels.map((level, index) => {
     const x = ((index + 0.5) * spacing).toFixed(2);
-    const amplitude = level / 255;
+    const relative = (level - floor) / span;
+    const amplitude = Math.min(1, Math.max(0, (1 - contrast) * level / peak + contrast * relative));
     return `M${x} ${(15 - 14 * amplitude).toFixed(2)}V${(16 + 7 * amplitude).toFixed(2)}`;
   }).join('');
 }

@@ -2759,14 +2759,13 @@ function afxTransport(patch) {
 /* ── Progress Bar ────────────────────────────────────────────────────────── */
 const PLAYER_PROGRESS_ENTRANCE_MS = 280;
 
-function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlaying, visible, disabled = false, label, positionVersion, waveformPath, classic = false, signal = false, artworkRef, soloSignal = false, trackId, entranceDelay = 0 }) {
+function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlaying, visible, disabled = false, label, positionVersion, waveformPath, classic = false, signal = false, soloSignal = false, trackId, entranceDelay = 0 }) {
   const reduced = useReducedMotion();
   const seekRef          = useRef(null);
   const trackRef         = useRef(null);
   const fillRef          = useRef(null);
   const thumbRef         = useRef(null);
   const glowRef          = useRef(null);
-  const signalRef        = useRef(null);
   const signalKickRef    = useRef(null);
   const classicRef       = useRef(classic);
   classicRef.current = classic;
@@ -2782,6 +2781,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
   const [hover, setHover]   = useState(false);
   const [active, setActive] = useState(false);
   const [waveReady, setWaveReady] = useState(false);
+  const [liveBarCount, setLiveBarCount] = useState(32);
 
   const initP = useRef(progressRef.current).current;
 
@@ -2807,35 +2807,8 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
   useEffect(() => { kick(); }, [positionVersion, classic, signal]);
   useEffect(() => { if (disabled) { dragging.current = false; setActive(false); } }, [disabled]);
 
-  useLayoutEffect(() => {
-    const artwork = artworkRef?.current;
-    const meter = signalRef.current;
-    const rail = fillRef.current;
-    const stage = seekRef.current?.closest?.('.player-stage-media');
-    if (!signal || !visible || !artwork || !meter || !rail || !stage) return;
-
-    // Measure layout positions without the transforms used during panel transitions.
-    const layoutTop = element => {
-      let top = 0;
-      for (let node = element; node; node = node.offsetParent) top += node.offsetTop;
-      return top;
-    };
-    const positionMeter = () => {
-      const railTop = layoutTop(rail);
-      const gap = Math.max(0, railTop - layoutTop(artwork) - artwork.offsetHeight);
-      meter.style.setProperty('--live-center', `${railTop - layoutTop(meter.offsetParent) - gap / 2}px`);
-      meter.style.setProperty('--live-room', `${Math.max(0, gap - 8)}px`);
-    };
-    positionMeter();
-    const observer = new ResizeObserver(positionMeter);
-    observer.observe(artwork);
-    observer.observe(stage);
-    observer.observe(rail);
-    return () => observer.disconnect();
-  }, [artworkRef, signal, soloSignal, visible]);
-
   useEffect(() => {
-    const meter = signalRef.current;
+    const meter = trackRef.current;
     if (!signal || !visible || reduced || !meter) return;
 
     const bandFrequencies = [45, 165, 450, 1250, 3500, 12000];
@@ -2852,7 +2825,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
         const level = Math.round(levels[i] * 100);
         if (level === painted[i]) continue;
         painted[i] = level;
-        meter.children[i].style.setProperty('--live-level', String(level / 100));
+        meter.style.setProperty(`--live-band-${i}`, String(level / 100));
       }
     };
     const draw = now => {
@@ -2994,7 +2967,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
         } else {
           // Keep the waveform fixed in place and clip only the accent overlay.
           const inset = ((1 - p) * 100).toFixed(3);
-          fillRef.current.style.clipPath = `inset(0 ${inset}% 0 0${signalRef.current ? ' round var(--live-rail-radius)' : ''})`;
+          fillRef.current.style.clipPath = `inset(0 ${inset}% 0 0)`;
         }
       }
       if (thumbRef.current) thumbRef.current.style.transform =
@@ -3026,7 +2999,11 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
     drawRef.current = draw;
     /* ширина дорожки — для translate thumb'а. меряем здесь и на ресайзе,
        в rAF НЕ меряем: offsetWidth там = принудительный layout каждый кадр */
-    const measure = () => { trackWRef.current = trackRef.current?.offsetWidth || 0; };
+    const measure = () => {
+      const width = trackRef.current?.offsetWidth || 0;
+      trackWRef.current = width;
+      if (width > 0) setLiveBarCount(Math.max(1, Math.round(width / 9)));
+    };
     measure();
     const ro = new ResizeObserver(() => { measure(); kick(); });
     if (trackRef.current) ro.observe(trackRef.current);
@@ -3081,13 +3058,25 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
   const waveform = strokes
     ? <svg key={trackId} className="player-wave-pattern" viewBox="0 0 576 24" preserveAspectRatio="none"
         data-entrance={visible && !reduced ? (waveReady ? 'play' : 'wait') : undefined}
-        fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="butt">
+        fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
         {Array.from({ length: Math.ceil(strokes.length / groupSize) }, (_, group) => (
           <path key={group} d={strokes.slice(group * groupSize, (group + 1) * groupSize).join('')}
             style={{ animationDelay: `${group * 18}ms` }}/>
         ))}
       </svg>
     : <span className="player-wave-rail"/>;
+  const timelineBars = signal ? (
+    <div className="player-live-meter" style={{'--live-count': liveBarCount}}>
+      {Array.from({ length: liveBarCount }, (_, i) => {
+        const band = i * 4 / Math.max(1, liveBarCount - 1);
+        const lower = Math.floor(band);
+        const upper = Math.ceil(band);
+        const blend = band - lower;
+        const energy = `calc(var(--live-band-${lower}, 0) * ${(1 - blend).toFixed(3)} + var(--live-band-${upper}, 0) * ${blend.toFixed(3)})`;
+        return <span key={i} style={{'--live-energy': energy}}/>;
+      })}
+    </div>
+  ) : null;
   return (
     <div className="player-timeline" data-engaged={hover || active}>
       <span ref={elapsedSpanRef} className="player-time" data-party-motion="elapsed">{fmt(Math.floor(progressRef.current * (total||0)))}</span>
@@ -3109,6 +3098,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
       >
         <div className="player-wave" aria-hidden="true"
           data-signal={signal}
+          data-solo={signal && soloSignal || undefined}
           data-classic={classic}
           data-reduced-motion={reduced}
           data-hover={hover}
@@ -3116,21 +3106,14 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
           data-empty={!(total > 0)}
           data-engaged={hover || active}>
           <div ref={trackRef} className="player-wave-track" data-motion-position="">
-            {!classic && !signal && waveform}
+            {signal ? timelineBars : !classic && waveform}
             <div ref={fillRef} className="player-wave-played"
-              style={classic ? {transform: `scaleX(${initP})`} : {clipPath: `inset(0 ${(1 - initP) * 100}% 0 0${signal ? ' round var(--live-rail-radius)' : ''})`}}>
-              {!classic && !signal && waveform}
+              style={classic ? {transform: `scaleX(${initP})`} : {clipPath: `inset(0 ${(1 - initP) * 100}% 0 0)`}}>
+              {signal ? timelineBars : !classic && waveform}
             </div>
           </div>
-          {signal && (
-            <div ref={signalRef} className="player-live-meter" data-solo={soloSignal || undefined}>
-              {[6, 8, 11, 8, 6].map((height, i) => (
-                <span key={i} style={{'--live-rest-height': `${height}px`}}/>
-              ))}
-            </div>
-          )}
           {classic && <div key="classic-glow" ref={glowRef} className="player-classic-glow"/>}
-          {!classic && !signal && <div key="position" ref={thumbRef} className="player-wave-cursor" data-motion-position=""
+          {!classic && <div key="position" ref={thumbRef} className="player-wave-cursor" data-motion-position=""
             style={{transform: 'translate(0, -50%)'}}/>}
         </div>
       </div>
@@ -11179,6 +11162,7 @@ function App() {
   const [rpcWanted, setRpcWanted] = useState(null);
   const [startupReady, setStartupReady] = useState(false);
   const [appliedWindowEffect, setAppliedWindowEffect] = useState('off');
+  const [startupMaterialReady, setStartupMaterialReady] = useState(false);
   const windowEffectRequest = useRef(Promise.resolve());
   const nativeWindowEffect = useRef(null);
   const acrylicBackground = acrylicTint(settings);
@@ -11353,6 +11337,8 @@ function App() {
     else st.removeProperty('--bg');
     if (bgMode === 'color' || bgMode === 'default') st.removeProperty('--bg-image');
     else st.setProperty('--bg-image', themeBgImage({ ...t, bgMode }));
+    if (bgMode === 'default') st.removeProperty('--startup-surface');
+    else st.setProperty('--startup-surface', 'rgb(0 0 0 / .55)');
     /* Меню и диалоги используют реальную палитру активного фона. Для
        градиента берём середину двух цветов, для «Обложки» тонируем базовый
        фон живым акцентом, который уже обновляется при смене обложки. */
@@ -11733,12 +11719,12 @@ function App() {
     try { window.electronAPI.setLoginItem?.(settings.startWithWindows); } catch {}
   }, [settings.startWithWindows]);
 
-  // Заставка открывает готовый интерфейс после окончания ролика.
+  // Заставка начинает движение, когда тема и материал окна уже применены.
   useEffect(() => {
-    if (!startupReady) return;
+    if (!startupReady || !startupMaterialReady) return;
     const id = requestAnimationFrame(() => window.dispatchEvent(new Event('sewer:startup-ready')));
     return () => cancelAnimationFrame(id);
-  }, [startupReady]);
+  }, [startupReady, startupMaterialReady]);
   useLayoutEffect(() => {
     document.body.classList.toggle('effect-mica', appliedWindowEffect === 'mica');
     document.body.classList.toggle('effect-acrylic', appliedWindowEffect === 'acrylic');
@@ -11763,7 +11749,10 @@ function App() {
       const ok = !needsSwitch || await window.electronAPI.setWindowEffect(effect).catch(() => false);
       nativeWindowEffect.current = ok ? effect : 'off';
       if (stale) return;
-      flushSync(() => setAppliedWindowEffect(ok ? effect : 'off'));
+      flushSync(() => {
+        setAppliedWindowEffect(ok ? effect : 'off');
+        setStartupMaterialReady(true);
+      });
       cover?.classList.remove('visible');
       if (!ok && effect !== 'off') {
         setSettings(s => s.windowEffect === effect ? { ...s, windowEffect: 'off' } : s);
@@ -16016,7 +16005,7 @@ function App() {
                     style={{'--progress-entrance-delay': `${PLAYER_PROGRESS_ENTRANCE_MS}ms`}}>
                     <ProgressBar progressRef={progressRef} audioRef={audioRef} total={track.duration || 0}
                       waveformPath={soundCloudWaveform} classic={classicProgressBar} entranceDelay={PLAYER_PROGRESS_ENTRANCE_MS}
-                      signal={progressBarStyle === 'live'} artworkRef={playerArtRef} soloSignal={soloPlayer && hasTrack}
+                      signal={progressBarStyle === 'live'} soloSignal={soloPlayer && hasTrack}
                       trackId={track.id} label={t('player_seek')}
                       onSeek={handleSeek} onSeekEnd={finishSeek} isPlaying={isPlaying} visible={playerVisible}
                       disabled={partyLocked || !hasTrack} positionVersion={partyState.room?.revision}/>

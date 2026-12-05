@@ -6,7 +6,6 @@
   --player-meter-gradient:color-mix(in oklch, var(--player-meter-ink) 50%, var(--text)),
     var(--player-meter-ink) 48%,
     color-mix(in oklch, var(--accent2, var(--accent)) 78%, var(--bg));
-  --player-meter-glow:color-mix(in oklch, var(--player-meter-ink) 35%, transparent);
   --player-console:color-mix(in oklch, var(--text) 7%, transparent);
   --player-muted:color-mix(in oklch, var(--text) 68%, transparent);
   --player-edge:max(16px, var(--radius));

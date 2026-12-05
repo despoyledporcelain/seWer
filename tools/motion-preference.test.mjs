@@ -307,17 +307,28 @@ test('settings focus cancels native smooth movement on live reduction while reta
 test('SoundCloud waveform preserves dynamics and gives the lower reflection less height', () => {
   const bars = [
     ...Array(10).fill(Array(8).fill(0)),
-    ...Array(80).fill([255, ...Array(7).fill(100)]),
-    ...Array(90).fill([255, ...Array(7).fill(248)]),
+    ...Array(62).fill([255, ...Array(7).fill(100)]),
+    ...Array(72).fill([255, ...Array(7).fill(248)]),
   ];
   const path = makeSoundCloudWaveformPath(Uint8Array.from(bars.flat()));
   const heights = Array.from(path.matchAll(/M[\d.]+ ([\d.]+)V([\d.]+)/g),
     ([, top, bottom]) => Number(bottom) - Number(top));
-  assert.equal(heights.length, 180);
+  assert.equal(heights.length, 144);
   assert.equal(heights[0], 1);
   assert.ok(heights[100] - heights[20] > 6);
-  assert.equal(new Set(heights.slice(90)).size, 1, 'equal levels stay equal');
+  assert.equal(new Set(heights.slice(72)).size, 1, 'equal levels stay equal');
   assert.match(makeSoundCloudWaveformPath([0, 255]), /M432\.00 1\.00V23\.00$/);
+});
+
+test('SoundCloud waveform reveals differences in loud masters and preserves real silence', () => {
+  const path = makeSoundCloudWaveformPath([
+    0, ...Array(48).fill(237), ...Array(48).fill(245), ...Array(47).fill(253),
+  ]);
+  const heights = Array.from(path.matchAll(/M[\d.]+ ([\d.]+)V([\d.]+)/g),
+    ([, top, bottom]) => Number(bottom) - Number(top));
+  assert.equal(heights[0], 1);
+  assert.ok(heights[60] - heights[20] > 3);
+  assert.ok(heights[130] - heights[60] > 3);
 });
 
 test('SoundCloud waveform refreshes a missing or stale URL and stops after switching tracks', async () => {
@@ -456,10 +467,11 @@ test('uncached lyrics can mount their loading meter during playback and release 
 
 function mountLiveMeter(tree) {
   const meter = findNode(tree, node => node.props.className === 'player-live-meter');
-  assert.equal(meter.props.children.length, 5);
-  const bars = Array.from(meter.props.children, () => animationElement());
-  meter.ref.current.children = bars;
-  return () => bars.map(bar => Number(bar.style['--live-level'] || 0));
+  const rail = findNode(tree, node => node.props.className === 'player-wave-track');
+  const played = findNode(tree, node => node.props.className === 'player-wave-played');
+  assert.equal(findNode(played, node => node.props.className === 'player-live-meter'), meter);
+  assert.ok(meter.props.children.length > 5);
+  return () => Array.from({ length: 5 }, (_, band) => Number(rail.ref.current.style[`--live-band-${band}`] || 0));
 }
 
 test('live wave reads the active audio and keeps seeking usable with reduced motion', () => {
@@ -498,9 +510,9 @@ test('live wave reads the active audio and keeps seeking usable with reduced mot
   assert.equal(findNode(tree, node => node.props['data-signal']).props['data-signal'], true);
   const levels = mountLiveMeter(tree);
   const fill = findNode(tree, node => node.props.className === 'player-wave-played').ref.current;
-  assert.equal(findNode(tree, node => node.props.className === 'player-wave-cursor'), null);
+  assert.ok(findNode(tree, node => node.props.className === 'player-wave-cursor'));
   clock.advance(48);
-  assert.equal(fill.style.clipPath, 'inset(0 90.000% 0 0 round var(--live-rail-radius))');
+  assert.equal(fill.style.clipPath, 'inset(0 90.000% 0 0)');
   assert.deepEqual(levels(), [0, 0, 0, 0, 0]);
   assert.equal(clock.timers.size, 0);
 
@@ -511,7 +523,7 @@ test('live wave reads the active audio and keeps seeking usable with reduced mot
   props.positionVersion++;
   render();
   clock.advance(48);
-  assert.equal(fill.style.clipPath, 'inset(0 25.000% 0 0 round var(--live-rail-radius))');
+  assert.equal(fill.style.clipPath, 'inset(0 25.000% 0 0)');
   assert.deepEqual(connected, []);
 
   reduced = false;
@@ -598,14 +610,20 @@ test('live wave replaces a stale capture when the window returns to the foregrou
       };
     },
   });
-  const tree = harness.render(harness.exports.ProgressBar, {
+  const props = {
     progressRef: { current: 0.1 }, audioRef: { current: audio }, total: 10,
     visible: true, isPlaying: true, signal: true,
-  });
+  };
+  const render = () => harness.render(harness.exports.ProgressBar, props);
+  const tree = render();
   const levels = mountLiveMeter(tree);
   clock.advance(48);
   assert.ok(levels().every(level => level > 0));
   resizeTrack(700);
+  const resized = findNode(render(), node => node.props.className === 'player-live-meter');
+  assert.equal(resized.props.children.length, 78);
+  assert.match(resized.props.children[0].props.style['--live-energy'], /--live-band-0/);
+  assert.match(resized.props.children.at(-1).props.style['--live-energy'], /--live-band-4/);
   clock.advance(500);
   assert.ok(levels().every(level => level > 0));
   assert.equal(captures.length, 1, 'resizing reuses the active capture');
@@ -619,7 +637,7 @@ test('live wave replaces a stale capture when the window returns to the foregrou
   assert.deepEqual(levels(), beforeMove);
   assert.equal(captures.length, 1);
   assert.equal(findNode(tree, node => node.props.className === 'player-wave-played').ref.current.style.clipPath,
-    'inset(0 70.000% 0 0 round var(--live-rail-radius))');
+    'inset(0 70.000% 0 0)');
   onWindowMoving(false);
   clock.advance(16);
   assert.ok(levels().every((level, i) => level > 0 && level < beforeMove[i]));
