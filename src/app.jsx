@@ -104,12 +104,15 @@ const ACCENT_PRESETS = {
    компонента настроек: ими пользуются и пикер, и пресеты, и экспорт. */
 
 const clampNum = (v, a, b) => (v < a ? a : v > b ? b : v);
-const windowEffectOf = value => ['mica', 'acrylic'].includes(value) ? value : 'off';
+const windowEffectOf = value => ['mica', 'acrylic', 'hyperglass'].includes(value) ? value : 'off';
 const acrylicValue = (value, min, max, fallback) =>
   Number.isFinite(value) ? clampNum(value, min, max) : fallback;
 const MAX_ACRYLIC_TRANSPARENCY = 60;
 const acrylicTransparencyOf = settings => acrylicValue(settings.acrylicTransparency, 0, MAX_ACRYLIC_TRANSPARENCY, 45);
 const coverTransparencyOf = settings => acrylicValue(settings.coverTransparency, 0, MAX_ACRYLIC_TRANSPARENCY, 35);
+const hyperglassFrostOf = settings => Math.round(acrylicValue(settings.hyperglassFrost, 0, 100, 35));
+const hyperglassTintOf = settings => acrylicValue(settings.hyperglassTint, 0, 100, 54);
+const hyperglassBackground = settings => `rgb(17 17 22 / ${(25 + 0.65 * hyperglassTintOf(settings)) / 100})`;
 function acrylicTint(settings) {
   return `rgb(17 17 22 / ${1 - acrylicTransparencyOf(settings) / 100})`;
 }
@@ -1834,6 +1837,10 @@ const STRINGS = {
     window_effect_off:'Без эффекта',
     window_effect_acrylic:'Acrylic',
     window_effect_mica:'Mica',
+    window_effect_hyperglass:'HyperGlass',
+    hyperglass_frost:'Матовость',
+    hyperglass_tint:'Оттенок',
+    hyperglass_fallback:'HyperGlass недоступен. Переключились на Acrylic',
     acrylic_unsupported:'Не удалось включить Acrylic',
     unavailable:'недоступен',
     off:'выкл', sec:'с',
@@ -2110,6 +2117,10 @@ const STRINGS = {
     window_effect_off:'No effect',
     window_effect_acrylic:'Acrylic',
     window_effect_mica:'Mica',
+    window_effect_hyperglass:'HyperGlass',
+    hyperglass_frost:'Frost',
+    hyperglass_tint:'Tint',
+    hyperglass_fallback:'HyperGlass is unavailable. Switched to Acrylic',
     acrylic_unsupported:'Could not enable Acrylic',
     unavailable:'unavailable',
     off:'off', sec:'s',
@@ -7123,8 +7134,9 @@ function ThemeTile({ label, settings, coverUrl, coverAccent, winAccent, active, 
           '--tile-accent':accent,
           '--tile-accent-end':theme.accentGrad ? theme.accent2 : accent,
           '--tile-wallpaper':winAccent || '#66758c',
-          '--tile-bg':effect === 'acrylic' ? acrylicTint(settings)
+          '--tile-bg':effect === 'hyperglass' ? hyperglassBackground(settings) : effect === 'acrylic' ? acrylicTint(settings)
             : effect === 'mica' ? 'rgba(10, 10, 15, 0.10)' : themeBackgroundColor(theme),
+          '--tile-glass-blur':`${hyperglassFrostOf(settings) / 20}px`,
           '--tile-image':effect === 'off' ? themeBgImage(theme, rgbTriplet(accent)) : 'none',
           '--tile-cover-opacity':settings.coverEffect === 'acrylic' ? 1 - coverTransparencyOf(settings) / 100 : 1,
           '--tile-tint':rgbToHex(tint.r, tint.g, tint.b),
@@ -7827,7 +7839,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
       <Card title={t('card_themes')}>
         <div className="settings-theme-presets">
           {THEME_PRESETS.map(p => {
-            const active = th.preset === p.id && windowEffect === (p.fx?.windowEffect ?? 'off');
+            const active = th.preset === p.id && (windowEffect === 'hyperglass' || windowEffect === (p.fx?.windowEffect ?? 'off'));
             return (
               <ThemeTile key={p.id} label={t(p.label)} settings={previewTheme(p, active)}
                 coverUrl={currentTrack?.coverUrl} coverAccent={coverAccent} winAccent={winAccent}
@@ -7867,7 +7879,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         <Disclosure open={userThemes.length > 0}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, padding: '0 16px 14px' }}>
             {userThemes.map(u => {
-              const active = th.preset === u.id && windowEffect === 'off';
+              const active = th.preset === u.id && ['off', 'hyperglass'].includes(windowEffect);
               return <ThemeTile key={u.id} label={u.name} settings={previewTheme(u, active)}
                 coverUrl={currentTrack?.coverUrl} coverAccent={coverAccent} winAccent={winAccent}
                 active={active} deleteTitle={t('theme_delete')}
@@ -8064,12 +8076,13 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         role="group" aria-label={t('window_material')}>
       <Card title={t('window_material')}>
         <div className="settings-target-highlight" aria-hidden="true"/>
-        <Row label={t('window_effect')} wrap last={windowEffect !== 'acrylic'}>
+        <Row label={t('window_effect')} wrap last={!['acrylic', 'hyperglass'].includes(windowEffect)}>
           <Segmented label={t('window_effect')} value={windowEffect}
             options={[
               { v:'off', label:t('window_effect_off') },
               { v:'acrylic', label:t('window_effect_acrylic') },
               { v:'mica', label:t('window_effect_mica') },
+              { v:'hyperglass', label:t('window_effect_hyperglass') },
             ]}
             onChange={value => onSettings(s => ({
               ...s, windowEffect:value, accentMode:value === 'off' ? s.accentMode : 'off',
@@ -8078,6 +8091,12 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         <Disclosure open={windowEffect === 'acrylic'}>
           <MiniSlider label={t('window_transparency')} value={acrylicTransparencyOf(settings)} min={0} max={MAX_ACRYLIC_TRANSPARENCY}
             display={`${acrylicTransparencyOf(settings)}%`} onChange={v => set('acrylicTransparency', v)}/>
+        </Disclosure>
+        <Disclosure open={windowEffect === 'hyperglass'}>
+          <MiniSlider label={t('hyperglass_frost')} value={hyperglassFrostOf(settings)} min={0} max={100}
+            display={`${hyperglassFrostOf(settings)}%`} onChange={v => set('hyperglassFrost', v)}/>
+          <MiniSlider label={t('hyperglass_tint')} value={hyperglassTintOf(settings)} min={0} max={100}
+            display={`${hyperglassTintOf(settings)}%`} onChange={v => set('hyperglassTint', v)}/>
         </Disclosure>
       </Card>
       </div>
@@ -11083,6 +11102,8 @@ function App() {
     progressBarStyle: 'classic',
     windowEffect: 'off',
     acrylicTransparency: 45,
+    hyperglassFrost: 35,
+    hyperglassTint: 54,
     lyricsSources: LYRICS_SOURCE_IDS.slice(),  /* включённые источники, сверху вниз */
     volume: 0.7,   /* gain 0..1 (не позиция ползунка) — переживает перезапуск */
     /* эквалайзер и транспорт (см. блок afx* выше). eqGains — дБ по полосам
@@ -11234,6 +11255,7 @@ function App() {
   const windowEffectRequest = useRef(Promise.resolve());
   const nativeWindowEffect = useRef(null);
   const acrylicBackground = acrylicTint(settings);
+  const glassBackground = hyperglassBackground(settings);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const interfaceFont = settings.interfaceFont === 'custom' ? settings.customInterfaceFont : settings.interfaceFont;
   useInterfaceFont(interfaceFont);
@@ -11605,6 +11627,8 @@ function App() {
             const m = { ...s, ...saved };
             m.windowEffect = windowEffectOf(m.windowEffect);
             m.acrylicTransparency = acrylicTransparencyOf(m);
+            m.hyperglassFrost = hyperglassFrostOf(m);
+            m.hyperglassTint = hyperglassTintOf(m);
             if (m.windowEffect !== 'off') m.accentMode = 'off';
             if (!['classic', 'waveform', 'live'].includes(m.progressBarStyle)) m.progressBarStyle = 'classic';
             /* миграция старого accentMode ('default'|'lavender'|...|'cover')
@@ -11796,8 +11820,10 @@ function App() {
   useLayoutEffect(() => {
     document.body.classList.toggle('effect-mica', appliedWindowEffect === 'mica');
     document.body.classList.toggle('effect-acrylic', appliedWindowEffect === 'acrylic');
+    document.body.classList.toggle('effect-hyperglass', appliedWindowEffect === 'hyperglass');
     document.body.style.setProperty('--acrylic-tint', acrylicBackground);
-  }, [appliedWindowEffect, acrylicBackground]);
+    document.body.style.setProperty('--hyperglass-tint', glassBackground);
+  }, [appliedWindowEffect, acrylicBackground, glassBackground]);
 
   useEffect(() => {
     if (!startupReady) return;
@@ -11814,21 +11840,66 @@ function App() {
         await Promise.allSettled(cover.getAnimations().map(animation => animation.finished));
         if (stale) return;
       }
-      const ok = !needsSwitch || await window.electronAPI.setWindowEffect(effect).catch(() => false);
-      nativeWindowEffect.current = ok ? effect : 'off';
+      const frost = effect === 'hyperglass' ? hyperglassFrostOf(settingsRef.current) : undefined;
+      const ok = !needsSwitch || await window.electronAPI.setWindowEffect(effect, frost).catch(() => false);
+      let actual = ok ? effect : 'off';
+      if (!ok && effect === 'hyperglass' && !stale) {
+        actual = await window.electronAPI.setWindowEffect('acrylic').catch(() => false) ? 'acrylic' : 'off';
+      }
+      nativeWindowEffect.current = actual;
       if (stale) return;
       flushSync(() => {
-        setAppliedWindowEffect(ok ? effect : 'off');
+        setAppliedWindowEffect(actual);
         setStartupMaterialReady(true);
       });
       cover?.classList.remove('visible');
       if (!ok && effect !== 'off') {
-        setSettings(s => s.windowEffect === effect ? { ...s, windowEffect: 'off' } : s);
-        showToast(t(effect === 'mica' ? 'mica_unsupported' : 'acrylic_unsupported'));
+        setSettings(s => s.windowEffect === effect ? { ...s, windowEffect:actual } : s);
+        showToast(t(effect === 'hyperglass' && actual === 'acrylic' ? 'hyperglass_fallback'
+          : effect === 'mica' ? 'mica_unsupported' : 'acrylic_unsupported'));
       }
     });
     return () => { stale = true; };
   }, [startupReady, settings.windowEffect]);
+
+  useEffect(() => {
+    if (settings.windowEffect !== 'hyperglass' || appliedWindowEffect !== 'hyperglass') return;
+    const canvas = document.getElementById('hyperglass-frame');
+    const context = canvas?.getContext('2d');
+    let active = true;
+    let timer;
+    const update = async () => {
+      try {
+        if (!context) throw new Error('HyperGlass canvas is unavailable');
+        if (!document.hidden) {
+          const packet = await window.electronAPI.updateHyperGlass(hyperglassFrostOf(settingsRef.current));
+          if (!active) return;
+          if (!(packet instanceof ArrayBuffer)) throw new Error('Invalid HyperGlass frame');
+          if (packet.byteLength) {
+            const header = new DataView(packet);
+            const width = header.getUint32(0, true);
+            const height = header.getUint32(4, true);
+            const pixels = new Uint8ClampedArray(packet, 8);
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
+            context.putImageData(new ImageData(pixels, width, height), 0, 0);
+          }
+        }
+        timer = setTimeout(update, document.hidden ? 250 : 45);
+      } catch (error) {
+        if (!active) return;
+        console.error('[hyperglass]', error);
+        setSettings(s => s.windowEffect === 'hyperglass' ? { ...s, windowEffect:'acrylic' } : s);
+        showToast(t('hyperglass_fallback'));
+      }
+    };
+    update();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      context?.clearRect(0, 0, canvas.width, canvas.height);
+    };
+  }, [settings.windowEffect, appliedWindowEffect, lang]);
 
   /* инициализация Audio */
   useEffect(() => {
@@ -15531,9 +15602,9 @@ function App() {
     const mode = appliedWindowEffect === 'off' ? theme.bgMode : 'default';
     const accent = `${appAccent.r}, ${appAccent.g}, ${appAccent.b}`;
     return { lang, interfaceFont, interfaceFontSize:settings.interfaceFontSize,
-      effect:appliedWindowEffect, accent, radius:`${theme.radius}px`,
+      effect:appliedWindowEffect === 'hyperglass' ? 'acrylic' : appliedWindowEffect, accent, radius:`${theme.radius}px`,
       coverOpacity:settings.coverEffect === 'acrylic' ? 1 - coverTransparencyOf(settings) / 100 : null,
-      background:appliedWindowEffect === 'acrylic' ? acrylicBackground
+      background:['acrylic', 'hyperglass'].includes(appliedWindowEffect) ? acrylicBackground
         : appliedWindowEffect === 'mica' ? THEME_DEFAULT.bgColor : themeBackgroundColor(theme),
       image:themeBgImage({ ...theme, bgMode:mode }, accent) };
   }, [lang, interfaceFont, settings.interfaceFontSize, appAccent, settings.theme, settings.coverEffect, settings.coverTransparency, appliedWindowEffect, acrylicBackground]);

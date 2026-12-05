@@ -132,6 +132,7 @@ pub fn normalize(effect: &str) -> &'static str {
     match effect {
         "mica" => "mica",
         "acrylic" => "acrylic",
+        "hyperglass" => "hyperglass",
         _ => "off",
     }
 }

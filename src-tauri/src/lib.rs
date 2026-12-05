@@ -9,6 +9,7 @@ mod discord;
 mod discord_rpc;
 mod discord_state;
 mod download;
+mod hyperglass;
 mod ipc_pipe;
 mod library;
 mod netcmd;
@@ -47,6 +48,7 @@ pub struct AppState {
     media_folders: Mutex<HashSet<PathBuf>>,
     library_files: Mutex<HashSet<PathBuf>>,
     window_effect: Mutex<&'static str>,
+    hyperglass: Mutex<Option<hyperglass::Glass>>,
     rpc: tokio::sync::mpsc::UnboundedSender<discord::Cmd>,
 }
 
@@ -169,6 +171,7 @@ pub fn run() {
                     .map(PathBuf::from).filter(|path| path.is_absolute()).collect()),
                 library_files: Mutex::default(),
                 window_effect: Mutex::new("off"),
+                hyperglass: Mutex::new(None),
                 rpc,
             });
             handle.asset_protocol_scope().allow_directory(settings::sc_covers_dir(), false)?;
@@ -188,8 +191,9 @@ pub fn run() {
                    — белой в неактивном окне и чёрной в активном. */
                 backdrop::hide_border(&w);
                 let effect = backdrop::normalize(saved.get("windowEffect").and_then(Value::as_str).unwrap_or("off"));
-                if backdrop::apply(&w, effect) {
-                    *handle.state::<AppState>().window_effect.lock().unwrap() = effect;
+                let initial = if effect == "hyperglass" { "acrylic" } else { effect };
+                if backdrop::apply(&w, initial) {
+                    *handle.state::<AppState>().window_effect.lock().unwrap() = initial;
                 } else {
                     eprintln!("[backdrop] {effect} недоступен");
                 }
@@ -277,6 +281,7 @@ pub fn run() {
                 discord_clear,
                 discord_rpc_enabled,
                 set_window_effect,
+                update_hyperglass,
                 system_accent,
             ];
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
@@ -405,15 +410,43 @@ fn register_media_keys(app: &AppHandle) {
 
 /// Применяет материал к плееру и открытым панелям на UI-потоке.
 #[tauri::command(rename = "set-window-effect")]
-fn set_window_effect(window: tauri::WebviewWindow, effect: String) -> bool {
+fn set_window_effect(window: tauri::WebviewWindow, effect: String, frost: Option<u8>) -> bool {
+    if window.label() != "main" {
+        return false;
+    }
     let effect = backdrop::normalize(&effect);
-    let applied = backdrop::apply(&window, effect);
-    let active = if applied { effect } else { "off" };
-    *window.state::<AppState>().window_effect.lock().unwrap() = active;
+    let panel_material = if effect == "hyperglass" { "acrylic" } else { effect };
+    let state = window.state::<AppState>();
+    let mut glass = state.hyperglass.lock().unwrap();
+    let applied = backdrop::apply(&window, panel_material);
+    if effect == "hyperglass" && applied {
+        if glass.as_ref().is_none_or(hyperglass::Glass::failed) {
+            *glass = hyperglass::Glass::start(&window, frost.unwrap_or(35));
+        }
+    } else {
+        *glass = None;
+    }
+    let active_glass = glass.is_some();
+    drop(glass);
+    let active = if applied { panel_material } else { "off" };
+    *state.window_effect.lock().unwrap() = active;
     for panel in external_panels(window.app_handle()) {
         backdrop::apply(&panel, active);
     }
-    applied
+    applied && (effect != "hyperglass" || active_glass)
+}
+
+#[tauri::command(rename = "update-hyperglass")]
+fn update_hyperglass(window: tauri::WebviewWindow, frost: u8) -> Result<tauri::ipc::Response, &'static str> {
+    if window.label() != "main" {
+        return Err("HyperGlass is only available in the main window");
+    }
+    let state = window.state::<AppState>();
+    let glass = state.hyperglass.lock().unwrap();
+    let active = glass.as_ref().filter(|glass| !glass.failed())
+        .ok_or("HyperGlass capture is unavailable")?;
+    active.set_frost(frost);
+    Ok(tauri::ipc::Response::new(active.take_frame()))
 }
 
 /// Акцент Windows для тонировки обложек. `None` — система не отдала цвет;

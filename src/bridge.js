@@ -76,7 +76,8 @@ window.electronAPI = {
   /* Материал окна. Возвращает bool — получилось ли: DWM на Windows 10 и на 11
      ниже 22H2 принимает вызов и не рисует ничего, и без этой проверки тумблер
      выглядел бы включённым, но нерабочим (см. src-tauri/src/backdrop.rs) */
-  setWindowEffect: effect => invoke('set-window-effect', { effect }),
+  setWindowEffect: (effect, frost) => invoke('set-window-effect', { effect, frost }),
+  updateHyperGlass: frost => invoke('update-hyperglass', { frost }),
   /* Акцент Windows ('#rrggbb') — источник для тонировки обложек «в цвет
      системы». Может прийти null, если DWM не отдал цвет. */
   systemAccent: () => invoke('system-accent'),

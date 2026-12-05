@@ -159,7 +159,7 @@
   background: var(--pop-bg);
   box-shadow: 0 5px 15px rgb(0 0 0 / .28);
 }
-:is(body.effect-acrylic, body.effect-mica) .queue-row[data-dragging] {
+:is(body.effect-acrylic, body.effect-mica, body.effect-hyperglass) .queue-row[data-dragging] {
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--player-line);
 }
