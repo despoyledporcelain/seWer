@@ -27,7 +27,7 @@
 //! место миграции; проверить можно только живым логином.
 
 use std::collections::HashSet;
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -40,6 +40,9 @@ use crate::{netcmd, settings};
 const SC_WRITE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36";
 const SC_API_ORIGIN: &str = "https://soundcloud.com";
 const LOGIN_WINDOW: &str = "sc-login";
+const RECOVERY_WINDOW: &str = "sc-session-recovery";
+const RECOVERY_TIMEOUT: Duration = Duration::from_secs(8);
+const RECOVERY_COOLDOWN: Duration = Duration::from_secs(60);
 /// сколько ждём, пока пользователь авторизуется в открывшемся окне
 const LOGIN_WAIT: Duration = Duration::from_secs(300);
 /// период опроса: дёшево, но не чаще раза в 400мс
@@ -168,9 +171,65 @@ pub struct ScState {
     /// Правка идёт через живой webview: запрос уходит из страницы soundcloud,
     /// и два одновременных eval'а перемешались бы — держим очередь.
     page_write: tokio::sync::Mutex<()>,
+    pub auth_operation: tokio::sync::Mutex<()>,
+    session: Mutex<Session>,
+}
+
+#[derive(Default)]
+struct Session {
+    replacement: Option<Replacement>,
+    recovery_attempt: Option<(String, Instant)>,
+    signed_out: bool,
+}
+
+struct Replacement {
+    // The renderer uses the original token to identify in-flight work.
+    original_token: String,
+    token: String,
+    client_id: String,
+}
+
+impl Replacement {
+    fn apply(&self, auth: &mut Value) {
+        auth["token"] = json!(self.token);
+        auth["clientId"] = json!(self.client_id);
+    }
+}
+
+impl Session {
+    fn update_settings(&mut self, data: &mut Value) {
+        if let Some(replacement) = &self.replacement {
+            let token = data["soundcloudAuth"]["token"].as_str();
+            if token == Some(replacement.original_token.as_str()) {
+                replacement.apply(&mut data["soundcloudAuth"]);
+            } else if token != Some(replacement.token.as_str()) {
+                self.replacement = None;
+            }
+        }
+    }
 }
 
 impl ScState {
+    pub fn credentials(&self, token: &str, client_id: &str) -> (String, String) {
+        let session = self.session.lock().expect("sc session");
+        match session.replacement.as_ref() {
+            Some(replacement) if replacement.original_token == token => {
+                (replacement.token.clone(), replacement.client_id.clone())
+            }
+            _ => (token.to_owned(), client_id.to_owned()),
+        }
+    }
+
+    pub fn set_signed_out(&self, signed_out: bool) {
+        self.session.lock().expect("sc session").signed_out = signed_out;
+    }
+
+    pub fn save_settings(&self, mut data: Value) {
+        let mut session = self.session.lock().expect("sc session");
+        session.update_settings(&mut data);
+        settings::save_settings(&data);
+    }
+
     fn blocked_for(&self) -> Option<Duration> {
         let guard = self.write_blocked_until.read().ok()?;
         guard.and_then(|until| until.checked_duration_since(Instant::now()))
@@ -210,6 +269,39 @@ impl ScState {
 
     fn datadome(&self) -> Option<String> {
         self.datadome.read().ok().and_then(|g| g.clone())
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+
+    #[test]
+    fn autosave_keeps_the_recovered_credentials_until_the_account_changes() {
+        let mut session = Session {
+            replacement: Some(Replacement {
+                original_token: "expired".into(),
+                token: "fresh".into(),
+                client_id: "new-client".into(),
+            }),
+            ..Session::default()
+        };
+        let mut settings = json!({
+            "volume": 0.4,
+            "soundcloudAuth": { "token": "expired", "clientId": "old-client", "userId": 123 },
+        });
+        session.update_settings(&mut settings);
+        assert_eq!(settings, json!({
+            "volume": 0.4,
+            "soundcloudAuth": { "token": "fresh", "clientId": "new-client", "userId": 123 },
+        }));
+        session.update_settings(&mut settings);
+        assert!(session.replacement.is_some());
+
+        let mut other = json!({ "soundcloudAuth": { "token": "other", "userId": 456 } });
+        session.update_settings(&mut other);
+        assert_eq!(other["soundcloudAuth"]["token"], "other");
+        assert!(session.replacement.is_none());
     }
 }
 
@@ -1124,6 +1216,117 @@ fn ensure_page_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
             None
         }
     }
+}
+
+fn account_id(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| value.as_str()?.parse().ok())
+}
+
+pub async fn recover_session(
+    app: &tauri::AppHandle,
+    client: &reqwest::Client,
+    state: &ScState,
+    original_token: &str,
+    rejected: &(String, String),
+) -> Option<(String, String)> {
+    // Simultaneous reads share one attempt. A manual sign-in can take several minutes.
+    let _operation = tokio::time::timeout(RECOVERY_TIMEOUT, state.auth_operation.lock())
+        .await.ok()?;
+    let (saved, user_id) = {
+        let mut session = state.session.lock().expect("sc session");
+        if session.signed_out {
+            return None;
+        }
+        if let Some(replacement) = &session.replacement {
+            if replacement.original_token == original_token && replacement.token != rejected.0 {
+                return Some((replacement.token.clone(), replacement.client_id.clone()));
+            }
+        }
+        let saved = settings::load_settings();
+        let auth = &saved["soundcloudAuth"];
+        if auth["token"].as_str() != Some(rejected.0.as_str())
+            || session.recovery_attempt.as_ref().is_some_and(|(token, at)| {
+                token == &rejected.0 && at.elapsed() < RECOVERY_COOLDOWN
+            })
+        {
+            return None;
+        }
+        let user_id = account_id(&auth["userId"])?;
+        session.recovery_attempt = Some((rejected.0.clone(), Instant::now()));
+        (saved, user_id)
+    };
+    let profile = "https://api-v2.soundcloud.com/me";
+    let check = tokio::time::timeout(
+        Duration::from_secs(3),
+        sc_fetch(app, client, state, profile, &rejected.0, &rejected.1, "GET", None, None),
+    ).await.ok()?;
+    if check["error"].as_u64() != Some(401) {
+        return None;
+    }
+
+    settings::log("[sc-session] /me → 401, checking the existing web session");
+    let url = Url::parse(SC_API_ORIGIN).ok()?;
+    let mut builder = tauri::WebviewWindowBuilder::new(app, RECOVERY_WINDOW, WebviewUrl::External(url))
+        .visible(false)
+        .initialization_script_for_all_frames(HOOK_JS);
+    if let Some(proxy) = saved["scProxy"].as_str().and_then(parse_proxy) {
+        builder = builder.data_directory(sc_profile_dir()).proxy_url(proxy);
+    }
+    let Ok(window) = builder.build() else {
+        settings::log("[sc-session] could not open the background session window");
+        return None;
+    };
+    let recovered = tokio::time::timeout(RECOVERY_TIMEOUT, async {
+        let mut tried = HashSet::from([rejected.0.clone()]);
+        loop {
+            if window.url().ok().is_some_and(|url| url.origin().ascii_serialization() == SC_API_ORIGIN) {
+                let (tx, mut rx) = mpsc::channel(1);
+                let probe = if window.eval_with_callback(PROBE_JS, move |raw| {
+                    let _ = tx.try_send(raw);
+                }).is_ok() {
+                    tokio::time::timeout(LOGIN_POLL, rx.recv()).await.ok()
+                        .flatten().and_then(|raw| parse_probe(&raw))
+                } else {
+                    None
+                };
+                let probe = probe.unwrap_or(Value::Null);
+                let client_id = probe["clientId"].as_str().filter(|id| !id.is_empty())
+                    .unwrap_or(&rejected.1);
+                let cookie = token_from_cookies(&window);
+                for token in [cookie.as_deref(), probe["token"].as_str(), probe["storageToken"].as_str()]
+                    .into_iter().flatten()
+                {
+                    if !looks_like_sc_token(token) || !tried.insert(token.to_owned()) {
+                        continue;
+                    }
+                    let result = sc_fetch(app, client, state, profile, token, client_id, "GET", None, None).await;
+                    if account_id(&result["data"]["id"]) == Some(user_id) {
+                        return (token.to_owned(), client_id.to_owned());
+                    }
+                }
+            }
+            tokio::time::sleep(LOGIN_POLL).await;
+        }
+    }).await;
+    let _ = window.destroy();
+    let Ok((token, client_id)) = recovered else {
+        settings::log("[sc-session] no replacement for the saved account");
+        return None;
+    };
+
+    let mut session = state.session.lock().expect("sc session");
+    let mut saved = settings::load_settings();
+    let auth = &mut saved["soundcloudAuth"];
+    if auth["token"].as_str() != Some(rejected.0.as_str()) || account_id(&auth["userId"]) != Some(user_id) {
+        return None;
+    }
+    let replacement = Replacement { original_token: original_token.to_owned(), token, client_id };
+    replacement.apply(auth);
+    let credentials = (replacement.token.clone(), replacement.client_id.clone());
+    session.replacement = Some(replacement);
+    settings::save_settings(&saved);
+    settings::log("[sc-session] verified replacement for the saved account");
+    Some(credentials)
 }
 
 /// Выполняет write-запрос из контекста страницы soundcloud.

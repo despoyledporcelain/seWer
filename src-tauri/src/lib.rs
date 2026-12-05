@@ -695,8 +695,8 @@ fn load_settings() -> Value {
 }
 
 #[tauri::command(rename = "save-settings")]
-fn save_settings(data: Value) {
-    settings::save_settings(&data);
+fn save_settings(state: State<'_, AppState>, data: Value) {
+    state.sc.save_settings(data);
 }
 
 #[tauri::command(rename = "set-login-item")]
@@ -733,15 +733,23 @@ fn renderer_log(msg: String) {
    переписывать 38 вызовов scFetch в ui. */
 
 #[tauri::command(rename = "sc-login")]
-async fn sc_login(app: AppHandle, proxy: Option<String>, expired_token: Option<String>) -> Result<Value, String> {
-    Ok(soundcloud::sc_login(&app, proxy, expired_token).await)
+async fn sc_login(app: AppHandle, state: State<'_, AppState>, proxy: Option<String>, expired_token: Option<String>) -> Result<Value, String> {
+    let _operation = state.sc.auth_operation.lock().await;
+    let expired_token = expired_token.map(|token| state.sc.credentials(&token, "").0);
+    let result = soundcloud::sc_login(&app, proxy, expired_token).await;
+    if result["token"].is_string() {
+        state.sc.set_signed_out(false);
+    }
+    Ok(result)
 }
 
 /* Выход — отдельная команда, а не «стереть поле в настройках»: окно сессии
    надо закрыть, а куки soundcloud удалить, иначе следующий вход проходит без
    пароля и сменить аккаунт невозможно (см. soundcloud::sc_logout). */
 #[tauri::command(rename = "sc-logout")]
-async fn sc_logout(app: AppHandle) -> Result<Value, String> {
+async fn sc_logout(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
+    let _operation = state.sc.auth_operation.lock().await;
+    state.sc.set_signed_out(true);
     Ok(soundcloud::sc_logout(&app).await)
 }
 
@@ -756,18 +764,31 @@ async fn sc_fetch(
     body: Option<Value>,
     content_type: Option<String>,
 ) -> Result<Value, String> {
-    Ok(soundcloud::sc_fetch(
+    let method = method.as_deref().unwrap_or("GET");
+    let credentials = state.sc.credentials(&token, &client_id);
+    let retry_body = if method == "GET" { body.clone() } else { None };
+    let result = soundcloud::sc_fetch(
         &app,
         &state.http,
         &state.sc,
         &url,
-        &token,
-        &client_id,
-        method.as_deref().unwrap_or("GET"),
+        &credentials.0,
+        &credentials.1,
+        method,
         body,
-        content_type,
+        content_type.clone(),
     )
-    .await)
+    .await;
+    if method == "GET" && result["error"].as_u64() == Some(401) {
+        if let Some((token, client_id)) =
+            soundcloud::recover_session(&app, &state.http, &state.sc, &token, &credentials).await
+        {
+            return Ok(soundcloud::sc_fetch(
+                &app, &state.http, &state.sc, &url, &token, &client_id, method, retry_body, content_type,
+            ).await);
+        }
+    }
+    Ok(result)
 }
 
 #[tauri::command(rename = "net-fetch")]
@@ -812,12 +833,15 @@ fn sc_save_likes_cache(data: Value) {
 }
 
 #[tauri::command(rename = "sc-download-track")]
-async fn sc_download_track(app: AppHandle, t: download::DownloadReq) -> Result<Value, String> {
+async fn sc_download_track(app: AppHandle, state: State<'_, AppState>, mut t: download::DownloadReq) -> Result<Value, String> {
     let Some(dir) = t.dir.as_deref().filter(|dir| !dir.is_empty()) else {
         return Ok(json!({ "error": "no_dir" }));
     };
-    if !app.state::<AppState>().media_folders.lock().is_ok_and(|paths| paths.contains(Path::new(dir))) {
+    if !state.media_folders.lock().is_ok_and(|paths| paths.contains(Path::new(dir))) {
         return Ok(json!({ "error": "no_dir" }));
+    }
+    if let Some(token) = t.token.as_mut() {
+        *token = state.sc.credentials(token, "").0;
     }
     Ok(download::sc_download_track(&app, t).await)
 }
