@@ -51,7 +51,7 @@ import { useListeningHistory } from './use-listening-history.js'
 import { ListeningHistory } from './listening-history.jsx'
 import { ListeningParty, partyLabels } from './listening-party.jsx'
 import { PartyPlayerLayout } from './party-player-layout.jsx'
-import { PARTY_PLAYER_EASE } from './party-player-motion.js'
+import { PARTY_PLAYER_EASE, sharedCoverFlightFrames } from './party-player-motion.js'
 import { PlayerLibraryShell } from './player-library-shell.jsx'
 import { PlayerSidebarResizer } from './player-sidebar-resizer.jsx'
 import { AboutEmblem } from './about-emblem.jsx'
@@ -461,7 +461,7 @@ function cleanLyricsCache(raw) {
     const list = Array.isArray(e.alts) ? e.alts : [e];
     const alts = list.map(cleanLyricsVariant).filter(Boolean);
     if (!alts.length) continue;
-    out[k] = { alts, at: Number(e.at) || 0 };
+    out[k] = { alts, at: Number(e.at) || 0, misses: Array.isArray(e.misses) ? cleanLyricsSources(e.misses) : [] };
   }
   return out;
 }
@@ -801,9 +801,8 @@ async function fetchLrclib(pairs, duration, deadline) {
   const expectedVersion = pairs[0].version;
   let best = null;
   let failure = null;
-  let replied = false;
   for (const request of requests) {
-    if (Date.now() >= deadline) break;
+    if (Date.now() >= deadline) { failure = new Error('budget'); break; }
     let records;
     try {
       const response = await netGet('https://lrclib.net/api/' + request, headers, Math.min(deadline, Date.now() + 2200));
@@ -811,10 +810,9 @@ async function fetchLrclib(pairs, duration, deadline) {
         failure = new Error('HTTP ' + response.status);
         break;
       }
-      if (response.status === 404) { replied = true; continue; }
+      if (response.status === 404) continue;
       if (response.status !== 200) throw new Error('HTTP ' + response.status);
       records = JSON.parse(response.body);
-      replied = true;
     } catch (error) {
       failure = error;
       continue;
@@ -840,7 +838,7 @@ async function fetchLrclib(pairs, duration, deadline) {
     if (best?.result.synced && best.rank >= 107) break;
   }
   if (best) return best.result;
-  if (failure && !replied) throw failure;
+  if (failure) throw failure;
   return null;
 }
 
@@ -850,19 +848,18 @@ async function fetchGenius(pairs, deadline) {
   queries.splice(3, 0, ...titleOnly.slice(0, 2));
   const candidates = new Map();
   const tried = new Set();
-  let replied = false;
   let failure = null;
   const readCandidate = async (id) => {
     tried.add(id);
-    return fetchGeniusLyrics(id, deadline);
+    try { return await fetchGeniusLyrics(id, deadline); }
+    catch (error) { failure = error; return null; }
   };
   for (const query of [...new Set([...queries, ...titleOnly])].slice(0, 9)) {
-    if (Date.now() >= deadline - 2000) break;
+    if (Date.now() >= deadline - 2000) { failure = new Error('budget'); break; }
     try {
       const response = await netGet('https://genius.com/api/search/multi?q=' + encodeURIComponent(query), undefined, deadline - 2000);
       if (response.status !== 200) throw new Error('HTTP ' + response.status);
       const sections = JSON.parse(response.body)?.response?.sections || [];
-      replied = true;
       for (const hit of sections.find(section => section.type === 'song')?.hits || []) {
         const song = hit.result;
         if (!song?.id || tried.has(song.id)) continue;
@@ -881,15 +878,16 @@ async function fetchGenius(pairs, deadline) {
     }
   }
   for (const [id] of [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 3)) {
-    if (Date.now() >= deadline) break;
+    if (Date.now() >= deadline) { failure = new Error('budget'); break; }
     const result = await readCandidate(id);
     if (result) return result;
   }
-  if (failure && !replied) throw failure;
+  if (failure) throw failure;
   return null;
 }
 
 async function fetchGeniusLyrics(id, deadline) {
+  let failure = null;
   /* 2. страница трека — рабочий путь. genius режет текст на НЕСКОЛЬКО
      контейнеров (по секциям: [Verse] / [Chorus] / [Bridge]), между ними
      лежат пустые плейсхолдеры для мобильной вёрстки. поэтому склеиваем
@@ -908,8 +906,8 @@ async function fetchGeniusLyrics(id, deadline) {
         if (chunk) txt += chunk + '\n';
       }
       if (txt.trim()) return { lines: parsePlainLyrics(txt), synced: false };
-    }
-  } catch {}
+    } else if (r.status !== 404) throw new Error('HTTP ' + r.status);
+  } catch (error) { failure = error; }
 
   /* 3. json — на случай если Genius вернёт lyrics в api без токена */
   try {
@@ -917,102 +915,65 @@ async function fetchGeniusLyrics(id, deadline) {
     if (r.status === 200) {
       const txt = JSON.parse(r.body)?.response?.song?.lyrics;
       if (txt?.trim()) return { lines: parsePlainLyrics(txt), synced: false };
-    }
-  } catch {}
+    } else if (r.status !== 404) throw new Error('HTTP ' + r.status);
+  } catch (error) { failure = error; }
+  if (failure) throw failure;
   return null;
 }
 
-const LYRICS_MISS = 'miss';
-
-async function fetchLyrics(track, order, query, allowTitleArtist, onTried, onFound) {
+async function fetchLyrics(track, order, query, allowTitleArtist, onReport) {
   const pairs = trackQueries(query.artist, query.title, allowTitleArtist, allowTitleArtist && !track.artistReal);
-  const tried = [];
-  if (!pairs.length || !order.length) return { status: 'empty', tried };
+  if (!pairs.length || !order.length) return { status:'empty', tried:[], pending:[] };
 
-  // Start both sources together, while keeping the configured display priority.
   const deadline = Date.now() + LYRICS_BUDGET_MS;
-  const sourceDeadline = deadline - 100;
-  const one = (id) => id === 'lrclib' ? fetchLrclib(pairs, track.duration, sourceDeadline)
-                    : id === 'genius' ? fetchGenius(pairs, sourceDeadline)
-                    : Promise.resolve(null);
-
-  const box = order.map(() => null);   /* null = ещё в полёте */
-  /* `onTried` зовётся на КАЖДЫЙ ответ сразу, а не когда до источника дошла
-     очередь в цикле ниже. Разница видна именно на медленном первом
-     источнике: второй уже ответил «нет трека», но спиннер на его плашке
-     крутился бы ещё весь бюджет — секунды ожидания впустую. Теперь плашка
-     гаснет в тот момент, когда источник действительно ответил. */
-  const inflight = order.map((id, i) => {
-    const p = Promise.resolve().then(() => one(id));
-    p.then(v => {
-      box[i] = { ok: true, v };
-      const got = !!(v && v.lines && v.lines.length);
-      onTried?.({ id, result: got ? 'ok' : LYRICS_MISS });
-      if (got) onFound?.({ source: id, lines: v.lines, synced: !!v.synced });
-    }, e => {
-      box[i] = { ok: false, e };
-      onTried?.({ id, result: 'error', why: String(e?.message || e) });
-    });
-    return p;
+  const reports = new Map();
+  const inflight = order.map(async id => {
+    let timer;
+    let report;
+    try {
+      const lookup = id === 'lrclib'
+        ? fetchLrclib(pairs, track.duration, deadline - 100)
+        : fetchGenius(pairs, deadline - 100);
+      const value = await Promise.race([
+        lookup,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('budget')), Math.max(0, deadline - Date.now()));
+        }),
+      ]);
+      report = value?.lines?.length
+        ? { id, result:'ok', variant:{ source:id, lines:value.lines, synced:!!value.synced } }
+        : { id, result:'miss' };
+    } catch (error) {
+      report = { id, result:'error', why:String(error?.message || error) };
+    } finally {
+      clearTimeout(timer);
+    }
+    reports.set(id, report);
+    onReport?.(report);
+    return report;
   });
 
-  /* Все найденные варианты, по приоритету. Первым идёт победитель, даже если
-     по порядку он не первый (такое бывает в ветке «бюджет вышел»): панель и
-     кеш считают `alts[0]` тем текстом, который показан по умолчанию.
-     Источники, которые ещё в полёте, сюда не попадают — их находки доедут
-     отдельным `onFound`. */
-  const altsFor = (src, v) => [
-    { source: src, lines: v.lines, synced: !!v.synced },
-    ...order.map((id, i) => {
-      const b = box[i];
-      if (id === src || !b || !b.ok || !b.v || !b.v.lines || !b.v.lines.length) return null;
-      return { source: id, lines: b.v.lines, synced: !!b.v.synced };
-    }).filter(Boolean),
-  ];
-
-  /* deadline считаем ДО гонки: если посчитать после, к бюджету прибавится
-     весь срок ожидания и он удвоится */
-  const left = () => Math.max(0, deadline - Date.now());
-  /* ОЖИДАНИЕ ТОЖЕ ОГРАНИЧЕНО бюджетом. Раньше проверка «вышли ли за бюджет»
-     стояла ПЕРЕД await, а сам await был без ограничения — а это и есть
-     «скелетон навечно»: genius с 4 вариантами это до 4×12с таймаута, lrclib
-     с 4 вариантами × 2 запроса — до 96с, и всё это время панель молчала.
-     Теперь КАЖДЫЙ await гоняется с остатком бюджета, и по исчерпании
-     берётся всё, что уже успели принести. */
-  const settle = (p, ms) => Promise.race([
-    p.then(v => ({ ok: true, v }), e => ({ ok: false, e })),
-    new Promise(res => setTimeout(() => res(null), ms)),
-  ]);
-
-  await settle(inflight[0], left());
-  for (let i = 0; i < order.length; i++) {
-    const id = order[i];
-    let s = box[i] || await settle(inflight[i], left());
-    if (!s) {
-      tried.push({ id, result: 'error', why: 'budget' });
-      continue;
-    }
-    if (s.ok) {
-      if (s.v && s.v.lines.length)
-        return { status: 'ready', ...s.v, source: id, tried, alts: altsFor(id, s.v) };
-      tried.push({ id, result: LYRICS_MISS });
-    } else {
-      const why = String(s.e?.message || s.e);
-      tried.push({ id, result: 'error', why });
-      console.warn('[lyrics]', id, why);
+  // Search concurrently, then use the first successful source in preference order.
+  for (const request of inflight) {
+    const { variant } = await request;
+    if (variant) {
+      const alts = order.map(id => reports.get(id)?.variant).filter(value => value && value.source !== variant.source);
+      return { status:'ready', ...variant, alts:[variant, ...alts],
+        tried:[...reports.values()], pending:order.filter(id => !reports.has(id)) };
     }
   }
-  /* бюджет кончился — но может остаться результат источника ПОЗЖЕ по
-     приоритету, который уже успел ответить (все промисы в полёте с самого
-     начала). берём лучший из пришедших, а не выбрасываем */
-  for (let i = 0; i < order.length; i++) {
-    const s = box[i];
-    if (s && s.ok && s.v && s.v.lines.length && !tried.some(x => x.id === order[i]))
-      return { status: 'ready', ...s.v, source: order[i], tried, alts: altsFor(order[i], s.v) };
-  }
-  /* если все ответили ошибкой, а не «нет трека» — это не miss */
-  const allError = tried.length > 0 && tried.every(x => x.result === 'error');
-  return { status: allError ? 'error' : 'empty', tried };
+  const tried = [...reports.values()];
+  return { status:tried.every(report => report.result === 'error') ? 'error' : 'empty', tried, pending:[] };
+}
+
+function lyricsSourceStatus(state, id) {
+  if (state?.status === 'ready' && state.source === id) return 'active';
+  if (state?.alts?.some(alt => alt.source === id)) return 'available';
+  if (state?.pending?.includes(id)) return 'searching';
+  const report = state?.tried?.find(entry => entry.id === id);
+  if (report?.result === 'ok') return 'found';
+  if (report?.result === 'error' && report.why === 'budget') return 'timeout';
+  return report?.result ?? 'unchecked';
 }
 
 /* ── кеш текста и ручной поиск ────────────────────────────────────────────── */
@@ -2051,7 +2012,14 @@ const STRINGS = {
     sec_lyrics:'Текст песен',
     sec_discord:'Discord',
     shuffle_all:'Случайно', shuffle_empty:'Нечего перемешивать',
-    lyrics_sources_sub:'Сверху вниз — в этом порядке ищется текст песни',
+    lyrics_sources_sub:'Поиск идёт одновременно. Верхний источник выбирается первым, если нашёл текст.',
+    lyrics_source_active:'Показывается', lyrics_source_cached:'Из кеша', lyrics_source_available:'Найден · выбрать',
+    lyrics_source_searching:'Ищет…', lyrics_source_found:'Найден', lyrics_source_miss:'Нет текста',
+    lyrics_source_error:'Ошибка', lyrics_source_timeout:'Тайм-аут', lyrics_source_unchecked:'Не проверялся',
+    lyrics_source_timed:'С таймкодами', lyrics_source_plain:'Без таймкодов',
+    lyrics_source_unknown:'Текст из кеша, источник неизвестен',
+    lyrics_partial_failure:'Часть источников не ответила',
+    lyrics_missing_query:'Укажи название трека для поиска',
     lyrics_off:'Выключенные', lyrics_synced:'синхронный',
     lyrics_up:'Выше по списку', lyrics_down:'Ниже по списку',
     lyrics_edit:'найти текст вручную',
@@ -2319,7 +2287,14 @@ const STRINGS = {
     sec_lyrics:'Lyrics',
     sec_discord:'Discord',
     shuffle_all:'Shuffle', shuffle_empty:'Nothing to shuffle',
-    lyrics_sources_sub:'Top to bottom - lyrics are searched in this order',
+    lyrics_sources_sub:'Sources search at the same time. The highest source with a match is selected first.',
+    lyrics_source_active:'Showing', lyrics_source_cached:'From cache', lyrics_source_available:'Found · switch',
+    lyrics_source_searching:'Searching…', lyrics_source_found:'Found', lyrics_source_miss:'No lyrics',
+    lyrics_source_error:'Error', lyrics_source_timeout:'Timed out', lyrics_source_unchecked:'Not checked',
+    lyrics_source_timed:'Timed lyrics', lyrics_source_plain:'Plain lyrics',
+    lyrics_source_unknown:'Cached lyrics, source unknown',
+    lyrics_partial_failure:'Some sources did not respond',
+    lyrics_missing_query:'Enter a track title to search',
     lyrics_off:'Turned off', lyrics_synced:'synced',
     lyrics_up:'Move up', lyrics_down:'Move down',
     lyrics_edit:'search for the lyrics by hand',
@@ -3303,7 +3278,7 @@ function PlaybackVolume({ volume, onChange, onLiveChange, label, vertical = fals
 /* double-buffer crossfade: новая обложка грузится скрытым слоем поверх старой,
    после load+decode плавно проявляется (0.45s), старая остаётся под ней до
    конца кроссфейда — тёмной вспышки и «пустого бокса» при смене трека нет */
-function CoverLayer({ url, onLoaded, onFailed, instant, isTop = true, ready = false, topReady = true }) {
+function CoverLayer({ url, onLoaded, onFailed, instant, isTop = true, ready = false, topReady = true, fitFrame }) {
   const reduced = useReducedMotion();
   /* кавер рисуется в canvas ПЛОСКИМ прямоугольником, без клипа по скруглению.
      скругление делает контейнер (border-radius + overflow:hidden). вторая
@@ -3316,6 +3291,15 @@ function CoverLayer({ url, onLoaded, onFailed, instant, isTop = true, ready = fa
   const draw = useCallback(() => {
     const cv = canvasRef.current, im = imgRef.current;
     if (!cv || !im || !im.naturalWidth) return;
+    if (fitFrame) {
+      // Preserve the source ratio. CSS crops this bitmap as the player frame
+      // changes, keeping the decoded image out of the resize loop.
+      const resolution = Math.min(1, 2048 / Math.max(im.naturalWidth, im.naturalHeight));
+      cv.width = Math.max(1, Math.round(im.naturalWidth * resolution));
+      cv.height = Math.max(1, Math.round(im.naturalHeight * resolution));
+      cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+      return;
+    }
     const dpr  = window.devicePixelRatio || 1;
     const rect = cv.getBoundingClientRect();
     const w = Math.max(1, Math.round(rect.width  * dpr));
@@ -3337,7 +3321,7 @@ function CoverLayer({ url, onLoaded, onFailed, instant, isTop = true, ready = fa
     const sc = Math.max(bw / im.naturalWidth, bh / im.naturalHeight);
     const dw = im.naturalWidth * sc, dh = im.naturalHeight * sc;
     ctx.drawImage(im, (w - dw) / 2, (h - dh) / 2, dw, dh);
-  }, []);
+  }, [fitFrame]);
 
   /* загрузка → decode → отрисовка → fade-in → ready */
   useEffect(() => {
@@ -3402,12 +3386,12 @@ function CoverLayer({ url, onLoaded, onFailed, instant, isTop = true, ready = fa
   /* перерисовка при ресайзе окна/контейнера (canvas фиксированного битмапа) */
   useEffect(() => {
     const cv = canvasRef.current;
-    if (!cv) return;
+    if (!cv || fitFrame) return;
     const ro = new ResizeObserver(() => draw());
     ro.observe(cv);
     window.addEventListener('resize', draw);
     return () => { ro.disconnect(); window.removeEventListener('resize', draw); };
-  }, [draw]);
+  }, [draw, fitFrame]);
 
   /* Положение слоя. Тут и живёт смена обложки в плеере.
      Только масштаб: поворот и подъём читались как дёрганье, а холст уже
@@ -3455,8 +3439,8 @@ function CoverLayer({ url, onLoaded, onFailed, instant, isTop = true, ready = fa
   }, [isTop, ready, topReady, instant, reduced]);
 
   return (
-    <canvas ref={canvasRef}
-      style={{position:'absolute',inset:0,width:'100%',height:'100%',display:'block',
+    <canvas ref={canvasRef} data-cover-ready={ready || undefined}
+      style={{position:'absolute',inset:0,width:'100%',height:'100%',display:'block', objectFit:fitFrame ? 'cover' : undefined,
         opacity: instant ? 1 : 0, transform:'none',
         /* ⚠️ instant — на экране hero-клона кроссфейд НЕ нужен и вреден.
            клон поверх уже показывает новую обложку; если дать нижним слоям дорисовки,
@@ -3501,7 +3485,7 @@ function CoverTint() {
   }}/>;
 }
 
-function AlbumArt({ track, instant, onReady, radius = 16 }) {
+function AlbumArt({ track, instant, onReady, radius = 16, fitFrame }) {
   const url = track?.coverUrl || null;
   const [layers, setLayers] = useState(() => (url ? [{ url, id: 0 }] : []));
   const nextLayerId = useRef(1);
@@ -3606,7 +3590,8 @@ function AlbumArt({ track, instant, onReady, radius = 16 }) {
 
   return (
     <div className="album-art" data-ready={layers.some(layer => layer.ready) || undefined} style={{
-      position:'relative', width:'100%', aspectRatio:'1', borderRadius:radius, overflow:'hidden', isolation:'isolate',
+      position:'relative', width:'100%', height:fitFrame ? '100%' : undefined, aspectRatio:'1',
+      borderRadius:radius, overflow:'hidden', isolation:'isolate',
       display:'flex', alignItems:'center', justifyContent:'center',
     }}>
       <img className="album-art-placeholder" src="../assets/note.png" alt=""
@@ -3614,7 +3599,7 @@ function AlbumArt({ track, instant, onReady, radius = 16 }) {
       <div className="album-art-image">
         {layers.map((l, i) => !l.failed && (
           <CoverLayer key={l.id} url={l.url} onLoaded={u => markLoaded(u, l.id)} onFailed={u => dropLayer(u, l.id)} instant={instant}
-            isTop={i === layers.length - 1} ready={!!l.ready} topReady={topReady}/>
+            isTop={i === layers.length - 1} ready={!!l.ready} topReady={topReady} fitFrame={fitFrame}/>
         ))}
         <CoverTint/>
       </div>
@@ -4009,13 +3994,8 @@ function TrackContextMenu({ menu, onClose, onCopyLink, onStartStation, canAddPl,
         position:'fixed', left: pos.x, top: pos.y,
         transformOrigin: 'top left',
         minWidth: 208,
-        background:'var(--pop-bg)',
-        /* backdrop-filter убран: при альфе 0.97 блюр визуально ничего не даёт
-           (просвечивает 3%), но создаёт backdrop-root — из-за него Chromium
-           пересчитывает блюр у всех элементов в нём, когда рядом появляется
-           анимированный контент. Он же раньше ломал position:fixed потомков.
-           Возврат блюра = шаг назад: 465мс висения панели и наезд сабменю. */
-        border:'1px solid rgba(255,255,255,0.035)',
+        background:'var(--popup-background)',
+        border:'1px solid var(--popup-border, rgba(255,255,255,0.035))',
         borderRadius:11, padding:4,
         boxShadow:'0 10px 28px rgba(0,0,0,0.42), 0 1px 4px rgba(0,0,0,0.22)',
         zIndex: 9998,
@@ -4078,15 +4058,7 @@ function TrackContextMenu({ menu, onClose, onCopyLink, onStartStation, canAddPl,
       </div>
     </motion.div>
 
-      {/* сабменю: пикер своих плейлистов. сосед меню в том же портале — не
-          потомок (backdrop-filter меню иначе сделал бы containing block для
-          position:fixed) и не наследует его variants (иначе каскад пунктов
-          перезапускается и соседние строки мигают).
-          backdrop-filter здесь убран намеренно: при 0.97 альфы блюр не виден,
-          но он заставляет Chromium пересчитывать блюр у МЕНЮ, а под ним
-          анимированный ambient glow плеера — отсюда рябь на панели.
-          Вход — короткий сдвиг без scale: scale с origin у края наезжал на
-          меню на 2px и тоже дёргал его край. */}
+      {/* Пикер плейлистов имеет свои координаты и анимацию в общем портале. */}
       <AnimatePresence>
         {plOpen && (
           <motion.div key="plPicker" ref={subRef}
@@ -4098,8 +4070,8 @@ function TrackContextMenu({ menu, onClose, onCopyLink, onStartStation, canAddPl,
             style={{
               position:'fixed', left: subPos?.x ?? -9999, top: subPos?.y ?? -9999,
               width: SUB_W,
-              background:'var(--pop-bg)',
-              border:'1px solid rgba(255,255,255,0.035)',
+              background:'var(--popup-background)',
+              border:'1px solid var(--popup-border, rgba(255,255,255,0.035))',
               borderRadius:11, padding:4,
               boxShadow:'0 10px 28px rgba(0,0,0,0.42), 0 1px 4px rgba(0,0,0,0.22)',
               zIndex: 9998,
@@ -4358,8 +4330,8 @@ function DownloadDialog({ track, scAuth, dir, onPickDir, onClose, onSaved }) {
             animate={{ scale: 1, y: 0, opacity: 1 }}
             exit={{ scale: 0.98, y: 6, opacity: 0, transition: { duration: 0.13, ease: [0.22, 1, 0.36, 1] } }}
             transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.7 }}
-            style={{ width: 384, background: 'var(--pop-bg)',
-              border: '1px solid rgba(255,255,255,0.055)', borderRadius: 14, padding: 16,
+            style={{ width: 384, background: 'var(--popup-background)',
+              border: '1px solid var(--popup-border, rgba(255,255,255,0.055))', borderRadius: 14, padding: 16,
               boxShadow: '0 24px 60px rgba(0,0,0,0.5)' }}>
 
             {/* трек: обложка + разобранные метаданные */}
@@ -4682,56 +4654,6 @@ function VirtualTrackList({ items, pinned, revealKey, activeId, loadingId, error
   );
 }
 
-/* ── SourceMark ────────────────────────────────────────────────────────────── */
-/* Индикатор источника текста песни: кружок «ищем» и красная точка «упал».
-   Оба меняют ширину плашки — и меняли её мгновенно: в момент, когда
-   источник отвечал, чип терял 12px и подпрыгивал, а соседние чипы уезжали
-   вместе с ним. Теперь ширина слота переезжает на transition, и размер
-   меняется плавно.
-
-   Ширина, а не scale: под transform текст растягивался бы — на 24px плашке
-   это видно. Здесь текст остаётся резким на каждом кадре.
-
-   Слот в разметке всегда: иначе на `busy→false` элемент просто вынимался бы
-   из дерева и анимировать было бы нечего. Поэтому он абсолютный внутри
-   слота, а не потоковый ребёнок flex — иначе ширина снова зависела бы от
-   содержимого. */
-function SourceMark({ busy, dead }) {
-  /* 7px под кружок, 4px под точку, 0 когда индикатора нет */
-  const w = busy ? 7 : dead ? 4 : 0;
-  return (
-    <span data-motion-position="" style={{
-      position:'relative', flexShrink:0,
-      width:w, height:7, marginRight: w ? 5 : 0,
-      transition:'width 0.26s cubic-bezier(0.22,1,0.36,1), margin-right 0.26s cubic-bezier(0.22,1,0.36,1)',
-    }}>
-      <span data-motion-spatial="" style={{
-        position:'absolute', left:0, top:'50%', width:4, height:4, marginTop:-2,
-        borderRadius:'50%', background:'rgba(255,80,60,0.7)',
-        opacity: dead ? 1 : 0,
-        transform: dead ? 'scale(1)' : 'scale(0.3)',
-        transition:'opacity 0.16s ease, transform 0.2s cubic-bezier(0.34,1.56,0.64,1)',
-      }}/>
-      {/* кружок: scale живёт на обёртке, потому что transform самого кружка
-          занимает анимация spin — инлайновый scale просто не применился бы
-          (тот же класс бага, что с :hover у .home-card в styles.css) */}
-      <span data-motion-spatial="" style={{
-        position:'absolute', left:0, top:'50%', width:7, height:7, marginTop:-3.5,
-        opacity: busy ? 1 : 0,
-        transform: busy ? 'scale(1)' : 'scale(0.3)',
-        transition:'opacity 0.16s ease, transform 0.2s cubic-bezier(0.34,1.56,0.64,1)',
-      }}>
-        <span style={{
-          display:'block', width:'100%', height:'100%', borderRadius:'50%',
-          boxSizing:'border-box',
-          border:'1px solid rgba(255,255,255,0.28)',
-          borderTopColor:'rgba(255,255,255,0.7)',
-          animation: busy ? 'spin 0.7s linear infinite' : 'none',
-        }}/>
-      </span>
-    </span>
-  );
-}
 
 /* ── LyricsPanel ──────────────────────────────────────────────────────────── */
 /* панель текста песни: перекрывает библиотеку в колонке 260px и уезжает
@@ -4942,6 +4864,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
   const lineRefs = useRef([]);
   const userScrollRef = useRef(0);
   const autoUntilRef  = useRef(0);
+  const previousScrollLine = useRef(-1);
   /* форма ручного поиска (карандаш). поля живут отдельно от `query`: пока
      идёт поиск по прошлой паре, набранное в них не должно меняться под рукой */
   const [editOpen, setEditOpen] = useState(false);
@@ -5095,7 +5018,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
       return;
     }
     const target = targetEl.getBoundingClientRect();
-    const targetRect = { left:target.left, top:target.top, size:target.width };
+    const targetRect = { left:target.left, top:target.top, size:target.width, height:target.height };
     if (reduced) {
       setFullscreenFlightReady(true);
       setFullscreenFlightStart(null);
@@ -5122,13 +5045,8 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
     };
     if (!el?.animate) { complete(); return; }
     const { startRect, targetRect } = sharedCoverMotion;
-    const dx = startRect.left - targetRect.left;
-    const dy = startRect.top - targetRect.top;
-    const scale = startRect.width / targetRect.size;
-    const animation = el.animate([
-      { transform:`translate3d(${dx}px, ${dy}px, 0) scale(${scale})` },
-      { transform:'translate3d(0, 0, 0) scale(1)' },
-    ], { duration:HERO_DUR_MS, easing:HERO_EASE, fill:'forwards' });
+    const animation = el.animate(sharedCoverFlightFrames(startRect, targetRect),
+      { duration:HERO_DUR_MS, easing:HERO_EASE, fill:'forwards' });
     animation.onfinish = complete;
     return () => { animation.onfinish = null; animation.cancel(); };
   }, [sharedCoverMotion]);
@@ -5151,7 +5069,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
       completeEntryCoverFlight(entryHero);
       return;
     }
-    const targetRect = { left:target.left, top:target.top, size:target.width };
+    const targetRect = { left:target.left, top:target.top, size:target.width, height:target.height };
     setSharedCoverMotion({
       kind:'player-entry', owner:entryHero, startRect:entryHero.startRect, targetRect,
     });
@@ -5165,13 +5083,8 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
       return;
     }
     const { startRect, targetRect } = sharedCoverMotion;
-    const dx = startRect.left - targetRect.left;
-    const dy = startRect.top - targetRect.top;
-    const scale = startRect.width / targetRect.size;
-    const animation = el.animate([
-      { transform:`translate3d(${dx}px, ${dy}px, 0) scale(${scale})` },
-      { transform:'translate3d(0, 0, 0) scale(1)' },
-    ], { duration:HERO_DUR_MS, easing:HERO_EASE, fill:'forwards' });
+    const animation = el.animate(sharedCoverFlightFrames(startRect, targetRect),
+      { duration:HERO_DUR_MS, easing:HERO_EASE, fill:'forwards' });
     onEntryCoverFlightStart?.();
     const complete = () => {
       if (animation.onfinish !== complete) return;
@@ -5211,13 +5124,8 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
       return;
     }
     const { startRect, targetRect } = sharedCoverMotion;
-    const dx = startRect.left - targetRect.left;
-    const dy = startRect.top - targetRect.top;
-    const scale = startRect.width / targetRect.size;
-    const animation = el.animate([
-      { transform:`translate3d(${dx}px, ${dy}px, 0) scale(${scale})` },
-      { transform:'translate3d(0, 0, 0) scale(1)' },
-    ], { duration:HERO_DUR_MS, easing:HERO_EASE, fill:'forwards' });
+    const animation = el.animate(sharedCoverFlightFrames(startRect, targetRect),
+      { duration:HERO_DUR_MS, easing:HERO_EASE, fill:'forwards' });
     const anchor = sharedCoverMotion.scrollAnchor;
     const originalTranslate = el.style.translate;
     let scrollFrame = 0;
@@ -5340,12 +5248,6 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
       info.style.visibility = visibility;
     };
   }, [fullscreenFlightStart, reduced, playerInfoRef]);
-  /* Тексты, между которыми можно переключаться: источники, которые реально
-     дали строки. Обычно один, но иногда оба — тогда плашки в шапке становятся
-     переключателем. Set, потому что проверка идёт у каждого чипа на каждом
-     рендере панели. */
-  const altIds = new Set((state?.status === 'ready' ? state.alts || [] : [])
-    .map(a => a.source).filter(Boolean));
 
   /* панель закрыли — форма ручного поиска уезжает вместе с ней, чтобы при
      следующем открытии не всплывала поверх нового трека */
@@ -5397,7 +5299,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
       ? lyricsSourceRef.current || lyricsFlightSource(list, active, lineRefs.current) : null;
     lyricsSourceRef.current = null;
     const line = source?.line?.isConnected ? source.line : active;
-    if (switching) stopSmoothScroll(list);
+    if (switching || openingCompact) stopSmoothScroll(list);
     if (switching || !previous || openingCompact) autoUntilRef.current = Date.now() + HERO_DUR_MS + 120;
 
     if (lyricsLinesHost.parentNode !== slot) slot.append(lyricsLinesHost);
@@ -5488,38 +5390,22 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
   useEffect(() => {
     const list = bodyRef.current;
     const line = lineRefs.current[activeLine];
-    if (!lyricsVisible || !list || lyricsFlightRef.current) return;
+    if (!lyricsVisible || !list) { previousScrollLine.current = -1; return; }
+    const firstLine = previousScrollLine.current < 0;
+    previousScrollLine.current = activeLine;
+    if (lyricsFlightRef.current) return;
     if (Date.now() - userScrollRef.current < 4000) return;
     autoUntilRef.current = Date.now() + 700;
     const top = Math.max(0, line ? line.offsetTop + line.offsetHeight / 2 - list.clientHeight / 2 : 0);
-    if (reduced) list.scrollTop = top;
+    if (reduced || (inline && !fullScreen && firstLine)) list.scrollTop = top;
     else smoothScroll(list, top, 520);
-  }, [activeLine, lyricsVisible, reduced, lines]);
+  }, [activeLine, lyricsVisible, reduced, lines, inline, fullScreen]);
 
   const onBodyScroll = useCallback(() => {
     if (Date.now() < autoUntilRef.current) return;  /* это наша автопрокрутка */
     userScrollRef.current = Date.now();
   }, []);
 
-  /* Один стиль на чип источника и на кнопки в шапке — по просьбе выключалка
-     должна быть того же размера, что и чипы. Раньше шапка была большой
-     плашкой «ТЕКСТ ПЕСНИ» с иконкой 26px, а источники жили отдельной полосой
-     внизу; теперь плашки нет, а чипы стоят на её месте. */
-  const CHIP = {
-    display:'flex', alignItems:'center', gap:5,
-    fontSize:'var(--fs-xs)', lineHeight:1,
-    padding:'5px 8px', borderRadius:7, height:24,
-    background:'rgba(255,255,255,0.035)',
-    border:'1px solid rgba(255,255,255,0.03)',
-    color:'rgba(255,255,255,0.22)',
-    boxSizing:'border-box',
-    /* Ответ источника меняет не только размер, но и цвет плашки (нашли
-       текст — она заливается акцентом), и цвет переключался мгновенно:
-       плашка не просто прыгала, а ещё и вспыхивала. Кнопки обновления и
-       карандаша переопределяют transition ниже по стилю, так что здесь
-       анимируется только чип источника. */
-    transition:'color 0.25s ease, background-color 0.25s ease, border-color 0.25s ease',
-  };
 
   /* поля формы карандаша. без рамок-разделителей, как и всё остальное:
      границу даёт сама подложка карточки */
@@ -5585,6 +5471,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
 
   const panel = (
     <div data-motion-spatial="" className="player-lyrics-panel" data-inline={inline || undefined}
+      data-has-lyrics={!!lines?.length || undefined}
       inert={!open || !inPlayer ? '' : undefined} style={{
       position:'absolute', inset:0, display:'flex', flexDirection:'column',
       opacity: open ? 1 : 0,
@@ -5596,117 +5483,37 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
       /* и всё равно visibility: закрытая панель невидима, но её кнопки внутри
          ставят pointerEvents:auto и продолжали ловить клики по списку рядом */
       visibility: inPlayer && open ? 'visible' : 'hidden',
-      transition: inline
-        ? reduced ? 'none' : 'opacity 200ms var(--ease-out) 45ms'
-        : open ? 'opacity 0.22s ease-out' : 'opacity 0.16s ease',
+      transition: inline ? 'none' : open ? 'opacity 0.22s ease-out' : 'opacity 0.16s ease',
     }}>
       <div className="player-lyrics-controls" data-editing={editOpen || undefined}>
-      <div className="player-lyrics-toolbar">
-        {enabled.map(s => {
-          const used  = state?.status === 'ready' && state.source === s.id;
-          const entry = state?.tried?.find(x => x.id === s.id);
-          const dead  = entry?.result === 'error';
-          const busy  = state?.status === 'loading' && !entry;
-          /* Источник ответил «у меня этого трека нет» — плашка уходит
-             совсем: в шапке остаётся только то, что действительно дало
-             текст. Ошибка («не ответил / упал») — другое дело: там красная
-             точка и причина в title, такую плашку прятать нельзя, иначе
-             пропадёт объяснение, почему текста нет. */
-          const gone  = entry?.result === LYRICS_MISS;
-          /* Оба источника могут найти текст: тогда плашка, которая сейчас НЕ
-             показана, работает переключателем между ними. У показанной клика
-             нет — она и так на экране, а вернуться можно щелчком по соседней. */
-          const pick  = altIds.has(s.id) && !used;
-          return (
-            <span key={s.id}
-              data-no-sidebar-drag=""
-              onClick={pick ? () => onPickSource?.(s.id) : undefined}
-              onMouseEnter={pick ? e => {
-                e.currentTarget.style.background = 'rgba(255,255,255,0.075)';
-                e.currentTarget.style.color = 'rgba(255,255,255,0.66)';
-              } : undefined}
-              onMouseLeave={pick ? e => {
-                e.currentTarget.style.background = CHIP.background;
-                e.currentTarget.style.color = CHIP.color;
-              } : undefined}
-              style={{
-              ...CHIP,
-              cursor: pick ? 'pointer' : 'default',
-              /* gap обнулён именно у чипа: отступ до подписи теперь задаёт
-                 сам слот индикатора (marginRight 5 только когда он виден).
-                 При gap:5 пустой слот всё равно раздвинул бы плашку на 5px,
-                 и в покое она была бы шире нужной. Кнопки рядом gap не
-                 используют — у них один ребёнок. */
-              gap:0,
-              /* Схлопывание в ноль. Через max-width, потому что width:auto не
-                 анимируется, а через display:none плашка исчезла бы рывком и
-                 сдвинула соседей. marginRight гасит gap контейнера, иначе на
-                 месте ушедшей плашки остаётся пустой зазор в 4px. */
-              maxWidth: gone ? 0 : 160,
-              marginRight: gone ? -4 : 0,
-              paddingLeft: gone ? 0 : 8,
-              paddingRight: gone ? 0 : 8,
-              opacity: gone ? 0 : 1,
-              overflow: 'hidden', whiteSpace: 'nowrap',
-              pointerEvents: gone ? 'none' : undefined,
-              color: used ? 'rgba(255,255,255,0.6)' : CHIP.color,
-              background: used ? 'rgba(var(--accent-rgb),0.1)' : CHIP.background,
-              border: used ? '1px solid rgba(var(--accent-rgb),0.28)' : CHIP.border,
-              /* рамка в ноль не сжимается: у border-box при max-width:0 ширина
-                 содержимого становится нулевой, а кайма остаётся 2px и висит
-                 вертикальной чёрточкой. поэтому гасим её цвет, а не ширину —
-                 цвет как раз анимируется и уходит вместе с плашкой. */
-              borderColor: gone ? 'transparent' : undefined,
-              borderWidth: gone ? 0 : 1,
-              transition:
-                'opacity 0.26s ease, max-width 0.34s cubic-bezier(0.22,1,0.36,1), '
-                + 'padding 0.34s cubic-bezier(0.22,1,0.36,1), margin-right 0.34s cubic-bezier(0.22,1,0.36,1), '
-                + 'color 0.25s ease, background-color 0.25s ease, border-color 0.25s ease',
-            }}>
-              <SourceMark busy={busy} dead={dead}/>
-              {s.label}
-            </span>
-          );
-        })}
-        <div style={{flex:1, minWidth:4}}/>
-        {synced && <button type="button" onClick={detached ? onOpenFullscreen : openFullscreen}
-          aria-label={t('lyrics_fullscreen')} style={{
-          ...CHIP, flexShrink:0, cursor:'pointer', justifyContent:'center',
-          color:'rgba(255,255,255,0.42)', transition:'background 0.18s, color 0.18s',
-        }} onMouseEnter={e => { e.currentTarget.style.background='rgba(255,255,255,0.09)'; e.currentTarget.style.color='white'; }}
-          onMouseLeave={e => { e.currentTarget.style.background=CHIP.background; e.currentTarget.style.color='rgba(255,255,255,0.42)'; }}>
-          <MotionIcon name="lyrics/fullscreen" size={12}/>
-        </button>}
-        {/* Обновление: иконка-стрелка по кругу, тот же приём, что у retry.
-            Кнопка работает в любом состоянии, а не только при ошибке —
-            на обычном «нашлось не то» перечитать нужно не меньше. */}
-        <button type="button" onClick={onRefresh} aria-label={t('lyrics_refresh')} style={{
-          ...CHIP, flexShrink:0, cursor:'pointer',
-          justifyContent:'center', color:'rgba(255,255,255,0.3)',
-          transition:'background 0.15s, color 0.15s',
-        }}
-          onMouseEnter={e => { e.currentTarget.style.background='rgba(255,255,255,0.08)'; e.currentTarget.style.color='rgba(255,255,255,0.75)'; }}
-          onMouseLeave={e => { e.currentTarget.style.background=CHIP.background; e.currentTarget.style.color='rgba(255,255,255,0.3)'; }}>
-          <MotionIcon name="lyrics/refresh" size={12}/>
-        </button>
-        {/* Карандаш: ручной поиск. Стоит там, где раньше была кнопка
-            «вернуться к трекам» — из панели чаще нужно переискать текст,
-            чем выйти из неё (выход остался на Escape и на кнопке textt). */}
-        <button type="button" onClick={openEditor} aria-label={t('lyrics_edit')} style={{
-          ...CHIP, flexShrink:0, cursor:'pointer',
-          justifyContent:'center',
-          color: editOpen ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.3)',
-          background: editOpen ? 'rgba(255,255,255,0.08)' : CHIP.background,
-          transition:'background 0.15s, color 0.15s',
-        }}
-          onMouseEnter={e => { e.currentTarget.style.background='rgba(255,255,255,0.08)'; e.currentTarget.style.color='rgba(255,255,255,0.75)'; }}
-          onMouseLeave={e => {
-            if (editOpen) return;   /* открытую форму не гасим под курсором */
-            e.currentTarget.style.background=CHIP.background; e.currentTarget.style.color='rgba(255,255,255,0.3)';
-          }}>
-          <MotionIcon name="lyrics/edit" size={12}/>
-        </button>
-      </div>
+        <div className="player-lyrics-sources" aria-live="polite">
+          {enabled.map(source => {
+            const status = lyricsSourceStatus(state, source.id);
+            const variant = state?.alts?.find(alt => alt.source === source.id);
+            const format = variant && t(variant.synced ? 'lyrics_source_timed' : 'lyrics_source_plain');
+            const caption = t(status === 'active' && state.cached ? 'lyrics_source_cached' : `lyrics_source_${status}`);
+            const content = <><span>{source.label}</span><small>{caption}</small></>;
+            const props = { className:'player-lyrics-source', 'data-status':status, title:format || undefined };
+            return status === 'available' ? (
+              <button key={source.id} type="button" {...props} data-no-sidebar-drag=""
+                aria-label={`${source.label} · ${caption}${format ? ` · ${format}` : ''}`}
+                onClick={() => onPickSource?.(source.id)}>{content}</button>
+            ) : <span key={source.id} {...props} aria-current={status === 'active' || undefined}>{content}</span>;
+          })}
+          {state?.status === 'ready' && !state.source && <small>{t('lyrics_source_unknown')}</small>}
+        </div>
+        <div className="player-lyrics-toolbar">
+          {synced && <button type="button" onClick={detached ? onOpenFullscreen : openFullscreen}
+            title={t('lyrics_fullscreen')} aria-label={t('lyrics_fullscreen')}>
+            <MotionIcon name="lyrics/fullscreen" size={12}/>
+          </button>}
+          <button type="button" onClick={onRefresh} title={t('lyrics_refresh')} aria-label={t('lyrics_refresh')}>
+            <MotionIcon name="lyrics/refresh" size={12}/>
+          </button>
+          <button type="button" onClick={openEditor} title={t('lyrics_edit')} aria-label={t('lyrics_edit')} aria-expanded={editOpen}>
+            <MotionIcon name="lyrics/edit" size={12}/>
+          </button>
+        </div>
       </div>
 
       {(fullScreen || fullscreenFlightStart?.direction === 'out') && synced && lines && createPortal(
@@ -5751,15 +5558,16 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
         aria-hidden="true" style={{
         ...(sharedCoverMotion && {
           left:sharedCoverMotion.targetRect.left, top:sharedCoverMotion.targetRect.top,
-          width:sharedCoverMotion.targetRect.size, height:sharedCoverMotion.targetRect.size,
-          transform:`translate3d(${sharedCoverMotion.startRect.left - sharedCoverMotion.targetRect.left}px, ${sharedCoverMotion.startRect.top - sharedCoverMotion.targetRect.top}px, 0) scale(${sharedCoverMotion.startRect.width / sharedCoverMotion.targetRect.size})`,
+          width:sharedCoverMotion.targetRect.size,
+          height:sharedCoverMotion.targetRect.height ?? sharedCoverMotion.targetRect.size,
+          ...sharedCoverFlightFrames(sharedCoverMotion.startRect, sharedCoverMotion.targetRect)[0],
           zIndex:sharedCoverMotion.kind === 'fullscreen' ? 10001 : sharedCoverMotion.kind === 'player-exit' ? 960 : 2,
         }),
         visibility:showSharedCover ? 'visible' : 'hidden',
         opacity:showSharedCover ? 1 : 0,
         overflow:'hidden', borderRadius:sharedCoverMotion?.kind === 'player-exit' ? sharedCoverMotion.targetRadius : 16,
       }}>
-        <AlbumArt track={coverTrack} isPlaying={isPlaying} instant={coverInstant}
+        <AlbumArt track={coverTrack} isPlaying={isPlaying} instant={coverInstant} fitFrame
           radius={sharedCoverMotion?.kind === 'player-exit' ? sharedCoverMotion.targetRadius : 16}
           onReady={handleSharedCoverReady}/>
       </div>, sharedCoverHost)}
@@ -5772,12 +5580,13 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
           {/* клик мимо формы закрывает её — иначе карточка висела бы поверх
               текста, пока её не закроют карандашом ещё раз */}
           <div data-no-sidebar-drag="" onClick={() => setEditOpen(false)} style={{position:'absolute', inset:0, zIndex:5}}/>
+          <div className="lyrics-editor-anchor">
           <div style={{
-            position:'absolute', top:38, right:10, left:10, zIndex:6,
+            position:'absolute', top:0, right:10, left:10, zIndex:6,
             display:'flex', flexDirection:'column', gap:6,
-            background:'var(--pop-bg)',
+            background:'var(--popup-background)',
             borderRadius:11, padding:'9px 9px 8px',
-            boxShadow:'0 14px 40px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.05)',
+            boxShadow:'0 14px 40px rgba(0,0,0,0.6), 0 0 0 1px var(--popup-border, rgba(255,255,255,0.05))',
             animation:'setIn 0.2s cubic-bezier(0.22,1,0.36,1)',
           }}>
             <input autoFocus value={qArtist} onChange={e => setQArtist(e.target.value)}
@@ -5808,6 +5617,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
                 >{t('lyrics_edit_unpin')}</div>
               )}
             </div>
+          </div>
           </div>
         </>
       )}
@@ -5858,14 +5668,10 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
             <div style={{fontSize:'var(--fs-xs)', color:'rgba(255,255,255,0.2)', lineHeight:1.5}}>
               {!enabled.length ? t('lyrics_all_off')
                 : state.status === 'error' ? t('lyrics_err_sub')
+                : !state.tried?.length ? t('lyrics_missing_query')
+                : state.tried.some(entry => entry.result === 'error') ? t('lyrics_partial_failure')
                 : t('lyrics_notfound_sub')}
             </div>
-            {state.status === 'error' && state.tried?.some(x => x.why) && (
-              <div style={{
-                fontSize:'var(--fs-xs)', color:'rgba(255,80,60,0.55)', lineHeight:1.45,
-                maxWidth:'100%', wordBreak:'break-word',
-              }}>{state.tried.filter(x => x.why).map(x => `${x.id}: ${x.why}`).join(' · ')}</div>
-            )}
             <div onClick={onRetry} style={{
               marginTop:4, fontSize:'var(--fs-xs)', fontWeight:500, cursor:'pointer',
               color:'rgba(255,255,255,0.4)', background:'rgba(255,255,255,0.055)',
@@ -9675,8 +9481,8 @@ const PlaylistEditor = React.forwardRef(function PlaylistEditor({ visible, playl
               exit={{scale:0.98, y:6, opacity:0, transition:{duration:0.13, ease:[0.22,1,0.36,1]}}}
               transition={{type:'spring', stiffness:420, damping:32, mass:0.7}}
               style={{width:272,
-                background:'var(--pop-bg)',
-                border:'1px solid rgba(255,255,255,0.055)', borderRadius:11,
+                background:'var(--popup-background)',
+                border:'1px solid var(--popup-border, rgba(255,255,255,0.055))', borderRadius:11,
                 padding:'16px 12px 12px', transformOrigin:'center',
                 boxShadow:'0 16px 44px rgba(0,0,0,0.6), 0 2px 8px rgba(0,0,0,0.32)'}}>
               <div style={{padding:'0 4px'}}>
@@ -11286,6 +11092,7 @@ function App() {
   /* null = настройки ещё не прочитаны (см. эффект включения rpc ниже) */
   const [rpcWanted, setRpcWanted] = useState(null);
   const [startupReady, setStartupReady] = useState(false);
+  const [startupFinished, setStartupFinished] = useState(false);
   const [appliedWindowEffect, setAppliedWindowEffect] = useState('off');
   const [startupMaterialReady, setStartupMaterialReady] = useState(false);
   const windowEffectRequest = useRef(Promise.resolve());
@@ -11482,9 +11289,7 @@ function App() {
       ? `color-mix(in srgb, ${THEME_DEFAULT.bgColor} 88%, var(--accent))`
       : bgMode === 'gradient' ? mixHex(t.bgColor, t.bgColor2)
         : solid;
-    /* Небольшая альфа пропускает фон темы и DWM-материал под Mica, не
-       добавляя второго blur-слоя поверх системного эффекта. */
-    st.setProperty('--pop-bg', `color-mix(in srgb, ${popBgColor} 72%, transparent)`);
+    st.setProperty('--pop-bg', `color-mix(in oklch, ${popBgColor} 32%, var(--pop-surface))`);
     st.setProperty('--radius', `${t.radius}px`);
     /* Второй цвет полоски прогресса (см. #accent-fill в styles.css) отдельного
        класса не требует: правый край градиента ссылается на --accent2-rgb с
@@ -11809,7 +11614,7 @@ function App() {
       if (reloading) return;
       reloading = true;
       await flush();
-      window.location.reload();
+      event.detail();
     };
     window.addEventListener('beforeunload', flush);
     window.addEventListener('sewer:reload-request', reload);
@@ -11825,7 +11630,13 @@ function App() {
     try { window.electronAPI.setLoginItem?.(settings.startWithWindows); } catch {}
   }, [settingsLoaded, settings.startWithWindows]);
 
-  // Заставка начинает движение, когда тема и материал окна уже применены.
+  useEffect(() => {
+    const finish = () => setStartupFinished(true);
+    window.addEventListener('sewer:startup-finished', finish);
+    if (document.getElementById('startup-splash')?.dataset.finished) finish();
+    return () => window.removeEventListener('sewer:startup-finished', finish);
+  }, []);
+  // При обычном запуске это начинает ролик, при Ctrl+R завершает передачу темы.
   useEffect(() => {
     if (!startupReady || !startupMaterialReady) return;
     const id = requestAnimationFrame(() => window.dispatchEvent(new Event('sewer:startup-ready')));
@@ -13722,7 +13533,7 @@ function App() {
   const showAcrylic = installedVersion === ACRYLIC_RELEASE && !settings.acrylicNoticeSeen;
   const hasInstalledReleaseNotes = typeof releaseNotes?.version === 'string'
     && releaseNotes.version.replace(/^v/, '') === installedVersion;
-  const showWhatsNew = startupReady && settingsLoaded && appUpdate.enabled && !!installedVersion
+  const showWhatsNew = startupFinished && settingsLoaded && appUpdate.enabled && !!installedVersion
     && (showStudioV2 || showAcrylic || hasInstalledReleaseNotes);
   const dismissWhatsNew = (tryFeature = false) => {
     setSettings(s => ({ ...s, pendingReleaseNotes:null,
@@ -13742,7 +13553,7 @@ function App() {
     }
   };
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState(null);
-  const showUpdateDialog = !showWhatsNew && startupReady && settingsLoaded && appUpdate.availableVersion
+  const showUpdateDialog = !showWhatsNew && startupFinished && settingsLoaded && appUpdate.availableVersion
     && appUpdate.availableVersion !== dismissedUpdateVersion;
   function handleSearchResultsLoaded(newTracks, kind, key, replace = false) {
     const origin = scPlaybackOriginRef.current;
@@ -15196,8 +15007,9 @@ function App() {
     setLibScrollTrigger(value => value + 1);
   };
 
-  const handleToggleLyrics = () => {
+  const handleToggleLyrics = event => {
     if (!lyricsOpen && settings.lyricsPlacement === 'window') { toggleExternalPanel('lyrics'); return; }
+    if (inlineLyrics) setPartyInstant(event.detail === 0);
     const next = !lyricsOpen;
     setLyricsOpen(next);
     /* обе панели живут в одной колонке: вторая открытая накрыла бы первую */
@@ -15231,24 +15043,36 @@ function App() {
     if (view !== 'player' || !playerVisible || externalPanelRequest.current) return;
     const previous = playerPanelsSnapshot.current;
     const hasExternal = Object.values(externalOpen).some(Boolean);
-    if (!previous && libCollapsed && !partyOpen && !lyricsOpen && !fxOpen && !queueOpen && !hasExternal) return;
-
-    const saved = previous ?? { libCollapsed, partyOpen, lyricsOpen, fxOpen, queueOpen, external:[] };
-    playerPanelsSnapshot.current = previous ? null : saved;
+    const hide = !sidebarCollapsed || partyOpen || queueOpen || hasExternal;
     setPartyInstant(false);
     setQueueInstant(false);
-    setLibCollapsed(previous ? saved.libCollapsed : true);
-    setPartyOpen(previous ? saved.partyOpen : false);
-    setLyricsOpen(previous ? saved.lyricsOpen : false);
-    setFxOpen(previous ? saved.fxOpen : false);
-    setQueueOpen(previous ? saved.queueOpen : false);
+    if (hide) {
+      playerPanelsSnapshot.current = {
+        libCollapsed, partyOpen, lyricsInSidebar, lyricsPlacement:settings.lyricsPlacement, fxOpen, queueOpen, external:[],
+      };
+      setLibCollapsed(true);
+      setPartyOpen(false);
+      if (lyricsInSidebar) setLyricsOpen(false);
+      setFxOpen(false);
+      setQueueOpen(false);
+    } else {
+      playerPanelsSnapshot.current = null;
+      setLibCollapsed(previous?.libCollapsed ?? false);
+      if (previous?.partyOpen && settings.partyPlacement !== 'window') setPartyOpen(true);
+      if (previous?.lyricsInSidebar && previous.lyricsPlacement === settings.lyricsPlacement) setLyricsOpen(true);
+      if (previous?.fxOpen && fxPlacement === 'sidebar') setFxOpen(true);
+      if (previous?.queueOpen) setQueueOpen(true);
+    }
 
-    if (previous ? !saved.external.length : !hasExternal) return;
-    externalPanelRequest.current = window.electronAPI.setExternalPanelsVisibility(!!previous, saved.external)
+    const external = hide ? [] : previous?.external.filter(kind => (
+      kind === 'equalizer' ? fxPlacement : settings[`${kind}Placement`]
+    ) === 'window') ?? [];
+    if (hide ? !hasExternal : !external.length) return;
+    externalPanelRequest.current = window.electronAPI.setExternalPanelsVisibility(!hide, external)
       .then(kinds => {
-        if (!previous) saved.external = kinds;
+        if (hide) playerPanelsSnapshot.current.external = kinds;
         if (kinds.length) {
-          setExternalOpen(current => ({ ...current, ...Object.fromEntries(kinds.map(kind => [kind, !!previous])) }));
+          setExternalOpen(current => ({ ...current, ...Object.fromEntries(kinds.map(kind => [kind, !hide])) }));
         }
       })
       .catch(() => showToast(t('panel_error')))
@@ -15281,10 +15105,14 @@ function App() {
      о котором не надо вспоминать. Тот же приём, что у TrackContextMenu */
   useEffect(() => {
     if (!lyricsOpen) return;
-    const onKey = e => { if (e.key === 'Escape') setLyricsOpen(false); };
+    const onKey = e => {
+      if (e.key !== 'Escape') return;
+      if (inlineLyrics) setPartyInstant(true);
+      setLyricsOpen(false);
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [lyricsOpen]);
+  }, [lyricsOpen, inlineLyrics]);
 
   /* Что ищем в источниках для текущего трека: ручная пара из карандаша, если
      она закреплена за треком, иначе метаданные файла. `lyricsPinned` заодно
@@ -15308,87 +15136,67 @@ function App() {
   useEffect(() => {
     if (!lyricsRequested) return;
     const req = ++lyricsReqRef.current;
-    const order = cleanLyricsSources(settingsRef.current?.lyricsSources);
+    const order = cleanLyricsSources(settings.lyricsSources);
     lyricLine.set(-1);
-    /* выбранный кликом по плашке источник относится к прошлому тексту */
     setLyricsAlt(null);
-    /* Кеш проверяем ПЕРВЫМ, до проверки источников: найденный текст лежит
-       локально, и открытие панели с ним не должно зависеть от сети вовсе.
-       Никакого «ищем текст…», никакого запроса — на этом и держится
-       «открылся сразу». Обход кеша есть только у «найти заново» и у ручного
-       поиска (lyricsBypassRef). */
     const skipCache = lyricsBypassRef.current;
     lyricsBypassRef.current = false;
     const queryKey = lyricsQueryKey(lyricsQuery.artist, lyricsQuery.title);
     const key = JSON.stringify([2, queryKey, Math.round(track.duration || 0), lyricsAllowTitleArtist, !!track.artistReal]);
-    const hit = skipCache ? null : settingsRef.current?.lyricsCache?.[key];
-    if (hit?.alts?.length) {
-      /* вариантов может быть два — оба кладём в состояние, чтобы
-         переключатель в шапке работал и на кеше */
-      const [first] = hit.alts;
-      setLyrics({
-        status: 'ready', lines: first.lines, synced: !!first.synced,
-        source: first.source, tried: [], alts: hit.alts,
-      });
-      return;
-    }
-    if (!order.length) { setLyrics({ status: 'empty', tried: [] }); return; }
-    setLyrics({ status: 'loading', tried: [] });
-    /* Отчёт по источникам приходит по мере их ответов: плашка источника
-       гаснет сразу, как он ответил, а не когда весь поиск закончится.
-       Дописываем и в готовое состояние тоже: пока источник отвечал, панель уже
-       могла получить текст от другого, и его плашка иначе осталась бы висеть
-       серой — как будто источника и не спрашивали. `lines` при этом не
-       трогаем, поэтому волна появления от такой дописи не перезапускается. */
-    const onTried = entry => {
-      if (req !== lyricsReqRef.current) return;
-      setLyrics(prev => {
-        if (!prev) return prev;
-        if (prev.status !== 'loading' && prev.status !== 'ready') return prev;
-        if ((prev.tried || []).some(x => x.id === entry.id)) return prev;
-        return { ...prev, tried: [...(prev.tried || []), entry] };
-      });
+
+    const cachedState = entry => {
+      if (!entry?.alts?.length || !order.length) return null;
+      const available = order.map(id => entry.alts.find(alt => alt.source === id)).filter(Boolean);
+      const alts = available.length ? available : entry.alts.filter(alt => !alt.source);
+      if (!alts.length) return null;
+      const tried = (entry.misses ?? []).filter(id => order.includes(id)).map(id => ({ id, result:'miss' }));
+      return { status:'ready', ...alts[0], tried, alts, pending:[], cached:true };
     };
-    /* Второй источник нашёл свой текст уже после того, как панель показала
-       первый. Дописываем его и в состояние (отсюда берётся переключатель), и
-       в кеш — иначе на следующем открытии переключаться было бы не с чем. */
-    const onFound = v => {
-      if (req !== lyricsReqRef.current) return;
-      setLyrics(prev => {
-        if (!prev || prev.status !== 'ready') return prev;  /* ещё грузим — доедет в alts ответа */
-        const old = prev.alts || [];
-        if (old.some(a => a.source === v.source)) return prev;
-        return { ...prev, alts: [...old, v] };
-      });
-      setSettings(s => {
-        const cur = s.lyricsCache?.[key];
-        if (!cur || cur.alts?.some(a => a.source === v.source)) return s;
-        return { ...s, lyricsCache: {
-          ...s.lyricsCache,
-          [key]: { ...cur, alts: [...(cur.alts || []), v] },
-        }};
-      });
+    const cached = !skipCache && cachedState(settingsRef.current?.lyricsCache?.[key]);
+    if (cached) { setLyrics(cached); return; }
+    if (!order.length) { setLyrics({ status:'empty', tried:[], pending:[] }); return; }
+
+    setLyrics({ status:'loading', tried:[], pending:order });
+    const reports = new Map();
+    let winner;
+    const getResults = () => {
+      const tried = [...reports.values()].map(({ variant, ...report }) => report);
+      const alts = winner
+        ? [winner, ...order.filter(id => id !== winner.source).map(id => reports.get(id)?.variant).filter(Boolean)]
+        : [];
+      return { tried, alts, pending:order.filter(id => !reports.has(id)) };
     };
-    fetchLyrics(track, order, lyricsQuery, lyricsAllowTitleArtist, onTried, onFound).then(r => {
+    const save = ({ tried, alts }) => {
+      if (!alts.length) return;
+      const misses = tried.filter(report => report.result === 'miss').map(report => report.id);
+      setSettings(s => ({ ...s, lyricsCache:putLyricsCache(s.lyricsCache, key, { alts, misses, at:Date.now() }) }));
+    };
+    const onReport = report => {
       if (req !== lyricsReqRef.current) return;
-      const legacy = !skipCache && r.status === 'error' && settingsRef.current?.lyricsCache?.[queryKey];
-      if (legacy?.alts?.length) {
-        setLyrics({ ...r, ...legacy.alts[0], status: 'ready', alts: legacy.alts });
-        return;
+      reports.set(report.id, report);
+      const results = getResults();
+      setLyrics(prev => prev && { ...prev, ...results });
+      if (winner && report.result !== 'error') save(results);
+    };
+
+    fetchLyrics(track, order, lyricsQuery, lyricsAllowTitleArtist, onReport).then(result => {
+      if (req !== lyricsReqRef.current) return;
+      if (result.status === 'ready') winner = result.alts[0];
+      const results = getResults();
+      if (!winner && result.status === 'error' && !skipCache) {
+        const legacy = cachedState(settingsRef.current?.lyricsCache?.[queryKey]);
+        if (legacy) { setLyrics({ ...legacy, tried:results.tried }); return; }
       }
-      setLyrics(r);
-      if (r.status !== 'ready' || !r.lines?.length) return;
-      /* Найденный текст сохраняется в настройках вместе с вариантами источников. */
-      setSettings(s => ({ ...s, lyricsCache: putLyricsCache(s.lyricsCache, key, {
-        alts: r.alts || [{ source: r.source, lines: r.lines, synced: !!r.synced }],
-        at: Date.now(),
-      })}));
-    }).catch(e => {
+      setLyrics({ ...result, ...results, pending:winner ? results.pending : [] });
+      save(results);
+    }).catch(error => {
       if (req !== lyricsReqRef.current) return;
-      console.warn('[lyrics] fetch failed', e);
-      setLyrics({ status: 'error', tried: [], why: String(e?.message || e) });
+      console.warn('[lyrics] fetch failed', error);
+      setLyrics({ status:'error', tried:order.map(id => ({ id, result:'error' })), pending:[] });
     });
-  }, [lyricsRequested, track.id, track.title, track.duration, lyricsNonce, lyricsQuery.artist, lyricsQuery.title, lyricsAllowTitleArtist, track.artistReal]);
+    return () => { if (req === lyricsReqRef.current) lyricsReqRef.current++; };
+  }, [lyricsRequested, track.id, track.title, track.duration, settings.lyricsSources, lyricsNonce,
+    lyricsQuery.artist, lyricsQuery.title, lyricsAllowTitleArtist, track.artistReal]);
 
   /* Перечитать текст. Тот же `lyricsNonce`, что у кнопки «попробовать
      снова»: побочный эффект ровно тот же — эффект выше видит новое значение
@@ -16151,7 +15959,7 @@ function App() {
                       </div>
                     ) : (
                       <>
-                        <div className="player-info-artist" data-lyrics-meta-anchor="artist" data-party-motion={lyricsInPlayer ? undefined : 'artist'}>
+                        <div className="player-info-artist" data-lyrics-meta-anchor="artist" data-party-motion="artist">
                           {playerArtistParts
                             ? playerArtistParts.map(({ name, sep }, i) => {
                                 const isUploader = playerDisplayTrack.uploaderUsername
@@ -16180,7 +15988,7 @@ function App() {
                               }}
                               onBlur={() => { if (!editCancelRef.current) commitEdit(); editCancelRef.current = false; }}/>
                           ) : (
-                            <button type="button" className="player-track-title" data-party-motion={lyricsInPlayer ? undefined : 'title'}
+                            <button type="button" className="player-track-title" data-party-motion="title"
                               aria-label={`${t('player_find_track')} · ${playerTitle}`}
                               onClick={event => { if (event.shiftKey) startPlayerTitleEdit(); else revealPlayerTrack(); }}>
                               {playerTitle}
@@ -16634,8 +16442,8 @@ function App() {
                 position:'absolute', bottom:26, left:'50%',
                 translate:'-50% 0',
                 display:'flex', alignItems:'center', gap:8,
-                background:'var(--pop-bg)',
-                border:'1px solid rgba(255,255,255,0.055)',
+                background:'var(--popup-background)',
+                border:'1px solid var(--popup-border, rgba(255,255,255,0.055))',
                 borderRadius:11, padding:'7px 13px',
                 boxShadow:'0 16px 44px rgba(0,0,0,0.6), 0 2px 8px rgba(0,0,0,0.32)',
                 fontSize: 'var(--fs-sm)', color:'rgba(255,255,255,0.72)',

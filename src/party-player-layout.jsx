@@ -31,7 +31,7 @@ export class PartyLayout extends React.Component {
       }
       animatePartyPlayer(snapshot, this.root.current, {
         ...this.props,
-        instant:this.props.instant && (!lyricsChanged || roomChanged || libraryChanged || dockChanged),
+        lyricsChanged,
         roomChanged,
         libraryChanged:libraryChanged || dockChanged,
         dockChanged,

@@ -6,6 +6,7 @@ import { isFineHover } from '../src/motion-lifecycle.js';
 import { sliderFraction } from '../src/slider.js';
 import { loadSoundCloudWaveform, makeSoundCloudWaveformPath } from '../src/use-soundcloud-waveform.js';
 import { lyricsListFlight } from '../src/lyrics-transition.js';
+import { sharedCoverFlightFrames } from '../src/party-player-motion.js';
 import { hookHarness, animationElement, fakeClock, findNode } from './motion-harness.mjs';
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
@@ -120,15 +121,15 @@ function sharedCoverHarness(overrides = {}) {
   assert.ok(begin > 0 && end > begin);
   const cover = animationElement(), events = [], clock = fakeClock();
   const track = { id: 1, coverUrl: 'cover' };
-  const entry = { track, startRect: { left: 10, top: 15, width: 100 } };
-  const exit = { track, startRect: { left: 120, top: 70, width: 300 },
+  const entry = { track, startRect: { left: 10, top: 15, width: 100, height: 100 } };
+  const exit = { track, startRect: { left: 120, top: 70, width: 300, height: 300 },
     targetRect: { left: 10, top: 15, size: 100 } };
   const state = { coverTrack:track, coverKey:'1:cover', readyCoverKey:'1:cover', inPlayer:true,
     entryHero:entry, exitHero:null, reduced:false, sharedCoverMotion:null, ...overrides };
   const harness = hookHarness('export function Setup({ coverTrack, coverKey, readyCoverKey, inPlayer, entryHero, exitHero, reduced, sharedCoverMotion }) {'
     + normalized.slice(begin, end) + '}', {}, {
     fullScreen:false, fullscreenFlightStart:null, sharedCoverRef:{ current:cover },
-    HERO_DUR_MS:430, HERO_EASE:options.easing,
+    HERO_DUR_MS:430, HERO_EASE:options.easing, sharedCoverFlightFrames,
     setSharedCoverMotion: value => { state.sharedCoverMotion = typeof value === 'function' ? value(state.sharedCoverMotion) : value; },
     onEntryCoverFlightStart: () => events.push('entry-start'),
     onEntryCoverFlightComplete: () => events.push('entry-complete'),

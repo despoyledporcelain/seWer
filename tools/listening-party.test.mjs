@@ -6,7 +6,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { transformSync } from 'esbuild';
 import * as model from '../src/listening-party.js';
-import { snapshotPartyPlayer, animatePartyPlayer, cancelPartyPlayerMotion, PARTY_PLAYER_EASE } from '../src/party-player-motion.js';
+import { snapshotPartyPlayer, animatePartyPlayer, cancelPartyPlayerMotion, sharedCoverFlightFrames, PARTY_PLAYER_EASE } from '../src/party-player-motion.js';
 
 const { initialPartyState, partyReducer, cleanPartyCode, validPartyCode, sharedPartyTrack } = model;
 const source = readFileSync(new URL('../src/listening-party.jsx', import.meta.url), 'utf8');
@@ -92,6 +92,7 @@ class MotionElement {
       ? { left: 0, top: 0, width: 0, height: 0 } : { ...this.rect };
   }
   getAttribute() { return this.kind; }
+  querySelector() { return null; }
   animate(frames, options) {
     // Browser cancel events are queued, not delivered inside cancel().
     const animation = { cancel() { this.cancelled = true; } };
@@ -115,13 +116,14 @@ function motionScene() {
   root.querySelector = selector => {
     if (selector === '#player-album-art') return artSlot;
     if (selector === '[data-party-shared-art]') return art;
+    if (selector === '.player-metadata > .player-info') return info;
     if (selector === '.player-library-shell') return null;
     assert.equal(selector, '.party-sidebar'); return sidebar;
   };
   root.contains = element => root.targets.includes(element) || element === sidebar;
   const library = { getAnimations: () => [] };
   root.ownerDocument = {
-    defaultView: { getComputedStyle: element => ({ opacity: String(element.opacity) }) },
+    defaultView: { getComputedStyle: element => ({ opacity: String(element.opacity), visibility:element.visibility ?? 'visible' }) },
     querySelector(selector) {
       assert.equal(selector, '[data-player-library-panel]'); return library;
     },
@@ -273,14 +275,30 @@ test('the pre-commit layout snapshot handles room switches, avoids hero flights 
   assert.equal(layout.getSnapshotBeforeUpdate(layout.props), null);
   assert.equal(layout.getSnapshotBeforeUpdate({ ...previous, enabled: false }), null);
   const lyricsScene = motionScene();
-  const withLyrics = new PartyLayout({ open:false, inlineLyrics:true, enabled:true, instant:true });
+  const lyrics = new MotionElement(lyricsScene.info.rect);
+  const select = lyricsScene.root.querySelector;
+  lyricsScene.root.querySelector = selector => {
+    if (selector === '.player-inline-lyrics-slot .player-lyrics-panel') return lyrics;
+    return select(selector);
+  };
+  const withLyrics = new PartyLayout({ open:false, inlineLyrics:true, enabled:true, instant:false });
   withLyrics.root.current = lyricsScene.root;
   const withoutLyrics = { ...withLyrics.props, inlineLyrics:false };
   const beforeLyrics = withLyrics.getSnapshotBeforeUpdate(withoutLyrics);
   lyricsScene.open();
+  lyricsScene.info.visibility = 'hidden';
   withLyrics.componentDidUpdate(withoutLyrics, null, beforeLyrics);
   assert.equal(lyricsScene.art.calls.length, 1);
+  assert.equal(lyricsScene.info.calls.length, 0);
+  assert.deepEqual(lyrics.calls[0].frames, [{ opacity:0 }, { opacity:1 }]);
   assert.equal(lyricsScene.sidebar.calls.length, 0);
+  const opened = withLyrics.props;
+  withLyrics.props = withoutLyrics;
+  const beforeClosing = withLyrics.getSnapshotBeforeUpdate(opened);
+  lyricsScene.info.visibility = 'visible';
+  withLyrics.componentDidUpdate(opened, null, beforeClosing);
+  assert.equal(lyrics.calls[0].animation.cancelled, true);
+  assert.deepEqual(lyricsScene.info.calls[0].frames, [{ opacity:0 }, { opacity:1 }]);
   withLyrics.componentWillUnmount();
   for (const open of [true, false]) for (const libraryCollapsed of [true, false]) {
     const state = new PartyLayout({ open, libraryCollapsed, enabled:true });
@@ -297,6 +315,74 @@ test('the pre-commit layout snapshot handles room switches, avoids hero flights 
   assert.match(app, /data-party-motion="art"/);
   assert.match(app, /className="player-progress-layout"[\s\S]*?className="player-stage-progress"/);
   assert.match(app, /data-party-motion="control"/);
+});
+
+test('with the track list closed, visible track text moves underneath the cover when lyrics fade in', () => {
+  const scene = motionScene();
+  const lyrics = new MotionElement(scene.info.rect);
+  const title = new MotionElement({ left:470, top:140, width:260, height:38 }, 'title', scene.root);
+  title.ownerDocument = {
+    createRange: () => ({ selectNodeContents() {}, getClientRects: () => [title.rect] }),
+  };
+  scene.root.targets.push(title);
+  const select = scene.root.querySelector;
+  scene.root.querySelector = selector => selector === '.player-inline-lyrics-slot .player-lyrics-panel'
+    ? lyrics : select(selector);
+  const before = snapshotPartyPlayer(scene.root);
+  scene.open();
+  title.rect = { left:120, top:434, width:280, height:20 };
+  animatePartyPlayer(before, scene.root, { open:false, inlineLyrics:true, lyricsChanged:true }, new Set());
+  assert.equal(title.calls[0].frames[0].translate, '350px -294px');
+  assert.deepEqual(lyrics.calls[0].frames, [{ opacity:0 }, { opacity:1 }]);
+  assert.equal(scene.info.calls.length, 0);
+});
+
+test('with an open track list the cover changes crop and reverses from the visible rectangle', () => {
+  const scene = motionScene(), animations = new Set();
+  const select = scene.root.querySelector;
+  scene.root.querySelector = selector => selector === '.player-inline-lyrics-slot .player-lyrics-panel'
+    ? null : select(selector);
+  const square = { ...scene.artSlot.rect };
+  const before = snapshotPartyPlayer(scene.root);
+  const portrait = { left:122, top:81, width:270, height:430 };
+  scene.artSlot.rect = portrait;
+  animatePartyPlayer(before, scene.root, { open:false, inlineLyrics:true, lyricsChanged:true }, animations);
+  assert.equal(scene.art.style.width, '430px');
+  assert.equal(scene.art.style.height, '430px');
+  assert.equal(scene.art.calls[0].frames[0].scale, String(400 / 430));
+  assert.equal(scene.art.calls[0].frames[1].clipPath, 'inset(0px 80px round 16px)');
+  assert.equal(scene.art.calls[0].frames[1].width, undefined);
+  assert.equal(scene.art.calls[0].options.fill, 'both');
+  scene.art.calls[0].animation.effect = { getComputedTiming: () => ({ progress:.5 }) };
+  scene.art.rect = { left:161, top:95.5, width:415, height:415 };
+  const interrupted = snapshotPartyPlayer(scene.root);
+  assert.ok(Math.abs(interrupted.artworkRect.width - 337.79) < .02);
+  assert.ok(Math.abs(interrupted.artworkRect.left - 199.60) < .02);
+  scene.artSlot.rect = square;
+  animatePartyPlayer(interrupted, scene.root, { open:false, inlineLyrics:false, lyricsChanged:true }, animations);
+  assert.equal(scene.art.calls[0].animation.cancelled, true);
+  const squareEnd = scene.art.calls[1].frames[1];
+  assert.match(squareEnd.clipPath, /^inset\(0px 0px round [\d.]+px\)$/);
+  const radius = Number(squareEnd.clipPath.match(/round ([\d.]+)px/)[1]);
+  assert.ok(Math.abs(radius * Number(squareEnd.scale) - 16) < .001);
+  scene.art.calls[1].animation.playState = 'finished';
+  scene.art.calls[1].animation.onfinish();
+  assert.equal(scene.art.calls[1].animation.cancelled, true);
+  assert.equal(scene.art.style.width, '');
+  assert.equal(scene.art.style.height, '');
+});
+
+test('the shared cover can fly between the portrait frame and fullscreen in either direction', () => {
+  const portrait = { left:40, top:80, width:280, height:450 };
+  const full = { left:110, top:64, width:500, height:500 };
+  const fullscreenTarget = { left:full.left, top:full.top, size:full.width };
+  const playerTarget = { left:portrait.left, top:portrait.top, size:portrait.width, height:portrait.height };
+  assert.deepEqual(sharedCoverFlightFrames(portrait, fullscreenTarget)[0], {
+    transform:'translate3d(-70px, 16px, 0) scale(1)', width:'280px', height:'450px',
+  });
+  assert.deepEqual(sharedCoverFlightFrames(full, playerTarget)[1], {
+    transform:'translate3d(0, 0, 0) scale(1)', width:'280px', height:'450px',
+  });
 });
 
 test('a room transition resizes the card, seek hit area and controls while keeping text unscaled', () => {
@@ -599,7 +685,7 @@ test('the heart keeps its place and reads the incoming SoundCloud track during a
 
 test('the sidebar uses the same row height for rendering and virtual track offsets', () => {
   const start = app.indexOf('function VirtualTrackList(');
-  const end = app.indexOf('/* ── SourceMark', start);
+  const end = app.indexOf('/* ── LyricsPanel', start);
   const context = { module: { exports: {} }, React, useLang: () => key => key,
     useRef: value => ({ current: value }), useState: () => [{ start: 41, end: 51 }],
     useCallback: fn => fn, useMemo:factory => factory(), useReducedMotion:() => false, useEffect() {}, useLayoutEffect() {},
@@ -673,6 +759,9 @@ test('Ctrl+S works in both layouts and restores the player panels it hid', async
   const transitionModes = [];
   const context = {
     view:'player', playerVisible:true, libCollapsed:false, partyOpen:true, lyricsOpen:true, fxOpen:false, queueOpen:true,
+    settings:{}, fxPlacement:'window',
+    get sidebarCollapsed() { return this.libCollapsed && !this.fxOpen; },
+    get lyricsInSidebar() { return this.lyricsOpen && this.settings.lyricsPlacement !== 'player'; },
     externalOpen:{ equalizer:true }, externalPanelRequest:{ current:null }, playerPanelsSnapshot:{ current:null },
     setPartyInstant:instant => transitionModes.push(['panels', instant]),
     setQueueInstant:instant => transitionModes.push(['queue', instant]),
@@ -705,6 +794,24 @@ test('Ctrl+S works in both layouts and restores the player panels it hid', async
   assert.equal(context.externalOpen.equalizer, true);
   assert.deepEqual(externalCalls, [[false, []], [true, ['equalizer']]]);
   assert.deepEqual(transitionModes, [['panels', false], ['queue', false], ['panels', false], ['queue', false]]);
+
+  Object.assign(context, { libCollapsed:true, partyOpen:false, queueOpen:false, externalOpen:{} });
+  context.settings.lyricsPlacement = 'player';
+  togglePlayerPanels();
+  assert.deepEqual(local(), [false, false, true, false, false]);
+  togglePlayerPanels();
+  assert.deepEqual(local(), [true, false, true, false, false]);
+  togglePlayerPanels();
+  assert.deepEqual(local(), [false, false, true, false, false]);
+
+  // A manual change after Ctrl+S supersedes the saved visibility on the next press.
+  delete context.settings.lyricsPlacement;
+  togglePlayerPanels();
+  context.libCollapsed = false;
+  togglePlayerPanels();
+  assert.deepEqual(local(), [true, false, false, false, false]);
+  togglePlayerPanels();
+  assert.deepEqual(local(), [false, false, false, false, false]);
 });
 
 test('party entry switches only the player view and preserves the unsaved playlist guard', () => {

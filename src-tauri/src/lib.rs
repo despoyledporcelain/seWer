@@ -478,7 +478,9 @@ fn set_window_effect(window: tauri::WebviewWindow, effect: String, frost: Option
     let panel_material = if effect == "hyperglass" { "acrylic" } else { effect };
     let state = window.state::<AppState>();
     let mut glass = state.hyperglass.lock().unwrap();
-    let applied = backdrop::apply(&window, panel_material);
+    // Reloading the WebView leaves the window and its DWM backdrop in place.
+    let already_applied = *state.window_effect.lock().unwrap() == panel_material;
+    let applied = already_applied || backdrop::apply(&window, panel_material);
     if effect == "hyperglass" && applied {
         if glass.as_ref().is_none_or(hyperglass::Glass::failed) {
             *glass = hyperglass::Glass::start(&window, frost.unwrap_or(35));
@@ -488,10 +490,12 @@ fn set_window_effect(window: tauri::WebviewWindow, effect: String, frost: Option
     }
     let active_glass = glass.is_some();
     drop(glass);
-    let active = if applied { panel_material } else { "off" };
-    *state.window_effect.lock().unwrap() = active;
-    for panel in external_panels(window.app_handle()) {
-        backdrop::apply(&panel, active);
+    if !already_applied {
+        let active = if applied { panel_material } else { "off" };
+        *state.window_effect.lock().unwrap() = active;
+        for panel in external_panels(window.app_handle()) {
+            backdrop::apply(&panel, active);
+        }
     }
     applied && (effect != "hyperglass" || active_glass)
 }

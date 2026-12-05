@@ -1,5 +1,71 @@
 export const PARTY_PLAYER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const cleanups = new WeakMap();
+const coverCrops = new WeakMap();
+const METADATA = '.player-metadata > .player-info';
+
+export function coverShapeFrames(from, to) {
+  if (Math.abs(from.width - from.height) < .5 && Math.abs(to.width - to.height) < .5) return null;
+  // The cover is an isolated absolute layer. Resizing its frame lets object-fit
+  // crop the decoded bitmap as it moves, without stretching it or moving the grid.
+  return [from, to].map(({ width, height }) => ({ width:`${width}px`, height:`${height}px` }));
+}
+
+export function sharedCoverFlightFrames(from, target) {
+  const to = { width:target.size, height:target.height ?? target.size };
+  const shape = coverShapeFrames(from, to);
+  const dx = from.left - target.left, dy = from.top - target.top;
+  return [
+    { ...shape?.[0], transform:`translate3d(${dx}px, ${dy}px, 0) scale(${shape ? 1 : from.width / to.width})` },
+    { ...shape?.[1], transform:'translate3d(0, 0, 0) scale(1)' },
+  ];
+}
+
+function getCoverRect(artwork) {
+  const rect = artwork?.getBoundingClientRect();
+  const crop = coverCrops.get(artwork);
+  if (!crop) return rect;
+  const progress = crop.animation.effect.getComputedTiming().progress ?? 0;
+  const [start, end] = crop.edges;
+  const insetX = (start.x + (end.x - start.x) * progress) * rect.width / crop.width;
+  const insetY = (start.y + (end.y - start.y) * progress) * rect.height / crop.height;
+  return { left:rect.left + insetX, top:rect.top + insetY, width:rect.width - 2 * insetX, height:rect.height - 2 * insetY };
+}
+
+function animateCoverCrop(element, from, to, play, options) {
+  if (!element.animate) return;
+  const bitmap = element.querySelector('.album-art-image canvas:nth-last-child(1 of [data-cover-ready])');
+  const ratio = bitmap?.height ? bitmap.width / bitmap.height : 1;
+  const height = Math.max(from.height, to.height, from.width / ratio, to.width / ratio);
+  const width = height * ratio;
+  const edges = [from, to].map(rect => {
+    const scale = Math.max(rect.width / ratio, rect.height) / height;
+    return { scale, x:(width - rect.width / scale) / 2, y:(height - rect.height / scale) / 2 };
+  });
+  const frames = [from, to].map((rect, index) => {
+    const { x, y, scale } = edges[index];
+    return {
+      translate:`${rect.left - to.left - x * scale}px ${rect.top - to.top - y * scale}px`,
+      scale:String(scale),
+      clipPath:`inset(${y}px ${x}px round ${16 / scale}px)`,
+    };
+  });
+  const { width:oldWidth, height:oldHeight, willChange } = element.style;
+  element.style.width = `${width}px`;
+  element.style.height = `${height}px`;
+  element.style.willChange = 'transform, clip-path';
+  const animation = play(element, frames, { ...options, fill:'both' }, () => {
+    if (animation.playState === 'finished') animation.cancel();
+    element.style.width = oldWidth;
+    element.style.height = oldHeight;
+    element.style.willChange = willChange;
+    coverCrops.delete(element);
+  });
+  if (animation) coverCrops.set(element, { animation, width, height, edges });
+}
+
+function isVisible(root, element) {
+  return Boolean(element) && root.ownerDocument?.defaultView?.getComputedStyle(element).visibility !== 'hidden';
+}
 
 function readPanel(root, element) {
   const rect = element?.getBoundingClientRect();
@@ -8,10 +74,11 @@ function readPanel(root, element) {
   return { rect, opacity:opacity == null ? 1 : Number(opacity) };
 }
 
-function readMotionBox(element) {
+function readMotionBox(root, element) {
   const rect = element.getBoundingClientRect();
   const kind = element.getAttribute('data-party-motion');
   if (kind !== 'artist' && kind !== 'title') return { rect };
+  if (!isVisible(root, element)) return { rect, hidden:true };
   const range = element.ownerDocument.createRange();
   range.selectNodeContents(element);
   const line = Array.from(range.getClientRects()).find(box => box.width && box.height);
@@ -23,13 +90,13 @@ function readMotionBox(element) {
 export function snapshotPartyPlayer(root) {
   const motionElements = [...root.querySelectorAll('[data-party-motion]')]
     .filter(element => element.getAttribute('data-party-motion') !== 'art');
-  const elements = new Map(motionElements.map(element => [element, readMotionBox(element)]));
+  const elements = new Map(motionElements.map(element => [element, readMotionBox(root, element)]));
   const library = root.querySelector('.player-library-shell');
   const libraryPanel = library?.parentElement;
   const artwork = root.querySelector('[data-party-shared-art]');
-  const artworkRect = artwork?.getBoundingClientRect();
+  const artworkRect = getCoverRect(artwork);
   return {
-    elements, artwork, artworkRect,
+    elements, artwork, artworkRect, metadataVisible:isVisible(root, root.querySelector(METADATA)),
     sidebar:readPanel(root, root.querySelector('.party-sidebar')),
     library:libraryPanel && (libraryPanel.offsetWidth > 0 || libraryPanel.style.overflow === 'visible')
       ? readPanel(root, library) : null,
@@ -47,7 +114,10 @@ export function cancelPartyPlayerMotion(animations) {
 }
 
 // Use the slot as the endpoint. The artwork inherits its layout from that slot.
-export function animatePartyPlayer(snapshot, root, { open, instant, reduced, roomChanged = true, libraryChanged = false, libraryCollapsed, dockChanged }, animations) {
+export function animatePartyPlayer(snapshot, root, {
+  open, instant, reduced, roomChanged = true, libraryChanged = false, libraryCollapsed, dockChanged,
+  inlineLyrics, lyricsChanged,
+}, animations) {
   cancelPartyPlayerMotion(animations);
   const sharedArt = root.querySelector('[data-party-shared-art]');
   const artSlot = root.querySelector('#player-album-art');
@@ -68,27 +138,40 @@ export function animatePartyPlayer(snapshot, root, { open, instant, reduced, roo
     };
     cleanups.set(animation, release);
     animation.onfinish = animation.oncancel = release;
+    return animation;
   };
 
   // Read all final boxes together before starting compositor animations.
   const after = new Map([...snapshot.elements.keys()].filter(element => root.contains(element))
-    .map(element => [element, readMotionBox(element)]));
+    .map(element => [element, readMotionBox(root, element)]));
+  const metadata = root.querySelector(METADATA);
+  const metadataVisible = isVisible(root, metadata);
+  if (lyricsChanged || (inlineLyrics && metadataVisible !== snapshot.metadataVisible)) {
+    const fadeIn = element => play(element, [{ opacity:0 }, { opacity:1 }], { duration:200, delay:40, fill:'backwards' });
+    const lyrics = inlineLyrics && root.querySelector('.player-inline-lyrics-slot .player-lyrics-panel');
+    if (lyrics) fadeIn(lyrics);
+    if (metadataVisible && !snapshot.metadataVisible) fadeIn(metadata);
+  }
   const oldArt = snapshot.artworkRect;
   if (sharedArt && sharedArt === snapshot.artwork && oldArt?.width && oldArt.height && artRect?.width && artRect.height) {
     const dx = oldArt.left - artRect.left;
     const dy = oldArt.top - artRect.top;
-    const scale = oldArt.width / artRect.width;
-    if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5 || Math.abs(scale - 1) >= 0.001) {
-      play(sharedArt, [
-        { translate: `${dx}px ${dy}px`, scale: String(scale) },
-        { translate: '0px 0px', scale: '1' },
-      ], { duration: open ? 280 : 240, fill:'backwards' });
+    if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5
+      || Math.abs(oldArt.width - artRect.width) >= .5 || Math.abs(oldArt.height - artRect.height) >= .5) {
+      const shape = coverShapeFrames(oldArt, artRect);
+      const options = { duration:open ? 280 : 240, fill:'backwards' };
+      if (shape) animateCoverCrop(sharedArt, oldArt, artRect, play, options);
+      else play(sharedArt, [
+        { translate:`${dx}px ${dy}px`, scale:String(oldArt.width / artRect.width) },
+        { translate:'0px 0px', scale:'1' },
+      ], options);
     }
   }
-  for (const [element, { rect, line }] of after) {
-    const { rect: old, line: oldLine } = snapshot.elements.get(element);
-    if (!rect.width || !rect.height || !old.width || !old.height) continue;
+  for (const [element, { rect, line, hidden }] of after) {
+    const { rect: old, line: oldLine, hidden: wasHidden } = snapshot.elements.get(element);
+    if (hidden || wasHidden || !rect.width || !rect.height || !old.width || !old.height) continue;
     const kind = element.getAttribute('data-party-motion');
+    if (lyricsChanged && (kind === 'info' || !kind)) continue;
     const topLeft = kind === 'surface' || kind === 'seek';
     const isControl = kind === 'control';
     const anchor = kind === 'remaining' ? 1 : topLeft || kind === 'elapsed' ? 0 : .5;

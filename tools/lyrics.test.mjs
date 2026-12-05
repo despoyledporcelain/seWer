@@ -61,6 +61,63 @@ test('LRCLIB can search by title alone and gives plain lyrics when timing is uns
   assert.equal(found.lines[0].t, null);
 });
 
+test('a provider with an incomplete search reports failure instead of a miss', async () => {
+  const { trackQueries, fetchLrclib } = lyricsLookup(url => {
+    if (url.pathname.endsWith('/get')) return json({}, 404);
+    return json({}, 503);
+  });
+  await assert.rejects(fetchLrclib(trackQueries('Artist', 'Title', false), 140, deadline()), /503/);
+});
+
+function sourceSearch(fetchLrclib, fetchGenius) {
+  const start = app.indexOf('async function fetchLyrics(');
+  const end = app.indexOf('/* ── кеш текста', start);
+  return runInNewContext(app.slice(start, end) + '\n({ fetchLyrics, lyricsSourceStatus })', {
+    LYRICS_BUDGET_MS:500, setTimeout, clearTimeout, fetchLrclib, fetchGenius,
+    trackQueries:() => [{ artist:'Artist', title:'Title' }],
+  });
+}
+
+test('an alternate source keeps its own progress and cannot replace the chosen text', async () => {
+  let answer;
+  const primary = { lines:[{ text:'Primary lyrics', t:0 }], synced:true };
+  const secondary = { lines:[{ text:'Alternate lyrics' }], synced:false };
+  const search = sourceSearch(async () => primary, () => new Promise(resolve => { answer = resolve; }));
+  const reports = [];
+  const state = await search.fetchLyrics({}, ['lrclib', 'genius'], {}, false, report => reports.push(report));
+  assert.equal(state.source, 'lrclib');
+  assert.equal(search.lyricsSourceStatus(state, 'lrclib'), 'active');
+  assert.equal(search.lyricsSourceStatus(state, 'genius'), 'searching');
+  answer(secondary);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reports.at(-1).variant.source, 'genius');
+  assert.equal(search.lyricsSourceStatus({ ...state, alts:[...state.alts, reports.at(-1).variant] }, 'genius'), 'available');
+  assert.equal(search.lyricsSourceStatus({ ...state, pending:[] }, 'genius'), 'unchecked');
+});
+
+test('failure and no matching lyrics remain distinct after the search finishes', async () => {
+  const search = sourceSearch(async () => null, async () => { throw new Error('budget'); });
+  const state = await search.fetchLyrics({}, ['lrclib', 'genius'], {}, false);
+  assert.equal(state.status, 'empty');
+  assert.equal(search.lyricsSourceStatus(state, 'lrclib'), 'miss');
+  assert.equal(search.lyricsSourceStatus(state, 'genius'), 'timeout');
+});
+
+test('a faster lower-priority source reports its result while the preferred match is still pending', async () => {
+  let answer;
+  const found = { lines:[{ text:'Lyrics' }], synced:false };
+  const search = sourceSearch(() => new Promise(resolve => { answer = resolve; }), async () => found);
+  const reports = [];
+  const lookup = search.fetchLyrics({}, ['lrclib', 'genius'], {}, false, report => reports.push(report));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reports[0].id, 'genius');
+  assert.equal(search.lyricsSourceStatus({ tried:reports, pending:['lrclib'] }, 'genius'), 'found');
+  answer(found);
+  const result = await lookup;
+  assert.equal(result.source, 'lrclib');
+  assert.equal(result.alts[1].source, 'genius');
+});
+
 test('LRCLIB does not attach original timestamps to a slowed version of the same length', async () => {
   const { trackQueries, fetchLrclib } = lyricsLookup(url => url.pathname.endsWith('/get')
     ? json({}, 404)

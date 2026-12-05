@@ -7,12 +7,16 @@ import { fakeClock } from './motion-harness.mjs';
 
 const splashScript = readFileSync(new URL('../public/startup-splash.js', import.meta.url), 'utf8');
 
-function splashHarness({ matches = false, hash = '', fail = false, pending = false, themed = false, webm = true } = {}) {
+function splashHarness({ matches = false, hash = '', fail = false, pending = false,
+  themed = false, webm = true, storage = new Map(), fade } = {}) {
   const clock = fakeClock();
-  const shell = { inert: true };
+  const style = () => ({ setProperty() {}, removeProperty() {} });
+  const shell = { inert: true, style: style() };
+  const background = { style: style() };
   const motion = Object.assign(new EventTarget(), { matches });
   const window = new EventTarget();
-  let starts = 0, reloads = 0, fetches = 0, fetchSignal, completeBlob, asset;
+  let starts = 0, reloads = 0, fetches = 0, finished = 0, fetchSignal, completeBlob, asset;
+  window.addEventListener('sewer:startup-finished', () => { finished++; });
   const revoked = [];
   const video = Object.assign(new EventTarget(), {
     dataset: { src: '/assets/seWer-startup.mp4', transparentSrc: '/assets/seWer-startup-transparent.webm' },
@@ -22,14 +26,32 @@ function splashHarness({ matches = false, hash = '', fail = false, pending = fal
   });
   const classes = new Set();
   const splash = {
+    dataset: {},
+    style: style(),
+    getAnimations: () => fade ? [{ finished: fade }] : [],
+    toggleAttribute() {},
+    removeAttribute() {},
     querySelector: () => video,
     classList: { add: value => classes.add(value) },
     remove() { this.removed = true; },
   };
   vm.runInNewContext(splashScript, {
-    window, Event, AbortController, location: { hash, reload: () => { reloads++; } }, matchMedia: () => motion,
-    document: { getElementById: id => id === 'app-shell' ? shell : splash },
-    getComputedStyle: () => ({ getPropertyValue: () => themed ? 'transparent' : '' }),
+    window, Event, CustomEvent, AbortController, location: { hash, reload: () => { reloads++; } }, matchMedia: () => motion,
+    document: {
+      getElementById: id => ({ 'app-shell': shell, 'bg-fx': background, 'startup-splash': splash })[id],
+      body: { classList: { contains: () => false } },
+    },
+    sessionStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key),
+    },
+    getComputedStyle: () => ({
+      backgroundColor: 'rgba(10, 10, 15, 0.1)',
+      borderRadius: '8px',
+      backgroundImage: 'none',
+      getPropertyValue: name => name === '--startup-surface' && themed ? 'transparent' : '',
+    }),
     fetch: async (src, { signal }) => {
       asset = src;
       fetches++;
@@ -47,6 +69,7 @@ function splashHarness({ matches = false, hash = '', fail = false, pending = fal
     fetchAborted: () => fetchSignal.aborted,
     completeBlob: () => completeBlob({}),
     reloads: () => reloads,
+    finished: () => finished,
     onReloadRequest: listener => window.addEventListener('sewer:reload-request', listener),
     hidden: () => classes.has('is-hidden'),
     ready: () => window.dispatchEvent(new Event('sewer:startup-ready')),
@@ -98,11 +121,51 @@ test('themed window surfaces use the alpha video when supported and otherwise us
 
 test('the app can defer Ctrl+R while writing settings', () => {
   const splash = splashHarness({ matches: true });
-  let requests = 0;
-  splash.onReloadRequest(event => { requests++; event.preventDefault(); });
+  let reload;
+  splash.onReloadRequest(event => { reload = event.detail; event.preventDefault(); });
   assert.equal(splash.shortcut(), true);
-  assert.equal(requests, 1);
+  assert.equal(typeof reload, 'function');
   assert.equal(splash.reloads(), 0);
+  reload();
+  reload();
+  assert.equal(splash.reloads(), 1);
+});
+
+test('Ctrl+R keeps the window surface and starts the video before the replacement UI is ready', async () => {
+  const storage = new Map();
+  const original = splashHarness({ matches: true, themed: true, storage });
+  original.ready();
+  original.shortcut();
+  assert.equal(original.reloads(), 1);
+
+  const next = splashHarness({ storage });
+  assert.equal(next.shell.style.backgroundColor, 'rgba(10, 10, 15, 0.1)');
+  assert.equal(next.shell.style.borderRadius, '8px');
+  await settleSplash();
+  assert.equal(storage.size, 0);
+  assert.equal(next.asset(), '/assets/seWer-startup-transparent.webm');
+  assert.equal(next.starts(), 1);
+  next.video.dispatchEvent(new Event('ended'));
+  assert.equal(next.shell.inert, true);
+  assert.equal(next.finished(), 0);
+  next.ready();
+  assert.equal(next.shell.inert, false);
+  assert.equal(next.finished(), 1);
+});
+
+test('the startup completion event waits for the video and the splash fade', async () => {
+  let endFade;
+  const fade = new Promise(resolve => { endFade = resolve; });
+  const splash = splashHarness({ fade });
+  splash.ready();
+  await settleSplash();
+  assert.equal(splash.finished(), 0);
+  splash.video.dispatchEvent(new Event('ended'));
+  assert.equal(splash.finished(), 0);
+  endFade();
+  await settleSplash();
+  assert.equal(splash.finished(), 1);
+  assert.equal(splash.splash.dataset.finished, 'true');
 });
 
 test('enabling reduced motion cancels a pending video and ignores late media', async () => {
@@ -173,6 +236,7 @@ test('same-destination navigation supersedes the first timer and unmount rejects
 });
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
+
 test('real navigation cancels at entry, retains the unsaved guard and restores same-route visibility', async () => {
   const begin = app.indexOf('  const handleNav = async (id) => {');
   const end = app.indexOf('  handleNavRef.current = handleNav;', begin);
