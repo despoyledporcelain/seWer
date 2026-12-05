@@ -6,6 +6,8 @@ import { createPortal, flushSync } from 'react-dom'
 import acrylicReleaseNotes from '../release-notes/v1.2.8.txt?raw'
 import { motion, AnimatePresence, LayoutGroup, Reorder, useSpring, useMotionValue, useTransform } from 'framer-motion'
 import { EqContour, createEqContourModel } from './eq-contour.jsx'
+import { createSpatialEffect, SPATIAL_PRESETS, spatialPosition, spatialPresetOf, spatialSettings, updateSpatialSettings } from './spatial-audio.js'
+import { SpatialStage } from './spatial-stage.jsx'
 import { crossfadeBoltEnvelope, crossfadeBoltPath, crossfadeBoltBranches } from './crossfade-preview-motion.js'
 import './equalizer.css'
 /* ⚠️ hls.js и gsap грузятся ЛЕНИВО, а не в шапке модуля. Оба нужны не на
@@ -1862,7 +1864,14 @@ const STRINGS = {
     eqp_flat:'Ровно', eqp_bass:'Бас', eqp_vocal:'Вокал', eqp_treble:'Верх', eq_reset:'сбросить',
     eqp_punch:'Панч', eqp_air:'Воздух', eqp_rock:'Рок', eqp_electro:'Электро',
     width:'Ширина стерео', width_sub:'1× — как есть, 2× — шире', mono:'моно',
-    stereo_boost:'Стерео буст',
+    fx_page:'Звуковые эффекты', spatial:'Пространственный звук', spatial_tab:'Сцена',
+    spatial_presets:'Пресеты сцены', spatial_near:'Близко', spatial_hall:'Зал', spatial_swirl:'Вихрь',
+    spatial_headphones:'Наушники', spatial_speakers:'Колонки',
+    spatial_output:'Устройство прослушивания', spatial_mode:'Движение источника',
+    spatial_point:'Точка', spatial_orbit:'Орбита', spatial_front:'Спереди', spatial_back:'Сзади',
+    spatial_source:'Положение источника звука. Используйте стрелки для перемещения',
+    spatial_mix:'Погружение', spatial_width:'Ширина сцены', spatial_room:'Отражения',
+    spatial_period:'Время оборота', spatial_seconds:'с / круг',
     db:'дБ', hz:'Гц', khz:'кГц',
     speed_pitch:'Скорость и тон',
     speed:'Скорость', hold_pitch:'Не менять тональность',
@@ -2126,7 +2135,14 @@ const STRINGS = {
     eqp_flat:'Flat', eqp_bass:'Bass', eqp_vocal:'Vocal', eqp_treble:'Treble', eq_reset:'reset',
     eqp_punch:'Punch', eqp_air:'Air', eqp_rock:'Rock', eqp_electro:'Electro',
     width:'Stereo width', width_sub:'1× — as is, 2× — wider', mono:'mono',
-    stereo_boost:'Stereo boost',
+    fx_page:'Sound effects', spatial:'Spatial audio', spatial_tab:'Stage',
+    spatial_presets:'Stage presets', spatial_near:'Close', spatial_hall:'Hall', spatial_swirl:'Swirl',
+    spatial_headphones:'Headphones', spatial_speakers:'Speakers',
+    spatial_output:'Listening device', spatial_mode:'Source movement',
+    spatial_point:'Point', spatial_orbit:'Orbit', spatial_front:'Front', spatial_back:'Back',
+    spatial_source:'Sound source position. Use the arrow keys to move it',
+    spatial_mix:'Immersion', spatial_width:'Stage width', spatial_room:'Room reflections',
+    spatial_period:'Orbit period', spatial_seconds:'s / turn',
     db:'dB', hz:'Hz', khz:'kHz',
     speed_pitch:'Speed and pitch',
     speed:'Speed', hold_pitch:'Keep pitch',
@@ -2459,9 +2475,6 @@ const EQ_PRESETS = {
 const SPEED_MIN = 0.75, SPEED_MAX = 1.25;
 const PITCH_MAX = 12;          /* полутона в обе стороны */
 
-/* 0 — моно, 1 — как есть, 2 — широко */
-const WIDTH_MIN = 0, WIDTH_MAX = 2;
-
 /* ── переживание hot-reload (только dev) ────────────────────────────────────
    правка этого файла в dev окно не перезагружает, но модуль пересоздаёт и все
    эффекты прогоняет заново: cleanup глушил <audio>, стирал `src`, обнулял
@@ -2509,53 +2522,50 @@ function bindDeck(el, onTime, onEnded, onPlayback) {
 let _afx = HOT_STORE.afx && HOT_STORE.afx.schema === AFX_SCHEMA ? HOT_STORE.afx : null;
 if (HOT_STORE.afx && !_afx) HOT?.invalidate?.();   /* цепочка поменялась — перезагрузка честнее */
 
-/* сигнальная шина — ОДНА на все деки. раньше каждая дека шла прямо в
-   `ctx.destination`, и наложить обработку на весь микс было некуда. теперь:
-       дека → 7 полос → (тон) → out → вход шины → ширина → колонки
-
-   в шине живёт только ширина стерео: mid/side-матрица, 1× прозрачно.
-   никаких лимитеров и компрессоров — они глушили динамику и были не нужны. */
+/* Обе деки сходятся на общей шине пространственной обработки. */
 function afxEnsureBus() {
   const fx = _afx;
-  if (!fx || fx.bus) return;
+  if (!fx) return;
+  if (fx.bus) {
+    // Smoothly return the old matrix to unity if a live graph survived hot reload.
+    const width = fx.bus.width;
+    if (width && !width.neutral) {
+      const time = fx.ctx.currentTime;
+      for (const [node, gain] of [[width.ll, 1], [width.rr, 1], [width.lr, 0], [width.rl, 0]]) {
+        node.gain.setTargetAtTime(gain, time, 0.02);
+      }
+      width.neutral = true;
+    }
+    return;
+  }
   const input = fx.ctx.createGain();
-  input.gain.value = 1;
-
-  /* mid/side-матрица. L,R → M=(L+R)/2, S=(L−R)/2, потом
-     L'=M+w·S, R'=M−w·S. при w=1 коэффициенты ровно 1/0 — прозрачно.
-     четыре gain'а и узлы разведения каналов, без ворклета. */
-  const split = fx.ctx.createChannelSplitter(2);
-  const merger = fx.ctx.createChannelMerger(2);
-  const ll = fx.ctx.createGain(), lr = fx.ctx.createGain();
-  const rl = fx.ctx.createGain(), rr = fx.ctx.createGain();
-  /* при w=1: L'=L, R'=R — прозрачно; при w=0 оба канала становятся M (моно) */
-  ll.gain.value = 1; lr.gain.value = 0;
-  rl.gain.value = 0; rr.gain.value = 1;
-  input.connect(split);
-  split.connect(ll, 0, 0); split.connect(lr, 0, 0);
-  split.connect(rl, 1, 0); split.connect(rr, 1, 0);
-  ll.connect(merger, 0, 0); rl.connect(merger, 0, 0);
-  lr.connect(merger, 0, 1); rr.connect(merger, 0, 1);
-  merger.connect(fx.ctx.destination);
-  fx.bus = { input, width: { ll, lr, rl, rr } };
+  input.channelCount = 2;
+  input.channelCountMode = 'explicit';
+  input.connect(fx.ctx.destination);
+  fx.bus = { input, output: input };
 }
 
-/* Ширина стерео. w=1 — прозрачно, 0 — моно, 2 — SIDE усилен вдвое.
-   Матрица: M=(L+R)/2, S=(L−R)/2, L'=M+w·S, R'=M−w·S.
-   Therefore L' = ((1+w)/2)L + ((1−w)/2)R,
-             R' = ((1−w)/2)L + ((1+w)/2)R.
-   при w=1: 1,0 / 0,1 (идентично); при w=0: 0.5,0.5 (моно). */
-function afxApplyWidth(w) {
+function afxApplySpatial(settings, preview) {
   const fx = _afx;
-  if (!fx) return;
-  afxEnsureBus();
-  const a = (1 + w) / 2, b = (1 - w) / 2;
-  const t = fx.ctx.currentTime;
-  const g = fx.bus.width;
-  g.ll.gain.setTargetAtTime(a, t, 0.02);
-  g.lr.gain.setTargetAtTime(b, t, 0.02);
-  g.rl.gain.setTargetAtTime(b, t, 0.02);
-  g.rr.gain.setTargetAtTime(a, t, 0.02);
+  if (!fx?.bus || (!settings.enabled && !fx.bus.spatial)) return;
+  const bus = fx.bus;
+  if (!bus.spatial) {
+    if (!bus.output) {
+      // Upgrade a live graph from before spatial audio without replacing either deck.
+      bus.input.channelCount = 2;
+      bus.input.channelCountMode = 'explicit';
+      bus.output = fx.ctx.createChannelMerger(2);
+      const { ll, lr, rl, rr } = bus.width;
+      for (const [node, channel] of [[ll, 0], [rl, 0], [lr, 1], [rr, 1]]) {
+        node.disconnect();
+        node.connect(bus.output, 0, channel);
+      }
+    } else {
+      bus.output.disconnect(fx.ctx.destination);
+    }
+    bus.spatial = createSpatialEffect(fx.ctx, bus.output, fx.ctx.destination);
+  }
+  bus.spatial.apply(settings, preview);
 }
 
 /* состояние загрузки процессора тона: null — ещё не начинали,
@@ -2618,7 +2628,7 @@ function afxAttach(audio) {
   });
   const out = fx.ctx.createGain();
   filters.forEach((f, i) => (i === 0 ? src.connect(f) : filters[i - 1].connect(f)));
-  /* в общую шину, а не прямо в destination: только так ширина видит сумму
+  /* в общую шину, а не прямо в destination: только так обработка видит сумму
      двух дек при кроссфейде. шина создаётся здесь же. */
   afxEnsureBus();
   out.connect(fx.bus.input);
@@ -6051,18 +6061,18 @@ function applyFxChange(settings, change, partyActive) {
     case 'gain': {
       const { band, value } = change;
       if (!Number.isInteger(band) || band < 0 || band >= EQ_BANDS.length || !Number.isFinite(value)) return settings;
-      const eqGains = (Array.isArray(settings.eqGains) && settings.eqGains.length === EQ_BANDS.length
+      const eqGains = (settings.eqOn && Array.isArray(settings.eqGains) && settings.eqGains.length === EQ_BANDS.length
         ? settings.eqGains : EQ_FLAT).slice();
       eqGains[band] = clampNum(value, -EQ_GAIN_MAX, EQ_GAIN_MAX);
       return { ...settings, eqGains, eqOn:true };
     }
     case 'preset':
       if (!Object.hasOwn(EQ_PRESETS, change.preset)) return settings;
-      return { ...settings, eqGains:EQ_PRESETS[change.preset].slice(), eqOn:true };
-    case 'power':
-      return { ...settings, eqOn:!settings.eqOn };
-    case 'stereo':
-      return { ...settings, width:(Number(settings.width) || 1) > 1.01 ? 1 : 2 };
+      return { ...settings, eqGains:EQ_PRESETS[change.preset].slice(), eqOn:change.preset !== 'flat' };
+    case 'spatial': {
+      const spatial = updateSpatialSettings(settings.spatial, change);
+      return spatial === settings.spatial ? settings : { ...settings, spatial };
+    }
     case 'speed':
       if (partyActive || !Number.isFinite(change.value)) return settings;
       return { ...settings, speed:clampNum(Math.round(change.value * 100) / 100, SPEED_MIN, SPEED_MAX) };
@@ -6071,14 +6081,74 @@ function applyFxChange(settings, change, partyActive) {
   }
 }
 
+const SPATIAL_PRESET_MARKS = {
+  near: 'M6 4c-3 2-3 6 0 8m8-8c3 2 3 6 0 8M9 8h2',
+  hall: 'M4 13V9a6 6 0 0 1 12 0v4M7 13v-3a3 3 0 0 1 6 0v3M10 13v-2',
+  swirl: 'M10 4c5-3 11 2 6 6s-13 3-13-1c0-3 5-4 8-3s3 3 1 4',
+};
+
+function SpatialControls({ settings, active, reduced, onChange, t }) {
+  const spatial = spatialSettings(settings);
+  const selectedPreset = spatialPresetOf(spatial);
+  const [feedback, setFeedback] = useState(0);
+  const set = (control, value) => onChange({ type:'spatial', control, value });
+  const options = keys => keys.map(v => ({ v, label:t('spatial_' + v) }));
+  return (
+    <section className="spatial-controls" aria-label={t('spatial')}>
+      <div className="spatial-presets" role="group" aria-label={t('spatial_presets')}>
+        {Object.keys(SPATIAL_PRESETS).map(key => (
+          <button type="button" className="spatial-preset" key={key} aria-pressed={selectedPreset === key}
+            onClick={event => {
+              if (selectedPreset === key) return;
+              set('preset', key);
+              if (event.detail > 0) setFeedback(count => count + 1);
+            }}>
+            <svg viewBox="0 0 20 16" aria-hidden="true"><path d={SPATIAL_PRESET_MARKS[key]}/></svg>
+            <span>{t('spatial_' + key)}</span>
+          </button>
+        ))}
+      </div>
+      <SpatialStage settings={spatial} active={active} reduced={reduced} feedback={feedback} label={t('spatial_source')}
+        front={t('spatial_front')} back={t('spatial_back')}
+        onPreview={position => onChange({ type:'spatial-preview', position })}
+        onCommit={position => onChange({ type:'spatial', control:'position', ...position })}/>
+      <div className="spatial-stage-controls">
+        <Segmented stretch label={t('spatial_mode')} value={spatial.mode}
+          options={options(['point', 'orbit'])} onChange={value => set('mode', value)}/>
+        <Switch label={t('spatial')} on={spatial.enabled} onChange={value => set('enabled', value)}/>
+      </div>
+      <Segmented stretch label={t('spatial_output')} value={spatial.output}
+        options={options(['headphones', 'speakers'])} onChange={value => set('output', value)}/>
+      <div className="spatial-sliders">
+        {['mix', 'width', 'room', 'period'].filter(control => control !== 'period' || spatial.mode === 'orbit').map(control => {
+          const period = control === 'period';
+          const label = t('spatial_' + control);
+          const value = spatial[control];
+          return (
+            <div className="spatial-slider" key={control}>
+              <div className="fx-speed-heading">
+                <span>{label}</span>
+                <span className="fx-speed-value">{period ? `${value} ${t('spatial_seconds')}` : `${value}%`}</span>
+              </div>
+              <FxSlider value={value} min={period ? 4 : 0} max={period ? 60 : 100} step={1}
+                onChange={next => set(control, next)} resetTo={spatialSettings()[control]} label={label}/>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 function FxPanel({ open, inPlayer, settings, onChange, onOpenCrossfade, partyActive = false }) {
   const t = useLang();
   const reduced = useReducedMotion();
+  const [{ page, immediate }, setPage] = useState({ page:'eq', immediate:true });
   /* значения нормализуются на КАЖДОМ чтении, как и в настройках: файл мог
      остаться от версии без этих полей, а ползунок с NaN — это пустая
      дорожка и `-Infinity` в dB */
   const eqOn  = !!settings.eqOn;
-  const gains = Array.isArray(settings.eqGains) && settings.eqGains.length === EQ_BANDS.length
+  const gains = eqOn && Array.isArray(settings.eqGains) && settings.eqGains.length === EQ_BANDS.length
     ? settings.eqGains.map(v => clampNum(Number(v) || 0, -EQ_GAIN_MAX, EQ_GAIN_MAX))
     : EQ_FLAT;
   const speed = clampNum(Number(settings.speed) || 1, SPEED_MIN, SPEED_MAX);
@@ -6094,16 +6164,12 @@ function FxPanel({ open, inPlayer, settings, onChange, onOpenCrossfade, partyAct
 
   const setGain = (band, value) => onChange({ type:'gain', band, value });
   const setPreset = k => {
-    /* Повторный клик не перезапускает движение. Выключенный EQ включается. */
-    if (matched === k && eqOn) return;
+    if (matched === k && eqOn === (k !== 'flat')) return;
     onChange({ type:'preset', preset:k });
     contourRef.current?.pulse();
   };
   const setSpeed = value => onChange({ type:'speed', value });
-  const toggleEq = () => onChange({ type:'power' });
-  const width = clampNum(Number(settings.width) || 1, WIDTH_MIN, WIDTH_MAX);
-  const stereoOn = width > 1.01;
-  const toggleStereo = () => onChange({ type:'stereo' });
+  const showingStage = page === 'spatial';
 
   return (
     <div className="fx-panel" data-motion-spatial="" inert={!inPlayer || !open ? '' : undefined} style={{
@@ -6119,56 +6185,59 @@ function FxPanel({ open, inPlayer, settings, onChange, onOpenCrossfade, partyAct
         ? 'opacity 0.3s ease 0.08s, transform 0.44s cubic-bezier(0.22,1,0.36,1) 0.08s'
         : 'opacity 0.16s ease, transform 0.16s ease',
     }}>
-      <div className="fx-panel-body">
-        <section className="eq-instrument" data-enabled={eqOn ? 'true' : 'false'} aria-label={t('eq')}>
-          <div className="eq-heading">
-            <h2>{t('eq')}</h2>
-            <button type="button" className="eq-power" onClick={toggleEq}
-              aria-label={t('eq')} aria-pressed={eqOn}>
-              <MotionIcon name="equalizer/power" size={14}/>
+      <div className="fx-page-buttons" role="group" aria-label={t('fx_page')}>
+        {['eq', 'spatial'].map(value => (
+          <button type="button" key={value} className="fx-page-button" aria-pressed={page === value}
+            onClick={event => {
+              if (value !== page) setPage({ page:value, immediate:event.detail === 0 });
+            }}>{t(value === 'spatial' ? 'spatial_tab' : 'eq')}</button>
+        ))}
+      </div>
+      <div className="fx-pages" data-immediate={immediate || reduced || !open || !inPlayer}>
+        <div className="fx-panel-body" data-page="eq" data-active={!showingStage}
+          aria-hidden={showingStage || undefined} inert={showingStage ? '' : undefined}>
+          <section className="eq-instrument" data-enabled={eqOn ? 'true' : 'false'} aria-label={t('eq')}>
+            <div className="eq-presets" role="group" aria-label={t('eq')}>
+              {Object.keys(EQ_PRESETS).map(k => <button type="button" key={k} className="eq-preset"
+                onClick={() => setPreset(k)} aria-pressed={matched === k}>{t('eqp_' + k)}</button>)}
+            </div>
+
+            <div className="eq-band-grid">
+              <EqContour ref={contourRef} model={contourModel} active={open && inPlayer && !showingStage} reduced={reduced}/>
+              {EQ_BANDS.map((b, i) => (
+                <div key={b.hz} className="eq-band" data-adjusted={gains[i] ? 'true' : 'false'}>
+                  <span className="eq-gain">{fmtDb(gains[i])}</span>
+                  <EqFader value={gains[i]} onChange={v => setGain(i, v)} band={i} onPosition={reportPosition}
+                    label={b.hz >= 1000 ? `${b.hz / 1000} ${t('khz')}` : `${b.hz} ${t('hz')}`}/>
+                  <span className="eq-frequency">{hzShort(b.hz)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="eq-footer">
+              <span className="eq-range">±{EQ_GAIN_MAX} dB</span>
+              <button type="button" className="eq-reset" disabled={matched === 'flat'}
+                onClick={() => setPreset('flat')}>{t('eq_reset')}</button>
+            </div>
+          </section>
+
+          <div className="fx-secondary">
+            {!partyActive && <div className="fx-speed">
+              <div className="fx-speed-heading">
+                <span>{t('speed')}</span>
+                <span className="fx-speed-value">{speed.toFixed(2)}×</span>
+              </div>
+              <FxSlider value={speed} min={SPEED_MIN} max={SPEED_MAX} step={0.01} origin={1}
+                onChange={setSpeed} resetTo={1} label={t('speed')}/>
+            </div>}
+            <button type="button" className="fx-crossfade-link" onClick={onOpenCrossfade}>
+              <span>{t('crossfade')}</span>
+              <MotionIcon name="equalizer/open-crossfade" size={14}/>
             </button>
           </div>
-
-          <div className="eq-presets" role="group" aria-label={t('eq')}>
-            {Object.keys(EQ_PRESETS).map(k => <button type="button" key={k} className="eq-preset"
-              onClick={() => setPreset(k)} aria-pressed={matched === k}>{t('eqp_' + k)}</button>)}
-          </div>
-
-          <div className="eq-band-grid">
-            <EqContour ref={contourRef} model={contourModel} active={open && inPlayer} reduced={reduced}/>
-            {EQ_BANDS.map((b, i) => (
-              <div key={b.hz} className="eq-band" data-adjusted={gains[i] ? 'true' : 'false'}>
-                <span className="eq-gain">{fmtDb(gains[i])}</span>
-                <EqFader value={gains[i]} onChange={v => setGain(i, v)} band={i} onPosition={reportPosition}
-                  label={b.hz >= 1000 ? `${b.hz / 1000} ${t('khz')}` : `${b.hz} ${t('hz')}`}/>
-                <span className="eq-frequency">{hzShort(b.hz)}</span>
-              </div>
-            ))}
-          </div>
-          <div className="eq-footer">
-            <span className="eq-range">±{EQ_GAIN_MAX} dB</span>
-            <button type="button" className="eq-reset" disabled={matched === 'flat'}
-              onClick={() => setPreset('flat')}>{t('eq_reset')}</button>
-          </div>
-        </section>
-
-        <div className="fx-secondary">
-          <button type="button" className="fx-stereo" onClick={toggleStereo} aria-pressed={stereoOn}>
-            <span className="fx-stereo-indicator" aria-hidden="true"/>
-            <span>{t('stereo_boost')}</span>
-          </button>
-          {!partyActive && <div className="fx-speed">
-            <div className="fx-speed-heading">
-              <span>{t('speed')}</span>
-              <span className="fx-speed-value">{speed.toFixed(2)}×</span>
-            </div>
-            <FxSlider value={speed} min={SPEED_MIN} max={SPEED_MAX} step={0.01} origin={1}
-              onChange={setSpeed} resetTo={1} label={t('speed')}/>
-          </div>}
-          <button type="button" className="fx-crossfade-link" onClick={onOpenCrossfade}>
-            <span>{t('crossfade')}</span>
-            <MotionIcon name="equalizer/open-crossfade" size={14}/>
-          </button>
+        </div>
+        <div className="fx-panel-body" data-page="spatial" data-active={showingStage}
+          aria-hidden={!showingStage || undefined} inert={!showingStage ? '' : undefined}>
+          <SpatialControls settings={settings.spatial} active={open && inPlayer && showingStage} reduced={reduced} onChange={onChange} t={t}/>
         </div>
       </div>
     </div>
@@ -11022,7 +11091,6 @@ function App() {
        да, как у любой скорости на кассете), pitch — полутона поверх неё */
     eqOn: false, eqGains: EQ_FLAT.slice(),
     speed: 1, shiftPitch: true, pitch: 0,
-    width: 1,
   });
   const [sort,         setSort]         = useState('added');
   const [editingTitle, setEditingTitle] = useState(false);
@@ -11836,6 +11904,8 @@ function App() {
 
      Первые две деки создаются лениво (вторая — на первом кроссфейде), и
      `ensureDeckB` подключает себя сам: иначе она играла бы в обход фильтров. */
+  const spatialEnabled = settings.spatial?.enabled === true;
+  const spatialPreview = useRef(null);
   useEffect(() => {
     const gains = Array.isArray(settings.eqGains) && settings.eqGains.length === EQ_BANDS.length
       ? settings.eqGains.map(v => Math.max(-EQ_GAIN_MAX, Math.min(EQ_GAIN_MAX, Number(v) || 0)))
@@ -11843,30 +11913,29 @@ function App() {
     const speed = partyActive ? 1 : Math.min(SPEED_MAX, Math.max(SPEED_MIN, Number(settings.speed) || 1));
     const pitch = partyActive ? 0 : Math.max(-PITCH_MAX, Math.min(PITCH_MAX, Math.round(Number(settings.pitch) || 0)));
     const eqOn  = !!settings.eqOn;
-    const width = Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, Number(settings.width) || 1));
     const keep  = settings.shiftPitch === false;   /* false = высота едет со скоростью */
 
-    /* ширина — тоже повод поднять граф: раньше при выключенном эквалайзере
-       и скорости 1× он не создавался, и кнопка была бы декорацией. при
-       значениях по умолчанию поведение ровно прежнее. */
-    if (!eqOn && speed === 1 && pitch === 0 && width === 1) {
+    if (!eqOn && speed === 1 && pitch === 0 && !spatialEnabled) {
       /* всё по умолчанию. Граф, если он уже поднят, не рвём: createMediaElementSource
          необратим, деки пришлось бы пересоздавать, а это потеря текущего
          воспроизведения ради нулевой экономии */
       afxApplyEq(false);
       afxTransport({ speed: 1, pitch: 0, preserve: keep });
-      afxApplyWidth(1);
+      afxEnsureBus();
       return;
     }
 
     afx();
+    afxEnsureBus();
     afxAttach(audioRef.current);
     afxAttach(deckBRef.current);
     afxApplyEq(eqOn, gains);
     afxTransport({ speed, pitch, preserve: keep });
-    afxApplyWidth(width);
     afxResume();     /* контекст мог родиться посреди уже играющего трека */
-  }, [settings.eqOn, settings.eqGains, settings.speed, settings.pitch, settings.shiftPitch, settings.width, partyActive]);
+  }, [settings.eqOn, settings.eqGains, settings.speed, settings.pitch, settings.shiftPitch, partyActive, spatialEnabled]);
+  useEffect(() => {
+    afxApplySpatial(spatialSettings(settings.spatial), spatialPreview.current);
+  }, [settings.spatial]);
 
   /* Автоплей-политика: контекст, созданный не в жесте, стартует suspended, а
      звук из media-элемента идёт ТОЛЬКО через граф — то есть играет трек и
@@ -15443,7 +15512,20 @@ function App() {
     handleNav('settings');
   };
 
-  const changeFx = change => setSettings(previous => applyFxChange(previous, change, partyActive));
+  const previewSpatial = position => {
+    if (position != null && (!Number.isFinite(position.x) || !Number.isFinite(position.z))) return;
+    if (position == null && !spatialPreview.current) return;
+    spatialPreview.current = position ? spatialPosition(position.x, position.z) : null;
+    afxApplySpatial(spatialSettings(settingsRef.current.spatial), spatialPreview.current);
+  };
+  const changeFx = change => {
+    if (change?.type === 'spatial-preview') {
+      previewSpatial(change.position);
+      return;
+    }
+    if (change?.type === 'spatial' && ['position', 'preset'].includes(change.control)) spatialPreview.current = null;
+    setSettings(previous => applyFxChange(previous, change, partyActive));
+  };
   const externalTheme = useMemo(() => {
     const theme = cleanTheme(settings.theme);
     const mode = appliedWindowEffect === 'off' ? theme.bgMode : 'default';
@@ -15457,8 +15539,8 @@ function App() {
   }, [lang, interfaceFont, settings.interfaceFontSize, appAccent, settings.theme, settings.coverEffect, settings.coverTransparency, appliedWindowEffect, acrylicBackground]);
   const auth = settings.soundcloudAuth;
   const externalFx = useMemo(() => ({
-    partyActive, settings:{ eqOn:settings.eqOn, eqGains:settings.eqGains, width:settings.width, speed:settings.speed },
-  }), [partyActive, settings.eqOn, settings.eqGains, settings.width, settings.speed]);
+    partyActive, settings:{ eqOn:settings.eqOn, eqGains:settings.eqGains, speed:settings.speed, spatial:settings.spatial },
+  }), [partyActive, settings.eqOn, settings.eqGains, settings.speed, settings.spatial]);
   const externalLyrics = useMemo(() => ({
     state:lyricsView, activeLine:lyricsActive, sources:settings.lyricsSources,
     query:{ artist:lyricsQuery.artist, title:lyricsQuery.title },
@@ -15539,6 +15621,7 @@ function App() {
       }
     };
     const unsubscribe = window.electronAPI.onExternalPanelClosed(kind => {
+      if (kind === 'equalizer') externalLive.current.actions.equalizer.change({ type:'spatial-preview', position:null });
       ready.delete(kind);
       setExternalOpen(current => ({ ...current, [kind]:false }));
     });

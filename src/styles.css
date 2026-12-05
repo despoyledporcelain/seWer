@@ -1040,16 +1040,18 @@
      вместе с transform предка. С translateY пилл перепроецируется и дёргается
      на первом кадре (тот же грабли, что описаны в SettingsView). */
   @keyframes setIn { from { opacity:0 } to { opacity:1 } }
-  .settings-view {
-    --settings-card-radius:min(24px, calc(var(--radius, 12px) * 1.35));
+  .settings-view, .fx-panel {
     --settings-tint:color-mix(in oklab, var(--text) 68%, var(--accent));
-    --settings-card-paint:var(--settings-control-base);
     --settings-control-base:color-mix(in oklab, var(--settings-tint) 6%, transparent);
     --settings-control-hover:color-mix(in oklab, var(--settings-tint) 12%, transparent);
     --settings-selected-finish:color-mix(in oklab, var(--accent) 23%, transparent);
     --settings-track:var(--settings-control-base);
     --settings-label:color-mix(in oklch, var(--text) 88%, transparent);
     --settings-detail:color-mix(in oklch, var(--text) 64%, transparent);
+  }
+  .settings-view {
+    --settings-card-radius:min(24px, calc(var(--radius, 12px) * 1.35));
+    --settings-card-paint:var(--settings-control-base);
   }
   .settings-view[data-surface-style="flat"] {
     --settings-card-radius:var(--radius, 12px);
