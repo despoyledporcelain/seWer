@@ -13,9 +13,7 @@
   </p>
 </div>
 
-[![Animated seWer teaser](docs/sewer-teaser.webp)](https://raw.githubusercontent.com/despoyledporcelain/seWer/main/docs/sewer-teaser.mp4)
-
-[Watch with sound](https://raw.githubusercontent.com/despoyledporcelain/seWer/main/docs/sewer-teaser.mp4)
+![Animated seWer teaser](docs/sewer-teaser.gif)
 
 ## Features
 

@@ -13,9 +13,7 @@
   </p>
 </div>
 
-[![Анимированное превью seWer](docs/sewer-teaser.webp)](https://raw.githubusercontent.com/despoyledporcelain/seWer/main/docs/sewer-teaser.mp4)
-
-[Смотреть со звуком](https://raw.githubusercontent.com/despoyledporcelain/seWer/main/docs/sewer-teaser.mp4)
+![Анимированное превью seWer](docs/sewer-teaser.gif)
 
 ## Возможности
 
