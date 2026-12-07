@@ -13,7 +13,9 @@
   </p>
 </div>
 
-![Анимированное превью seWer](docs/sewer-teaser.gif)
+<p align="center">
+  <img src="docs/sewer-teaser.gif" alt="Анимированное превью seWer">
+</p>
 
 ## Возможности
 

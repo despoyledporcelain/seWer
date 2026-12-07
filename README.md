@@ -13,7 +13,9 @@
   </p>
 </div>
 
-![Animated seWer teaser](docs/sewer-teaser.gif)
+<p align="center">
+  <img src="docs/sewer-teaser.gif" alt="Animated seWer teaser">
+</p>
 
 ## Features
 
