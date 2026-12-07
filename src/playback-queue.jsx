@@ -45,7 +45,7 @@ function TrackDetails({ track, t }) {
   </>;
 }
 
-function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group, active = true, reduced = false }) {
+function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, canEdit, group, active = true, reduced = false }) {
   const listRef = useRef(null);
   const drag = useRef(null);
   const settling = useRef([]);
@@ -162,7 +162,7 @@ function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group, a
           disabled={locked} onClick={() => onPlay(item, index)}>
           <TrackDetails track={item.track} t={t}/>
         </button>
-        {reorderable && <button type="button" className="queue-icon-button queue-grip"
+        {reorderable && (!canEdit || canEdit(item)) && <button type="button" className="queue-icon-button queue-grip"
           aria-label={`${t('queue_reorder')} · ${title}`} aria-keyshortcuts="ArrowUp ArrowDown"
           onPointerDown={event => startDrag(event, index)}
           onPointerMove={event => {
@@ -192,7 +192,7 @@ function QueueRows({ items, limit, t, locked, onPlay, onMove, onRemove, group, a
               if (grip.isConnected && document.activeElement === document.body) grip.focus({ preventScroll: true });
             });
           }}><QueueIcon name="grip" size={15}/></button>}
-        {onRemove && <button type="button" className="queue-icon-button queue-remove"
+        {onRemove && (!canEdit || canEdit(item)) && <button type="button" className="queue-icon-button queue-remove"
           aria-label={`${t('queue_remove')} · ${title}`}
           onClick={() => onRemove(item, index)}><QueueIcon name="close" size={13}/></button>}
       </li>;
@@ -213,7 +213,7 @@ export function QueueToggle({ open = false, hasEntries, onClick, buttonRef, t, c
 const QUEUE_PAGE_SIZE = 50;
 
 export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, isLoading,
-  pausedForParty, repeatOne, onPlay, onPlaySource, onMove, onMoveSource, onRemove, onClear, onBack, backRef, t, instant,
+  roomQueue, repeatOne, onPlay, onPlaySource, onMove, onMoveSource, onRemove, onClear, onBack, backRef, t, instant,
   motionEnabled, reduced, autoplay, onToggleAutoplay }) {
   const [limit, setLimit] = useState(QUEUE_PAGE_SIZE);
   const headingRef = useRef(null);
@@ -254,20 +254,21 @@ export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, i
           </div>
           <div className="queue-current-exit" aria-hidden="true"/>
         </div>}
-        {pausedForParty && <p className="queue-note">{t('queue_party')}</p>}
+        {roomQueue && !entries.length && <p className="queue-note">{t('queue_room_empty')}</p>}
         {entries.length > 0 && <>
           <div className="queue-section-header">
-            <h3>{t('queue_manual')}</h3>
-            <button type="button" className="queue-clear"
-              onClick={() => restoreRowFocus(onClear, 0)}>{t('queue_clear')}</button>
+            <h3>{t(roomQueue ? 'queue_room' : 'queue_manual')}</h3>
+            {onClear && <button type="button" className="queue-clear"
+              onClick={() => restoreRowFocus(onClear, 0)}>{t('queue_clear')}</button>}
           </div>
-          <QueueRows items={entries} limit={entries.length} group="manual" t={t} locked={pausedForParty || isLoading}
+          <QueueRows items={entries} limit={entries.length} group={roomQueue ? 'room' : 'manual'} t={t} locked={roomQueue?.locked || isLoading}
+            canEdit={roomQueue?.canEdit}
             active={active} reduced={reduced}
             onPlay={(item, index) => restoreRowFocus(() => onPlay(item), index)}
-            onMove={(item, _, offset) => onMove(item, offset)}
-            onRemove={(item, index) => restoreRowFocus(() => onRemove(item), index)}/>
+            onMove={onMove}
+            onRemove={onRemove && ((item, index) => restoreRowFocus(() => onRemove(item), index))}/>
         </>}
-        {!pausedForParty && <>
+        {!roomQueue && <>
           {(current || upcoming.length > 0) && <div className="queue-section-header">
             <h3>{t('queue_upcoming')}</h3>
           </div>}
@@ -286,7 +287,7 @@ export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, i
         <span>{t('queue_autoplay')}</span>
         <button type="button" className="queue-autoplay" role="switch" aria-checked={autoplay}
           aria-label={t('queue_autoplay')}
-          disabled={pausedForParty} onClick={onToggleAutoplay}><span aria-hidden="true"/></button>
+          onClick={onToggleAutoplay}><span aria-hidden="true"/></button>
       </footer>}
     </section>;
 }

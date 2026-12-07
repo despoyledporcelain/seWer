@@ -18,9 +18,11 @@ const STRINGS = {
     copy: 'скопировать код комнаты', copied: 'код скопирован',
     copyError: 'выдели код и скопируй вручную', invitation: 'пригласить друга',
     followsHost: 'трек и перемотка у ведущего',
-    transfer: 'передать ведущего', suggestions: 'предложенные треки', suggestHint: 'нажми на трек в приложении, чтобы предложить его',
-    playSuggestion: 'включить', removeSuggestion: 'убрать',
+    transfer: 'передать ведущего', suggestions: 'очередь комнаты', suggestHint: 'нажми на трек SoundCloud, чтобы добавить его',
+    queueHint: 'добавляй треки через «В очередь»',
+    playSuggestion: 'включить', removeSuggestion: 'убрать', moveUp: 'выше в очереди', moveDown: 'ниже в очереди',
     leave: 'выйти из комнаты', end: 'закрыть комнату',
+    closedTitle: 'комната закрыта', hostAway: 'ведущий отключился',
     confirmLeave: 'выйти из комнаты?', confirmEnd: 'закрыть комнату для всех?', stay: 'остаться',
     connecting: 'подключение', connected: 'вместе', reconnecting: 'переподключение', leaving: 'выходим', creating: 'создаём комнату', joining: 'входим в комнату',
     retry: 'повторить', login: 'войти в soundcloud',
@@ -32,7 +34,7 @@ const STRINGS = {
     error_host_only: 'трек и перемотку меняет ведущий', error_host_left: 'ведущий закрыл комнату',
     error_expired: 'время комнаты истекло', error_replaced: 'комната открыта в другом окне',
     error_leave_unconfirmed: 'сервер не подтвердил выход, комната может оставаться открытой',
-    error_suggestions_full: 'список предложений заполнен', error_already_suggested: 'этот трек уже предложен',
+    error_suggestions_full: 'очередь комнаты заполнена', error_already_suggested: 'этот трек уже в очереди',
   },
   en: {
     title: 'rooms', close: 'back to the player',
@@ -47,9 +49,11 @@ const STRINGS = {
     copy: 'copy the room code', copied: 'code copied',
     copyError: 'select the code and copy it manually', invitation: 'invite a friend',
     followsHost: 'the host chooses tracks and seeks',
-    transfer: 'make host', suggestions: 'suggested tracks', suggestHint: 'click a track in the app to suggest it',
-    playSuggestion: 'play', removeSuggestion: 'remove',
+    transfer: 'make host', suggestions: 'room queue', suggestHint: 'click a SoundCloud track to add it',
+    queueHint: 'use “Add to queue” in the track menu',
+    playSuggestion: 'play', removeSuggestion: 'remove', moveUp: 'move up in the queue', moveDown: 'move down in the queue',
     leave: 'leave the room', end: 'close the room',
+    closedTitle: 'room closed', hostAway: 'host disconnected',
     confirmLeave: 'leave this room?', confirmEnd: 'close the room for everyone?', stay: 'stay',
     connecting: 'connecting', connected: 'together', reconnecting: 'reconnecting', leaving: 'leaving', creating: 'creating a room', joining: 'joining the room',
     retry: 'retry', login: 'sign in to soundcloud',
@@ -61,7 +65,7 @@ const STRINGS = {
     error_host_only: 'only the host can change tracks or seek', error_host_left: 'the host closed the room',
     error_expired: 'the room has expired', error_replaced: 'the room is open in another window',
     error_leave_unconfirmed: 'the server did not confirm leaving, the room may still be open',
-    error_suggestions_full: 'suggestion list is full', error_already_suggested: 'this track was already suggested',
+    error_suggestions_full: 'the room queue is full', error_already_suggested: 'this track is already in the queue',
   },
 };
 
@@ -95,7 +99,8 @@ export function PartyAvatar({ user }) {
 }
 
 // The left side of the player stage. The real artwork and transport remain owned by App.
-export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoin, onCopy, onClose, onLeave, onRetry, onLogin, onTransferHost, onPlaySuggestion, onRemoveSuggestion }) {
+export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoin, onCopy, onClose, onLeave, onRetry, onLogin,
+  onTransferHost, onPlaySuggestion, onRemoveSuggestion, onMoveSuggestion }) {
   const room = state.room;
   const host = room?.role === 'host';
   const username = user?.username || l.you;
@@ -104,11 +109,14 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
   const copiedFeedbackRef = useSuccessFeedback(state.copied ? 'saved' : 'saving', 160);
   const error = state.playbackError || state.notice;
   const members = room ? room.members : [{ id: 'self', name: username, avatarUrl: user?.avatarUrl }];
+  const connected = state.connection === 'connected';
+  const hostAway = room && !host && connected && !members.some(member => member.role === 'host');
+  const queue = room?.suggestions ?? [];
 
   return <>
     <header className="party-header">
       <span className="party-header-title"><span className="party-icon" aria-hidden="true"/>{l.title}</span>
-      {(room || state.busy) && <span className="party-connection" role="status">{l[state.connection] || l.connecting}</span>}
+      {(room || state.busy) && <span className="party-connection" role="status">{hostAway ? l.hostAway : l[state.connection] || l.connecting}</span>}
       <button type="button" className="party-icon-button party-close" onClick={onClose} aria-label={l.close}><MotionIcon name="party/close" size={12}/></button>
     </header>
 
@@ -137,12 +145,28 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
       </form>
     </div>}
 
+    {state.screen === 'closed' && <div className="party-room-heading">
+      <h2>{l.closedTitle}</h2>
+      <p className="party-ended-note" role="status">{l[`error_${error}`] || l.error_connection_failed}</p>
+      <button type="button" className="party-button party-leave" onClick={event => {
+        dispatch({ type:'back' });
+        onClose(event);
+      }}><MotionIcon name="party/exit" size={16}/>{l.leave}</button>
+    </div>}
+
     {state.screen === 'room' && room && <div className="party-room-heading">
       <h2>{host ? l.ownRoom : l.joinedRoom}</h2>
       <span><Icon name={host ? 'crown' : 'headphones'} size={12}/>{host ? l.host : l.guest}</span>
+      <div className="party-room-bottom">
+        {state.confirmLeave ? <div className="party-leave-confirm" role="group" aria-label={host ? l.confirmEnd : l.confirmLeave}>
+          <span>{host ? l.confirmEnd : l.confirmLeave}</span>
+          <button type="button" disabled={state.connection === 'leaving'} onClick={() => dispatch({ type: 'cancel-leave' })}>{l.stay}</button>
+          <button type="button" className="party-leave-yes" disabled={state.connection === 'leaving'} onClick={onLeave}>{state.connection === 'leaving' ? l.leaving : host ? l.end : l.leave}</button>
+        </div> : <button type="button" className="party-button party-leave" onClick={() => dispatch({ type: 'confirm-leave' })}><MotionIcon name="party/exit" size={16}/>{host ? l.end : l.leave}</button>}
+      </div>
     </div>}
 
-    {state.screen !== 'join' && <div className="party-members">
+    {(room || state.screen === 'lobby') && <div className="party-members">
       <div className="party-section-heading"><h3 className="party-eyebrow">{l.people}</h3><span>{String(members.length).padStart(2, '0')}</span></div>
       <ul>
         {members.map(member => <li key={member.id}><PartyAvatar user={member}/><span className="party-member-meta"><strong>{member.name}</strong><span>{member.id === room?.memberId ? `${l.you} · ` : ''}{member.role ? l[member.role] : l.you}</span></span>{host && member.role !== 'host' && <button type="button" className="party-small-action" onClick={() => onTransferHost(member.id)}>{l.transfer}</button>}</li>)}
@@ -162,25 +186,31 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
         {copyStatus && <span className="party-copy-status" role="status">{copyStatus}</span>}
       </div>
       <div className="party-suggestions">
-        <div className="party-section-heading"><h3 className="party-eyebrow">{l.suggestions}</h3><span>{String(room.suggestions?.length || 0).padStart(2, '0')}</span></div>
-        {!host && <small>{l.suggestHint}</small>}
-        {!!room.suggestions?.length && <ul>{room.suggestions.map(item => <li key={item.id}>
-          {item.track.coverUrl && <img className="cover-art-standalone" src={item.track.coverUrl} alt=""/>}
-          <span className="party-member-meta"><strong>{item.track.title || item.track.id}</strong><span>{item.track.artist || item.name}</span></span>
-          {host && <button type="button" className="party-small-action" onClick={() => onPlaySuggestion(item)}>{l.playSuggestion}</button>}
-          {(host || item.memberId === room.memberId) && <button type="button" className="party-small-action" onClick={() => onRemoveSuggestion(item.id)}>{l.removeSuggestion}</button>}
-        </li>)}</ul>}
-      </div>
-      <div className="party-room-bottom">
-        {state.confirmLeave ? <div className="party-leave-confirm" role="group" aria-label={host ? l.confirmEnd : l.confirmLeave}>
-          <span>{host ? l.confirmEnd : l.confirmLeave}</span>
-          <button type="button" disabled={state.connection === 'leaving'} onClick={() => dispatch({ type: 'cancel-leave' })}>{l.stay}</button>
-          <button type="button" className="party-leave-yes" disabled={state.connection === 'leaving'} onClick={onLeave}>{state.connection === 'leaving' ? l.leaving : host ? l.end : l.leave}</button>
-        </div> : <button type="button" className="party-leave" onClick={() => dispatch({ type: 'confirm-leave' })}><MotionIcon name="party/exit" size={12}/>{host ? l.end : l.leave}</button>}
+        <div className="party-section-heading"><h3 className="party-eyebrow">{l.suggestions}</h3><span>{String(queue.length).padStart(2, '0')}</span></div>
+        {!queue.length && <small>{host ? l.queueHint : l.suggestHint}</small>}
+        {!!queue.length && <ul>{queue.map((item, index) => {
+          const canEdit = host || item.memberId === room.memberId;
+          const title = item.track.title || item.track.id;
+          return <li key={item.id}>
+            {item.track.coverUrl && <img className="cover-art-standalone" src={item.track.coverUrl} alt=""/>}
+            <span className="party-member-meta"><strong>{title}</strong><span>{item.track.artist || item.name}</span></span>
+            {host && <button type="button" className="party-small-action" disabled={!connected}
+              onClick={() => onPlaySuggestion(item)}>{l.playSuggestion}</button>}
+            {canEdit && room.queueEnabled && queue.length > 1 && <div className="party-queue-order">
+              {[-1, 1].map(offset => <button key={offset} type="button" className="party-icon-button" data-direction={offset}
+                aria-label={`${offset < 0 ? l.moveUp : l.moveDown} · ${title}`}
+                disabled={!connected || !queue[index + offset]}
+                onClick={() => onMoveSuggestion(item, queue[index + offset], offset)}><Icon name="arrow" size={12}/></button>)}
+            </div>}
+            {canEdit && <button type="button" className="party-icon-button" disabled={!connected}
+              aria-label={`${l.removeSuggestion} · ${title}`}
+              onClick={() => onRemoveSuggestion(item.id)}><Icon name="close" size={13}/></button>}
+          </li>;
+        })}</ul>}
       </div>
     </>}
 
-    {(error || room && !host) && <footer className="party-footer">
+    {state.screen !== 'closed' && (error || room && !host) && <footer className="party-footer">
       {error ? <><small className="party-error" role="alert">{l[`error_${error}`] || l.error_connection_failed}</small>
         {error === 'login_required' ? <button type="button" className="party-back" onClick={onLogin}>{l.login}<MotionIcon name="party/arrow" size={12}/></button>
           : state.playbackError && <button type="button" className="party-back" onClick={onRetry}>{l.retry}</button>}</>
@@ -189,7 +219,8 @@ export function PartySurface({ state, labels: l, user, dispatch, onCreate, onJoi
   </>;
 }
 
-export function ListeningParty({ visible, instant, state, dispatch, onClose, triggerRef, user, locale = 'ru', onCreate, onJoin, onLeave, onRetry, onLogin, onTransferHost, onPlaySuggestion, onRemoveSuggestion, dockProps }) {
+export function ListeningParty({ visible, instant, state, dispatch, onClose, triggerRef, user, locale = 'ru', onCreate, onJoin, onLeave, onRetry, onLogin,
+  onTransferHost, onPlaySuggestion, onRemoveSuggestion, onMoveSuggestion, dockProps }) {
   const sidebarRef = useRef(null);
   const l = partyLabels(locale);
 
@@ -234,6 +265,6 @@ export function ListeningParty({ visible, instant, state, dispatch, onClose, tri
     onKeyDownCapture={event => { if (event.key === 'Tab') event.stopPropagation(); }}>
     <PartySurface state={state} labels={l} user={user} dispatch={dispatch}
       onCreate={onCreate} onJoin={onJoin} onLeave={onLeave} onRetry={onRetry} onLogin={onLogin} onCopy={copy} onClose={close}
-      onTransferHost={onTransferHost} onPlaySuggestion={onPlaySuggestion} onRemoveSuggestion={onRemoveSuggestion}/>
+      onTransferHost={onTransferHost} onPlaySuggestion={onPlaySuggestion} onRemoveSuggestion={onRemoveSuggestion} onMoveSuggestion={onMoveSuggestion}/>
   </section>;
 }

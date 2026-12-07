@@ -171,6 +171,30 @@ test('guest controls and malformed/local tracks or out-of-range positions cannot
   assert.equal(s.room(host).object.room.track.id, '123');
 });
 
+test('room queue edits are shared and the host takes the first entry in server order', async () => {
+  const s = server(), host = await s.create(), guest = await s.join(host.code);
+  const a = await s.connect(host), b = await s.connect(guest);
+  await s.message(host, a, { type:'suggest', track:{ ...track, id:'456' } });
+  await s.message(host, b, { type:'suggest', track:{ ...track, id:'789' } });
+  const [first, second] = b.messages.at(-1).suggestions;
+  assert.equal(b.messages.at(-1).queueEnabled, true);
+  await s.message(host, b, { type:'queue-move', id:first.id, targetId:second.id, before:false });
+  assert.equal(b.messages.at(-1).error, 'host_only');
+  await s.message(host, b, { type:'queue-move', id:second.id, targetId:first.id, before:true });
+  assert.equal(a.messages.at(-1).suggestions[0].id, second.id);
+  await s.message(host, b, { type:'queue-play', next:true, nonce:'guest' });
+  assert.equal(b.messages.at(-1).error, 'host_only');
+  await s.message(host, a, { type:'queue-play', next:true, nonce:'host' });
+  const picked = a.messages.at(-1);
+  assert.equal(picked.type, 'queue-picked');
+  assert.equal(picked.nonce, 'host');
+  assert.equal(picked.track.id, '789');
+  assert.equal(b.messages.at(-1).track.id, '789');
+  assert.equal(b.messages.at(-1).playback.position, 0);
+  assert.equal(b.messages.at(-1).suggestions.length, 1);
+  assert.equal(s.room(host).ctx.data.get('room').suggestions[0].id, first.id);
+});
+
 test('unknown rooms, missing upgrade, invalid token and untrusted origins fail before joining', async () => {
   const s = server(), host = await s.create();
   assert.equal((await s.request('/v1/rooms/ABC234/join', {})).status, 404);

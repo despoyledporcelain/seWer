@@ -79,10 +79,12 @@ test('lyrics only use animation frames near the deadline and reschedule on speed
   });
   const doc = Object.assign(new EventTarget(), { hidden: false });
   let frame, timer, line;
+  const samples = [];
   const dispose = watchLyricPosition({
     audio, duration: 30, getProgress: () => 0, doc,
     findLine: lyricTimeline([{ t: 10 }, { t: 20 }]),
     setLine: value => { line = value; },
+    publishClock: clock => samples.push(clock),
     requestFrame: callback => { frame = callback; return 1; },
     cancelFrame: () => { frame = undefined; },
     startTimer: (callback, delay) => { timer = { callback, delay }; return 1; },
@@ -94,6 +96,7 @@ test('lyrics only use animation frames near the deadline and reschedule on speed
   audio.playbackRate = 2;
   audio.dispatchEvent(new Event('ratechange'));
   assert.equal(timer.delay, 4964);
+  assert.equal(samples.at(-1).rate, 2);
   audio.currentTime = 9.95;
   timer.callback();
   assert.equal(timer, undefined);
@@ -107,6 +110,8 @@ test('lyrics only use animation frames near the deadline and reschedule on speed
   audio.currentTime = 21;
   audio.dispatchEvent(new Event('seeked'));
   assert.equal(line, 1);
+  assert.equal(samples.at(-1).time, 21);
+  assert.equal(samples.at(-1).rate, 0);
   dispose();
   audio.currentTime = 0;
   audio.dispatchEvent(new Event('timeupdate'));

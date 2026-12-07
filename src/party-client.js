@@ -29,7 +29,7 @@ export function partySnapshot(value, session) {
     return { id: item.id, memberId: item.memberId, name: item.name.slice(0, 64), track };
   });
   return { type: 'room', protocol: 1, code: session.code, you: { id: session.memberId, role: value.you.role },
-    members, track, suggestions: cleanSuggestions, playback: { playing: value.playback.playing, position: value.playback.position,
+    members, track, queueEnabled: value.queueEnabled === true, suggestions: cleanSuggestions, playback: { playing: value.playback.playing, position: value.playback.position,
       updatedAt: value.playback.updatedAt, revision: value.playback.revision }, serverTime: value.serverTime };
 }
 
@@ -128,14 +128,18 @@ export class PartyClient {
       if (!current()) return;
       let data;
       try {
-        if (typeof event.data !== 'string' || event.data.length > 16384) throw new Error('protocol_error');
+        if (typeof event.data !== 'string' || event.data.length > 32768) throw new Error('protocol_error');
         data = JSON.parse(event.data);
         this.lastMessage = this.now();
         if (data?.type === 'room') {
           if (this.status === 'leaving') return;
           const snapshot = partySnapshot(data, this.session);
-          this.session.role = snapshot.you.role;
           if (this.snapshot && snapshot.playback.revision < this.snapshot.playback.revision) return;
+          if (this.role !== snapshot.you.role) {
+            if (this.role === 'host') this.cancelLoad();
+            this.clearQueuePick();
+          }
+          this.session.role = snapshot.you.role;
           if (this.bestRTT === Infinity) this.offset = snapshot.serverTime - this.now();
           // Hosts own selection: a delayed acknowledgement must not cancel
           // a newer local load or clear an error reported after selection.
@@ -150,7 +154,21 @@ export class PartyClient {
           this.attempt = 0;
           this.cancel(timeout);
           this.onState({ ...snapshot, type: 'snapshot' });
+          if (this.queuePick?.recover) {
+            const pending = this.clearQueuePick();
+            if (snapshot.track && snapshot.playback.revision > pending.revision
+              && (snapshot.track.id !== pending.trackId || snapshot.playback.position === 0)) {
+              this.selectTrack(snapshot.track, false);
+              return;
+            }
+          }
           this.sync();
+        } else if (data?.type === 'queue-picked') {
+          if (this.role !== 'host' || this.queuePick?.nonce !== data.nonce || !this.queuePick) return;
+          const pending = this.clearQueuePick();
+          const track = sharedPartyTrack(data.track);
+          if (track) this.selectTrack(track, false);
+          else if (!pending.onEmpty?.()) this.sync();
         } else if (data?.type === 'pong') {
           const sent = this.pings?.get(data.nonce);
           if (sent != null && finite(data.serverTime)) {
@@ -165,7 +183,8 @@ export class PartyClient {
           if (this.status === 'leaving') this.finish('', { keepHostPlaying: true });
           else this.finish(['host_left', 'expired'].includes(data.reason) ? data.reason : 'connection_failed');
         }
-        else if (data?.type === 'error') this.onState({ type: 'playback-error', error: data.error || 'connection_failed' });
+        else if (data?.type === 'error') this.onState({ type: 'notice',
+          error: typeof data.error === 'string' ? data.error : 'connection_failed' });
         else throw new Error('protocol_error');
       } catch { this.finish('protocol_error'); }
     };
@@ -177,6 +196,7 @@ export class PartyClient {
     socket.onclose = event => {
       if (!current()) return;
       if (this.status === 'leaving') this.finish(event.code === 1000 ? '' : 'leave_unconfirmed', { keepHostPlaying: true });
+      else if (['host_left', 'expired'].includes(event.reason)) this.finish(event.reason);
       else if (event.code === 4001) this.finish('replaced');
       else this.disconnected(socket);
     };
@@ -186,6 +206,10 @@ export class PartyClient {
     if (socket !== this.socket || !this.active) return;
     this.retireSocket();
     this.cancelLoad();
+    if (this.queuePick) {
+      this.cancel(this.queuePick.timer);
+      this.queuePick.recover = true;
+    }
     this.pause();
     this.status = 'reconnecting';
     this.onState({ type: 'connection', value: 'reconnecting' });
@@ -232,7 +256,7 @@ export class PartyClient {
   }
   publish() {
     const { track, audio, switching } = this.getPlayer();
-    if (switching || this.load) return;
+    if (switching || this.load || this.queuePick) return;
     const shared = sharedPartyTrack(track);
     if (!shared || !audio) return;
     const key = JSON.stringify(shared);
@@ -258,10 +282,11 @@ export class PartyClient {
     this.send({ type: 'playback', playing, position });
   }
 
-  async selectTrack(track) {
+  async selectTrack(track, announce = true) {
     if (this.role !== 'host' || this.status !== 'connected') return;
     const shared = sharedPartyTrack(track);
     if (!shared) { this.onState({ type: 'playback-error', error: 'soundcloud_only' }); return; }
+    this.clearQueuePick();
     this.cancelLoad();
     const load = this.beginLoad(shared.id);
     const generation = this.generation;
@@ -270,9 +295,9 @@ export class PartyClient {
     this.followError = '';
     this.onState({ type: 'playback-error', error: '' });
     this.lastPublished = { key: JSON.stringify(shared), playing: false, position: 0, at: this.now() };
-    if (!this.send({ type: 'track', track: shared })) { this.cancelLoad(); return; }
+    if (announce && !this.send({ type: 'track', track: shared })) { this.cancelLoad(); return; }
     const current = () => this.load === load && generation === this.generation
-      && !load.controller.signal.aborted && this.status === 'connected';
+      && !load.controller.signal.aborted && this.status === 'connected' && this.role === 'host';
     try {
       await this.loadTrack(shared, { signal: load.controller.signal, position: () => 0 });
       if (!current()) return;
@@ -290,13 +315,40 @@ export class PartyClient {
   }
 
   transferHost(memberId) { return this.role === 'host' && this.send({ type: 'transfer-host', memberId }); }
-  suggestTrack(track) {
+  suggestTrack(track, next = false) {
     if (!this.active || this.status !== 'connected') return false;
     const shared = sharedPartyTrack(track);
     if (!shared) { this.onState({ type: 'playback-error', error: 'soundcloud_only' }); return false; }
-    return this.send({ type: 'suggest', track: shared });
+    return this.send({ type: 'suggest', track: shared, ...(next ? { next:true } : {}) });
   }
   removeSuggestion(id) { return this.send({ type: 'suggestion-remove', id }); }
+  moveQueue(item, target, offset) {
+    if (!this.snapshot?.queueEnabled || this.status !== 'connected') return false;
+    return this.send({ type:'queue-move', id:item.id, targetId:target.id, before:offset < 0 });
+  }
+  clearQueue() {
+    if (this.role !== 'host' || this.status !== 'connected' || !this.snapshot?.queueEnabled) return false;
+    return this.send({ type:'queue-clear' });
+  }
+  clearQueuePick() {
+    const pending = this.queuePick;
+    if (pending) this.cancel(pending.timer);
+    this.queuePick = null;
+    return pending;
+  }
+  playQueue(item, onEmpty) {
+    if (this.role !== 'host' || this.status !== 'connected') return false;
+    if (!item && (this.queuePick || this.load)) return true;
+    const first = item || this.snapshot?.suggestions?.[0];
+    if (!first) return false;
+    if (!this.snapshot?.queueEnabled) { this.selectTrack(first.track); return true; }
+    this.clearQueuePick();
+    this.cancelLoad();
+    const nonce = String(this.queueNonce = (this.queueNonce || 0) + 1);
+    this.queuePick = { nonce, onEmpty, trackId:this.snapshot.track?.id, revision:this.snapshot.playback.revision };
+    this.queuePick.timer = this.later(() => this.disconnected(this.socket), 3000);
+    return this.send({ type:'queue-play', nonce, ...(item ? { id:item.id } : { next:true }) });
+  }
 
   follow() {
     if (!this.snapshot || this.followError) return;
@@ -343,6 +395,7 @@ export class PartyClient {
       try { this.seek(target); } catch { this.failPlayback('track_unavailable'); return; }
     }
     if (!playing) { this.pause(); return; }
+    if (audio.ended && !force && difference <= 0.65) return;
     if (!audio.paused || this.playPending) return;
     const generation = this.generation, snapshotId = this.snapshot.track.id, source = audio.src;
     const pending = this.play();
@@ -385,6 +438,7 @@ export class PartyClient {
     ++this.generation;
     this.request?.abort();
     this.request = null;
+    this.clearQueuePick();
     this.cancelLoad();
     this.cancel(this.reconnectTimer);
     this.reconnectTimer = null;
@@ -409,6 +463,7 @@ export class PartyClient {
   leave() {
     if (this.status === 'leaving') return;
     if (!this.active || this.socket?.readyState !== 1) { this.finish('', { keepHostPlaying: true }); return; }
+    this.clearQueuePick();
     this.cancelLoad();
     this.status = 'leaving';
     if (this.role === 'guest') this.pause();

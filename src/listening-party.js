@@ -42,11 +42,14 @@ export function partyReducer(state, action) {
     case 'snapshot': return state.room?.code === action.code ? { ...state, connection: 'connected', busy: false, notice: '',
       room: { code: action.code, role: action.you.role, memberId: action.you.id,
         members: action.members.map(({ id, role, name, avatarUrl }) => ({ id, role, name, avatarUrl })),
-        track: sharedPartyTrack(action.track), suggestions: action.suggestions || [], revision: action.playback.revision } } : state;
+        track: sharedPartyTrack(action.track), suggestions: action.suggestions || [], queueEnabled: action.queueEnabled,
+        revision: action.playback.revision } } : state;
     case 'connection': return state.room ? { ...state, connection: action.value } : state;
     case 'failed': return { ...state, busy: false, connection: 'idle', notice: action.error };
+    case 'notice': return { ...state, notice: action.error };
     case 'playback-error': return { ...state, playbackError: action.error };
-    case 'closed': return { ...initialPartyState, notice: action.reason || '' };
+    case 'closed': return { ...initialPartyState, notice: action.reason || '',
+      screen:state.room && action.reason && action.reason !== 'leave_unconfirmed' ? 'closed' : 'lobby' };
     case 'copy-result': return state.room ? { ...state, copied: action.ok, copyError: !action.ok } : state;
     case 'confirm-leave': return { ...state, confirmLeave: true };
     case 'cancel-leave': return { ...state, confirmLeave: false };

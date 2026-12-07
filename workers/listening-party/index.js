@@ -231,7 +231,7 @@ export class MyDurableObject extends DurableObject {
     const members = this.room.sessions.filter(session => peers.has(session.id)).map(session => ({
       id: session.id, role: session.role, name: session.profile.name, avatarUrl: session.profile.avatarUrl,
     }));
-    const snapshot = { type: 'room', protocol: 1, code: this.room.code, members, track: this.room.track,
+    const snapshot = { type: 'room', protocol: 1, queueEnabled: true, code: this.room.code, members, track: this.room.track,
       playback: this.room.playback, suggestions: this.room.suggestions || [], serverTime: Date.now() };
     for (const { id, role } of members) {
       this.send(peers.get(id), { ...snapshot, you: { id, role } });
@@ -244,6 +244,11 @@ export class MyDurableObject extends DurableObject {
     const attachment = ws.deserializeAttachment();
     if (attachment) ws.serializeAttachment({ ...attachment, detached: true });
     try { ws.close(code, reason); } catch { /* already disconnected */ }
+  }
+  setTrack(track) {
+    this.room.track = track;
+    this.room.suggestions = (this.room.suggestions || []).filter(item => item.track.id !== track?.id);
+    this.room.playback = { playing: false, position: 0, updatedAt: Date.now(), revision: this.room.playback.revision + 1 };
   }
   webSocketMessage(ws, message) {
     return this.ctx.blockConcurrencyWhile(async () => {
@@ -283,25 +288,39 @@ export class MyDurableObject extends DurableObject {
         if (!track) { this.send(ws, { type: 'error', error: 'invalid_track' }); return; }
         const suggestions = this.room.suggestions || (this.room.suggestions = []);
         if (suggestions.length >= 20) { this.send(ws, { type: 'error', error: 'suggestions_full' }); return; }
-        if (suggestions.some(item => item.memberId === session.id && item.track.id === track.id)) {
+        if (suggestions.some(item => item.track.id === track.id)) {
           this.send(ws, { type: 'error', error: 'already_suggested' }); return;
         }
-        suggestions.push({ id: randomHex(8), memberId: session.id, name: session.profile.name, track });
+        const entry = { id: randomHex(8), memberId: session.id, name: session.profile.name, track };
+        if (data.next === true && session.role === 'host') suggestions.unshift(entry);
+        else suggestions.push(entry);
         await this.save(); this.broadcast(); return;
       }
-      if (data.type === 'suggestion-remove') {
+      if (data.type === 'suggestion-remove' || data.type === 'queue-move') {
         const suggestions = this.room.suggestions || [];
         const item = suggestions.find(value => value.id === data.id);
         if (!item) return;
         if (session.role !== 'host' && item.memberId !== session.id) { this.send(ws, { type: 'error', error: 'host_only' }); return; }
-        this.room.suggestions = suggestions.filter(value => value.id !== data.id);
+        const remaining = suggestions.filter(value => value !== item);
+        if (data.type === 'queue-move') {
+          const index = remaining.findIndex(value => value.id === data.targetId);
+          if (index < 0 || typeof data.before !== 'boolean') return;
+          remaining.splice(index + Number(!data.before), 0, item);
+        }
+        this.room.suggestions = remaining;
         await this.save(); this.broadcast(); return;
       }
       if (session.role !== 'host') { this.send(ws, { type: 'error', error: 'host_only' }); return; }
-      if (data.type === 'track') {
-        try { this.room.track = cleanTrack(data.track); } catch { this.send(ws, { type: 'error', error: 'invalid_track' }); return; }
-        this.room.suggestions = (this.room.suggestions || []).filter(item => item.track.id !== this.room.track?.id);
-        this.room.playback = { playing: false, position: 0, updatedAt: Date.now(), revision: this.room.playback.revision + 1 };
+      if (data.type === 'queue-play') {
+        const suggestions = this.room.suggestions || [];
+        const item = data.next === true ? suggestions[0] : suggestions.find(value => value.id === data.id);
+        if (item) { this.setTrack(item.track); await this.save(); this.broadcast(); }
+        this.send(ws, { type: 'queue-picked', nonce: cleanText(data.nonce, 64), track: item?.track ?? null });
+        return;
+      } else if (data.type === 'queue-clear') {
+        this.room.suggestions = [];
+      } else if (data.type === 'track') {
+        try { this.setTrack(cleanTrack(data.track)); } catch { this.send(ws, { type: 'error', error: 'invalid_track' }); return; }
       } else if (data.type === 'playback') {
         if (!this.room.track || typeof data.playing !== 'boolean' || typeof data.position !== 'number'
           || !Number.isFinite(data.position) || data.position < 0 || data.position > this.room.track.duration) {
@@ -318,7 +337,6 @@ export class MyDurableObject extends DurableObject {
     if (!session) return;
     if (session.role === 'guest') {
       session.expiresAt = Math.min(session.expiresAt, this.room.expiresAt, Date.now() + 60000);
-      this.room.suggestions = (this.room.suggestions || []).filter(item => item.memberId !== id);
     }
     else if (this.room.playback.playing) {
       const state = this.room.playback;

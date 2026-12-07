@@ -1,6 +1,7 @@
 export const PARTY_PLAYER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const cleanups = new WeakMap();
 const coverCrops = new WeakMap();
+const coverFlights = new WeakMap();
 const METADATA = '.player-metadata > .player-info';
 
 export function coverShapeFrames(from, to) {
@@ -29,6 +30,16 @@ function getCoverRect(artwork) {
   const insetX = (start.x + (end.x - start.x) * progress) * rect.width / crop.width;
   const insetY = (start.y + (end.y - start.y) * progress) * rect.height / crop.height;
   return { left:rect.left + insetX, top:rect.top + insetY, width:rect.width - 2 * insetX, height:rect.height - 2 * insetY };
+}
+
+export function takePartyCoverMotion(artwork) {
+  const rect = getCoverRect(artwork);
+  const flight = coverFlights.get(artwork);
+  if (flight) {
+    flight.cancel();
+    cleanups.get(flight)?.();
+  }
+  return rect;
 }
 
 function animateCoverCrop(element, from, to, play, options) {
@@ -116,7 +127,7 @@ export function cancelPartyPlayerMotion(animations) {
 // Use the slot as the endpoint. The artwork inherits its layout from that slot.
 export function animatePartyPlayer(snapshot, root, {
   open, instant, reduced, roomChanged = true, libraryChanged = false, libraryCollapsed, dockChanged,
-  inlineLyrics, lyricsChanged,
+  inlineLyrics, lyricsChanged, lyricsFlight,
 }, animations) {
   cancelPartyPlayerMotion(animations);
   const sharedArt = root.querySelector('[data-party-shared-art]');
@@ -128,12 +139,14 @@ export function animatePartyPlayer(snapshot, root, {
     if (!element.animate) { cleanup(); return; }
     const animation = element.animate(frames, { easing: PARTY_PLAYER_EASE, ...options });
     animations.add(animation);
+    if (element === sharedArt) coverFlights.set(element, animation);
     let released = false;
     const release = () => {
       if (released) return;
       released = true;
       animations.delete(animation);
       cleanups.delete(animation);
+      if (coverFlights.get(element) === animation) coverFlights.delete(element);
       cleanup();
     };
     cleanups.set(animation, release);
@@ -149,7 +162,7 @@ export function animatePartyPlayer(snapshot, root, {
   if (lyricsChanged || (inlineLyrics && metadataVisible !== snapshot.metadataVisible)) {
     const fadeIn = element => play(element, [{ opacity:0 }, { opacity:1 }], { duration:200, delay:40, fill:'backwards' });
     const lyrics = inlineLyrics && root.querySelector('.player-inline-lyrics-slot .player-lyrics-panel');
-    if (lyrics) fadeIn(lyrics);
+    if (lyrics && !lyricsFlight) fadeIn(lyrics);
     if (metadataVisible && !snapshot.metadataVisible) fadeIn(metadata);
   }
   const oldArt = snapshot.artworkRect;

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { cleanLyricsPresentation, isLyricsFullscreenShortcut } from '../src/lyrics-presentation.js';
+import { prepareLyricWords, lyricWordProgress } from '../src/lyrics-words.js';
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const lyrics = app.slice(app.indexOf('function cleanTrackName('), app.indexOf('/* ── кеш текста'));
@@ -17,6 +19,61 @@ function lyricsLookup(handleRequest = () => { throw new Error('Unexpected reques
 
 const json = (body, status = 200) => ({ status, body: JSON.stringify(body) });
 const deadline = () => Date.now() + 5000;
+
+test('lyrics display settings retain compatible defaults and bound saved sizes', () => {
+  const defaults = { effect:'glow', align:'start', sync:'word', size:100, follow:true, shortcut:true };
+  assert.deepEqual(cleanLyricsPresentation(), defaults);
+  assert.deepEqual(cleanLyricsPresentation({ effect:'bad', align:'bad', size:'120', follow:'false', shortcut:null }), defaults);
+  assert.deepEqual(cleanLyricsPresentation({ effect:'lift', align:'center', sync:'line', accentWord:false, size:147, follow:false, shortcut:false }),
+    { effect:'lift', align:'center', sync:'line', size:130, follow:false, shortcut:false });
+  assert.equal(cleanLyricsPresentation({ size:30 }).size, 85);
+  assert.equal(cleanLyricsPresentation({ size:112 }).size, 110);
+});
+
+test('word highlighting preserves text and uses authored word timing when available', () => {
+  const input = [
+    { t:10, text:'<00:10.20>Ветер <00:11.00>тише!<00:12.50>' },
+    { section:true, text:'[Chorus]' },
+    { t:15, text:'Город дышит.' },
+  ];
+  const [line, section, closing] = prepareLyricWords(input, 18);
+  assert.equal(line.parts.map(part => part.text).join(''), 'Ветер тише!');
+  assert.deepEqual(line.timing, [{ start:10.2, end:11 }, { start:11, end:12.5 }]);
+  assert.equal(section, null);
+  assert.equal(closing.timing[0].start, 15);
+  assert.equal(closing.timing.at(-1).end, 18);
+  assert.equal(lyricWordProgress(10, line.timing[0]), 0);
+  assert.equal(lyricWordProgress(10.245, line.timing[0]), 50);
+  assert.equal(lyricWordProgress(10.3, line.timing[0]), 100);
+  assert.equal(lyricWordProgress(10.21, { start:10.2, end:10.22 }), 50);
+  assert.equal(lyricWordProgress(14, line.timing[1]), 100);
+});
+
+test('line timestamps give each word an interval', () => {
+  const lines = [
+    { t:3, text:'I hear music in the silence' },
+    { t:6, text:'Свет остаётся.' },
+    { t:null, text:'Plain text, unchanged.' },
+  ];
+  const [first, second, plain] = prepareLyricWords(lines);
+  assert.equal(first.timing.length, 6);
+  assert.equal(first.timing[0].start, 3);
+  assert.ok(Math.abs(first.timing.at(-1).end - 6) < 1e-8);
+  assert.ok(first.timing.every(({ start, end }) => end > start));
+  assert.equal(second.timing[0].start, 6);
+  assert.deepEqual(plain.timing, []);
+});
+
+test('the lyrics shortcut accepts both keyboard layouts and leaves editing and modified keys alone', () => {
+  for (const event of [{ key:'f' }, { key:'а' }, { key:'F', code:'KeyF' }]) {
+    assert.equal(isLyricsFullscreenShortcut(event), true);
+    for (const key of ['ctrlKey', 'altKey', 'shiftKey', 'metaKey', 'repeat', 'isComposing', 'defaultPrevented']) {
+      assert.equal(isLyricsFullscreenShortcut({ ...event, [key]:true }), false);
+    }
+    assert.equal(isLyricsFullscreenShortcut({ ...event, target:{ closest:selector => selector.includes('input') } }), false);
+  }
+  assert.equal(isLyricsFullscreenShortcut({ key:'s' }), false);
+});
 
 test('SoundCloud titles retain full names and add variants for credits, Unicode and artist prefixes', () => {
   const { trackQueries, lyricsMatch } = lyricsLookup();

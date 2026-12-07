@@ -6,6 +6,7 @@ import { isFineHover } from '../src/motion-lifecycle.js';
 import { sliderFraction } from '../src/slider.js';
 import { loadSoundCloudWaveform, makeSoundCloudWaveformPath } from '../src/use-soundcloud-waveform.js';
 import { lyricsListFlight } from '../src/lyrics-transition.js';
+import { isLyricsFullscreenShortcut } from '../src/lyrics-presentation.js';
 import { sharedCoverFlightFrames } from '../src/party-player-motion.js';
 import { hookHarness, animationElement, fakeClock, findNode } from './motion-harness.mjs';
 
@@ -117,7 +118,7 @@ test('reduced hero skips travel, preference changes settle an active flight and 
 function sharedCoverHarness(overrides = {}) {
   const normalized = app.replace(/\r\n/g, '\n');
   const begin = normalized.indexOf('  const completedEntryFlightRef =');
-  const end = normalized.indexOf('  useEffect(() => {\n    if (!fullScreen || !synced || !open)', begin);
+  const end = normalized.indexOf('  useLayoutEffect(() => {\n    if (!fullScreen) return;', begin);
   assert.ok(begin > 0 && end > begin);
   const cover = animationElement(), events = [], clock = fakeClock();
   const track = { id: 1, coverUrl: 'cover' };
@@ -780,6 +781,7 @@ test('fullscreen lyrics aligns the title and artist separately, including a reve
     export function Setup(fullscreenFlightStart, reduced, playerInfoRef) { ${app.slice(effectStart, effectEnd)} }`;
   const harness = hookHarness(source, {}, {
     lyricOpeningWordRect: element => element?.word, fullscreenMetaRef:{ current:full },
+    getComputedStyle: element => element.style,
     HERO_DUR_MS:430, HERO_EASE:'ease', fullscreenTitleBlendRef:{ current:null },
   });
   const { Setup, lyricsMetadataAnchor } = harness.exports;
@@ -835,6 +837,73 @@ test('both lyric layouts move along the same anchor before blending', () => {
   const interrupted = lyricsListFlight({ ...source, scale:1.5, font:20, word:{ ...source.word, height:35 } }, target, 'ease');
   assert.equal(interrupted.travel[0].transform, 'translate3d(0px, 0px, 0) scale(1.5)');
   assert.equal(interrupted.travel[1].transform, 'translate3d(-390px, 80px, 0) scale(0.6)');
+  assert.equal(lyricsListFlight({ ...source, opacity:.4 }, target, 'ease').fade[0].opacity, .4);
+  const inline = lyricsListFlight(source, target, 'ease', 'inline-fullscreen');
+  assert.match(inline.travel[1].transform, /scale\(0\.8\)$/);
+  assert.match(inline.arrive[0].transform, /scale\(1\.25\)$/);
+  assert.ok(inline.reveal[1].offset < reveal[1].offset);
+  const reflow = lyricsListFlight(source, target, 'ease', 'reflow');
+  assert.equal(reflow.travel[1].transform, 'translate3d(-414px, 20px, 0) scale(1)');
+  assert.equal(reflow.arrive[0].transform, 'translate3d(414px, -20px, 0) scale(1)');
+  assert.equal(reflow.travel[0].clipPath, reflow.travel[1].clipPath);
+});
+
+test('following a lyric glides to its center and settles immediately with reduced motion', () => {
+  const start = app.indexOf('function followLyricRow(');
+  const end = app.indexOf('function fmt(', start);
+  const calls = [];
+  const harness = hookHarness(`${app.slice(start, end)}\nexport { followLyricRow };`, {}, {
+    smoothScroll: (...args) => calls.push(args),
+  });
+  const list = { clientHeight:180, scrollTop:0 };
+  const line = { offsetTop:220, offsetHeight:32 };
+  harness.exports.followLyricRow(list, line, false);
+  assert.equal(list.scrollTop, 0);
+  assert.equal(calls[0][1], 146);
+  assert.equal(calls[0][2], 460);
+  assert.equal(calls[0][5](.5), .875);
+  harness.exports.followLyricRow(list, line, true);
+  assert.equal(list.scrollTop, 146);
+  assert.equal(calls.length, 1);
+});
+
+test('F opens a visible synced lyric, closes fullscreen and forwards the external window action', () => {
+  const check = app.indexOf('if (!shortcut || !synced || (!fullScreen');
+  const begin = app.lastIndexOf('  useEffect(() => {', check);
+  const end = app.indexOf('  const panel =', check);
+  const calls = [];
+  let pressed;
+  const harness = hookHarness(`export function Setup({ shortcut = true, synced = true, editOpen = false,
+    fullScreen = false, open = true, inPlayer = true, detached = false, onOpenExternalFullscreen }) {
+    ${app.slice(begin, end)}
+  }`, {}, {
+    window:{
+      addEventListener(type, listener) { assert.equal(type, 'keydown'); pressed = listener; },
+      removeEventListener(type, listener) { assert.equal(pressed, listener); pressed = null; },
+    },
+    isLyricsFullscreenShortcut,
+    openFullscreen() { calls.push('open'); return true; },
+    requestFullscreenClose() { calls.push('close'); },
+    onOpenFullscreen() { calls.push('external'); },
+  });
+  const render = overrides => harness.render(harness.exports.Setup, overrides);
+  const key = () => pressed?.({ key:'а', preventDefault() { calls.push('prevented'); } });
+  for (const options of [{ synced:false }, { open:false }, { inPlayer:false }, { shortcut:false }, { editOpen:true }]) {
+    render(options);
+    key();
+  }
+  assert.deepEqual(calls, []);
+  render({});
+  key();
+  render({ fullScreen:true, editOpen:true });
+  key();
+  render({ detached:true });
+  key();
+  render({ open:false, onOpenExternalFullscreen() { calls.push('main to external'); return true; } });
+  key();
+  assert.deepEqual(calls, ['open', 'prevented', 'close', 'prevented', 'external', 'prevented', 'main to external', 'prevented']);
+  harness.unmount();
+  assert.equal(pressed, null);
 });
 
 test('closing after manual scrolling anchors the flight to a visible lyric', () => {
@@ -871,16 +940,22 @@ test('the lyrics return to the compact slot while only the departing layer float
   };
   let layerMounted = false;
   list.classList = { toggle() {} };
+  list.style.removeProperty = () => {};
+  list.contains = () => false;
   layer.remove = () => { layerMounted = false; };
   const flightRef = { current: null };
+  const lines = [];
+  const snapshot = { list, lines, layers:[{
+    layer, rect:{ left:400, top:50, width:500, height:420 }, scale:1, scrollTop:90,
+  }] };
   const harness = hookHarness(`export function Setup() { ${app.slice(begin, end)} }`, {}, {
     bodyRef:{ current:list }, compactLinesSlotRef:{ current:compactSlot }, fullScreen:false, reduced:false, lyricsVisible:true,
-    lyricsLinesHost, placementRef:null, inline:false,
+    lyricsLinesHost, placementRef:null, inline:false, lines, lyricsMotionRef:null, follow:true, size:100, synced:true,
     document:{ body:{ append:node => { assert.equal(node, layer); layerMounted = true; } } },
     lyricsLayoutRef:{ current:{ list, fullScreen:true, visible:true } }, lyricsFlightRef:flightRef,
-    lyricsSourceRef:{ current:{ layer, rect:{ left:400, top:50, width:500, height:420 }, scale:1, scrollTop:90 } },
-    captureMovingLyrics:{ current:null },
-    lineRefs:{ current:[] }, activeLyricsLineRef:{ current:-1 }, autoUntilRef:{ current:0 }, userScrollRef:{ current:0 },
+    lyricsSourceRef:{ current:snapshot },
+    captureLyrics:{ current:null },
+    lineRefs:{ current:[] }, activeLyricsLineRef:{ current:-1 }, manuallyScrolled:() => false,
     stopSmoothScroll() {}, lyricOpeningWordRect:() => null, lyricsListFlight, HERO_DUR_MS:430, HERO_EASE:'ease',
     window:{ addEventListener() {}, removeEventListener() {} }, ResizeObserver:class { observe() {} disconnect() {} },
   });
@@ -897,7 +972,17 @@ test('the lyrics return to the compact slot while only the departing layer float
   assert.equal(list.scrollTop, 126);
   assert.equal(lyricsLinesHost.parentNode, compactSlot);
   assert.equal(flightRef.current, null);
+
+  harness.context.lyricsVisible = false;
+  harness.context.lyricsLayoutRef.current = { list, fullScreen:true, visible:true };
+  harness.context.lyricsSourceRef.current = { ...snapshot, layers:[{ ...snapshot.layers[0], opacity:.45 }] };
+  const previousListAnimations = list.calls.length;
+  harness.render(harness.exports.Setup);
+  assert.equal(layerMounted, true);
+  assert.equal(list.calls.length, previousListAnimations, 'a hidden destination stays hidden');
+  assert.deepEqual(Array.from(layer.calls.at(-1).frames, frame => frame.opacity), [.45, 0]);
   harness.unmount();
+  assert.equal(layerMounted, false);
 });
 
 test('AlbumArt reports only the requested drawn cover, and failed new artwork cannot uncover the old layer', () => {

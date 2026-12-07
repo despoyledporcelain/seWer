@@ -45,13 +45,16 @@ import { PlaybackQueue, QueueIcon, QueueToggle } from './playback-queue.jsx'
 import { moveQueueItem, moveQueuedTrack, queueSource, queueTrackKey } from './playback-queue.js'
 import { useSoundCloudWaveform } from './use-soundcloud-waveform.js'
 import { lyricsListFlight } from './lyrics-transition.js'
+import { prepareLyricWords, lyricWordProgress } from './lyrics-words.js'
+import { cleanLyricsPresentation, DEFAULT_LYRICS_PRESENTATION, isLyricsFullscreenShortcut,
+  LYRICS_EFFECTS, LYRICS_SIZE } from './lyrics-presentation.js'
 import { checkSoundCloudFollowing } from './soundcloud-followings.js'
 import { addListeningHistory, cleanListeningHistory, historyTrackKey } from './listening-history.js'
 import { useListeningHistory } from './use-listening-history.js'
 import { ListeningHistory } from './listening-history.jsx'
 import { ListeningParty, partyLabels } from './listening-party.jsx'
 import { PartyPlayerLayout } from './party-player-layout.jsx'
-import { PARTY_PLAYER_EASE, sharedCoverFlightFrames } from './party-player-motion.js'
+import { PARTY_PLAYER_EASE, sharedCoverFlightFrames, takePartyCoverMotion } from './party-player-motion.js'
 import { PlayerLibraryShell } from './player-library-shell.jsx'
 import { PlayerSidebarResizer } from './player-sidebar-resizer.jsx'
 import { AboutEmblem } from './about-emblem.jsx'
@@ -1142,7 +1145,8 @@ function extractAccentColor(url) {
    ДВУМЯ циклами, и порог был `if (!delta)` — только на точное равенство
    нулю, то есть при delta 0.4px анимация 420мс рисовала нулевое изменение. */
 const _smoothScrolls = new WeakMap();
-function smoothScroll(el, targetTop, duration, onComplete, axis = 'scrollTop') {
+function smoothScroll(el, targetTop, duration, onComplete, axis = 'scrollTop',
+                      ease = x => x < 0.5 ? 2*x*x : 1 - Math.pow(-2*x + 2, 2)/2) {
   stopSmoothScroll(el);
   if (reducedMotionNow()) { el[axis] = targetTop; onComplete?.(); return; }
   const startTop = el[axis];
@@ -1157,7 +1161,6 @@ function smoothScroll(el, targetTop, duration, onComplete, axis = 'scrollTop') {
     onComplete?.();
   });
   const owner = { frame: 0, unsubscribe, cancelled: false, onComplete };
-  const ease = x => x < 0.5 ? 2*x*x : 1 - Math.pow(-2*x + 2, 2)/2;
   const tick = now => {
     if (owner.cancelled) return;
     const p = Math.min((now - t0) / duration, 1);
@@ -1190,6 +1193,12 @@ function bindScrollInterrupt(el) {
     el.removeEventListener('pointerdown', stop);
     stopSmoothScroll(el);
   };
+}
+
+function followLyricRow(list, row, reduced) {
+  const top = Math.max(0, row.offsetTop + (row.offsetHeight - list.clientHeight) / 2);
+  if (reduced) list.scrollTop = top;
+  else smoothScroll(list, top, 460, undefined, 'scrollTop', progress => 1 - (1 - progress) ** 3);
 }
 
 function fmt(s) {
@@ -1780,7 +1789,7 @@ const STRINGS = {
     queue_manual:'Вручную', queue_reorder:'Перетащите или используйте ↑ и ↓',
     queue_more:'Показать ещё', queue_end:'В очереди больше нет треков', queue_repeat_one:'Включён повтор трека',
     queue_autoplay:'Автоплей',
-    queue_party:'Воспроизведением управляет комната.',
+    queue_room:'Очередь комнаты', queue_room_empty:'Добавь трек SoundCloud в очередь комнаты.',
     queue_unavailable:'Трек из очереди недоступен',
     nav_history:'История прослушиваний', history_title:'История', history_subtitle:'Прослушанное в этом приложении',
     history_count:'Прослушиваний: {n}', history_clear:'Очистить', history_confirm_clear:'Удалить историю?',
@@ -2013,6 +2022,17 @@ const STRINGS = {
     sec_discord:'Discord',
     shuffle_all:'Случайно', shuffle_empty:'Нечего перемешивать',
     lyrics_sources_sub:'Поиск идёт одновременно. Верхний источник выбирается первым, если нашёл текст.',
+    lyrics_sources_title:'Источники текста',
+    lyrics_display_title:'Отображение',
+    lyrics_effect:'Эффект строки', lyrics_effect_plain:'Мягкий', lyrics_effect_glow:'Свечение', lyrics_effect_lift:'Подъём',
+    lyrics_sync:'Подсветка', lyrics_sync_line:'По строкам', lyrics_sync_word:'По словам',
+    lyrics_align:'Выравнивание', lyrics_align_start:'Слева', lyrics_align_center:'По центру',
+    lyrics_size:'Размер текста', lyrics_follow:'Следовать за активной строкой',
+    lyrics_shortcut:'Полноэкранный режим по F',
+    lyrics_preview:'Пример подсветки текста',
+    lyrics_preview_previous:'Город стихает за окном',
+    lyrics_preview_active:'Я слышу музыку в тишине',
+    lyrics_preview_next:'И свет ложится на стекло',
     lyrics_source_active:'Показывается', lyrics_source_cached:'Из кеша', lyrics_source_available:'Найден · выбрать',
     lyrics_source_searching:'Ищет…', lyrics_source_found:'Найден', lyrics_source_miss:'Нет текста',
     lyrics_source_error:'Ошибка', lyrics_source_timeout:'Тайм-аут', lyrics_source_unchecked:'Не проверялся',
@@ -2069,7 +2089,7 @@ const STRINGS = {
     queue_manual:'Added manually', queue_reorder:'Drag or use ↑ and ↓',
     queue_more:'Show more', queue_end:'No more tracks in the queue', queue_repeat_one:'Repeating the current track',
     queue_autoplay:'Autoplay',
-    queue_party:'Playback is controlled by the room.',
+    queue_room:'Room queue', queue_room_empty:'Add a SoundCloud track to the room queue.',
     queue_unavailable:'Queued track is unavailable',
     nav_history:'Listening history', history_title:'History', history_subtitle:'Played in this app',
     history_count:'Listens: {n}', history_clear:'Clear', history_confirm_clear:'Delete history?',
@@ -2288,6 +2308,17 @@ const STRINGS = {
     sec_discord:'Discord',
     shuffle_all:'Shuffle', shuffle_empty:'Nothing to shuffle',
     lyrics_sources_sub:'Sources search at the same time. The highest source with a match is selected first.',
+    lyrics_sources_title:'Lyrics sources',
+    lyrics_display_title:'Display',
+    lyrics_effect:'Line effect', lyrics_effect_plain:'Soft', lyrics_effect_glow:'Glow', lyrics_effect_lift:'Lift',
+    lyrics_sync:'Highlight', lyrics_sync_line:'By line', lyrics_sync_word:'By word',
+    lyrics_align:'Alignment', lyrics_align_start:'Left', lyrics_align_center:'Center',
+    lyrics_size:'Text size', lyrics_follow:'Follow the active line',
+    lyrics_shortcut:'Fullscreen shortcut (F)',
+    lyrics_preview:'Lyrics highlight preview',
+    lyrics_preview_previous:'The city quiets down outside',
+    lyrics_preview_active:'I hear music in the silence',
+    lyrics_preview_next:'And light settles on the glass',
     lyrics_source_active:'Showing', lyrics_source_cached:'From cache', lyrics_source_available:'Found · switch',
     lyrics_source_searching:'Searching…', lyrics_source_found:'Found', lyrics_source_miss:'No lyrics',
     lyrics_source_error:'Error', lyrics_source_timeout:'Timed out', lyrics_source_unchecked:'Not checked',
@@ -4736,16 +4767,32 @@ function lyricsFlightSource(list, line, lines) {
   const font = line ? parseFloat(getComputedStyle(line).fontSize) : 0;
   const layer = list.cloneNode(true);
   layer.setAttribute('aria-hidden', 'true');
+  layer.classList?.add('lyrics-flight-layer');
   Object.assign(layer.style, {
     position:'fixed', left:`${rect.left}px`, top:`${rect.top}px`, right:'auto', bottom:'auto',
     width:`${width}px`, height:`${list.offsetHeight || parseFloat(list.style.height) || rect.height / scale}px`,
-    zIndex:'10000', pointerEvents:'none',
+    padding:style.padding, fontFamily:style.fontFamily, visibility:'visible',
   });
+  // The moving copy lives outside the panel's container queries.
+  const row = line || lines.find(Boolean);
+  if (row) {
+    const metrics = getComputedStyle(row);
+    layer.style.setProperty('--lyrics-flight-font', metrics.fontSize);
+    layer.style.setProperty('--lyrics-flight-leading', metrics.lineHeight);
+  }
+  // Hold visible highlights at the sampled frame if the playback line just changed.
+  const viewTop = list.scrollTop, viewBottom = viewTop + list.clientHeight;
+  for (let i = 0; i < (layer.children?.length || 0); i++) {
+    const row = lines[i];
+    if (!row || row.offsetTop + row.offsetHeight <= viewTop || row.offsetTop >= viewBottom) continue;
+    const { color, opacity, translate, textShadow } = getComputedStyle(row);
+    Object.assign(layer.children[i].style, { color, opacity, translate, textShadow });
+  }
   for (const edge of ['top', 'bottom', 'feather']) {
     const property = `--lyrics-edge-${edge}`;
     layer.style.setProperty(property, style.getPropertyValue(property));
   }
-  return { layer, rect, scale, line, word, scrollTop:list.scrollTop, font,
+  return { layer, rect, scale, line, word, scrollTop:list.scrollTop, font, opacity:Number(style.opacity ?? 1),
     clip:style.clipPath === 'none' ? null : style.clipPath };
 }
 
@@ -4851,8 +4898,16 @@ function AudioMeter({ audioRef, playing, reduced, trackId }) {
   </span>;
 }
 
-function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefresh, sources, audioRef, detached, placementRef, inline,
-                       fullscreenRequest, onOpenFullscreen,
+const LyricWords = React.memo(function LyricWords({ row, preview }) {
+  return row?.parts.map(({ text, word }, index) => word < 0 ? text : (
+    <span key={index} data-lyric-word=""
+      style={preview ? { '--lyric-word-progress':word === 0 ? '100%' : word === 1 ? '52%' : '0%' } : undefined}>{text}</span>
+  ));
+});
+
+function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefresh, sources, audioRef, clockRef, detached, placementRef, inline,
+                       fullscreenRequest, onOpenFullscreen, onOpenExternalFullscreen, lyricsMotionRef,
+                       presentation = DEFAULT_LYRICS_PRESENTATION,
                        query, pinned, onFindLyrics, onUnpin, onPickSource, track,
                        coverTrack: coverTrackProp, isPlaying, coverInstant, coverVisible, onCoverReady, artEntranceRef, entryHero, exitHero,
                        playerInfoRef,
@@ -4860,11 +4915,10 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
   const activeLine = useSyncExternalStore(lyricLine.subscribe, lyricLine.getSnapshot);
   const t = useLang();
   const reduced = useReducedMotion();
+  const { effect, align, size, follow, shortcut, sync } = presentation;
   const bodyRef  = useRef(null);
   const lineRefs = useRef([]);
-  const userScrollRef = useRef(0);
-  const autoUntilRef  = useRef(0);
-  const previousScrollLine = useRef(-1);
+  const userScrollRef = useRef(null);
   /* форма ручного поиска (карандаш). поля живут отдельно от `query`: пока
      идёт поиск по прошлой паре, набранное в них не должно меняться под рукой */
   const [editOpen, setEditOpen] = useState(false);
@@ -4882,8 +4936,6 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
   const fullscreenTransitionRef = useRef(false);
   const fullscreenClosingRef = useRef(false);
   const fullscreenTrackIdRef = useRef(null);
-  const lyricsTrackIdRef = useRef(track?.id);
-  lyricsTrackIdRef.current = track?.id;
   const fullscreenArtRef = useRef(null);
   const fullscreenMetaRef = useRef(null);
   const fullscreenTitleBlendRef = useRef(null);
@@ -4908,7 +4960,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
   const lyricsLayoutRef = useRef(null);
   const lyricsFlightRef = useRef(null);
   const lyricsSourceRef = useRef(null);
-  const captureMovingLyrics = useRef(null);
+  const captureLyrics = useRef(null);
   const activeLyricsLineRef = useRef(activeLine);
   activeLyricsLineRef.current = activeLine;
   const coverInFlight = !!sharedCoverMotion;
@@ -4945,8 +4997,18 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
      у обычного подсветки нет вовсе, и ровный серый должен читаться сам —
      он чуть светлее. */
   const synced  = state?.status === 'ready' && !!state.synced;
-  useEffect(() => {
+  const lyricWords = useMemo(() => prepareLyricWords(lines, track?.duration), [lines, track?.duration]);
+  let previousLine = activeLine - 1;
+  let nextLine = activeLine + 1;
+  while (lines?.[previousLine]?.section) previousLine--;
+  while (lines?.[nextLine]?.section) nextLine++;
+  const manuallyScrolled = () => {
+    const scroll = userScrollRef.current;
+    return scroll && scroll.lines === lines && (scroll.line === activeLyricsLineRef.current || Date.now() - scroll.time < 4000);
+  };
+  useLayoutEffect(() => {
     if ((!fullScreen && !fullscreenFlightStart) || fullscreenTrackIdRef.current === track?.id) return;
+    lyricsSourceRef.current = null;
     setSharedCoverMotion(null);
     setFullscreenFlightStart(null);
     setFullScreen(false);
@@ -4954,39 +5016,48 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
     fullscreenClosingRef.current = false;
   }, [track?.id, fullScreen, fullscreenFlightStart]);
   useLayoutEffect(() => {
+    if (detached || reduced) return;
+    const shell = document.getElementById('app-shell');
+    shell?.classList.add('lyrics-fullscreen-motion');
+    return () => shell?.classList.remove('lyrics-fullscreen-motion');
+  }, [detached, reduced]);
+  useLayoutEffect(() => {
+    if (detached || !fullScreen) return;
     const shell = document.getElementById('app-shell');
     const waitForIncomingCover = fullscreenFlightStart?.direction === 'in' && !fullscreenFlightReady;
-    shell?.classList.toggle('lyrics-fullscreen-open', fullScreen && !waitForIncomingCover);
+    if (!shell || waitForIncomingCover) return;
+    const background = Array.from(shell.querySelectorAll(':scope > :is(#root, #titlebar):not([inert])'));
+    background.forEach(element => element.setAttribute('inert', ''));
+    shell.classList.add('lyrics-fullscreen-open');
     return () => {
-      shell?.classList.remove('lyrics-fullscreen-open');
+      shell.classList.remove('lyrics-fullscreen-open');
+      background.forEach(element => element.removeAttribute('inert'));
     };
-  }, [fullScreen, fullscreenFlightStart, fullscreenFlightReady]);
+  }, [detached, fullScreen, fullscreenFlightStart, fullscreenFlightReady]);
   useLayoutEffect(() => {
     if (fullScreen || fullscreenFlightStart) return;
     fullscreenTransitionRef.current = false;
     fullscreenClosingRef.current = false;
   }, [fullScreen, fullscreenFlightStart]);
-  const requestFullscreenClose = () => {
+  const requestFullscreenClose = useCallback(() => {
     if (!fullScreen || fullscreenClosingRef.current) return;
     fullscreenClosingRef.current = true;
     fullscreenTransitionRef.current = true;
     const source = sharedCoverRef.current?.getBoundingClientRect() || fullscreenArtRef.current?.getBoundingClientRect();
     const target = document.getElementById('player-album-art')?.getBoundingClientRect();
     const trackId = track?.id;
-    if (lyricsTrackIdRef.current !== trackId) {
+    if (fullscreenTrackIdRef.current !== trackId) {
       setFullScreen(false);
       fullscreenTransitionRef.current = false;
       fullscreenClosingRef.current = false;
       return;
     }
-    const line = lineRefs.current[activeLyricsLineRef.current] || lineRefs.current.find(Boolean);
-    lyricsSourceRef.current = reduced ? null
-      : captureMovingLyrics.current?.(line) ?? lyricsFlightSource(bodyRef.current, line, lineRefs.current);
+    lyricsSourceRef.current = reduced ? null : captureLyrics.current?.();
     if (!reduced && source && target) {
       setFullscreenFlightStart({
         direction:'out', trackId,
         rect:{left:source.left, top:source.top, width:source.width, height:source.height},
-        metaSource:inline ? null : lyricsMetadataAnchor(fullscreenMetaRef.current),
+        metaSource:lyricsMetadataAnchor(fullscreenMetaRef.current),
         titleOpacity:fullscreenTitleBlendRef.current?.(),
       });
     } else {
@@ -4997,7 +5068,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
        AlbumArt остаётся поверх обеих сцен и физически перемещается между
        измеренными позициями. */
     setFullScreen(false);
-  };
+  }, [fullScreen, reduced, track?.id]);
   useLayoutEffect(() => {
     if (!fullscreenFlightStart) {
       // Track changes are common while entering the player. Only clear a
@@ -5164,9 +5235,14 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
       if (anchor) el.style.translate = originalTranslate;
     };
   }, [sharedCoverMotion, onExitCoverFlightComplete]);
-  useEffect(() => {
-    if (!fullScreen || !synced || !open) setFullScreen(false);
-  }, [fullScreen, synced, open, track?.id]);
+  useLayoutEffect(() => {
+    if (!fullScreen) return;
+    if (!synced || !inPlayer) {
+      lyricsSourceRef.current = null;
+      setFullScreen(false);
+      setFullscreenFlightStart(null);
+    } else if (!open) requestFullscreenClose();
+  }, [fullScreen, synced, inPlayer, open]);
   useEffect(() => {
     if (!fullScreen) return;
     const closeOnEscape = e => {
@@ -5180,13 +5256,18 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
   useLayoutEffect(() => {
     const source = fullscreenFlightStart?.metaSource;
     const meta = fullscreenMetaRef.current;
-    if (!source || !meta || reduced) return;
+    if (!fullscreenFlightStart || !meta || reduced) return;
     const info = playerInfoRef?.current;
-    if (!info) return;
     const rest = lyricsMetadataAnchor(meta);
     const returning = fullscreenFlightStart.direction === 'out';
-    const target = returning ? lyricsMetadataAnchor(info) : rest;
-    const compactTitle = (returning ? target : source)[1];
+    const target = returning
+      ? info && getComputedStyle(info).visibility !== 'hidden' && lyricsMetadataAnchor(info) : rest;
+    if (!source || !target || !info) {
+      const fade = meta.animate?.(returning ? [{ opacity:1 }, { opacity:0 }] : [{ opacity:0 }, { opacity:1 }],
+        { duration:200, easing:HERO_EASE, fill:'both' });
+      return () => fade?.cancel();
+    }
+    const compactTitle = (returning ? target : fullscreenFlightStart.compactSource ?? source)[1];
     const compactText = compactTitle?.element.querySelector?.('.player-track-title');
     const titleOverlay = meta.closest?.('.lyrics-fullscreen');
     let titleCopy;
@@ -5226,7 +5307,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
       const copyMotion = titleCopy.animate([copyFrame(from), copyFrame(to)], {
         duration:HERO_DUR_MS, easing:HERO_EASE, fill:'both',
       });
-      const startOpacity = returning ? fullscreenFlightStart.titleOpacity ?? 1 : 0;
+      const startOpacity = fullscreenFlightStart.titleOpacity ?? (returning ? 1 : 0);
       const endOpacity = returning ? 0 : 1;
       const fade = (element, start, end) => element.animate([
         { opacity:start }, { opacity:start, offset:.28, easing:'ease-in-out' },
@@ -5253,113 +5334,155 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
      следующем открытии не всплывала поверх нового трека */
   useEffect(() => { if (!open) setEditOpen(false); }, [open]);
 
-  /* Затенение по краям убрано. Раньше здесь были два слоя
-     `linear-gradient(..., var(--bg), transparent)` поверх скроллера — список
-     «растворялся под волоском». На своей панели это выглядело правильно, но
-     на ТЕМЕ — как грязное пятно: заливка шла цветом --bg, то есть тем
-     плоским цветом, который стоит ПОД градиентом, и поверх живого фона
-     «под обложку» она читалась серой полосой поперёк панели.
-
-     Плавность скролла не пострадала: её обеспечивало отсутствие mask на
-     скроллере, а не сами слои. Индикацию «есть что прокрутить» теперь
-     даёт полоса прокрутки. Всё, что считало края (ref, счётчик,
-     ResizeObserver, две проверки в обработчике скролла), убрано вместе с
-     ними — иначе оно пересчитывалось на каждом кадре скролла впустую. */
-
   const lyricsVisible = !!lines && (fullScreen || inPlayer && open && !editOpen);
   useLayoutEffect(() => {
     const list = bodyRef.current;
     const compactSlot = compactLinesSlotRef.current;
     const slot = fullScreen ? fullscreenLinesSlotRef.current : compactSlot;
     if (!list || !slot) return;
-    let removeFlightLayers, slotMovedDuringFlight = false;
+    let flight;
+    const compactStyle = fullScreen && compactSlot?.clientWidth ? getComputedStyle(compactSlot) : null;
+    const previousLayout = lyricsLayoutRef.current;
+    const compactFont = parseFloat(compactStyle?.fontSize);
+    const compactTextWidth = compactSlot?.clientWidth
+      - parseFloat(compactStyle?.paddingLeft) - parseFloat(compactStyle?.paddingRight) - 10;
+    const measure = fullScreen && previousLayout?.fullScreen ? previousLayout.measure
+      : compactFont > 0 && compactTextWidth > 0 ? compactTextWidth / compactFont : 0;
     const applyLayout = rect => {
       list.classList.toggle('is-fullscreen', fullScreen);
-      if (fullScreen && compactSlot?.clientWidth) {
-        const compactStyle = getComputedStyle(compactSlot);
-        const compactFont = parseFloat(compactStyle.fontSize);
-        const compactTextWidth = compactSlot.clientWidth
-          - parseFloat(compactStyle.paddingLeft) - parseFloat(compactStyle.paddingRight) - 10;
+      if (fullScreen && measure > 0) {
         const fullStyle = getComputedStyle(list);
         const fullTextWidth = rect.width - parseFloat(fullStyle.paddingLeft) - parseFloat(fullStyle.paddingRight);
-        if (compactFont > 0 && compactTextWidth > 0 && fullTextWidth > 0) {
-          const measure = compactTextWidth / compactFont;
+        if (fullTextWidth > 0) {
           list.style.setProperty('--lyrics-wrap-width', measure + 'em');
           list.style.setProperty('--lyrics-fit-font', fullTextWidth / measure + 'px');
         }
+      } else {
+        list.style.removeProperty('--lyrics-wrap-width');
+        list.style.removeProperty('--lyrics-fit-font');
       }
-      lyricsLayoutRef.current = { list, fullScreen, visible:lyricsVisible };
+      if (synced && follow && list.lastElementChild) {
+        const { paddingBottom } = getComputedStyle(list);
+        const trailing = (rect.height - list.lastElementChild.offsetHeight) / 2 - parseFloat(paddingBottom);
+        list.style.setProperty('--lyrics-trailing', `${Math.max(0, trailing)}px`);
+      } else {
+        list.style.removeProperty('--lyrics-trailing');
+      }
+      lyricsLayoutRef.current = { list, fullScreen, visible:lyricsVisible, measure };
     };
-    const rect = slot.getBoundingClientRect();
+    const activeRow = () => lineRefs.current[activeLyricsLineRef.current];
+    const center = (line, fraction = .5) => line.offsetTop + line.offsetHeight / 2 - list.clientHeight * fraction;
+    const capture = () => {
+      if (!lyricsVisible && !flight) return null;
+      const rect = slot.getBoundingClientRect();
+      const rows = Array.from(list.children);
+      const activeIndex = rows.indexOf(list.querySelector('[aria-current="true"]'));
+      const visibleLayers = lyricsVisible ? [list, ...(flight?.copies || [])] : flight.copies;
+      const layers = visibleLayers.flatMap(element => {
+        const oldRows = element === list ? rows : Array.from(element.children);
+        const source = lyricsFlightSource(element, oldRows[activeIndex], oldRows);
+        if (!source) return [];
+        const panel = element === list && !fullScreen && compactSlot.closest('.player-lyrics-panel');
+        if (panel) source.opacity *= Number(getComputedStyle(panel).opacity);
+        if (source.opacity <= .02) return [];
+        source.line = rows[oldRows.indexOf(source.line)];
+        return [source];
+      }).sort((a, b) => b.opacity - a.opacity).slice(0, 2);
+      return layers.length ? { layers, rect, list, lines } : null;
+    };
+    const cancelFlight = () => {
+      if (!flight) return;
+      flight.completion.onfinish = null;
+      flight.animations.forEach(animation => animation.cancel());
+      flight.copies.forEach(copy => copy.remove());
+      flight = null;
+      lyricsFlightRef.current = null;
+    };
+    const play = (snapshot, duration, easing, reflow = false) => {
+      if (!snapshot || snapshot.list !== list || snapshot.lines !== lines || !list.animate) return;
+      const rect = slot.getBoundingClientRect();
+      const { layers } = snapshot;
+      const source = layers[0];
+      if (reflow && lyricsVisible && ['left', 'top', 'width', 'height'].every(key => Math.abs(snapshot.rect[key] - rect[key]) < .5)
+        && (!source.line || Math.abs(source.font - parseFloat(getComputedStyle(source.line).fontSize)) < .1)) return;
+      cancelFlight();
+      stopSmoothScroll(list);
+      if (reflow) applyLayout(rect);
+      const line = source.line && list.contains(source.line) ? source.line : activeRow();
+      const arriving = lyricsVisible && rect.width > 0 && rect.height > 0;
+      if (arriving && line) {
+        const word = (!follow || manuallyScrolled()) && source.word && lyricOpeningWordRect(line);
+        if (word && source.rect.height) {
+          const relative = (source.word.top + source.word.height / 2 - source.rect.top) / source.rect.height;
+          list.scrollTop += word.top + word.height / 2 - rect.top - rect.height * Math.max(0, Math.min(1, relative));
+        } else list.scrollTop = center(line);
+      }
+      const target = { rect, word:lyricOpeningWordRect(line),
+        font:line ? parseFloat(getComputedStyle(line).fontSize) : 0 };
+      const animations = [];
+      const copies = [];
+      const options = { duration:arriving ? duration : 160, fill:'both' };
+      for (const copy of layers) {
+        document.body.append(copy.layer);
+        copy.layer.scrollTop = copy.scrollTop;
+        copies.push(copy.layer);
+        if (!arriving) {
+          const transform = `scale(${copy.scale})`;
+          animations.push(copy.layer.animate([{ opacity:copy.opacity, transform, clipPath:copy.clip || 'inset(0px)' },
+            { opacity:0, transform, clipPath:copy.clip || 'inset(0px)' }], { ...options, easing }));
+          continue;
+        }
+        const frames = lyricsListFlight(copy, copy.line === line ? target : {
+          ...target, word:lyricOpeningWordRect(copy.line),
+        }, easing, reflow ? 'reflow' : inline ? 'inline-fullscreen' : undefined);
+        animations.push(copy.layer.animate(frames.travel, options), copy.layer.animate(frames.fade, options));
+        if (copy === source) animations.push(list.animate(frames.arrive, options), list.animate(frames.reveal, options));
+      }
+      const completion = animations.at(-1);
+      flight = { completion, animations, copies };
+      lyricsFlightRef.current = completion;
+      completion.onfinish = () => {
+        cancelFlight();
+        applyLayout(slot.getBoundingClientRect());
+        const current = activeRow();
+        if (arriving && follow && current && current !== line && !manuallyScrolled()) {
+          followLyricRow(list, current, reduced);
+        }
+      };
+    };
+
     const previous = lyricsLayoutRef.current?.list === list ? lyricsLayoutRef.current : null;
     const switching = previous && previous.fullScreen !== fullScreen;
     const openingCompact = lyricsVisible && !fullScreen && !previous?.visible && !switching;
-    const active = lineRefs.current[activeLyricsLineRef.current] || lineRefs.current.find(Boolean);
-    const source = switching && previous.visible && lyricsVisible && !reduced
-      ? lyricsSourceRef.current || lyricsFlightSource(list, active, lineRefs.current) : null;
+    const source = switching && !reduced ? lyricsSourceRef.current : null;
     lyricsSourceRef.current = null;
-    const line = source?.line?.isConnected ? source.line : active;
-    if (switching || openingCompact) stopSmoothScroll(list);
-    if (switching || !previous || openingCompact) autoUntilRef.current = Date.now() + HERO_DUR_MS + 120;
-
     if (lyricsLinesHost.parentNode !== slot) slot.append(lyricsLinesHost);
-    applyLayout(rect);
-    if ((!previous || switching || openingCompact) && line) {
-      list.scrollTop = line.offsetTop + line.offsetHeight / 2 - list.clientHeight / 2;
+    applyLayout(slot.getBoundingClientRect());
+    if (source) play(source, HERO_DUR_MS, HERO_EASE);
+    else if (!previous || switching || openingCompact) {
+      const line = activeRow() || lineRefs.current.find(Boolean);
+      stopSmoothScroll(list);
+      if (follow && line && switching && !manuallyScrolled()) list.scrollTop = center(line);
     }
-    const openingFade = openingCompact && !inline && list.animate?.(
-      [{ opacity:0 }, { opacity:1 }],
-      { duration:reduced ? 120 : 220, easing:'ease-out', fill:'backwards' },
-    );
-
-    if (source && list.animate && rect.width && rect.height) {
-      const { layer } = source;
-      const { travel, arrive, fade, reveal } = lyricsListFlight(source, {
-        rect, word:lyricOpeningWordRect(line), font:line ? parseFloat(getComputedStyle(line).fontSize) : 0,
-      }, HERO_EASE);
-      document.body.append(layer);
-      layer.scrollTop = source.scrollTop;
-      const options = { duration:HERO_DUR_MS, fill:'both' };
-      const movement = layer.animate(travel, options);
-      const fading = layer.animate(fade, options);
-      const arriving = list.animate(arrive, options);
-      const flight = list.animate(reveal, options);
-      lyricsFlightRef.current = flight;
-      captureMovingLyrics.current = activeLine => {
-        if (Number(getComputedStyle(list).opacity) >= .5) return null;
-        const rows = Array.from(list.children);
-        const oldRows = Array.from(layer.children);
-        const copy = lyricsFlightSource(layer, oldRows[rows.indexOf(activeLine)], oldRows);
-        if (copy) copy.line = rows[oldRows.indexOf(copy.line)];
-        return copy;
-      };
-      removeFlightLayers = () => {
-        movement.cancel(); fading.cancel(); arriving.cancel(); layer.remove();
-        captureMovingLyrics.current = null;
-      };
-      flight.onfinish = () => {
-        flight.onfinish = null;
-        flight.cancel();
-        lyricsFlightRef.current = null;
-        removeFlightLayers();
-        if (slotMovedDuringFlight) applyLayout(slot.getBoundingClientRect());
-        const current = lineRefs.current[activeLyricsLineRef.current];
-        if (current && current !== line && Date.now() - userScrollRef.current >= 4000) {
-          autoUntilRef.current = Date.now() + 700;
-          smoothScroll(list, Math.max(0, current.offsetTop + current.offsetHeight / 2 - list.clientHeight / 2), 520);
-        }
+    const reveal = switching && fullScreen && !source && !reduced ? list.animate?.(
+      [{ opacity:0 }, { opacity:1 }], { duration:200, easing:PARTY_PLAYER_EASE },
+    ) : null;
+    captureLyrics.current = capture;
+    if (lyricsMotionRef) {
+      lyricsMotionRef.current = {
+        capture:() => inline && !fullScreen ? capture() : null,
+        play:(snapshot, duration) => {
+          if (!snapshot) cancelFlight();
+          else if (inline && !fullScreen && !reduced) play(snapshot, duration, PARTY_PLAYER_EASE, true);
+        },
       };
     }
 
     const sync = () => {
-      const next = slot.getBoundingClientRect();
-      if (!lyricsFlightRef.current) applyLayout(next);
-      else slotMovedDuringFlight = next.left !== rect.left || next.top !== rect.top
-        || next.width !== rect.width || next.height !== rect.height;
+      if (!flight) applyLayout(slot.getBoundingClientRect());
     };
     const observer = new ResizeObserver(sync);
     observer.observe(slot);
-    if (compactSlot && compactSlot !== slot) observer.observe(compactSlot);
     const onSlotTransition = event => {
       if (event.propertyName === 'transform' && event.target.contains(slot)) sync();
     };
@@ -5367,44 +5490,76 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
     window.addEventListener('resize', sync);
     return () => {
       observer.disconnect();
-      openingFade?.cancel?.();
-      removeFlightLayers?.();
+      reveal?.cancel();
+      cancelFlight();
+      captureLyrics.current = null;
+      if (lyricsMotionRef) lyricsMotionRef.current = null;
       window.removeEventListener('transitionend', onSlotTransition, true);
       window.removeEventListener('resize', sync);
-      const flight = lyricsFlightRef.current;
-      if (flight) {
-        flight.onfinish = null;
-        flight.cancel();
-        lyricsFlightRef.current = null;
-      }
     };
-  }, [fullScreen, reduced, lyricsVisible, lyricsLinesHost, placementRef, inline]);
+  }, [fullScreen, reduced, lyricsVisible, lyricsLinesHost, placementRef, inline, lines, lyricsMotionRef, follow, size, synced]);
 
   useEffect(() => {
     const list = bodyRef.current;
     if (!lyricsVisible || !list) return;
-    const unbind = bindScrollInterrupt(list);
-    return () => { unbind(); stopSmoothScroll(list); };
-  }, [lyricsVisible]);
+    const unbind = follow ? bindScrollInterrupt(list) : null;
+    return () => { unbind?.(); stopSmoothScroll(list); };
+  }, [lyricsVisible, follow]);
 
   useEffect(() => {
     const list = bodyRef.current;
     const line = lineRefs.current[activeLine];
-    if (!lyricsVisible || !list) { previousScrollLine.current = -1; return; }
-    const firstLine = previousScrollLine.current < 0;
-    previousScrollLine.current = activeLine;
-    if (lyricsFlightRef.current) return;
-    if (Date.now() - userScrollRef.current < 4000) return;
-    autoUntilRef.current = Date.now() + 700;
-    const top = Math.max(0, line ? line.offsetTop + line.offsetHeight / 2 - list.clientHeight / 2 : 0);
-    if (reduced || (inline && !fullScreen && firstLine)) list.scrollTop = top;
-    else smoothScroll(list, top, 520);
-  }, [activeLine, lyricsVisible, reduced, lines, inline, fullScreen]);
+    if (follow && lyricsVisible && list && line && !lyricsFlightRef.current && !manuallyScrolled()) {
+      followLyricRow(list, line, reduced);
+    }
+  }, [activeLine, lyricsVisible, reduced, lines, fullScreen, follow]);
 
-  const onBodyScroll = useCallback(() => {
-    if (Date.now() < autoUntilRef.current) return;  /* это наша автопрокрутка */
-    userScrollRef.current = Date.now();
-  }, []);
+  const onLyricsScrollInput = useCallback(() => {
+    const list = bodyRef.current;
+    if (list) stopSmoothScroll(list);
+    userScrollRef.current = { lines, line:activeLyricsLineRef.current, time:Date.now() };
+  }, [lines]);
+  const seekToLyricRow = (time, index) => {
+    if (!Number.isFinite(time)) return;
+    userScrollRef.current = null;
+    onSeek(time);
+    if (follow && index === activeLine && bodyRef.current && lineRefs.current[index] && !lyricsFlightRef.current) {
+      followLyricRow(bodyRef.current, lineRefs.current[index], reduced);
+    }
+  };
+
+  useLayoutEffect(() => {
+    const timing = lyricWords[activeLine]?.timing;
+    const row = lineRefs.current[activeLine];
+    if (!lyricsVisible || sync !== 'word' || !timing?.length || !row) return;
+    const words = row.querySelectorAll('[data-lyric-word]');
+    const progress = [];
+    let frame;
+    const paint = () => {
+      const clock = clockRef?.current;
+      const audio = audioRef?.current;
+      const time = audio?.currentTime ?? (clock ? clock.time + Math.max(0, Date.now() - clock.at) * clock.rate / 1000 : timing[0].start);
+      timing.forEach((interval, index) => {
+        const value = lyricWordProgress(time, interval);
+        if (value === progress[index]) return;
+        progress[index] = value;
+        words[index]?.style.setProperty('--lyric-word-progress', `${value}%`);
+      });
+    };
+    const tick = () => {
+      paint();
+      frame = requestAnimationFrame(tick);
+    };
+    paint();
+    const audio = audioRef?.current;
+    if (isPlaying || detached) frame = requestAnimationFrame(tick);
+    else audio?.addEventListener('timeupdate', paint);
+    return () => {
+      cancelAnimationFrame(frame);
+      audio?.removeEventListener('timeupdate', paint);
+      words.forEach(word => word.style.removeProperty('--lyric-word-progress'));
+    };
+  }, [activeLine, lyricsVisible, sync, lyricWords, audioRef, clockRef, detached, isPlaying]);
 
 
   /* поля формы карандаша. без рамок-разделителей, как и всё остальное:
@@ -5443,23 +5598,29 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
   };
 
   const openFullscreen = useCallback(() => {
-    if (!synced || fullScreen || fullscreenTransitionRef.current || sharedCoverMotion) return false;
+    const reversing = fullscreenClosingRef.current && sharedCoverMotion?.kind === 'fullscreen';
+    if (!synced || fullScreen || (!reversing && (fullscreenTransitionRef.current || sharedCoverMotion))) return false;
+    fullscreenClosingRef.current = false;
     fullscreenTransitionRef.current = true;
     fullscreenTrackIdRef.current = track?.id;
-    const source = sharedCoverRef.current?.getBoundingClientRect();
+    const source = takePartyCoverMotion(sharedCoverRef.current);
     const trackId = track?.id;
-    const line = lineRefs.current[activeLyricsLineRef.current] || lineRefs.current.find(Boolean);
-    lyricsSourceRef.current = reduced ? null : lyricsFlightSource(bodyRef.current, line, lineRefs.current);
+    lyricsSourceRef.current = reduced ? null : captureLyrics.current?.();
+    const info = playerInfoRef?.current;
+    const compactSource = info && (reversing || getComputedStyle(info).visibility !== 'hidden')
+      ? lyricsMetadataAnchor(info) : null;
     setFullscreenFlightReady(false);
     setFullscreenFlightStart(!reduced && source ? {
       direction:'in', trackId,
       rect:{ left:source.left, top:source.top, width:source.width, height:source.height },
-      metaSource:inline ? null : lyricsMetadataAnchor(playerInfoRef.current),
+      metaSource:reversing ? lyricsMetadataAnchor(fullscreenMetaRef.current) : compactSource,
+      compactSource,
+      titleOpacity:fullscreenTitleBlendRef.current?.(),
     } : null);
     setFullScreen(true);
     if (reduced || !source) fullscreenTransitionRef.current = false;
     return true;
-  }, [synced, fullScreen, sharedCoverMotion, track?.id, reduced, playerInfoRef, inline]);
+  }, [synced, fullScreen, sharedCoverMotion, track?.id, reduced, playerInfoRef]);
 
   const handledFullscreenRequest = useRef(0);
   useEffect(() => {
@@ -5469,22 +5630,28 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
     }
   }, [fullscreenRequest, inPlayer, open, fullScreen, openFullscreen]);
 
+  useEffect(() => {
+    const hasVisibleLyrics = open && inPlayer;
+    if (!shortcut || !synced || (!fullScreen && (editOpen || !hasVisibleLyrics && !onOpenExternalFullscreen))) return;
+    const handleKey = event => {
+      if (!isLyricsFullscreenShortcut(event)) return;
+      if (fullScreen) requestFullscreenClose();
+      else if (detached) onOpenFullscreen?.();
+      else if (hasVisibleLyrics) {
+        if (!openFullscreen()) return;
+      } else if (!onOpenExternalFullscreen?.()) return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [shortcut, synced, editOpen, fullScreen, open, inPlayer, detached, openFullscreen,
+    requestFullscreenClose, onOpenFullscreen, onOpenExternalFullscreen]);
+
   const panel = (
-    <div data-motion-spatial="" className="player-lyrics-panel" data-inline={inline || undefined}
+    <div className="player-lyrics-panel" data-inline={inline || undefined} data-open={inPlayer && open || undefined}
       data-has-lyrics={!!lines?.length || undefined}
-      inert={!open || !inPlayer ? '' : undefined} style={{
-      position:'absolute', inset:0, display:'flex', flexDirection:'column',
-      opacity: open ? 1 : 0,
-      /* inPlayer — тот же трюк, что у слоя списка: `pointer-events:none` на
-         скрытом слое плеера не гасит потомка, который сам ставит auto. Панель
-         закрыта, но на главной всё равно оставалась целью для кликов в
-         левом краю. */
-      pointerEvents: inPlayer && open ? 'auto' : 'none',
-      /* и всё равно visibility: закрытая панель невидима, но её кнопки внутри
-         ставят pointerEvents:auto и продолжали ловить клики по списку рядом */
-      visibility: inPlayer && open ? 'visible' : 'hidden',
-      transition: inline ? 'none' : open ? 'opacity 0.22s ease-out' : 'opacity 0.16s ease',
-    }}>
+      style={{ '--lyrics-type-scale':size / 100 }}
+      inert={!open || !inPlayer ? '' : undefined}>
       <div className="player-lyrics-controls" data-editing={editOpen || undefined}>
         <div className="player-lyrics-sources" aria-live="polite">
           {enabled.map(source => {
@@ -5504,7 +5671,8 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
         </div>
         <div className="player-lyrics-toolbar">
           {synced && <button type="button" onClick={detached ? onOpenFullscreen : openFullscreen}
-            title={t('lyrics_fullscreen')} aria-label={t('lyrics_fullscreen')}>
+            title={shortcut ? `${t('lyrics_fullscreen')} (F)` : t('lyrics_fullscreen')}
+            aria-label={t('lyrics_fullscreen')} aria-keyshortcuts={shortcut ? 'F' : undefined}>
             <MotionIcon name="lyrics/fullscreen" size={12}/>
           </button>}
           <button type="button" onClick={onRefresh} title={t('lyrics_refresh')} aria-label={t('lyrics_refresh')}>
@@ -5520,9 +5688,9 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
         <div className="lyrics-fullscreen" role="dialog" aria-modal={fullScreen || undefined} aria-hidden={!fullScreen}
           style={{pointerEvents:fullScreen ? undefined : 'none'}}>
           <motion.button type="button" className="lyrics-fullscreen-back" onClick={requestFullscreenClose}
-            disabled={!fullScreen} aria-label={t('lyrics_close')}
+            disabled={!fullScreen} aria-label={t('lyrics_close')} aria-keyshortcuts={shortcut ? 'F Escape' : 'Escape'}
             initial={{opacity:0}} animate={{opacity:fullScreen ? 1 : 0}}
-            transition={{duration:0.12, ease:[0.23,1,0.32,1]}}>
+            transition={{duration:reduced ? 0 : 0.12, ease:[0.23,1,0.32,1]}}>
             <MotionIcon name="lyrics/fullscreen-back" size={18}/>
           </motion.button>
           <div className="lyrics-fullscreen-content">
@@ -5543,14 +5711,17 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
           </div>
         </div>, document.getElementById('app-shell') || document.body)}
       {lines && createPortal(
-        <div ref={bodyRef} className="shared-lyrics-lines scroll-none" onScroll={onBodyScroll}
-          style={{ visibility:lyricsVisible ? 'visible' : 'hidden' }}>
+        <div ref={bodyRef} className="shared-lyrics-lines scroll-none" onWheel={onLyricsScrollInput} onTouchMove={onLyricsScrollInput}
+          data-lyrics-effect={effect} data-lyrics-align={align} data-lyrics-sync={synced ? sync : undefined}
+          style={{ '--lyrics-type-scale':size / 100, visibility:!fullScreen && editOpen ? 'hidden' : undefined }}>
           {lines.map((line, i) => line.section ? null : (
             <div key={i} ref={el => { lineRefs.current[i] = el; }}
-              className={'lyrics-fullscreen-line' + (i === activeLine ? ' is-active' : activeLine >= 0 && i === activeLine - 1 ? ' is-previous' : activeLine >= 0 && i === activeLine + 1 ? ' is-next' : '')}
+              className={'lyrics-fullscreen-line' + (i === activeLine ? ' is-active' : activeLine >= 0 && i === previousLine ? ' is-previous' : activeLine >= 0 && i === nextLine ? ' is-next' : '')}
               aria-current={i === activeLine ? 'true' : undefined}
               style={{cursor:line.t != null ? 'pointer' : 'default'}}
-              onClick={() => line.t != null && onSeek(line.t)}>{line.text}</div>
+              onClick={() => seekToLyricRow(line.t, i)}>
+              <LyricWords row={lyricWords[i]}/>
+            </div>
           ))}
         </div>, lyricsLinesHost)}
       {!detached && createPortal(<div ref={setSharedCoverNode} className="player-shared-cover" data-cover-flight={coverInFlight || undefined}
@@ -5629,7 +5800,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
           flex:1, minHeight:0, overflowY:'auto',
           display:'flex', flexDirection:'column',
           padding:inline ? '0 4px 10px' : '0 14px 10px', marginTop:inline ? 5 : 12,
-          fontSize:inline ? 'var(--player-inline-lyric-size)' : 'var(--fs-md)',
+          fontSize:inline ? 'var(--lyrics-inline-size)' : 'var(--lyrics-compact-size)',
         }}>
         {/* Раньше здесь была строка «без таймкодов — подсветки не будет».
             Убрана: она съедала 12px сверху текста на каждом треке без
@@ -6082,6 +6253,7 @@ function isPlayerPanelsShortcut(event) {
 export function ExternalPanelWindow({ kind }) {
   const [snapshot, setSnapshot] = useState(null);
   const [lyricLine] = useState(createLyricLine);
+  const lyricClockRef = useRef(null);
   const channelRef = useRef(null);
   const triggerRef = useRef(null);
   const send = (type, ...args) => channelRef.current?.postMessage({ kind, type, args });
@@ -6092,10 +6264,15 @@ export function ExternalPanelWindow({ kind }) {
     channel.onmessage = ({ data }) => {
       if (data?.kind === kind) {
         if (data.type === 'state') {
-          if (kind === 'lyrics') lyricLine.set(data.snapshot.activeLine ?? -1);
+          if (kind === 'lyrics') {
+            lyricClockRef.current = data.snapshot.lyricClock ?? null;
+            lyricLine.set(data.snapshot.activeLine ?? -1);
+          }
           setSnapshot(data.snapshot);
         } else if (kind === 'lyrics' && data.type === 'lyric-line') {
           lyricLine.set(data.line);
+        } else if (kind === 'lyrics' && data.type === 'lyric-clock') {
+          lyricClockRef.current = data.clock;
         }
       } else if (data?.type === 'request-ready') requestState();
     };
@@ -6130,7 +6307,7 @@ export function ExternalPanelWindow({ kind }) {
       }}>
         {content && kind === 'equalizer' && <FxPanel open inPlayer {...content}
           onChange={change => send('change', change)} onOpenCrossfade={() => send('crossfade')}/>}
-        {content && kind === 'lyrics' && <LyricsPanel detached open inPlayer {...content} lyricLine={lyricLine}
+        {content && kind === 'lyrics' && <LyricsPanel detached open inPlayer {...content} lyricLine={lyricLine} clockRef={lyricClockRef}
           onOpenFullscreen={() => send('fullscreen')}
           onSeek={time => send('seek', time)} onRetry={() => send('refresh')} onRefresh={() => send('refresh')}
           onPickSource={id => send('source', id)} onFindLyrics={(artist, title) => send('find', artist, title)}
@@ -6140,7 +6317,8 @@ export function ExternalPanelWindow({ kind }) {
           onCreate={() => send('create')} onJoin={() => send('join')} onLeave={() => send('leave')}
           onRetry={() => send('retry')} onLogin={() => send('login')}
           onTransferHost={id => send('transfer', id)} onPlaySuggestion={item => send('play', item.id)}
-          onRemoveSuggestion={id => send('remove', id)}/>}
+          onRemoveSuggestion={id => send('remove', id)}
+          onMoveSuggestion={(item, target, offset) => send('move', item.id, target.id, offset)}/>}
       </main>
     </LangContext.Provider>
   );
@@ -7289,9 +7467,30 @@ function SourceArrows({ i, count, onMove, upTitle, downTitle }) {
   );
 }
 
+function LyricsPlacementRow({ placement, onChange, describe }) {
+  const t = useLang();
+  const value = placement === 'player' || placement === 'window' ? placement : 'sidebar';
+  const detail = value === 'window' ? 'external_panel_sub' : value === 'player' ? 'lyrics_placement_player_sub' : 'lyrics_placement_inline_sub';
+  return <Row label={t('placement_lyrics')} sub={describe ? t(detail) : undefined} wrap>
+    <Segmented label={t('placement_lyrics')} value={value} onChange={onChange} options={[
+      { v:'player', label:t('placement_inline') },
+      { v:'sidebar', label:t('placement_tracks') },
+      { v:'window', label:t('placement_window') },
+    ]}/>
+  </Row>;
+}
+
 function LyricsSettings({ settings, onSettings }) {
   const t = useLang();
   const on = cleanLyricsSources(settings.lyricsSources);
+  const { effect, align, size, follow, shortcut, sync } = settings.lyricsPresentation ?? DEFAULT_LYRICS_PRESENTATION;
+  const positions = ['previous', 'active', 'next'];
+  const preview = useMemo(() => prepareLyricWords(
+    positions.map(position => ({ text:t(`lyrics_preview_${position}`) })),
+  ), [t]);
+  const setPresentation = (key, value) => onSettings(s => ({
+    ...s, lyricsPresentation:{ ...s.lyricsPresentation, [key]:value },
+  }));
   /* порядок берётся из МАССИВА НАСТРОЕК, а не из реестра LYRICS_SOURCES.
      `LYRICS_SOURCES.filter(s => on.includes(s.id))` всегда возвращает порядок
      реестра, и стрелки «ничего не меняют»: массив перезаписывался правильно,
@@ -7313,8 +7512,40 @@ function LyricsSettings({ settings, onSettings }) {
     write(next);
   };
 
-  return (
-    <Card>
+  return (<>
+    <Card title={t('lyrics_display_title')}>
+      <LyricsPlacementRow placement={settings.lyricsPlacement}
+        onChange={placement => onSettings(s => ({ ...s, lyricsPlacement:placement }))}/>
+      <Row label={t('lyrics_sync')} wrap>
+        <Segmented label={t('lyrics_sync')} value={sync} onChange={value => setPresentation('sync', value)}
+          options={['line', 'word'].map(value => ({ v:value, label:t(`lyrics_sync_${value}`) }))}/>
+      </Row>
+      <Row label={t('lyrics_effect')} wrap>
+        <Segmented label={t('lyrics_effect')} value={effect} onChange={value => setPresentation('effect', value)}
+          options={LYRICS_EFFECTS.map(value => ({ v:value, label:t(`lyrics_effect_${value}`) }))}/>
+      </Row>
+      <Row label={t('lyrics_align')} wrap>
+        <Segmented label={t('lyrics_align')} value={align} onChange={value => setPresentation('align', value)}
+          options={['start', 'center'].map(value => ({ v:value, label:t(`lyrics_align_${value}`) }))}/>
+      </Row>
+      <MiniSlider label={t('lyrics_size')} value={size} {...LYRICS_SIZE} display={`${size}%`}
+        onChange={value => setPresentation('size', value)}/>
+      <div className="lyrics-appearance-preview" data-lyrics-effect={effect} data-lyrics-align={align} data-lyrics-sync={sync}
+        role="img" aria-label={t('lyrics_preview')} style={{ '--lyrics-type-scale':size / 100 }}>
+        {positions.map((position, index) => (
+          <div key={position} className={`lyrics-fullscreen-line is-${position}`}>
+            <LyricWords row={preview[index]} preview/>
+          </div>
+        ))}
+      </div>
+      <Row label={t('lyrics_follow')}>
+        <Switch label={t('lyrics_follow')} on={follow} onChange={value => setPresentation('follow', value)}/>
+      </Row>
+      <Row label={t('lyrics_shortcut')} last>
+        <Switch label={t('lyrics_shortcut')} on={shortcut} onChange={value => setPresentation('shortcut', value)}/>
+      </Row>
+    </Card>
+    <Card title={t('lyrics_sources_title')}>
       <div style={{
         padding: '14px 16px 13px', fontSize: 'var(--fs-xs)', color: SN.dim, lineHeight: 1.45,
       }}>{t('lyrics_sources_sub')}</div>
@@ -7361,7 +7592,7 @@ function LyricsSettings({ settings, onSettings }) {
           ))}
       </Disclosure>
     </Card>
-  );
+  </>);
 }
 
 function AppUpdateDialog({ version, status, onInstall, onDismiss }) {
@@ -8057,17 +8288,16 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         </Row>
       </Card>
       <Card title={t('panel_placement')}>
-        {['lyrics', 'eq', 'party'].map(kind => {
+        <LyricsPlacementRow describe placement={settings.lyricsPlacement} onChange={value => set('lyricsPlacement', value)}/>
+        {['eq', 'party'].map(kind => {
           const key = kind === 'eq' ? 'fxPlacement' : `${kind}Placement`;
-          const value = settings[key] === 'window' || (kind === 'lyrics' && settings[key] === 'player')
-            ? settings[key] : 'sidebar';
+          const value = settings[key] === 'window' ? 'window' : 'sidebar';
           const label = t(`placement_${kind}`);
           const options = [
             { v:'sidebar', label:t(kind === 'party' ? 'party_placement_inline' : 'placement_tracks') },
             { v:'window', label:t('placement_window') },
           ];
-          if (kind === 'lyrics') options.unshift({ v:'player', label:t('placement_inline') });
-          const detail = value === 'window' ? 'external_panel_sub' : value === 'player' ? 'lyrics_placement_player_sub'
+          const detail = value === 'window' ? 'external_panel_sub'
             : kind === 'eq' ? 'eq_placement_sidebar_sub' : `${kind}_placement_inline_sub`;
           return <Row key={key} label={label} sub={t(detail)} wrap last={kind === 'party'}>
             <Segmented label={label} value={value} onChange={next => set(key, next)} options={options}/>
@@ -10860,9 +11090,15 @@ function App() {
   const [partyInstant, setPartyInstant] = useState(false);
   const [partyState, partyDispatch] = useReducer(partyReducer, initialPartyState);
   const partyClientRef = useRef(null);
+  const partySourceRef = useRef(null);
   const partyCallbacksRef = useRef(null);
   const partyActive = !!partyState.room;
   const partyLocked = partyState.busy || partyActive && (partyState.room.role === 'guest' || partyState.connection !== 'connected');
+  const roomQueue = partyActive ? {
+    locked:partyLocked,
+    canEdit:item => partyState.connection === 'connected'
+      && (partyState.room.role === 'host' || item.memberId === partyState.room.memberId),
+  } : null;
   const partyTriggerRef = useRef(null);
   const closeParty = useCallback(event => {
     setPartyInstant(event?.detail === 0 || event?.key === 'Escape');
@@ -10872,6 +11108,7 @@ function App() {
   const [lyricsOpen,   setLyricsOpen]   = useState(false);
   const playerLyricsSlotRef = useRef(null);
   const sidebarLyricsSlotRef = useRef(null);
+  const lyricsMotionRef = useRef(null);
   const [lyricsFullscreenRequest, setLyricsFullscreenRequest] = useState(0);
   /* эффекты (эквалайзер, скорость, тон) — тоже в колонке слева. одновременно
      с текстом открытыми быть не могут: обе панели `inset:0` в одном
@@ -10884,6 +11121,7 @@ function App() {
   const focusPlayerSearch = useRef(false);
   const [lyrics,       setLyrics]       = useState(null);   /* { status, lines, synced, source, alts } */
   const [lyricLine] = useState(createLyricLine);
+  const lyricClockRef = useRef(null);
   /* id источника, выбранного кликом по плашке в шапке панели. null — тот,
      что победил по приоритету. Живёт в App, а не в панели, потому что по
      выбранному тексту считаются и подсветка строки, и перемотка по строке. */
@@ -10940,6 +11178,7 @@ function App() {
     hyperglassFrost: 35,
     hyperglassTint: 54,
     lyricsSources: LYRICS_SOURCE_IDS.slice(),  /* включённые источники, сверху вниз */
+    lyricsPresentation: DEFAULT_LYRICS_PRESENTATION,
     volume: 0.7,   /* gain 0..1 (не позиция ползунка) — переживает перезапуск */
     /* эквалайзер и транспорт (см. блок afx* выше). eqGains — дБ по полосам
        EQ_BANDS, порядок и длина заданы там; здесь только значения. speed —
@@ -11522,6 +11761,7 @@ function App() {
             /* список источников текста: выкидываем мусор и дубли, отсутствие
                поля (старый файл настроек) → все источники по умолчанию */
             m.lyricsSources = cleanLyricsSources(m.lyricsSources);
+            m.lyricsPresentation = cleanLyricsPresentation(m.lyricsPresentation);
             /* найденный текст и ручные пары из карандаша — тот же фильтр,
                что у scTitles: мусор из старого файла не должен попасть ни в
                панель, ни обратно на диск */
@@ -12390,6 +12630,9 @@ function App() {
   }
 
   function addQueuedTrack(track, next) {
+    const client = partyClientRef.current;
+    if (client?.request) return;
+    if (client?.active) { client.suggestTrack(track, next && client.role === 'host'); return; }
     const entry = { id: ++queuedTrackIdRef.current, track };
     const entries = queuedTracksRef.current;
     updateQueuedTracks(next ? [entry, ...entries] : [...entries, entry]);
@@ -12528,7 +12771,12 @@ function App() {
   }
 
   function rememberScQueue(list, origin = null) {
-    if (partyClientRef.current?.active || partyClientRef.current?.request) return;
+    const room = partyClientRef.current;
+    if (room?.active) {
+      if (room.role === 'host') partySourceRef.current = list ?? scTracksRef.current;
+      return;
+    }
+    if (room?.request) return;
     stationQueueRef.current = playlistQueueRef.current = null;
     searchQueueRef.current = list;
     scPlaybackOriginRef.current = origin;
@@ -12545,7 +12793,19 @@ function App() {
 
   function handleNext(ended = false, skippingUnavailable = false) {
     if (!partyCanControl()) return;
-    if (partyClientRef.current?.active && !scPlayingTrackRef.current) return;
+    const room = partyClientRef.current;
+    if (room?.active) {
+      const playFromSource = () => {
+        const cloud = scPlayingTrackRef.current;
+        const list = partySourceRef.current ?? scQueueList();
+        const index = cloud ? list.findIndex(item => String(item.id) === String(cloud.id)) : -1;
+        if (index >= 0 && list[index + 1]) { room.selectTrack(list[index + 1]); return true; }
+        if (ended === true) { pausePartyPlayback(); room.sync(); }
+        return false;
+      };
+      if (!room.playQueue(null, playFromSource)) playFromSource();
+      return;
+    }
     /* Входящий трек уже текущий. Завершаем микс, не откатывая очередь. */
     if (xfadeRef.current || xfadePrimeRef.current) abortCrossfade();
     let queued = firstQueuedTrack(trackRef.current);
@@ -13051,7 +13311,8 @@ function App() {
   const handleToggleSource = useCallback(() => setSettings(s => ({ ...s, sourceMode: s.sourceMode === 'sc' ? 'local' : 'sc' })), []);
   const sourceMode = (settings.soundcloudAuth && settings.sourceMode === 'sc') ? 'sc' : 'local';
   const queuePanelSource = track.path ? 'local' : scPlayingTrack ? 'sc' : sourceMode;
-  const queueHasEntries = queuedTracks.some(entry => queueSource(entry.track) === queuePanelSource);
+  const queueHasEntries = partyActive ? !!partyState.room.suggestions?.length
+    : queuedTracks.some(entry => queueSource(entry.track) === queuePanelSource);
   /* какие куски интерфейса спрятаны (Оформление → «Элементы интерфейса») */
   const uiHidden = uiHiddenOf(settings);
 
@@ -13748,7 +14009,8 @@ function App() {
       if (outgoingRef.current?.audio === audio) { finishCrossfade(); return; }
       /* Standby тоже может прислать ended после очистки src. */
       if (audioRef.current !== audio) return;
-      if (partyClientRef.current?.active) { pausePartyPlayback(); partyClientRef.current.sync(); return; }
+      if (partyClientRef.current?.role === 'guest') { pausePartyPlayback(); return; }
+      if (partyClientRef.current?.active) { handleNextRef.current?.(true); return; }
       const prime = xfadePrimeRef.current;
       if (prime?.ready && startCrossfade(prime.next, prime)) return;
       handleNextRef.current?.(true);
@@ -14515,6 +14777,7 @@ function App() {
       seek: position => partyCallbacksRef.current.seek(position),
       empty: () => partyCallbacksRef.current.empty(),
       onActive: role => {
+        partySourceRef.current = role === 'host' ? scQueueList() : null;
         invalidateDeckLoad();
         ++historyRequestRef.current;
         abortCrossfade();
@@ -14550,6 +14813,7 @@ function App() {
     return coverUrl ? { ...item, coverUrl } : item;
   };
   async function selectTrack(t) {
+    if (!t.path && partyClientRef.current?.role === 'guest') { partyClientRef.current.suggestTrack(t); return; }
     if (!partyCanSelect(!!t.path)) return;
     const startPlayLocal = (idx) => {
       queueRunRef.current = null;
@@ -14676,6 +14940,7 @@ function App() {
      deps (тело читает stationActive/playlistActive/tracks/trackIdx) */
   const libClickRef = useRef(null);
   libClickRef.current = t => {
+    if (!t.path && partyClientRef.current?.role === 'guest') { partyClientRef.current.suggestTrack(t); return; }
     if (!partyCanSelect(!!t.path)) return;
     if (stationActive) { handleScTrackClick(t, -1); return; }
     if (playlistActive) {
@@ -14953,7 +15218,8 @@ function App() {
     const hasCurrent = track !== BLANK_TRACK;
     queueDisplayRef.current = {
       upcoming: hasCurrent && !partyActive && repeat !== 'one' ? upcomingSourceTracks(track, true) : [],
-      entries: queuedTracks.filter(entry => queueSource(entry.track) === queuePanelSource),
+      entries: partyActive ? partyState.room.suggestions ?? []
+        : queuedTracks.filter(entry => queueSource(entry.track) === queuePanelSource),
     };
   }
   const activeListPlayingId = sourceMode === 'sc'
@@ -15257,8 +15523,10 @@ function App() {
   }, [lyrics, lyricsAlt]);
 
   const lyricAudio = audioRef.current;
+  const shareLyricClock = externalOpen.lyrics && settings.lyricsPresentation.sync === 'word';
   useEffect(() => {
     if (!lyricsRequested || lyricsView?.status !== 'ready' || !lyricsView.synced) {
+      lyricClockRef.current = null;
       lyricLine.set(-1);
       return;
     }
@@ -15266,8 +15534,12 @@ function App() {
       audio: lyricAudio ?? audioRef.current, duration: track.duration || 0,
       getProgress: () => progressRef.current,
       findLine: lyricTimeline(lyricsView.lines), setLine: lyricLine.set,
+      publishClock:shareLyricClock ? clock => {
+        lyricClockRef.current = clock;
+        externalBridge.current?.sendLyricClock(clock);
+      } : undefined,
     });
-  }, [lyricsRequested, lyricsView, lyricAudio, track.id, track.duration, lyricLine]);
+  }, [lyricsRequested, lyricsView, lyricAudio, track.id, track.duration, lyricLine, shareLyricClock]);
 
   const handleLyricsSeek = useCallback((t) => {
     const el = audioRef.current;
@@ -15453,11 +15725,11 @@ function App() {
     partyActive, settings:{ eqOn:settings.eqOn, eqGains:settings.eqGains, speed:settings.speed, spatial:settings.spatial },
   }), [partyActive, settings.eqOn, settings.eqGains, settings.speed, settings.spatial]);
   const externalLyrics = useMemo(() => ({
-    state:lyricsView, sources:settings.lyricsSources,
+    state:lyricsView, sources:settings.lyricsSources, presentation:settings.lyricsPresentation,
     query:{ artist:lyricsQuery.artist, title:lyricsQuery.title },
-    pinned:lyricsPinned, track:{ id:track.id, title:track.title, artist:track.artist },
-  }), [lyricsView, settings.lyricsSources, lyricsQuery.artist, lyricsQuery.title,
-    lyricsPinned, track.id, track.title, track.artist]);
+    pinned:lyricsPinned, track:{ id:track.id, title:track.title, artist:track.artist, duration:track.duration },
+  }), [lyricsView, settings.lyricsSources, settings.lyricsPresentation, lyricsQuery.artist, lyricsQuery.title,
+    lyricsPinned, track.id, track.title, track.artist, track.duration]);
   const externalParty = useMemo(() => ({
     state:partyState, user:auth ? { username:auth.username, name:auth.name, avatarUrl:auth.avatarUrl } : null,
   }), [partyState, auth]);
@@ -15488,6 +15760,7 @@ function App() {
             setFxOpen(false);
             setLyricsOpen(true);
             setLyricsFullscreenRequest(request => request + 1);
+            return true;
           },
         },
         party:{
@@ -15502,9 +15775,15 @@ function App() {
           transfer:id => { if (typeof id === 'string') partyClientRef.current?.transferHost(id); },
           play:id => {
             const item = partyState.room?.suggestions?.find(suggestion => suggestion.id === id);
-            if (item) handleScTrackClick(item.track, -1);
+            if (item) partyClientRef.current?.playQueue(item);
           },
           remove:id => { if (typeof id === 'string') partyClientRef.current?.removeSuggestion(id); },
+          move:(id, targetId, offset) => {
+            if (offset !== -1 && offset !== 1) return;
+            const queue = partyState.room?.suggestions ?? [];
+            const item = queue.find(entry => entry.id === id), target = queue.find(entry => entry.id === targetId);
+            if (item && target) partyClientRef.current?.moveQueue(item, target, offset);
+          },
         },
       },
     };
@@ -15518,9 +15797,13 @@ function App() {
       if (previous?.theme === live.theme && previous.content === content) return;
       ready.set(kind, { theme:live.theme, content });
       const activeLine = kind === 'lyrics' ? lyricLine.getSnapshot() : undefined;
-      channel.postMessage({ type:'state', kind, snapshot:{ ...live.theme, content, activeLine } });
+      const lyricClock = kind === 'lyrics' ? lyricClockRef.current : undefined;
+      channel.postMessage({ type:'state', kind, snapshot:{ ...live.theme, content, activeLine, lyricClock } });
     };
-    externalBridge.current = { ready, send };
+    const sendLyricClock = clock => {
+      if (ready.has('lyrics')) channel.postMessage({ type:'lyric-clock', kind:'lyrics', clock });
+    };
+    externalBridge.current = { ready, send, sendLyricClock };
     const unsubscribeLine = lyricLine.subscribe(() => {
       if (ready.has('lyrics')) channel.postMessage({ type:'lyric-line', kind:'lyrics', line:lyricLine.getSnapshot() });
     });
@@ -15898,7 +16181,8 @@ function App() {
 
         {(
           <PartyPlayerLayout open={partyOpen} libraryCollapsed={sidebarCollapsed} libraryBelow={libraryBelow}
-            inlineLyrics={lyricsInPlayer} instant={partyInstant}
+            inlineLyrics={lyricsInPlayer} instant={partyInstant} lyricsMotionRef={lyricsMotionRef}
+            librarySide={librarySide} partySide={partySide}
             enabled={view === 'player' && playerVisible && !hero && !reverseHero} className="player-layout"
             playerLayout={playerLayout} visible={playerVisible} style={{
             /* то же, что у главной: скрытый слой плеера не должен ловить
@@ -15922,7 +16206,8 @@ function App() {
                 onCreate={()=>startParty('create')} onJoin={()=>startParty('join')}
                 onLeave={()=>partyClientRef.current?.leave()} onRetry={()=>partyClientRef.current?.retry()}
                 onTransferHost={memberId=>partyClientRef.current?.transferHost(memberId)}
-                onPlaySuggestion={item=>handleScTrackClick(item.track, -1)}
+                onPlaySuggestion={item=>partyClientRef.current?.playQueue(item)}
+                onMoveSuggestion={(item,target,offset)=>partyClientRef.current?.moveQueue(item,target,offset)}
                 onRemoveSuggestion={id=>partyClientRef.current?.removeSuggestion(id)}
                 onLogin={()=>{ setSettingsSec('account'); handleNav('settings'); }}/>}
           </PlayerLibraryShell>
@@ -15950,7 +16235,7 @@ function App() {
                     <div id="player-album-art" ref={playerArtRef} aria-hidden="true"/>
                   </div>
                 </div>
-                <div className="player-metadata" data-party-motion={!hasTrack || lyricsInPlayer ? 'info' : undefined} data-inline-lyrics={lyricsInPlayer || undefined}>
+                <div className="player-metadata" data-party-motion={!hasTrack ? 'info' : undefined} data-inline-lyrics={lyricsInPlayer || undefined}>
                   <div ref={playerInfoRef} className="player-info" data-visible={playerVisible ? 'true' : 'false'}>
                     {!hasTrack ? (
                       <div className="player-empty">
@@ -16313,20 +16598,28 @@ function App() {
             {...queueDisplayRef.current}
             current={track !== BLANK_TRACK ? track : null} isPlaying={isPlaying} isLoading={loadingTrackId != null}
             motionEnabled={playerVisible && !libCollapsed && !lyricsInSidebar && !fxOpen} reduced={reduced}
-            autoplay={queuePanelSource === 'sc' ? !!settings.queueAutoplay : undefined}
+            autoplay={!partyActive && queuePanelSource === 'sc' ? !!settings.queueAutoplay : undefined}
             onToggleAutoplay={() => setSettings(previous => ({ ...previous, queueAutoplay:!previous.queueAutoplay }))}
-            repeatOne={repeat === 'one'} pausedForParty={partyActive} onBack={toggleQueue} backRef={queueBackRef}
-            onPlay={playQueuedTrack} onPlaySource={playSourceTrack} onMoveSource={movePlaybackSourceTrack}
-            onMove={(entry, offset) => updateQueuedTracks(moveQueuedTrack(queuedTracksRef.current, entry, offset))}
-            onRemove={removeQueuedTrack}
-            onClear={() => updateQueuedTracks(queuedTracksRef.current.filter(entry => queueSource(entry.track) !== queuePanelSource))}
+            repeatOne={repeat === 'one'} roomQueue={roomQueue} onBack={toggleQueue} backRef={queueBackRef}
+            onPlay={partyActive ? item => partyClientRef.current?.playQueue(item) : playQueuedTrack}
+            onPlaySource={playSourceTrack} onMoveSource={movePlaybackSourceTrack}
+            onMove={partyActive
+              ? partyState.room.queueEnabled ? (item, target, offset) => partyClientRef.current?.moveQueue(item, target, offset) : undefined
+              : (entry, _, offset) => updateQueuedTracks(moveQueuedTrack(queuedTracksRef.current, entry, offset))}
+            onRemove={partyActive ? item => partyClientRef.current?.removeSuggestion(item.id) : removeQueuedTrack}
+            onClear={partyActive
+              ? !partyLocked && partyState.room.queueEnabled ? () => partyClientRef.current?.clearQueue() : undefined
+              : () => updateQueuedTracks(queuedTracksRef.current.filter(entry => queueSource(entry.track) !== queuePanelSource))}
             t={t} instant={queueInstant}/>
           </div>
           <div className="lyrics-lines-host" ref={sidebarLyricsSlotRef}/>
           <LyricsPanel open={lyricsInPlayer || lyricsInSidebar && !libCollapsed}
-            inline={inlineLyrics} placementRef={inlineLyrics ? playerLyricsSlotRef : sidebarLyricsSlotRef}
+            inline={inlineLyrics} placementRef={inlineLyrics ? playerLyricsSlotRef : sidebarLyricsSlotRef} lyricsMotionRef={lyricsMotionRef}
             inPlayer={view === 'player' && playerVisible} state={lyricsView} lyricLine={lyricLine}
             fullscreenRequest={lyricsFullscreenRequest}
+            presentation={settings.lyricsPresentation}
+            onOpenExternalFullscreen={externalOpen.lyrics && !lyricsOpen
+              ? () => externalLive.current?.actions.lyrics.fullscreen() : undefined}
             audioRef={audioRef}
             playerInfoRef={playerInfoRef}
             onSeek={handleLyricsSeek} onRetry={handleLyricsRefresh}

@@ -210,7 +210,7 @@ test('snapshots validate identity, protocol, members and bounded state, strippin
   assert.equal(partyPosition(t.snapshot(), 200000), 20);
 });
 
-test('the host publishes actual decoder pause, buffering, seeks and position, never a shared queue or effects', async () => {
+test('host decoder updates publish pause, buffering, seeks and position without extra fields', async () => {
   const t = harness({ role: 'host', track: song(), paused: false });
   await t.connect(); t.player.audio.currentTime = 30;
   t.sockets[0].message(t.snapshot());
@@ -225,6 +225,32 @@ test('the host publishes actual decoder pause, buffering, seeks and position, ne
   t.advance(150); t.player.audio.pause(); t.client.sync();
   assert.equal(t.sockets[0].sent.at(-1).playing, false);
   assert.doesNotMatch(JSON.stringify(t.sockets[0].sent), /queue|speed|eq|stream|token/);
+  t.client.dispose();
+});
+
+test('the host waits for the server pick and advances the same queue entry once', async () => {
+  const t = harness({ role:'host', track:song(), paused:false });
+  await t.connect();
+  const socket = t.sockets[0];
+  const entry = { id:'item', memberId:t.session.memberId, name:'listener', track:song(456) };
+  socket.message(t.snapshot({ queueEnabled:true, suggestions:[entry] }));
+  assert.equal(t.client.playQueue(null), true);
+  assert.equal(t.client.playQueue(null), true);
+  assert.equal(t.loads.length, 0);
+  const requests = socket.sent.filter(item => item.type === 'queue-play');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].next, true);
+  socket.message(t.snapshot({ track:entry.track, queueEnabled:true, suggestions:[],
+    playback:{ playing:false, position:0, updatedAt:100000, revision:2 } }));
+  assert.equal(socket.sent.at(-1).type, 'queue-play');
+  socket.message({ type:'queue-picked', nonce:requests[0].nonce, track:entry.track });
+  await flush();
+  assert.equal(t.loads.length, 1);
+  assert.equal(t.player.track.id, '456');
+  assert.equal(t.player.audio.paused, false);
+  t.runTimer(); // Decoder updates use the same short coalescing window as other room playback.
+  assert.equal(socket.sent.at(-1).type, 'playback');
+  assert.equal(socket.sent.at(-1).playing, true);
   t.client.dispose();
 });
 

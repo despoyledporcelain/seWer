@@ -17,7 +17,7 @@ export function lyricTimeline(lines) {
 // after buffering, seeking, or changing the speed.
 export function watchLyricPosition({ audio, duration, getProgress, findLine, setLine, doc = document,
   requestFrame = requestAnimationFrame, cancelFrame = cancelAnimationFrame,
-  startTimer = setTimeout, stopTimer = clearTimeout }) {
+  startTimer = setTimeout, stopTimer = clearTimeout, publishClock }) {
   let frame, timer;
   const clear = () => {
     if (frame !== undefined) cancelFrame(frame);
@@ -35,15 +35,23 @@ export function watchLyricPosition({ audio, duration, getProgress, findLine, set
     if (delay <= 36) frame = requestFrame(sync);
     else timer = startTimer(sync, Math.min(2147483647, delay - 36));
   };
+  const syncMedia = event => {
+    if (publishClock) {
+      const time = audio && audio.duration > 0 ? audio.currentTime : duration > 0 ? getProgress() * duration : 0;
+      const playing = audio && !audio.paused && !audio.ended && !audio.seeking && audio.readyState >= 2 && event?.type !== 'waiting';
+      publishClock({ time, rate:playing ? audio.playbackRate || 1 : 0, at:Date.now() });
+    }
+    sync();
+  };
   const events = ['playing', 'pause', 'ended', 'emptied', 'waiting', 'timeupdate',
     'seeking', 'seeked', 'loadedmetadata', 'ratechange'];
-  for (const event of events) audio?.addEventListener(event, sync);
-  doc.addEventListener('visibilitychange', sync);
-  sync();
+  for (const event of events) audio?.addEventListener(event, syncMedia);
+  doc.addEventListener('visibilitychange', syncMedia);
+  syncMedia();
   return () => {
     clear();
-    for (const event of events) audio?.removeEventListener(event, sync);
-    doc.removeEventListener('visibilitychange', sync);
+    for (const event of events) audio?.removeEventListener(event, syncMedia);
+    doc.removeEventListener('visibilitychange', syncMedia);
   };
 }
 

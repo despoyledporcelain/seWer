@@ -467,7 +467,7 @@ test('three consecutive local transitions rotate both decks and keep the next tr
   assert.notEqual(t.audioRef.current, firstDeck);
 });
 
-test('active rooms disable crossfade and automatic next for both roles, without changing saved preferences', async () => {
+test('rooms disable crossfade and advance playback only on the host decoder ending', async () => {
   for (const role of ['host', 'guest']) {
     const t = transport();
     t.partyClientRef.current = { active: true, role, sync: () => {} };
@@ -475,8 +475,8 @@ test('active rooms disable crossfade and automatic next for both roles, without 
     assert.equal(t.xfadePrimeRef.current, null);
     t.audioRef.current.onEnded = t.engine.handleDeckEnded(t.audioRef.current);
     t.audioRef.current.onEnded();
-    assert.equal(t.state.nextCalls, 0);
-    assert.equal(t.audioRef.current.paused, true);
+    assert.equal(t.state.nextCalls, role === 'host' ? 1 : 0);
+    if (role === 'guest') assert.equal(t.audioRef.current.paused, true);
     assert.equal(t.settingsRef.current.crossfade, 5);
   }
 });

@@ -307,11 +307,26 @@ test('the pre-commit layout snapshot handles room switches, avoids hero flights 
     const changedLibrary = { ...state.props, libraryCollapsed:!libraryCollapsed };
     assert.ok(state.getSnapshotBeforeUpdate(changedLibrary));
   }
+  const lyricsPosition = { top:320 };
+  const lyricsEvents = [];
+  const lyricsMotionRef = { current:{
+    capture() { lyricsEvents.push('before'); return lyricsPosition; },
+    play(snapshot) { lyricsEvents.push(snapshot); },
+  } };
+  const collapsed = { ...layout.props, libraryCollapsed:true, lyricsMotionRef };
+  layout.props = collapsed;
+  const collapseSnapshot = layout.getSnapshotBeforeUpdate({ ...collapsed, libraryCollapsed:false });
+  assert.deepEqual(lyricsEvents, ['before']);
+  layout.componentDidUpdate({ ...collapsed, libraryCollapsed:false }, null, collapseSnapshot);
+  assert.deepEqual(lyricsEvents, ['before', lyricsPosition]);
+  layout.props = { ...collapsed, libraryCollapsed:false, instant:true };
+  layout.componentDidUpdate(collapsed, null, layout.getSnapshotBeforeUpdate(collapsed));
+  assert.deepEqual(lyricsEvents, ['before', lyricsPosition, null]);
   layout.componentWillUnmount();
   assert.equal(layout.animations.size, 0);
   assert.equal(s.art.calls[0].animation.cancelled, true);
   assert.match(app, /enabled=\{view === 'player' && playerVisible && !hero && !reverseHero\}/);
-  assert.match(app, /data-party-motion=\{!hasTrack \|\| lyricsInPlayer \? 'info' : undefined\}[\s\S]*?ref=\{playerInfoRef\}/);
+  assert.match(app, /data-party-motion=\{!hasTrack \? 'info' : undefined\}[\s\S]*?ref=\{playerInfoRef\}/);
   assert.match(app, /data-party-motion="art"/);
   assert.match(app, /className="player-progress-layout"[\s\S]*?className="player-stage-progress"/);
   assert.match(app, /data-party-motion="control"/);
@@ -506,12 +521,26 @@ test('create, join, copy, close and leave controls call only their explicit UI c
   const room = PartySurface({ ...props(host()), dispatch, onCopy: () => calls.push('copy'), onClose: () => calls.push('close') });
   withClass(room, 'party-copy-button').props.onClick();
   withClass(room, 'party-icon-button party-close').props.onClick();
-  withClass(room, 'party-leave').props.onClick();
+  withClass(room, 'party-button party-leave').props.onClick();
   assert.deepEqual(calls, ['create', 'show-join', 'copy', 'close', 'confirm-leave']);
   const confirm = PartySurface({ ...props({ ...host(), confirmLeave: true }), dispatch, onLeave: () => calls.push('leave') });
-  assert.equal(withClass(confirm, 'party-leave'), undefined);
+  assert.equal(withClass(confirm, 'party-button party-leave'), undefined);
   withClass(confirm, 'party-leave-yes').props.onClick();
   assert.equal(calls.at(-1), 'leave');
+});
+
+test('guests can leave when the host disconnects and dismiss a closed room', () => {
+  const state = guest();
+  const offline = { ...state, room:{ ...state.room, members:state.room.members.filter(member => member.role !== 'host') } };
+  assert.ok(markup(offline).includes(l.hostAway));
+  assert.ok(withClass(PartySurface(props(offline)), 'party-button party-leave'));
+  const closed = partyReducer(state, { type:'closed', reason:'host_left' });
+  assert.equal(closed.room, null);
+  assert.ok(markup(closed).includes(l.error_host_left));
+  const calls = [];
+  const tree = PartySurface({ ...props(closed), dispatch:action => calls.push(action.type), onClose:() => calls.push('close') });
+  withClass(tree, 'party-button party-leave').props.onClick();
+  assert.deepEqual(calls, ['back', 'close']);
 });
 
 test('code entry is labelled, invalid submit is disabled and Enter uses the same join action', () => {
@@ -641,7 +670,8 @@ test('the main content reserves the space below the titlebar even with no track 
   assert.ok(root, 'The player needs a sized containing block below the titlebar');
   assert.match(root, /position:\s*relative/);
   assert.match(root, /(?:^|;)\s*flex:\s*1\s*;/);
-  assert.match(styles, /#app-shell\.lyrics-fullscreen-open > #root\s*\{/);
+  assert.match(styles, /#app-shell\.lyrics-fullscreen-open > :is\(#root, #titlebar\)\s*\{/);
+  assert.match(styles, /#app-shell\.lyrics-fullscreen-motion > :is\(#root, #titlebar, #accent-top\)\s*\{\s*transition:opacity/);
 });
 
 test('Studio V2 leads the right-hand sidebar and both layouts use the original skip icons', () => {

@@ -9,33 +9,41 @@ export class PartyLayout extends React.Component {
   animations = new Set();
 
   getSnapshotBeforeUpdate(previous) {
-    const { open, libraryCollapsed, libraryBelow, inlineLyrics, enabled } = this.props;
+    const { open, libraryCollapsed, libraryBelow, librarySide, partySide, inlineLyrics, enabled, instant, reduced } = this.props;
     const roomChanged = previous.open !== open;
     const libraryChanged = previous.libraryCollapsed !== libraryCollapsed;
-    if ((!roomChanged && !libraryChanged && previous.libraryBelow === libraryBelow && previous.inlineLyrics === inlineLyrics)
+    if ((!roomChanged && !libraryChanged && previous.libraryBelow === libraryBelow && previous.inlineLyrics === inlineLyrics
+      && previous.librarySide === librarySide && previous.partySide === partySide)
       || !previous.enabled || !enabled) return null;
-    return snapshotPartyPlayer(this.root.current);
+    return {
+      player:snapshotPartyPlayer(this.root.current),
+      lyrics:!instant && !reduced ? this.props.lyricsMotionRef?.current?.capture() : null,
+    };
   }
 
   componentDidUpdate(previous, state, snapshot) {
-    const roomChanged = previous.open !== this.props.open;
+    const roomChanged = previous.open !== this.props.open || previous.partySide !== this.props.partySide;
     const libraryChanged = previous.libraryCollapsed !== this.props.libraryCollapsed;
-    const dockChanged = previous.libraryBelow !== this.props.libraryBelow;
+    const dockChanged = previous.libraryBelow !== this.props.libraryBelow || previous.librarySide !== this.props.librarySide;
     const lyricsChanged = previous.inlineLyrics !== this.props.inlineLyrics;
-    if (roomChanged || libraryChanged || dockChanged || lyricsChanged
+    if (snapshot || roomChanged || libraryChanged || dockChanged || lyricsChanged
       || previous.enabled !== this.props.enabled
       || previous.reduced !== this.props.reduced || previous.instant !== this.props.instant) {
       if (!this.props.enabled) {
         cancelPartyPlayerMotion(this.animations);
         return;
       }
-      animatePartyPlayer(snapshot, this.root.current, {
+      animatePartyPlayer(snapshot?.player, this.root.current, {
         ...this.props,
         lyricsChanged,
+        lyricsFlight:!!snapshot?.lyrics,
         roomChanged,
         libraryChanged:libraryChanged || dockChanged,
         dockChanged,
       }, this.animations);
+      if (snapshot?.lyrics || this.props.instant && snapshot) {
+        this.props.lyricsMotionRef?.current?.play(snapshot.lyrics, this.props.open ? 280 : 240);
+      }
     }
   }
 
