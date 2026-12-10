@@ -13,6 +13,8 @@ mod hyperglass;
 mod ipc_pipe;
 mod library;
 mod netcmd;
+#[cfg(windows)]
+mod happ;
 mod settings;
 mod soundcloud;
 mod sc_waveform;
@@ -326,6 +328,7 @@ pub fn run() {
                 finish_settings_flush,
                 renderer_log,
                 set_login_item,
+                find_happ_proxy,
                 sc_login,
                 sc_logout,
                 sc_fetch,
@@ -834,6 +837,31 @@ fn renderer_log(msg: String) {
    явный Result. Наружу отдаём Ok всегда: ошибочные формы ({error}, null)
    рендерер ждёт в теле ответа, а не как reject промиса — иначе пришлось бы
    переписывать 38 вызовов scFetch в ui. */
+
+#[tauri::command(rename = "find-happ-proxy")]
+async fn find_happ_proxy() -> Value {
+    #[cfg(windows)]
+    {
+        use futures_util::{stream, StreamExt};
+
+        let ports = match happ::proxy_ports() {
+            Ok(ports) => ports,
+            Err(error) => return json!({ "error": error }),
+        };
+        let port = stream::iter(ports)
+            .map(|port| async move { netcmd::check_soundcloud_proxy(port).await.then_some(port) })
+            .buffer_unordered(8)
+            .filter_map(std::future::ready)
+            .next()
+            .await;
+        match port {
+            Some(port) => json!({ "port": port, "activePort": netcmd::active_soundcloud_proxy_port() }),
+            None => json!({ "error": "sc_proxy_unreachable" }),
+        }
+    }
+    #[cfg(not(windows))]
+    json!({ "error": "sc_proxy_discovery_failed" })
+}
 
 #[tauri::command(rename = "sc-login")]
 async fn sc_login(app: AppHandle, state: State<'_, AppState>, proxy: Option<String>, expired_token: Option<String>) -> Result<Value, String> {

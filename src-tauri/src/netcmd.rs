@@ -40,7 +40,11 @@ pub fn is_soundcloud_media(url: &Url) -> bool {
 
 static SOUNDCLOUD_PROXY: OnceLock<Option<Url>> = OnceLock::new();
 #[cfg(windows)]
-const LOCAL_SOUNDCLOUD_PROXY: &str = "http://127.0.0.1:10809";
+const DEFAULT_LOCAL_PROXY_PORT: u16 = 10809;
+
+fn local_proxy_url(port: u16) -> Url {
+    Url::parse(&format!("http://127.0.0.1:{port}")).expect("local SoundCloud proxy URL")
+}
 
 #[cfg(windows)]
 pub fn configure_soundcloud_proxy() {
@@ -48,13 +52,18 @@ pub fn configure_soundcloud_proxy() {
 
     let proxy = SOUNDCLOUD_PROXY.get_or_init(|| {
         let settings = crate::settings::load_settings();
-        let configured = settings["scLocalProxy"].as_bool().unwrap_or(false)
-            .then(|| Url::parse(LOCAL_SOUNDCLOUD_PROXY).expect("local SoundCloud proxy URL"));
+        let enabled = settings["scLocalProxy"].as_bool();
         #[cfg(debug_assertions)]
-        if let Some(proxy) = dev_soundcloud_proxy() {
-            return Some(proxy);
+        if enabled.is_none() {
+            return dev_soundcloud_proxy();
         }
-        configured
+        (enabled == Some(true)).then(|| {
+            let port = settings["scLocalProxyPort"].as_u64()
+                .and_then(|port| u16::try_from(port).ok())
+                .filter(|&port| port != 0)
+                .unwrap_or(DEFAULT_LOCAL_PROXY_PORT);
+            local_proxy_url(port)
+        })
     });
 
     // Apply this before Tauri creates the first WebView2, preserving Wry's default arguments.
@@ -68,7 +77,7 @@ pub fn configure_soundcloud_proxy() {
         std::env::set_var(ARGS, args.trim());
     }
     if let Some(proxy) = proxy {
-        let port = proxy.port().expect("local SoundCloud proxy port");
+        let port = proxy.port_or_known_default().expect("local SoundCloud proxy port");
         let pac = format!(r#"function FindProxyForURL(url, host) {{
             if (host === 'soundcloud.com' || dnsDomainIs(host, '.soundcloud.com') ||
                 host === 'sndcdn.com' || dnsDomainIs(host, '.sndcdn.com') ||
@@ -84,8 +93,40 @@ pub fn configure_soundcloud_proxy() {
     }
 }
 
+pub async fn check_soundcloud_proxy(port: u16) -> bool {
+    if port == 0 { return false; }
+    let proxy = reqwest::Proxy::https(local_proxy_url(port)).expect("local SoundCloud proxy");
+    let Ok(client) = reqwest::Client::builder()
+        .proxy(proxy)
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(7))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(NET_FETCH_UA)
+        .build() else { return false; };
+
+    // HTTPS verifies each origin through the tunnel. These unauthenticated
+    // endpoints can reject the request, especially the bare CDN URL.
+    async fn reachable(client: &reqwest::Client, url: &str) -> bool {
+        client.get(url).send().await.is_ok_and(|response| {
+            let status = response.status();
+            status.is_success() || status.is_redirection() || matches!(status.as_u16(), 400 | 401 | 403 | 404)
+        })
+    }
+
+    let (site, api, media) = tokio::join!(
+        reachable(&client, "https://soundcloud.com/"),
+        reachable(&client, "https://api-v2.soundcloud.com/me"),
+        reachable(&client, "https://playback.media-streaming.soundcloud.cloud/"),
+    );
+    site && api && media
+}
+
 pub fn soundcloud_proxy_active() -> bool {
-    SOUNDCLOUD_PROXY.get().is_some_and(Option::is_some)
+    active_soundcloud_proxy_port().is_some()
+}
+
+pub fn active_soundcloud_proxy_port() -> Option<u16> {
+    SOUNDCLOUD_PROXY.get().and_then(Option::as_ref).and_then(Url::port_or_known_default)
 }
 
 pub fn soundcloud_client() -> reqwest::ClientBuilder {

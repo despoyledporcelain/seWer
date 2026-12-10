@@ -1917,8 +1917,17 @@ const STRINGS = {
     sc_expired_hint:'Войди снова, чтобы обновить лайки.',
     sc_login_again:'Войти снова', sc_likes_error:'Не удалось загрузить лайки', sc_likes_retry:'Повторить',
     sc_err_proxy:'прокси не разобрался: нужна форма socks5://хост:порт или хост:порт',
-    sc_local_proxy:'Локальный прокси для SoundCloud',
-    sc_local_proxy_sub:'Нужен Xray с HTTP-прокси на 127.0.0.1:10809. Применяется после перезапуска seWer.',
+    sc_local_proxy:'SoundCloud через Happ',
+    sc_local_proxy_sub:'Открой Happ и подключись. seWer найдёт его автоматически.',
+    sc_proxy_connect:'Подключить Happ', sc_proxy_check:'Проверить Happ',
+    sc_proxy_checking:'Проверяем…', sc_proxy_disconnect:'Отключить',
+    sc_proxy_ready:'Проверка прошла. Полностью перезапусти seWer, чтобы применить настройку.',
+    sc_proxy_verified:'SoundCloud доступен через Happ.',
+    sc_proxy_saved:'Локальный прокси включён в настройках.',
+    sc_proxy_off:'Полностью перезапусти seWer, чтобы отключить прокси.',
+    sc_proxy_unreachable:'Happ найден, но SoundCloud через него недоступен. Проверь подключение в Happ.',
+    sc_proxy_not_running:'Открой Happ, подключись и попробуй снова.',
+    sc_proxy_discovery_failed:'Не удалось проверить запущенные приложения. Попробуй снова.',
     search_ph:'поиск',
     artists:'Исполнители', followers:'подписчиков', tracks_label:'Треки',
     search_best:'Лучшее', search_recent:'Недавние запросы', search_recent_clear:'очистить',
@@ -2210,8 +2219,17 @@ const STRINGS = {
     sc_expired_hint:'Sign in again to refresh your likes.',
     sc_login_again:'Sign in again', sc_likes_error:'Couldn’t load your likes', sc_likes_retry:'Retry',
     sc_err_proxy:'the proxy could not be parsed: use socks5://host:port or host:port',
-    sc_local_proxy:'Local proxy for SoundCloud',
-    sc_local_proxy_sub:'Requires Xray with an HTTP proxy on 127.0.0.1:10809. Applies after restarting seWer.',
+    sc_local_proxy:'SoundCloud via Happ',
+    sc_local_proxy_sub:'Open Happ and connect. seWer will find it automatically.',
+    sc_proxy_connect:'Connect Happ', sc_proxy_check:'Check Happ',
+    sc_proxy_checking:'Checking…', sc_proxy_disconnect:'Disconnect',
+    sc_proxy_ready:'Connection verified. Quit and reopen seWer to apply the setting.',
+    sc_proxy_verified:'SoundCloud is reachable through Happ.',
+    sc_proxy_saved:'Local proxy is enabled in settings.',
+    sc_proxy_off:'Quit and reopen seWer to disable the proxy.',
+    sc_proxy_unreachable:'Happ was found, but SoundCloud is unreachable through it. Check the connection in Happ.',
+    sc_proxy_not_running:'Open Happ, connect, and try again.',
+    sc_proxy_discovery_failed:'Could not check running apps. Try again.',
     search_ph:'search',
     artists:'Artists', followers:'followers', tracks_label:'Tracks',
     search_best:'Top result', search_recent:'Recent searches', search_recent_clear:'clear',
@@ -6867,6 +6885,46 @@ function Row({ label, sub, badge, children, last, dim, wrap, lead }) {
   );
 }
 
+function HappProxyRow({ settings, onSettings }) {
+  const t = useLang();
+  const [status, setStatus] = useState(null);
+  const checkId = useRef(0);
+  useEffect(() => () => { ++checkId.current; }, []);
+  const enabled = settings.scLocalProxy === true;
+  const checking = status === 'sc_proxy_checking';
+
+  async function connect() {
+    const request = ++checkId.current;
+    setStatus('sc_proxy_checking');
+    let result;
+    try {
+      result = await window.electronAPI.findHappProxy();
+    } catch { /* Treat an unavailable native connection check as a failure. */ }
+    if (request !== checkId.current) return;
+    if (!result?.port) {
+      setStatus(result?.error || 'sc_proxy_discovery_failed');
+      return;
+    }
+    onSettings(current => ({ ...current, scLocalProxy:true, scLocalProxyPort:result.port }));
+    setStatus(result.activePort === result.port ? 'sc_proxy_verified' : 'sc_proxy_ready');
+  }
+
+  return (
+    <Row label={t('sc_local_proxy')} sub={<>
+      {t('sc_local_proxy_sub')}
+      <span className="settings-proxy-status" role="status">{status ? t(status) : enabled ? t('sc_proxy_saved') : ''}</span>
+    </>} last wrap>
+      <Btn onClick={connect} disabled={checking}>
+        {t(checking ? 'sc_proxy_checking' : enabled ? 'sc_proxy_check' : 'sc_proxy_connect')}
+      </Btn>
+      {enabled && <Btn onClick={() => {
+        onSettings(current => ({ ...current, scLocalProxy:false }));
+        setStatus('sc_proxy_off');
+      }} disabled={checking}>{t('sc_proxy_disconnect')}</Btn>}
+    </Row>
+  );
+}
+
 /* Мелкая плашка рядом с подписью: ограничения и метки. */
 function Badge({ children }) {
   return (
@@ -7881,9 +7939,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
               options={[{ v:'local', label:t('source_local') }, { v:'sc', label:t('source_sc') }]}/>
           </Row>
         </Disclosure>
-        <Row label={t('sc_local_proxy')} sub={t('sc_local_proxy_sub')} last>
-          <Switch on={settings.scLocalProxy === true} onChange={v => set('scLocalProxy', v)} label={t('sc_local_proxy')}/>
-        </Row>
+        <HappProxyRow settings={settings} onSettings={onSettings}/>
       </Card>
       <Card title={t('card_local')}>
         <Row label={t('music_folder')}

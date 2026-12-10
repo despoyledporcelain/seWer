@@ -1207,6 +1207,8 @@
   }
   .settings-font-select option { background:var(--pop-bg); color:var(--text); }
   .settings-font-select:focus-visible { outline:1px solid var(--focus-outline); outline-offset:2px; }
+  .settings-proxy-status { display:block; margin-top:4px; color:var(--text); }
+  .settings-proxy-status:empty { margin-top:0; }
   .settings-font-error { padding:0 16px 12px; color:oklch(.84 .085 24); font-size:var(--fs-sm); }
   .settings-row[data-dim], .settings-slider[data-dim], .settings-segmented[data-disabled] { opacity:.5; }
   .settings-slider { padding:12px 16px 10px; }

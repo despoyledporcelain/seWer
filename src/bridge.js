@@ -123,6 +123,7 @@ window.electronAPI = {
   setTaskbarPlayback: state => invoke('set_taskbar_playback', { state }),
 
   /* ── soundcloud ───────────────────────────────────────────────────────── */
+  findHappProxy: () => invoke('find-happ-proxy'),
   /* Логин и первый запрос к api залогированы: это единственное место, где
      логин может тихо сорваться — токен есть, а аккаунт в ui не появился,
      потому что /me не ответил. */
