@@ -466,7 +466,7 @@ test('progress clips the track waveform at the decoder position and keeps seekin
 });
 
 test('uncached lyrics can mount their loading meter during playback and release it after loading', () => {
-  const begin = app.indexOf('function AudioMeter('), end = app.indexOf('function LyricsPanel(', begin);
+  const begin = app.indexOf('const LYRIC_METER_BANDS'), end = app.indexOf('function LyricsPanel(', begin);
   const bars = Array.from({ length: 5 }, () => ({ style: {} }));
   const clock = fakeClock();
   let disposed = false;
@@ -479,7 +479,7 @@ test('uncached lyrics can mount their loading meter during playback and release 
     }),
     requestAnimationFrame: fn => clock.setTimeout(() => fn(clock.now), 16), cancelAnimationFrame: clock.clearTimeout,
   });
-  harness.render(harness.exports.AudioMeter, { audioRef: { current: {} }, playing: true });
+  harness.render(harness.exports.AudioMeter, { audioRef: { current: { readyState: 2 } }, playing: true });
   clock.advance(16);
   assert.ok(bars.every(bar => bar.style.transform === 'scaleY(1)'));
   harness.unmount();
@@ -487,6 +487,38 @@ test('uncached lyrics can mount their loading meter during playback and release 
   assert.equal(clock.timers.size, 0);
   harness.render(harness.exports.AudioMeter, { playing:true });
   assert.equal(clock.timers.size, 0);
+  harness.unmount();
+});
+
+test('the queue meter responds to three frequency bands and releases its tap on pause', () => {
+  const begin = app.indexOf('const LYRIC_METER_BANDS'), end = app.indexOf('function LyricsPanel(', begin);
+  const bars = Array.from({ length: 3 }, () => ({ style: {} }));
+  const clock = fakeClock();
+  let toneBin = 3, connections = 0;
+  const harness = hookHarness(`${app.slice(begin, end)}\nexport { AudioMeter, QUEUE_METER_BANDS };`, {}, {
+    useRef: () => ({ current: { querySelectorAll: () => bars } }),
+    connectPlaybackAnalyser: () => {
+      connections++;
+      return {
+        analyser: { fftSize: 1024, frequencyBinCount: 512, context: { sampleRate: 48000 },
+          getByteFrequencyData(bins) { bins.fill(0); bins[toneBin] = 255; } },
+        dispose: () => { connections--; },
+      };
+    },
+    requestAnimationFrame: fn => clock.setTimeout(() => fn(clock.now), 16), cancelAnimationFrame: clock.clearTimeout,
+  });
+  const props = { audioRef: { current: { readyState: 2 } }, playing: true, bands: harness.exports.QUEUE_METER_BANDS };
+  harness.render(harness.exports.AudioMeter, props);
+  for (const [index, bin] of [3, 12, 50].entries()) {
+    toneBin = bin;
+    clock.advance(32);
+    assert.deepEqual(bars.map(bar => bar.style.transform),
+      bars.map((_, i) => i === index ? 'scaleY(1)' : 'scaleY(0.12)'));
+  }
+  harness.render(harness.exports.AudioMeter, { ...props, playing: false });
+  assert.equal(connections, 0);
+  assert.equal(clock.timers.size, 0);
+  assert.ok(bars.every(bar => bar.style.transform === ''));
   harness.unmount();
 });
 

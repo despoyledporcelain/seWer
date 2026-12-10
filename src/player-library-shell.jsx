@@ -89,14 +89,15 @@ export function PlayerLibraryShell({ side, onSideChange, bottom, onBottomChange,
     });
   }
 
-  function settle(preview) {
-    preview.panel.setAttribute('data-player-library-dragging', 'settling');
+  function settle(preview, movedSide) {
+    preview.panel.setAttribute('data-player-library-dragging', movedSide ? 'side-settling' : 'settling');
     springTo(preview, REST, clearPreview);
   }
 
   function changeSide(dock, preview) {
     const direction = side === 'left' ? 1 : -1;
     if (preview && !reduced) {
+      preview.panel.setAttribute('data-player-library-dragging', 'side-settling');
       // Rebase both transforms when flexbox swaps sides, keeping the painted positions continuous.
       paint(preview, { ...preview.pose,
         x:preview.pose.x - direction * dock.travel,
@@ -193,9 +194,10 @@ export function PlayerLibraryShell({ side, onSideChange, bottom, onBottomChange,
       onBottomChange(!bottom, false);
       return;
     }
-    if (commit && drag.moved && drag.docked) changeSide(drag, preview);
+    const movedSide = commit && drag.moved && drag.docked;
+    if (movedSide) changeSide(drag, preview);
     if (!preview || reduced) { clearPreview(); return; }
-    settle(preview);
+    settle(preview, movedSide);
   }
 
   const dockProps = {

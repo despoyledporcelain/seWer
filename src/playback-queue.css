@@ -149,6 +149,16 @@
 .queue-track-text strong { font-size: 12px; font-weight: 650; }
 .queue-track-text span { color: var(--queue-muted); font-size: 11px; }
 .queue-current-state { display: flex; color: var(--accent); }
+.queue-level-bars { display:flex; align-items:end; gap:2px; width:14px; height:14px; }
+.queue-level-bars i {
+  width:3px; height:12px; background:currentColor; border-radius:2px;
+  transform:scaleY(.28); transform-origin:bottom;
+}
+[data-reduced-motion] .queue-current-state[data-playing="true"] i {
+  transform:scaleY(var(--queue-level, .65));
+}
+.queue-level-bars i:nth-child(2) { --queue-level:.95; }
+.queue-level-bars i:nth-child(3) { --queue-level:.48; }
 .queue-row .queue-icon-button { flex: 0 0 24px; width: 24px; height: 28px; }
 .queue-row .queue-icon-button:last-child { margin-right: 3px; }
 .queue-row .queue-grip { color: color-mix(in oklch, var(--accent) 60%, transparent); cursor: grab; touch-action: none; }

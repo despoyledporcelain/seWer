@@ -47,9 +47,12 @@ function moveTransport(transport, from) {
 
 function showWidth(gesture, width) {
   if (gesture.width === width) return;
+  const areas = gesture.deck && getComputedStyle(gesture.deck).gridTemplateAreas;
   const frames = gesture.transport.map(element => element.animate ? element.getBoundingClientRect() : null);
   gesture.width = width;
   gesture.panel.style.setProperty(PANEL_WIDTH, `${width}px`);
+  // Follow the pointer within a layout. Smooth only the jump when the grid changes rows.
+  if (!gesture.deck || areas === getComputedStyle(gesture.deck).gridTemplateAreas) return;
   gesture.transport.forEach((element, index) => moveTransport(element, frames[index]));
 }
 
@@ -175,7 +178,8 @@ export function PlayerSidebarResizer({ side, enabled, compact, reduced, label, o
       handle.setPointerCapture(event.pointerId);
       handle.setAttribute('data-resizing', '');
       const transport = primaryControls(panel.parentElement, reduced);
-      gestureRef.current = { ...panelBounds(panel), handle, panel, startWidth, transport,
+      const deck = transport.length ? panel.parentElement.querySelector('.player-transport-deck') : null;
+      gestureRef.current = { ...panelBounds(panel), handle, panel, startWidth, transport, deck,
         id:event.pointerId, startX:event.clientX, raw:startWidth, width:null, dragging:true };
       showWidth(gestureRef.current, startWidth);
     }}

@@ -66,6 +66,7 @@ import { withScArtwork, resolvePartyArtwork } from './party-artwork.js'
 import { waitForPartyAudio } from './party-audio.js'
 import { createNavigationOwner, createToastOwner, createFeedbackMotion, isFineHover } from './motion-lifecycle.js'
 import { bindTopbarIconHover } from './topbar-icon-motion.js'
+import { bindTopbarDock } from './topbar-dock.js'
 import MotionIcon from './MotionIcon.jsx'
 import { INTERFACE_FONTS, INTERFACE_FONT_SIZE, importInterfaceFont, interfaceFontSize,
   useInterfaceFont, useInterfaceFontSize } from './interface-font.js'
@@ -1795,6 +1796,7 @@ const STRINGS = {
     history_count:'Прослушиваний: {n}', history_clear:'Очистить', history_confirm_clear:'Удалить историю?',
     history_empty:'Здесь будет твоя музыка', history_empty_hint:'Включи трек. Через несколько секунд он появится здесь.',
     history_play_error:'Не удалось включить трек', history_login:'Войди в soundcloud, чтобы включить этот трек',
+    history_recent_tracks:'Недавно слушали',
     history_local:'локально', history_unavailable:'Файл больше не в библиотеке',
     history_today:'Сегодня', history_yesterday:'Вчера',
     playback_play:'Воспроизвести', playback_pause:'Пауза', track_untitled:'Без названия',
@@ -2097,6 +2099,7 @@ const STRINGS = {
     history_count:'Listens: {n}', history_clear:'Clear', history_confirm_clear:'Delete history?',
     history_empty:'Your music will appear here', history_empty_hint:'Play a track. It will appear here after a few seconds.',
     history_play_error:'Could not play this track', history_login:'Sign in to soundcloud to play this track',
+    history_recent_tracks:'Recently played',
     history_local:'local', history_unavailable:'File is no longer in your library',
     history_today:'Today', history_yesterday:'Yesterday',
     playback_play:'Play', playback_pause:'Pause', track_untitled:'Untitled track',
@@ -4861,29 +4864,47 @@ function connectPlaybackAnalyser(audio, { beforeVolume = false, refreshCapture =
   }
 }
 
-function AudioMeter({ audioRef, playing, reduced, trackId }) {
+const LYRIC_METER_BANDS = [65, 150, 330, 720, 1600, 4500];
+const QUEUE_METER_BANDS = [45, 230, 1600, 6500];
+
+function AudioMeter({ audioRef, playing, reduced, trackId, bands = LYRIC_METER_BANDS, className = 'lyrics-search-meter' }) {
   const meterRef = useRef(null);
   useEffect(() => {
-    const audio = audioRef?.current;
     const bars = meterRef.current?.querySelectorAll('i');
-    if (!playing || reduced || !audio || !bars) return;
+    if (!playing || reduced || !audioRef || !bars) return;
 
-    const tap = connectPlaybackAnalyser(audio);
-    if (!tap) return;
-    const { analyser } = tap;
+    let audio, mediaSource, tap, bins, edges;
     let frame = 0;
-
-    const bins = new Uint8Array(analyser.frequencyBinCount);
-    const edges = [65, 150, 330, 720, 1600, 4500]
-      .map(hz => Math.max(1, Math.round(hz * analyser.fftSize / analyser.context.sampleRate)));
+    let retryAt = 0;
     let last = -Infinity;
     const draw = now => {
       if (now - last >= 32) {
         last = now;
-        analyser.getByteFrequencyData(bins);
+        const nextAudio = audioRef.current;
+        const nextSource = nextAudio?.currentSrc;
+        if (nextAudio !== audio || nextSource !== mediaSource) {
+          tap?.dispose();
+          tap = null;
+          audio = nextAudio;
+          mediaSource = nextSource;
+          retryAt = 0;
+        }
+        const hasSignal = audio && !audio.paused && !audio.ended && !audio.seeking && audio.readyState >= 2;
+        if (hasSignal && !tap && now >= retryAt) {
+          tap = connectPlaybackAnalyser(audio);
+          retryAt = now + 1000;
+          if (tap) {
+            const { analyser } = tap;
+            bins = new Uint8Array(analyser.frequencyBinCount);
+            edges = bands.map(hz => Math.max(1, Math.round(hz * analyser.fftSize / analyser.context.sampleRate)));
+          }
+        }
+        if (hasSignal && tap) tap.analyser.getByteFrequencyData(bins);
         for (let i = 0; i < bars.length; i++) {
           let peak = 0;
-          for (let j = edges[i]; j < edges[i + 1]; j++) peak = Math.max(peak, bins[j] || 0);
+          if (hasSignal && tap) {
+            for (let j = edges[i]; j < edges[i + 1]; j++) peak = Math.max(peak, bins[j] || 0);
+          }
           bars[i].style.transform = `scaleY(${0.12 + 0.88 * peak / 255})`;
         }
       }
@@ -4892,13 +4913,13 @@ function AudioMeter({ audioRef, playing, reduced, trackId }) {
     frame = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(frame);
-      tap.dispose();
+      tap?.dispose();
       for (const bar of bars) bar.style.transform = '';
     };
-  }, [audioRef, playing, reduced, trackId]);
+  }, [audioRef, playing, reduced, trackId, bands]);
 
-  return <span ref={meterRef} className="lyrics-search-meter" aria-hidden="true">
-    {[0, 1, 2, 3, 4].map(i => <i key={i}/>)}
+  return <span ref={meterRef} className={className} aria-hidden="true">
+    {bands.slice(0, -1).map(edge => <i key={edge}/>)}
   </span>;
 }
 
@@ -6720,10 +6741,10 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
   }, []);
 
   const slot = document.getElementById('topbar-slot');
-  const bar  = document.getElementById('titlebar');
-  if (!slot || !bar) return null;
+  const visual = document.getElementById('topbar-visual');
+  if (!slot || !visual) return null;
 
-  /* центрированный сегмент — абсолют внутри #titlebar; «Плеер» ровно по центру окна */
+  /* Центрированный сегмент движется вместе с визуальным слоем шапки. */
   const nav = (
     <div className="topbar-tabs" ref={navWrapRef} style={{transform:`translateX(${navShift}px)`}}>
       <div className="topbar-selection" aria-hidden="true" data-motion-position="" style={{
@@ -6783,7 +6804,7 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
             </div>
           </div>
         </div>, slot)}
-      {createPortal(nav, bar)}
+      {createPortal(nav, visual)}
     </>
   );
 }
@@ -11265,6 +11286,7 @@ function App() {
   }, [lang]);
 
   useEffect(() => bindTopbarIconHover(document.getElementById('titlebar')), []);
+  useEffect(() => bindTopbarDock(document.getElementById('titlebar')), []);
 
   const customTitlesRef = useRef({});
   customTitlesRef.current = settings.customTitles || {};
@@ -16619,6 +16641,8 @@ function App() {
           <PlaybackQueue active={queueOpen}
             {...queueDisplayRef.current}
             current={track !== BLANK_TRACK ? track : null} isPlaying={isPlaying} isLoading={loadingTrackId != null}
+            currentMeter={<AudioMeter audioRef={audioRef} playing={queueOpen && playerVisible && isPlaying}
+              trackId={queueTrackKey(track)} reduced={reduced} bands={QUEUE_METER_BANDS} className="queue-level-bars"/>}
             motionEnabled={playerVisible && !libCollapsed && !lyricsInSidebar && !fxOpen} reduced={reduced}
             autoplay={!partyActive && queuePanelSource === 'sc' ? !!settings.queueAutoplay : undefined}
             onToggleAutoplay={() => setSettings(previous => ({ ...previous, queueAutoplay:!previous.queueAutoplay }))}
@@ -16691,7 +16715,8 @@ function App() {
           labels={{ title:t('history_title'), subtitle:t('history_subtitle'), count:t('history_count'), clear:t('history_clear'),
             confirmClear:t('history_confirm_clear'), cancel:t('cancel'), empty:t('history_empty'), emptyHint:t('history_empty_hint'),
             local:t('history_local'), unavailable:t('history_unavailable'), today:t('history_today'), yesterday:t('history_yesterday'),
-            playError:t('history_play_error'), play:t('playback_play'), untitled:t('track_untitled') }}/>
+            playError:t('history_play_error'), play:t('playback_play'), untitled:t('track_untitled'),
+            recent:t('history_recent_tracks') }}/>
         <PlaylistsView visible={view==='playlists'} scAuth={settings.soundcloudAuth||null}
           playlists={playlists} loading={playlistsLoading} error={playlistsError} creating={creatingPlaylist}
           onOpen={handleOpenPlaylist} onEdit={pl => handleOpenPlEditor(pl, 'playlists')}

@@ -17,6 +17,24 @@ if (panelKind) {
 }
 const windowButtons = document.querySelectorAll('#titlebar .win-btn')
 
+if (!panelKind) {
+  let dragged = false
+  window.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return
+    dragged = event.pointerType === 'mouse' && event.altKey
+    if (!dragged) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    window.electronAPI.startWindowDrag()
+  }, true)
+  window.addEventListener('click', event => {
+    if (!dragged || event.detail === 0) return
+    dragged = false
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }, true)
+}
+
 function syncMotionPreference() {
   document.documentElement.toggleAttribute('data-reduced-motion', reducedMotionNow())
 }

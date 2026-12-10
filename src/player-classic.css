@@ -4,13 +4,13 @@
 
 [data-player-layout="v1"] .player-main { padding:0; }
 [data-player-layout="v1"] .player-composition {
-  --player-top-gap:clamp(12px, 2.6vh, 24px);
-  --player-bottom-gap:clamp(28px, 5.4vh, 46px);
+  --player-top-gap:var(--player-bottom-gap);
+  --player-bottom-gap:var(--player-window-edge);
   --player-info-height:76px;
   --player-progress-height:56px;
   --player-play-size:clamp(58px, 7.2vw, 86px);
   --player-controls-gap:8px;
-  width:calc(100% - 48px);
+  width:calc(100% - 2 * var(--player-window-edge));
   max-width:clamp(380px, 55vw, 900px);
 }
 [data-player-layout="v1"][data-player-compact="true"] .player-composition { width:calc(100% - 24px); max-width:none; }

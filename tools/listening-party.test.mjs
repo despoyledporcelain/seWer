@@ -274,6 +274,13 @@ test('the pre-commit layout snapshot handles room switches, avoids hero flights 
   assert.equal(layout.animations.size, 5);
   assert.equal(layout.getSnapshotBeforeUpdate(layout.props), null);
   assert.equal(layout.getSnapshotBeforeUpdate({ ...previous, enabled: false }), null);
+  const docked = new PartyLayout({ ...layout.props, librarySide:'left' });
+  docked.root.current = { querySelector:selector => selector.includes('side-settling') ? {} : null };
+  const oldDock = { ...docked.props, librarySide:'right' };
+  const dockSnapshot = docked.getSnapshotBeforeUpdate(oldDock);
+  assert.equal(dockSnapshot.manualDock, true);
+  docked.componentDidUpdate(oldDock, null, dockSnapshot);
+  assert.equal(docked.animations.size, 0);
   const lyricsScene = motionScene();
   const lyrics = new MotionElement(lyricsScene.info.rect);
   const select = lyricsScene.root.querySelector;

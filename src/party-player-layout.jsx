@@ -12,9 +12,17 @@ export class PartyLayout extends React.Component {
     const { open, libraryCollapsed, libraryBelow, librarySide, partySide, inlineLyrics, enabled, instant, reduced } = this.props;
     const roomChanged = previous.open !== open;
     const libraryChanged = previous.libraryCollapsed !== libraryCollapsed;
+    const sideChanged = previous.librarySide !== librarySide || previous.partySide !== partySide;
     if ((!roomChanged && !libraryChanged && previous.libraryBelow === libraryBelow && previous.inlineLyrics === inlineLyrics
-      && previous.librarySide === librarySide && previous.partySide === partySide)
+      && !sideChanged)
       || !previous.enabled || !enabled) return null;
+    if (sideChanged && !roomChanged && !libraryChanged && previous.libraryBelow === libraryBelow &&
+      previous.inlineLyrics === inlineLyrics &&
+      this.root.current.querySelector('[data-player-library-dragging="side-settling"]')) {
+      // The gesture already rebased the panel and player for this side change.
+      // A second snapshot would read that rebased position in the old layout.
+      return { manualDock:true };
+    }
     return {
       player:snapshotPartyPlayer(this.root.current),
       lyrics:!instant && !reduced ? this.props.lyricsMotionRef?.current?.capture() : null,
@@ -22,6 +30,7 @@ export class PartyLayout extends React.Component {
   }
 
   componentDidUpdate(previous, state, snapshot) {
+    if (snapshot?.manualDock) return;
     const roomChanged = previous.open !== this.props.open || previous.partySide !== this.props.partySide;
     const libraryChanged = previous.libraryCollapsed !== this.props.libraryCollapsed;
     const dockChanged = previous.libraryBelow !== this.props.libraryBelow || previous.librarySide !== this.props.librarySide;

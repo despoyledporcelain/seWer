@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { groupListeningHistory, historyDay } from './listening-history.js';
+import { groupListeningHistory, historyDay, recentListeningTracks } from './listening-history.js';
 import { useHistoryCovers } from './use-history-covers.js';
 import { useTrackCover } from './track-artwork.js';
 
@@ -18,6 +18,58 @@ function HistoryCoverImage({ track, fallback }) {
   </span> : null;
 }
 
+function HistoryCoverflow({ entries, getCover, canPlay, loadingId, errorId, labels, onPlay }) {
+  const [selectedKey, setSelectedKey] = useState(null);
+  const index = Math.max(0, entries.findIndex(entry => entry.key === selectedKey));
+  const selected = entries[index];
+  if (!selected) return null;
+  const loading = selected.id === loadingId;
+  const available = canPlay(selected);
+
+  function move(event) {
+    if (!event.target.classList.contains('history-coverflow-card')) return;
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const next = index + (event.key === 'ArrowLeft' ? -1 : 1);
+    if (!entries[next]) return;
+    setSelectedKey(entries[next].key);
+    event.target.parentElement.children[next]?.focus({ preventScroll:true });
+  }
+
+  return <section className="history-coverflow" aria-label={labels.recent} onKeyDown={move}>
+    <div className="history-coverflow-deck">
+      {entries.map((entry, position) => {
+        const offset = position - index;
+        const { track, fallback } = getCover(entry);
+        const title = entry.track.title || labels.untitled;
+        return <button type="button" className="history-cover history-coverflow-card" key={entry.key}
+          aria-label={title} aria-pressed={offset === 0} onClick={() => setSelectedKey(entry.key)}
+          style={{ '--cover-step':offset, '--cover-angle':-Math.sign(offset) * 28 + 'deg',
+            '--cover-scale':1 - Math.abs(offset) * .13, zIndex:entries.length - Math.abs(offset) }}>
+          <span aria-hidden="true">♫</span>
+          <HistoryCoverImage track={track} fallback={fallback}/>
+        </button>;
+      })}
+    </div>
+    <div className="history-coverflow-details">
+      <div className="history-track-meta" aria-live="polite">
+        <span className="history-track-title">{selected.track.title || labels.untitled}</span>
+        <span className="history-track-artist">{selected.id === errorId ? labels.playError
+          : available ? selected.track.artist : labels.unavailable}</span>
+      </div>
+      <button type="button" className="history-coverflow-play" disabled={!available || loading}
+        aria-busy={loading} onClick={() => onPlay(selected)}>
+        {loading ? <span className="history-spinner" aria-hidden="true"/>
+          : <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M8 5a1 1 0 0 0-1 1v12a1 1 0 0 0 1.53.85l9.5-6a1 1 0 0 0 0-1.7l-9.5-6A1 1 0 0 0 8 5Z"/>
+          </svg>}
+        {labels.play}
+      </button>
+    </div>
+  </section>;
+}
+
 export function ListeningHistory({ visible, entries, currentKey, isPlaying, localTracks, cloudTracks = [], auth, coverRevision,
   loadingId, errorId, onPlay, onClear, locale = 'ru-RU', labels }) {
   const [confirmClear, setConfirmClear] = useState(false);
@@ -26,6 +78,7 @@ export function ListeningHistory({ visible, entries, currentKey, isPlaying, loca
   const groups = useMemo(() => groupListeningHistory(entries), [entries]);
   const localByPath = useMemo(() => new Map(localTracks.map(track => [track.path?.toLowerCase(), track])), [localTracks]);
   const cloudById = useMemo(() => new Map(cloudTracks.map(track => [String(track.id), track])), [cloudTracks]);
+  const recent = useMemo(() => recentListeningTracks(entries, 5), [entries]);
   // Other pages can update at animation frequency; don't render a hidden list.
   if (!visible) return null;
   const activeId = entries.find(entry => entry.key === currentKey)?.id;
@@ -36,6 +89,11 @@ export function ListeningHistory({ visible, entries, currentKey, isPlaying, loca
   const timeFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
   const dayLabel = group => group.day === historyDay(today.getTime()) ? labels.today
     : group.day === historyDay(yesterday.getTime()) ? labels.yesterday : dateFormat.format(group.timestamp);
+  const findLocal = entry => entry.source === 'local' ? localByPath.get(entry.track.path.toLowerCase()) : null;
+  const getCover = entry => ({
+    track: findLocal(entry) || (entry.source === 'sc' && !covers[entry.key] ? cloudById.get(String(entry.track.id)) : null),
+    fallback: covers[entry.key] || entry.track.coverUrl,
+  });
 
   return <section className="listening-history scroll-thin" data-visible="true" aria-label={labels.title}>
     <div className="history-content">
@@ -50,21 +108,22 @@ export function ListeningHistory({ visible, entries, currentKey, isPlaying, loca
           </> : <button type="button" className="history-text-button" onClick={() => setConfirmClear(true)}>{labels.clear}</button>}
         </div>}
       </header>
+      {recent.length > 1 && <HistoryCoverflow entries={recent} getCover={getCover}
+        canPlay={entry => entry.source !== 'local' || !!findLocal(entry)}
+        loadingId={loadingId} errorId={errorId} labels={labels} onPlay={onPlay}/>}
       {!entries.length ? <div className="history-empty" role="status">
         <HistoryIcon size={32}/>
         <h2>{labels.empty}</h2><p>{labels.emptyHint}</p>
       </div> : groups.map(group => <section className="history-day" key={group.day}>
         <h2>{dayLabel(group)}</h2>
         <ol className="history-list">{group.entries.map(entry => {
-          const local = entry.source === 'local' ? localByPath.get(entry.track.path.toLowerCase()) : null;
+          const local = findLocal(entry);
           const track = local || entry.track;
           const unavailable = entry.source === 'local' && !local;
           const active = entry.id === activeId;
           const loading = entry.id === loadingId;
           const failed = entry.id === errorId;
-          const cloud = entry.source === 'sc' && cloudById.get(String(entry.track.id));
-          const coverTrack = local || (covers[entry.key] ? null : cloud);
-          const fallback = covers[entry.key] || entry.track.coverUrl;
+          const { track:coverTrack, fallback } = getCover(entry);
           const title = track.title || labels.untitled;
           const artist = unavailable ? labels.unavailable : failed ? labels.playError : track.artist;
           const duration = Number.isFinite(track.duration) && track.duration > 0 ? Math.floor(track.duration) : 0;

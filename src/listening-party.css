@@ -26,14 +26,14 @@
 .party-trigger:focus-visible:not(:where([data-tab-blocked] *)):active { transform:none; }
 .player-composition {
   container-type:inline-size;
-  --player-top-gap:clamp(12px, 2.6vh, 24px);
+  --player-top-gap:var(--player-bottom-gap);
   --player-bottom-gap:clamp(28px, 5.4vh, 46px);
   --player-info-height:76px;
   --player-progress-height:56px;
   --player-play-size:clamp(58px, 7.2vw, 86px);
   --player-controls-gap:8px;
   --player-art-gap:12px;
-  --player-art-limit:max(1px, calc(100dvh - var(--titlebar-h) - var(--player-top-gap) - var(--player-bottom-gap)
+  --player-art-limit:max(1px, calc(100dvh - var(--app-titlebar-space, var(--titlebar-h)) - var(--player-top-gap) - var(--player-bottom-gap)
     - var(--player-info-height) - var(--player-art-gap) - var(--player-progress-height)
     - var(--player-play-size) - var(--player-controls-gap)));
   height:100%;

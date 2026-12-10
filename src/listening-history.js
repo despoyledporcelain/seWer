@@ -67,6 +67,16 @@ export function addListeningHistory(raw, entry) {
   return cleanListeningHistory([entry, ...(Array.isArray(raw) ? raw : [])]);
 }
 
+export function recentListeningTracks(entries, limit) {
+  const recent = new Map();
+  for (const entry of entries) {
+    if (recent.has(entry.key)) continue;
+    recent.set(entry.key, entry);
+    if (recent.size === limit) break;
+  }
+  return [...recent.values()];
+}
+
 export function historyDay(timestamp) {
   if (!Number.isFinite(timestamp)) return null;
   const date = new Date(timestamp);

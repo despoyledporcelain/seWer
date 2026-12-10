@@ -183,6 +183,7 @@ test('the grip resists small drags and springs toward either edge before committ
     assert.deepEqual(placements, []);
 
     props.onPointerUp(event(end, 450));
+    assert.equal(attributes.get('data-player-library-dragging'), 'side-settling');
     assert.equal(flights[0].stopped, true);
     assert.equal(offset()[0] + direction * 634, inFlightX, 'layout handoff preserves the painted position');
     assert.ok(Math.abs(mainOffset() - direction * 250 - inFlightMainX) < 0.0001, 'the player keeps the same on-screen position');
@@ -318,6 +319,7 @@ function resize(side, { reduced = false, withTransport = false } = {}) {
   const clock = fakeClock(), sizes = [], collisions = [], flights = [], attributes = new Map(), styles = new Map();
   const moves = [];
   let activeMove;
+  const deck = {};
   const transport = {
     getBoundingClientRect() {
       const width = Number.parseFloat(styles.get('--player-panel-width') ?? 250);
@@ -343,10 +345,17 @@ function resize(side, { reduced = false, withTransport = false } = {}) {
   } }, './party-player-motion.js': { PARTY_PLAYER_EASE:'ease-out' } }, {
     requestAnimationFrame: callback => clock.setTimeout(callback, 16), cancelAnimationFrame: clock.clearTimeout,
     setTimeout:clock.setTimeout, clearTimeout:clock.clearTimeout,
-    getComputedStyle: () => ({ getPropertyValue: key => key.endsWith('min-width') ? '184px' : '310px' }),
+    getComputedStyle: node => node === deck
+      ? { gridTemplateAreas:Number.parseFloat(styles.get('--player-panel-width') ?? 250) >= 280 ? '"main" "actions"' : '"actions main"' }
+      : { getPropertyValue: key => key.endsWith('min-width') ? '184px' : '310px' },
     ResizeObserver: class { observe() {} disconnect() {} },
   });
-  const panel = { offsetWidth:250, parentElement:{ querySelector:selector => withTransport && selector === '.player-transport-main' ? transport : null },
+  const panel = { offsetWidth:250, parentElement:{ querySelector:selector => {
+    if (!withTransport) return null;
+    if (selector === '.player-transport-main') return transport;
+    if (selector === '.player-transport-deck') return deck;
+    return null;
+  } },
     style:{ setProperty:(name, value) => styles.set(name, value), removeProperty:name => styles.delete(name) } };
   let captured;
   const handle = {
@@ -471,9 +480,12 @@ test('resizing carries all primary transport buttons from their visible position
   moves[0].y = 15;
   props.onPointerMove(event(510));
   clock.advance(16);
+  assert.equal(moves.length, 1, 'continuous width changes do not restart the transition');
+  props.onPointerMove(event(470));
+  clock.advance(16);
   assert.equal(moves[0].cancelled, true);
-  assert.equal(moves[1].frames[0].translate, '-15px 15px');
-  props.onPointerUp(event(510));
+  assert.equal(moves[1].frames[0].translate, '10px -15px');
+  props.onPointerUp(event(470));
   assert.equal(moves[1].cancelled, false, 'the controls finish their motion after release');
   render(false);
   assert.equal(moves[1].cancelled, true);

@@ -212,7 +212,7 @@ export function QueueToggle({ open = false, hasEntries, onClick, buttonRef, t, c
 
 const QUEUE_PAGE_SIZE = 50;
 
-export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, isLoading,
+export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, isLoading, currentMeter,
   roomQueue, repeatOne, onPlay, onPlaySource, onMove, onMoveSource, onRemove, onClear, onBack, backRef, t, instant,
   motionEnabled, reduced, autoplay, onToggleAutoplay }) {
   const [limit, setLimit] = useState(QUEUE_PAGE_SIZE);
@@ -247,9 +247,9 @@ export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, i
         {current && <div className="queue-current-slot">
           <div className="queue-row queue-current" aria-current="true">
             <TrackDetails track={current} t={t}/>
-            <span className="queue-current-state" role="img"
+            <span className="queue-current-state" role="img" data-playing={isPlaying}
               aria-label={t(isPlaying ? 'queue_playing_status' : 'queue_paused_status')}>
-              <QueueIcon name={isPlaying ? 'play' : 'pause'} size={14}/>
+              {currentMeter}
             </span>
           </div>
           <div className="queue-current-exit" aria-hidden="true"/>

@@ -16,6 +16,7 @@
  */
 import { invoke, convertFileSrc } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 
 /**
  * Локальный файл в url, который умеет грузить webview.
@@ -71,6 +72,7 @@ window.electronAPI = {
   /* ── окно ─────────────────────────────────────────────────────────────── */
   minimize: () => invoke('win-minimize'),
   close: () => invoke('win-close'),
+  startWindowDrag: () => getCurrentWindow().startDragging().catch(error => log(`[window] startDragging: ${error}`)),
   openRepository: () => invoke('open-repository'),
   onWindowMoving: cb => on('window-moving', cb),
   setExternalPanel: (kind, open, english) => invoke('set-external-panel', { kind, open, english }),

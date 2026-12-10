@@ -25,13 +25,14 @@
      окна даёт tauri. Кнопки внутри намеренно без атрибута — иначе клик по ним
      начинал бы drag. -->
 <div id="titlebar" data-tauri-drag-region>
-  <div id="topbar-slot" data-tauri-drag-region></div>
-  <div class="topbar-box">
-    <button type="button" class="win-btn" data-win="minimize" aria-label="Свернуть">
-    </button>
-    <button type="button" class="win-btn close" data-win="close" aria-label="Закрыть">
-    </button>
+  <div id="topbar-visual">
+    <div id="topbar-slot"></div>
+    <div class="topbar-box">
+      <button type="button" class="win-btn" data-win="minimize" aria-label="Свернуть"></button>
+      <button type="button" class="win-btn close" data-win="close" aria-label="Закрыть"></button>
+    </div>
   </div>
+  <span id="topbar-reveal-marker" aria-hidden="true"></span>
 </div>
 
 <div id="root"></div>

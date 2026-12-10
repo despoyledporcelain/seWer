@@ -3,9 +3,106 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createNavigationOwner, createToastOwner } from '../src/motion-lifecycle.js';
+import { bindTopbarDock } from '../src/topbar-dock.js';
 import { fakeClock } from './motion-harness.mjs';
 
 const splashScript = readFileSync(new URL('../public/startup-splash.js', import.meta.url), 'utf8');
+
+test('the titlebar reveals near its edge and magnifies icons by pointer distance', () => {
+  const clock = fakeClock();
+  const window = Object.assign(new EventTarget(), clock, { matchMedia: () => ({ matches:true }) });
+  let reduced = false;
+  let overControl = false;
+  let pointerY = 0;
+  const document = Object.assign(new EventTarget(), {
+    defaultView:window, documentElement:{ hasAttribute:() => reduced }, closest:() => overControl ? {} : null,
+  });
+  const attrs = new Set();
+  const transitions = [];
+  const animate = (frames, timing) => {
+    const animation = { frames, timing, cancelled:false, cancel() { this.cancelled = true; } };
+    transitions.push(animation);
+    return animation;
+  };
+  window.getComputedStyle = () => ({
+    opacity:'0.6',
+    transform:attrs.has('data-topbar-hidden') ? 'matrix(1, 0, 0, 1, 0, -24)' : 'none',
+  });
+  function buttonAt(left) {
+    const values = new Map();
+    return {
+      style:{ setProperty:(key, value) => values.set(key, value), removeProperty:key => values.delete(key) },
+      getBoundingClientRect:() => ({ left, top:10, width:38, height:38 }),
+      scale:() => Number(values.get('--topbar-icon-scale') ?? 1),
+    };
+  }
+  const buttons = [buttonAt(40), buttonAt(83)];
+  const bar = {
+    ownerDocument:document, offsetHeight:54,
+    firstElementChild:{ animate }, nextElementSibling:{
+      animate,
+      querySelector:selector => selector.includes('#player-album-art') ? ({
+        animate,
+        getBoundingClientRect() {
+          return attrs.has('data-topbar-hidden')
+            ? { left:40, top:140, width:320, height:320 }
+            : { left:60, top:170, width:280, height:280 };
+        },
+      }) : null,
+      getBoundingClientRect() {
+        const top = attrs.has('data-topbar-hidden')
+          ? transitions.length > 0 && !transitions[0].cancelled ? 30 : 0
+          : 54;
+        return { top, height:600 - top };
+      },
+    },
+    setAttribute:key => attrs.add(key), hasAttribute:key => attrs.has(key), removeAttribute:key => attrs.delete(key),
+    querySelectorAll:() => buttons, contains:() => pointerY <= 54 && !overControl && !attrs.has('data-topbar-hidden'),
+  };
+  const pointer = (clientX, clientY) => {
+    pointerY = clientY;
+    document.dispatchEvent(Object.assign(new Event('pointermove'), {
+      pointerType:'mouse', buttons:0, clientX, clientY,
+    }));
+  };
+  const unbind = bindTopbarDock(bar);
+  clock.advance(800);
+  assert.ok(attrs.has('data-topbar-hidden'));
+  assert.ok(!('marginBlockEnd' in transitions[0].frames[1]));
+  assert.equal(transitions[0].frames[1].transform, 'matrix(1, 0, 0, 1, 0, -24)');
+  assert.equal(transitions[1].frames[0].transform, 'translateY(54px) scaleY(0.91)');
+  assert.match(transitions[2].frames[0].transform, /^translate\(20px, .*\) scale\(0\.875, /);
+  assert.equal(transitions[0].timing.duration, 360);
+  pointer(59, 66);
+  assert.ok(attrs.has('data-topbar-hidden'));
+  overControl = true;
+  pointer(59, 8);
+  assert.ok(attrs.has('data-topbar-hidden'));
+  overControl = false;
+  pointer(59, 8);
+  assert.ok(!attrs.has('data-topbar-hidden'));
+  assert.ok(transitions[0].cancelled);
+  assert.match(transitions[4].frames[0].transform, /^translateY\(-24px\) scaleY\(/);
+  pointer(59, 29);
+  assert.equal(buttons[0].scale(), 1.14);
+  assert.ok(buttons[1].scale() > 1 && buttons[1].scale() < buttons[0].scale());
+  reduced = true;
+  pointer(59, 29);
+  assert.deepEqual(buttons.map(button => button.scale()), [1, 1]);
+  pointer(59, 100);
+  clock.advance(400);
+  overControl = true;
+  pointer(59, 60);
+  clock.advance(400);
+  assert.ok(!attrs.has('data-topbar-hidden'));
+  overControl = false;
+  pointer(59, 100);
+  clock.advance(800);
+  assert.ok(attrs.has('data-topbar-hidden'));
+  unbind();
+  assert.ok(!attrs.has('data-topbar-hidden'));
+  assert.equal(clock.timers.size, 0);
+});
 
 function splashHarness({ matches = false, appReducedMotion = false, hash = '', fail = false, pending = false,
   themed = false, webm = true, storage = new Map(), fade } = {}) {
