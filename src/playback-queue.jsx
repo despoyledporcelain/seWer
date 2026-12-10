@@ -241,7 +241,12 @@ export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, i
     }}>
       <header className="queue-header">
         <h2 id="queue-heading" ref={headingRef} tabIndex={-1}>{t('queue_title')}</h2>
-        <QueueToggle open compact buttonRef={backRef} onClick={onBack} t={t}/>
+        <div className="queue-header-actions">
+          {!roomQueue && onClear && (entries.length > 0 || upcoming.length > 0) &&
+            <button type="button" className="queue-clear" disabled={isLoading}
+              onClick={() => restoreRowFocus(onClear, 0)}>{t('queue_clear')}</button>}
+          <QueueToggle open compact buttonRef={backRef} onClick={onBack} t={t}/>
+        </div>
       </header>
       <QueueTrackMotion enabled={active && motionEnabled} reduced={reduced} trackKey={queueTrackKey(current)}>
         {current && <div className="queue-current-slot">
@@ -258,7 +263,7 @@ export function PlaybackQueue({ active, entries, upcoming, current, isPlaying, i
         {entries.length > 0 && <>
           <div className="queue-section-header">
             <h3>{t(roomQueue ? 'queue_room' : 'queue_manual')}</h3>
-            {onClear && <button type="button" className="queue-clear"
+            {roomQueue && onClear && <button type="button" className="queue-clear"
               onClick={() => restoreRowFocus(onClear, 0)}>{t('queue_clear')}</button>}
           </div>
           <QueueRows items={entries} limit={entries.length} group={roomQueue ? 'room' : 'manual'} t={t} locked={roomQueue?.locked || isLoading}

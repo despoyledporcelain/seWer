@@ -83,6 +83,7 @@
 }
 
 .queue-header { padding: 10px 8px 6px 16px; }
+.queue-header-actions { display: flex; align-items: center; gap: 8px; }
 .queue-header h2 { font-size: 16px; line-height: 1.2; }
 .queue-header h2:focus { outline: none; }
 .queue-body { padding: 0 8px 10px; overflow: auto; overscroll-behavior: contain; }
@@ -108,6 +109,7 @@
 .queue-section-header { min-height: 22px; padding: 0 8px; margin-top: 7px; }
 .queue-panel h3 { color: var(--queue-muted); font-size: 11px; font-weight: 600; }
 .queue-clear { border-radius: 6px; padding: 3px 5px; color: var(--queue-muted); font-size: 11px; }
+.queue-clear:disabled { opacity: .45; cursor: default; }
 .queue-more { margin: 6px 3px 3px; }
 .queue-list { position: relative; list-style: none; }
 .queue-body:has(.queue-row[data-dragging]) { overflow-anchor: none; }
@@ -186,7 +188,7 @@
   .queue-trigger:not([data-compact="true"]):hover { background-color: rgba(255,255,255,.065); }
   .queue-trigger[data-compact="true"]:hover { background-color: var(--topbar-hover-fill); }
   .queue-trigger:hover .queue-toggle-back { opacity: .95; }
-  .queue-icon-button:not(:disabled):hover, .queue-clear:hover {
+  .queue-icon-button:not(:disabled):hover, .queue-clear:not(:disabled):hover {
     color: var(--accent);
     background: var(--topbar-hover-fill);
   }

@@ -1791,7 +1791,7 @@ const STRINGS = {
     queue_remove:'Убрать из очереди', queue_playing_status:'Сейчас играет', queue_paused_status:'На паузе',
     queue_manual:'Вручную', queue_reorder:'Перетащите или используйте ↑ и ↓',
     queue_more:'Показать ещё', queue_end:'В очереди больше нет треков', queue_repeat_one:'Включён повтор трека',
-    queue_autoplay:'Автоплей',
+    queue_autoplay:'Автоплей станций',
     queue_room:'Очередь комнаты', queue_room_empty:'Добавь трек SoundCloud в очередь комнаты.',
     queue_unavailable:'Трек из очереди недоступен',
     nav_history:'История прослушиваний', history_title:'История', history_subtitle:'Прослушанное в этом приложении',
@@ -2107,7 +2107,7 @@ const STRINGS = {
     queue_remove:'Remove from queue', queue_playing_status:'Now playing', queue_paused_status:'Paused',
     queue_manual:'Added manually', queue_reorder:'Drag or use ↑ and ↓',
     queue_more:'Show more', queue_end:'No more tracks in the queue', queue_repeat_one:'Repeating the current track',
-    queue_autoplay:'Autoplay',
+    queue_autoplay:'Autoplay stations',
     queue_room:'Room queue', queue_room_empty:'Add a SoundCloud track to the room queue.',
     queue_unavailable:'Queued track is unavailable',
     nav_history:'Listening history', history_title:'History', history_subtitle:'Played in this app',
@@ -11481,6 +11481,7 @@ function App() {
     return ++scReqRef.current;
   }
   const stationQueueRef   = useRef(null);
+  const autoplayStationRef = useRef(false);
   const playlistQueueRef  = useRef(null);
   const playlistsRef      = useRef(null);
   const membersBusyRef    = useRef({});   /* plId -> true, пока едет состав для чекбоксов */
@@ -12749,6 +12750,20 @@ function App() {
     setQueuedTracks(entries);
   }
 
+  function clearPlaybackQueue() {
+    if (queuePanelSource === 'local') {
+      rememberLocalQueue([]);
+    } else {
+      scPlaybackOriginRef.current = null;
+      if (stationQueueRef.current) stationQueueRef.current = [];
+      else if (playlistQueueRef.current) playlistQueueRef.current = [];
+      else searchQueueRef.current = [];
+    }
+    queueRunRef.current = null;
+    if (xfadePrimeRef.current) abortCrossfade();
+    updateQueuedTracks(queuedTracksRef.current.filter(entry => queueSource(entry.track) !== queuePanelSource));
+  }
+
   function addQueuedTrack(track, next) {
     const client = partyClientRef.current;
     if (client?.request) return;
@@ -12965,23 +12980,24 @@ function App() {
       if (next) {
         if (shuffle ? shuffleStateRef.current.left() <= 3 : next.index >= list.length - 3) loadMorePlaybackSource();
         playSourceTrack(next);
-      } else if (ended === true && !skippingUnavailable && !trackSwitchingRef.current) {
-        if (queueEndRequestRef.current) return;
+      } else if ((ended === true || settingsRef.current.queueAutoplay) && !skippingUnavailable && !trackSwitchingRef.current) {
         const request = { id:scReqRef.current, audio:audioRef.current };
+        const pending = queueEndRequestRef.current;
+        if (pending?.id === request.id && pending.audio === request.audio) return;
         queueEndRequestRef.current = request;
         Promise.resolve(loadMorePlaybackSource()).then(() => {
-          if (request.id !== scReqRef.current || request.audio !== audioRef.current || !request.audio?.ended
+          if (request.id !== scReqRef.current || request.audio !== audioRef.current || (ended && !request.audio?.ended)
             || partyClientRef.current?.active || partyClientRef.current?.request) return;
           if (firstQueuedTrack(trackRef.current) || upcomingSourceTracks(cloud)[0] || repeatRef.current === 'one') {
             handleNextRef.current?.(false);
           } else {
-            setIsPlaying(false);
-            if (settingsRef.current.queueAutoplay) return handleStartStation(cloud, true);
+            if (ended || request.audio?.ended) setIsPlaying(false);
+            if (settingsRef.current.queueAutoplay) return handleStartStation(cloud, true, ended);
           }
-        }).catch(() => {
+        }).catch(() => {}).finally(() => {
+          if (queueEndRequestRef.current !== request) return;
+          queueEndRequestRef.current = null;
           if (request.id === scReqRef.current && request.audio === audioRef.current && request.audio?.ended) setIsPlaying(false);
-        }).finally(() => {
-          if (queueEndRequestRef.current === request) queueEndRequestRef.current = null;
         });
       } else setIsPlaying(false);
       return;
@@ -14031,6 +14047,8 @@ function App() {
     const local = current?.path || !scPlayingTrackRef.current;
     const list = local ? localQueueList() : scQueueList();
     if (!list.length) return [];
+    if (!local && stationQueueRef.current && autoplayStationRef.current
+      && playbackKey(list.at(-1)) === playbackKey(queueBaseTrack(current))) return [];
     if (shuffleOnRef.current) {
       const engine = playbackOrder(current);
       engine.sync(list);
@@ -15070,8 +15088,19 @@ function App() {
   libClickRef.current = t => {
     if (!t.path && partyClientRef.current?.role === 'guest') { partyClientRef.current.suggestTrack(t); return; }
     if (!partyCanSelect(!!t.path)) return;
-    if (stationActive) { handleScTrackClick(t, -1); return; }
+    if (stationActive) {
+      if (stationQueueRef.current && autoplayStationRef.current) {
+        autoplayStationRef.current = false;
+        stationQueueRef.current = stationActive.tracks;
+      }
+      handleScTrackClick(t, -1);
+      return;
+    }
     if (playlistActive) {
+      if (stationQueueRef.current && autoplayStationRef.current) {
+        stationQueueRef.current = null;
+        playlistQueueRef.current = playlistActive.tracks;
+      }
       searchQueueRef.current = null;
       handleScTrackClick(t, -1);
       return;
@@ -15190,7 +15219,7 @@ function App() {
     return !currentlyFollowing;
   }, [t]);
 
-  const handleStartStation = useCallback(async (track, autoplay = false) => {
+  const handleStartStation = useCallback(async (track, autoplay = false, requireEnded = true) => {
     const auth = scAuthRef.current;
     if (!auth || !track?.id) { showToast(t('station_err')); return; }
     const request = { playback:scReqRef.current, auth };
@@ -15208,7 +15237,7 @@ function App() {
       if (stationRequestRef.current !== request || scReqRef.current !== request.playback
         || scAuthRef.current?.token !== request.auth.token || partyClientRef.current?.active || partyClientRef.current?.request) return;
       if (autoplay) {
-        if (!settingsRef.current.queueAutoplay || !audioRef.current?.ended) return;
+        if (!settingsRef.current.queueAutoplay || (requireEnded && !audioRef.current?.ended)) return;
         if (firstQueuedTrack(trackRef.current) || upcomingSourceTracks(track)[0] || repeatRef.current === 'one') {
           handleNextRef.current?.(false);
           return;
@@ -15223,17 +15252,20 @@ function App() {
       /* играющий трек обязан быть в очереди станции: следующий берётся по
          его позиции в списке. api обычно отдаёт сид первым, но не обещает —
          если его нет, ставим сами в начало */
-      const queue = autoplay ? [cur, ...mapped.filter(item => item.id !== track.id)]
+      const previous = stationQueueRef.current && autoplayStationRef.current ? stationQueueRef.current[0] : null;
+      const recommendation = autoplay && mapped.find(item => item.id !== track.id && item.id !== previous?.id);
+      if (autoplay && !recommendation) { showToast(t('station_err')); return; }
+      const queue = autoplay ? [cur, recommendation]
         : keepCurrent && !mapped.some(x => x.id === track.id) ? [cur, ...mapped] : mapped;
-      if (autoplay && queue.length < 2) { showToast(t('station_err')); return; }
       if (autoplay) queueRunRef.current = null;
+      autoplayStationRef.current = autoplay;
       stationQueueRef.current = queue;
       playlistQueueRef.current = null;
       searchQueueRef.current = null;
       scPlaybackOriginRef.current = null;
-      setPlaylistActive(null);
-      setStationActive({ origTrack: track, tracks: queue });
       if (!autoplay) {
+        setPlaylistActive(null);
+        setStationActive({ origTrack: track, tracks: queue });
         setHomeVisible(false);
         setPlayerVisible(true);
         setView('player');
@@ -15249,7 +15281,7 @@ function App() {
   }, [t]);
 
   const handleExitStation = useCallback(() => {
-    stationQueueRef.current = null;
+    if (!autoplayStationRef.current) stationQueueRef.current = null;
     setStationActive(null);
   }, []);
 
@@ -16740,7 +16772,7 @@ function App() {
             onRemove={partyActive ? item => partyClientRef.current?.removeSuggestion(item.id) : removeQueuedTrack}
             onClear={partyActive
               ? !partyLocked && partyState.room.queueEnabled ? () => partyClientRef.current?.clearQueue() : undefined
-              : () => updateQueuedTracks(queuedTracksRef.current.filter(entry => queueSource(entry.track) !== queuePanelSource))}
+              : clearPlaybackQueue}
             t={t} instant={queueInstant}/>
           </div>
           <div className="lyrics-lines-host" ref={sidebarLyricsSlotRef}/>
