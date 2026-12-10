@@ -318,26 +318,6 @@
 }
 .player-card-surface, .player-seek { transform-origin:top left; }
 
-#player-full-cover {
-  position:absolute;
-  inset:var(--player-top-gap) 0 var(--player-bottom-gap);
-  z-index:-1;
-  overflow:hidden;
-  border-radius:var(--player-edge);
-  pointer-events:none;
-}
-#player-full-cover .album-art:not([data-ready]) { background:transparent; }
-#player-full-cover .player-shared-cover:has(.album-art[data-ready])::after {
-  inset:0;
-  opacity:1;
-  background:
-    linear-gradient(to top, oklch(13% .012 275 / .95), oklch(13% .012 275 / .82) min(145px, 42%), transparent min(240px, 64%)),
-    linear-gradient(to bottom, oklch(13% .012 275 / .77), transparent min(125px, 32%));
-}
-.player-composition:has(> #player-full-cover) :is(.player-info, .player-inline-lyrics-slot) {
-  text-shadow:0 1px 5px oklch(13% .012 275 / .9), 0 0 16px oklch(13% .012 275 / .8);
-}
-
 [data-player-layout="v2"][data-player-compact="false"] .player-stage { container-type:size; }
 [data-player-layout="v2"][data-player-compact="false"] .player-stage-media {
   --player-media-row-gap:10px;
@@ -676,7 +656,7 @@ button.player-lyrics-source[data-status="available"] small { text-decoration:und
     height:var(--player-inline-cover-size);
   }
 
-  [data-player-layout="v2"][data-player-compact="false"]:not([data-player-library-collapsed], [data-player-library-below]) .player-stage-media:has(> .player-metadata[data-inline-lyrics]) {
+  [data-player-layout="v2"][data-player-compact="false"]:not([data-player-library-collapsed], [data-player-library-below]) .player-stage-media:has(> .player-metadata[data-inline-lyrics]):where(:not([data-cover-mode="full"] *)) {
     grid-template-columns:minmax(0, 1.06fr) minmax(0, 1fr);
     grid-template-areas:'art lyrics' 'progress progress';
 
@@ -731,7 +711,7 @@ button.player-lyrics-source[data-status="available"] small { text-decoration:und
   [data-player-layout="v2"][data-player-library-collapsed] .player-metadata[data-inline-lyrics] {
     display:contents;
   }
-  [data-player-layout="v2"][data-player-library-collapsed] .player-metadata[data-inline-lyrics] > .player-info[data-visible="true"] {
+  [data-player-layout="v2"][data-player-library-collapsed] .player-metadata[data-inline-lyrics]:where(:not([data-cover-mode="full"] *)) > .player-info[data-visible="true"] {
     grid-area:info;
     visibility:visible;
     margin-block-start:var(--player-media-row-gap);

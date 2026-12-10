@@ -184,6 +184,18 @@ export function animatePartyPlayer(snapshot, root, {
     const { rect: old, line: oldLine, hidden: wasHidden } = snapshot.elements.get(element);
     if (hidden || wasHidden || !rect.width || !rect.height || !old.width || !old.height) continue;
     const kind = element.getAttribute('data-party-motion');
+    if (kind === 'full-cover') {
+      const dx = old.left - rect.left;
+      const dy = old.top - rect.top;
+      if ([dx, dy, old.width - rect.width, old.height - rect.height].some(delta => Math.abs(delta) >= .5)) {
+        // Resize the absolute crop frame so object-fit preserves the artwork ratio.
+        play(element, [
+          { translate:`${dx}px ${dy}px`, width:`${old.width}px`, height:`${old.height}px` },
+          { translate:'0px 0px', width:`${rect.width}px`, height:`${rect.height}px` },
+        ], { duration:open ? 280 : 240 });
+      }
+      continue;
+    }
     if (lyricsChanged && (kind === 'info' || !kind)) continue;
     const topLeft = kind === 'surface' || kind === 'seek';
     const isControl = kind === 'control';

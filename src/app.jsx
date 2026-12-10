@@ -61,6 +61,7 @@ import { PlayerSidebarResizer } from './player-sidebar-resizer.jsx'
 import { AboutEmblem } from './about-emblem.jsx'
 import './player.css'
 import './player-classic.css'
+import './player-full-cover.css'
 import { initialPartyState, partyReducer, sharedPartyTrack } from './listening-party.js'
 import { PartyClient } from './party-client.js'
 import { withScArtwork, resolvePartyArtwork } from './party-artwork.js'
@@ -11570,7 +11571,6 @@ function App() {
   const classicProgressBar = progressBarStyle === 'classic';
   const soundCloudWaveform = useSoundCloudWaveform(scPlayingTrack, settings.soundcloudAuth, playerVisible && progressBarStyle === 'waveform');
   const playerDisplayTrack = pendingPlayerTrack || track;
-  const fullPlayerCover = settings.playerCoverMode === 'full' && !!playerDisplayTrack.coverUrl;
   const playerLayout = playerLayoutOf(settings);
   useLayoutEffect(() => {
     const titlebar = document.getElementById('titlebar');
@@ -11596,6 +11596,7 @@ function App() {
      mouseup, — поэтому это отдельная переменная, а не эта */
   const hasTrack = !!pendingPlayerTrack || !!scPlayingTrack || (trackIdx >= 0 && !!tracks[trackIdx]);
   const lyricsInPlayer = inlineLyrics && lyricsOpen && hasTrack;
+  const fullPlayerCover = settings.playerCoverMode === 'full' && hasTrack;
   const clearPendingPlayerTrack = id => setPendingPlayerTrack(current =>
     current && String(current.id) === String(id) ? null : current);
 
@@ -16349,9 +16350,9 @@ function App() {
             }}/>
         </div>
         <div key="player-main" className="player-main">
-          <div className="player-composition">
+          <div className="player-composition" data-cover-mode={fullPlayerCover ? 'full' : undefined}>
             {!legacyPlayer && <div className="player-card-surface" data-party-motion="surface" aria-hidden="true"/>}
-            {fullPlayerCover && <div id="player-full-cover" aria-hidden="true"/>}
+            {fullPlayerCover && <div id="player-full-cover" data-party-motion="full-cover" aria-hidden="true"/>}
             <div className="player-stage">
               <div className="player-stage-media">
                 <div className="player-artwork-slot">
@@ -16467,7 +16468,7 @@ function App() {
                       title={t('eq')} onClick={handleToggleFx}>
                       <MotionIcon name="player/equalizer" size="var(--player-emphasis-icon-size)"/>
                     </TransportButton>
-                    {!legacyPlayer && <PlaybackVolume volume={volume} onChange={handleVolumeCommit}
+                    {(!legacyPlayer || fullPlayerCover) && <PlaybackVolume volume={volume} onChange={handleVolumeCommit}
                       onLiveChange={handleVolumeLive} label={t('player_volume')}/>}
                   </div>
                 </div>
@@ -16779,7 +16780,7 @@ function App() {
               document.getElementById('player-library-toggle')?.focus({ preventScroll:true });
             }}/>
         </div>
-        {legacyPlayer && (
+        {legacyPlayer && !fullPlayerCover && (
           <div className="player-classic-volume" data-motion-spatial="">
             <PlaybackVolume vertical volume={volume} onChange={handleVolumeCommit} onLiveChange={handleVolumeLive} label={t('player_volume')}/>
           </div>
