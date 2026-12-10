@@ -203,8 +203,8 @@
   background:rgb(255 255 255 / .07);
 }
 [data-player-layout="v1"] .player-library-row { grid-template-columns:34px minmax(0, 1fr) auto; padding-inline:10px; gap:10px; }
-[data-player-layout="v1"] :is(.player-track-highlight, .player-pinned-track .player-library-row[aria-current="true"]) { background:rgba(var(--accent-rgb), .14); box-shadow:none; }
-[data-player-layout="v1"] .player-library-row[aria-current="true"] .player-library-title { color:var(--accent); }
+[data-player-layout="v1"] :is(.player-track-highlight, .player-pinned-track .player-library-row[aria-current="true"]) { background:color-mix(in srgb, var(--player-current-row-ink) 14%, transparent); box-shadow:none; }
+[data-player-layout="v1"]:not([data-player-cover-accent]) .player-library-row[aria-current="true"] .player-library-title { color:var(--accent); }
 [data-player-layout="v1"] .player-library-cover { width:34px; border-radius:7px; background:#111116; }
 [data-player-layout="v1"] .player-library-title { font-size:var(--fs-sm); }
 [data-player-layout="v1"] .player-library-artist { color:rgb(255 255 255 / .26); }

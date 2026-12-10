@@ -118,7 +118,7 @@
   margin-bottom: 3px;
   padding: 5px 9px 5px 7px;
   gap: 8px;
-  background: color-mix(in oklch, var(--accent) 9%, transparent);
+  background: color-mix(in oklch, var(--player-current-row-ink, var(--accent)) 9%, transparent);
 }
 .queue-track-button {
   flex: 1;

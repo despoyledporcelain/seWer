@@ -67,6 +67,7 @@ export class PartyLayout extends React.Component {
       data-player-library-below={this.props.libraryBelow && !this.props.libraryCollapsed || undefined}
       data-player-no-sidebars={!this.props.open && (this.props.libraryCollapsed || this.props.libraryBelow) || undefined}
       data-player-layout={this.props.playerLayout} data-player-active={this.props.visible}
+      data-player-cover-accent={this.props.coverAccent || undefined}
       inert={this.props.visible === false ? '' : undefined}>{this.props.children}</div>;
   }
 }

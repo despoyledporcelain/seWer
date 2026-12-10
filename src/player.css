@@ -1,7 +1,12 @@
 @property --player-sidebar-min-width { syntax:'<length>'; inherits:true; initial-value:184px; }
 @property --player-sidebar-max-width { syntax:'<length>'; inherits:true; initial-value:420px; }
 
+:root {
+  --player-cover-accent:var(--accent);
+}
+
 .player-layout {
+  --player-current-row-ink:var(--accent);
   --player-window-edge:12px;
   --player-meter-ink:var(--player-progress-ink, var(--accent));
   --player-meter-gradient:color-mix(in oklch, var(--player-meter-ink) 50%, var(--text)),
@@ -16,6 +21,34 @@
   --player-sidebar-default-width:clamp(224px, 28vw, 286px);
   --player-sidebar-min-width:min(184px, 23vw);
   --player-sidebar-max-width:min(420px, 54vw);
+}
+@media (forced-colors:none) {
+  .player-layout[data-player-cover-accent] {
+    --accent:#b2b2b2;
+    --accent-rgb:178, 178, 178;
+    --accent2:var(--accent);
+    --accent2-rgb:var(--accent-rgb);
+    --player-current-row-ink:var(--player-cover-accent);
+    --player-cover-meter-ink:color-mix(in srgb, var(--player-cover-accent) 72%, white);
+    --player-meter-gradient:var(--player-cover-meter-ink), var(--player-cover-meter-ink);
+  }
+  .player-layout[data-player-cover-accent] .player-wave-cursor {
+    background:var(--player-cover-meter-ink);
+  }
+  .player-layout[data-player-layout][data-player-cover-accent] .player-composition[data-cover-mode="full"] {
+    --player-progress-ink:var(--player-cover-meter-ink);
+    --player-meter-gradient:var(--player-cover-meter-ink), var(--player-cover-meter-ink);
+
+    & #player-full-cover .album-art:not([data-ready]) {
+      background:color-mix(in oklch, var(--bg) 88%, var(--player-current-row-ink));
+    }
+    & .player-transport-deck .player-transport-button[aria-pressed="true"] {
+      color:var(--cover-ink);
+    }
+    & .player-transport-deck .player-transport-button[data-control="like"][aria-pressed="true"] {
+      color:var(--player-cover-meter-ink);
+    }
+  }
 }
 .player-layout[data-player-compact="true"] {
   --player-sidebar-max-width:min(420px, calc((100vw - min(280px, 40vw)) / 2));
@@ -191,7 +224,7 @@
 .player-track-results { position:relative; }
 .player-track-highlight {
   position:absolute; inset:0 0 auto; height:var(--player-library-row-height);
-  pointer-events:none; border-radius:9px; background:rgba(var(--accent-rgb), .12);
+  pointer-events:none; border-radius:9px; background:color-mix(in srgb, var(--player-current-row-ink) 12%, transparent);
 }
 .player-track-list[data-horizontal] .player-track-highlight {
   right:auto; width:calc(var(--player-track-step) - 4px);
@@ -221,7 +254,7 @@
 }
 .player-library-row:hover { background:var(--player-surface); }
 .player-pinned-track .player-library-row[aria-current="true"] {
-  background:rgba(var(--accent-rgb), .12);
+  background:color-mix(in srgb, var(--player-current-row-ink) 12%, transparent);
 }
 .player-library-row[aria-current="true"] .player-library-title { font-weight:700; }
 .player-library-row:focus-visible:not(:where([data-tab-blocked] *)),
@@ -870,7 +903,8 @@ button.player-lyrics-source[data-status="available"] small { text-decoration:und
   .player-layout {
     --player-control-ink:color-mix(in oklch, var(--text) 78%, var(--accent));
     --player-control-muted:color-mix(in oklch, var(--player-control-ink) 68%, transparent);
-    --player-progress-ink:color-mix(in oklch, var(--player-control-ink) 85%, var(--accent));
+    --player-progress-ink:var(--player-cover-meter-ink,
+      color-mix(in oklch, var(--player-control-ink) 85%, var(--accent)));
   }
   [data-player-layout="v1"] .player-transport-button:not([aria-pressed="true"]):not(:enabled:hover) {
     color:color-mix(in oklch, var(--player-control-ink) 38%, transparent);
@@ -891,6 +925,9 @@ button.player-lyrics-source[data-status="available"] small { text-decoration:und
 [data-player-layout="v2"] .player-transport-button[aria-pressed="true"] {
   color:var(--accent);
   background:rgba(var(--accent-rgb), .13);
+}
+.player-layout[data-player-cover-accent][data-player-layout] .player-transport-button[data-control="like"][aria-pressed="true"] {
+  color:var(--player-cover-meter-ink);
 }
 [data-player-layout="v2"] .player-play-button:enabled:hover .player-play-surface {
   background:color-mix(in oklch, white 84%, var(--accent));

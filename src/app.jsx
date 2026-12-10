@@ -16312,7 +16312,7 @@ function App() {
             inlineLyrics={lyricsInPlayer} instant={partyInstant} lyricsMotionRef={lyricsMotionRef}
             librarySide={librarySide} partySide={partySide}
             enabled={view === 'player' && playerVisible && !hero && !reverseHero} className="player-layout"
-            playerLayout={playerLayout} visible={playerVisible} style={{
+            playerLayout={playerLayout} coverAccent={settings.accentMode === 'cover'} visible={playerVisible} style={{
             /* то же, что у главной: скрытый слой плеера не должен ловить
                клики у видимых вкладок (см. stackRoot). opacity-переход
                здесь короткий — 0.1s, как было */
