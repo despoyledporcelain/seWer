@@ -38,10 +38,59 @@ pub fn is_soundcloud_media(url: &Url) -> bool {
     is_soundcloud_cdn(url) || https_host(url) == Some("playback.media-streaming.soundcloud.cloud")
 }
 
+static SOUNDCLOUD_PROXY: OnceLock<Option<Url>> = OnceLock::new();
+#[cfg(windows)]
+const LOCAL_SOUNDCLOUD_PROXY: &str = "http://127.0.0.1:10809";
+
+#[cfg(windows)]
+pub fn configure_soundcloud_proxy() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    let proxy = SOUNDCLOUD_PROXY.get_or_init(|| {
+        let settings = crate::settings::load_settings();
+        let configured = settings["scLocalProxy"].as_bool().unwrap_or(false)
+            .then(|| Url::parse(LOCAL_SOUNDCLOUD_PROXY).expect("local SoundCloud proxy URL"));
+        #[cfg(debug_assertions)]
+        if let Some(proxy) = dev_soundcloud_proxy() {
+            return Some(proxy);
+        }
+        configured
+    });
+
+    // Apply this before Tauri creates the first WebView2, preserving Wry's default arguments.
+    // A restart launched by the updater can inherit the previous process's PAC argument.
+    const ARGS: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
+    const PREVIOUS: &str = "SEWER_WEBVIEW_PROXY_ARG";
+    let mut args = std::env::var(ARGS).unwrap_or_default();
+    if let Ok(previous) = std::env::var(PREVIOUS) {
+        args = args.replace(&previous, "");
+        std::env::remove_var(PREVIOUS);
+        std::env::set_var(ARGS, args.trim());
+    }
+    if let Some(proxy) = proxy {
+        let port = proxy.port().expect("local SoundCloud proxy port");
+        let pac = format!(r#"function FindProxyForURL(url, host) {{
+            if (host === 'soundcloud.com' || dnsDomainIs(host, '.soundcloud.com') ||
+                host === 'sndcdn.com' || dnsDomainIs(host, '.sndcdn.com') ||
+                host === 'playback.media-streaming.soundcloud.cloud') {{
+                return 'PROXY 127.0.0.1:{port}';
+            }}
+            return 'DIRECT';
+        }}"#);
+        let flag = format!("--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,{}", STANDARD.encode(pac));
+        std::env::set_var(ARGS, format!("{} {flag}", args.trim()).trim());
+        std::env::set_var(PREVIOUS, flag);
+        crate::settings::log(&format!("[sc-proxy] локальный прокси 127.0.0.1:{port}"));
+    }
+}
+
+pub fn soundcloud_proxy_active() -> bool {
+    SOUNDCLOUD_PROXY.get().is_some_and(Option::is_some)
+}
+
 pub fn soundcloud_client() -> reqwest::ClientBuilder {
     let builder = reqwest::Client::builder();
-    #[cfg(debug_assertions)]
-    if let Some(proxy) = dev_soundcloud_proxy() {
+    if let Some(proxy) = SOUNDCLOUD_PROXY.get().and_then(Option::as_ref).cloned() {
         return builder.proxy(reqwest::Proxy::custom(move |url| {
             let host = https_host(url)?;
             (host == "soundcloud.com" || host.ends_with(".soundcloud.com") || is_soundcloud_media(url))
@@ -51,7 +100,7 @@ pub fn soundcloud_client() -> reqwest::ClientBuilder {
     builder
 }
 
-#[cfg(debug_assertions)]
+#[cfg(all(windows, debug_assertions))]
 fn dev_soundcloud_proxy() -> Option<Url> {
     let url = Url::parse(&std::env::var("SEWER_DEV_SC_PROXY").ok()?).ok()?;
     (url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port().is_some()

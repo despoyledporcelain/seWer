@@ -1,0 +1,34 @@
+{
+  "v1.2.5": {
+    "EN": "### What's new\r\n\r\n- Studio V2 — updated player experience.\r\n- External player panels — additional layout options.\r\n\r\n### Improvements\r\n\r\n- Refined interface and visual details.\r\n- Improved SoundCloud connection recovery.\r\n- General stability improvements.",
+    "RU": "### Что нового\r\n\r\n- Студия V2 — обновлённый интерфейс плеера.\r\n- Внешние панели плеера — дополнительные варианты расположения элементов.\r\n\r\n### Улучшения\r\n\r\n- Доработан интерфейс.\r\n- Улучшено восстановление подключения к SoundCloud.\r\n- Повышена стабильность приложения."
+  },
+  "v1.2.4": {
+    "EN": "### What's new\r\n\r\n- Playback queue — dedicated track queue interface.\r\n\r\n### Improvements\r\n\r\n- Refined playback controls.\r\n- Improved lyrics transitions.\r\n- Updated artist pages.",
+    "RU": "### Что нового\r\n\r\n- Очередь воспроизведения — отдельный интерфейс очереди треков.\r\n\r\n### Улучшения\r\n\r\n- Доработаны элементы управления плеером.\r\n- Улучшены переходы текстов песен.\r\n- Обновлены страницы исполнителей."
+  },
+  "v1.2.3": {
+    "EN": "### Improvements\r\n\r\n- Refined live visualizer.\r\n- Improved player layout.\r\n\r\n### Fixes\r\n\r\n- Fixed artwork and download dialog layering.",
+    "RU": "### Улучшения\r\n\r\n- Доработан визуализатор.\r\n- Улучшено расположение элементов плеера.\r\n\r\n### Исправления\r\n\r\n- Исправлено наложение обложек и диалога скачивания."
+  },
+  "v1.2.2": {
+    "EN": "### Improvements\r\n\r\n- Improved local music playback.\r\n- Updated Windows installer.",
+    "RU": "### Улучшения\r\n\r\n- Улучшено воспроизведение локальной музыки.\r\n- Обновлён установщик Windows."
+  },
+  "v1.2.1": {
+    "EN": "### Improvements\r\n\r\n- Updated hover effects for player controls.",
+    "RU": "### Улучшения\r\n\r\n- Обновлены эффекты наведения на кнопки плеера."
+  },
+  "v1.2.0": {
+    "EN": "A major update focused on personalization, playback, and shared listening.\r\n\r\n### What's new\r\n\r\n- Listening Party — synchronized music playback with friends.\r\n- Theme Editor — customizable accents, backgrounds, glow, grain and saved presets.\r\n- Audio Effects — seven-band equalizer, playback speed and pitch controls.\r\n- Advanced Crossfade — overlapping audio streams with preloading and equal-power transitions.\r\n- Smart Shuffle — redesigned shuffle engine.\r\n- Mini Player — compact playback interface.\r\n- Listening History — local playback history.\r\n- Automatic Updates — signed application updates.\r\n\r\n### Improvements\r\n\r\n- Redesigned search, artist pages and settings.\r\n- Improved fullscreen lyrics and interface animations.\r\n- Updated MP3 download handling.\r\n- Reworked Discord Rich Presence.\r\n- Reduced player memory usage.",
+    "RU": "Крупное обновление, посвящённое персонализации, воспроизведению и совместному прослушиванию.\r\n\r\n### Что нового\r\n\r\n- Совместное прослушивание — синхронизация музыки с друзьями.\r\n- Редактор тем — настройка акцентов, фона, свечения, зерна и сохранение пресетов.\r\n- Звуковые эффекты — семиполосный эквалайзер, скорость и тональность.\r\n- Продвинутый кроссфейд — предварительная загрузка и плавное наложение треков.\r\n- Умное перемешивание — переработанный алгоритм.\r\n- Мини-плеер — компактный интерфейс воспроизведения.\r\n- История прослушивания — локальная история треков.\r\n- Автообновления — подписанные обновления приложения.\r\n\r\n### Улучшения\r\n\r\n- Переработаны поиск, страницы исполнителей и настройки.\r\n- Улучшены полноэкранные тексты и анимации.\r\n- Обновлено скачивание в MP3.\r\n- Переработан Discord Rich Presence.\r\n- Снижено потребление памяти плеером."
+  },
+  "v1.1.0": {
+    "EN": "### What's new\r\n\r\n- Mica — native Windows 11 window material.\r\n- Added a player hint when no track is selected.\r\n\r\n### Improvements\r\n\r\n- Refined artwork and lyrics transitions.\r\n\r\n### Fixes\r\n\r\n- Fixed window flickering on startup.\r\n- Fixed disappearing album artwork.",
+    "RU": "### Что нового\r\n\r\n- Mica — системный материал окна Windows 11.\r\n- Добавлена подсказка, когда трек не выбран.\r\n\r\n### Улучшения\r\n\r\n- Обновлены переходы обложек и текстов песен.\r\n\r\n### Исправления\r\n\r\n- Исправлено мигание окна при запуске.\r\n- Исправлено исчезновение обложек."
+  },
+  "v1.0.0": {
+    "EN": "The first release of seWer built with Tauri v2.\r\n\r\n### Features\r\n\r\n- SoundCloud integration — likes, search, artists, playlist editing and track downloads.\r\n- Local library — listen to music stored on your device.\r\n- System integration — system tray and keyboard shortcuts.\r\n- Discord Rich Presence — album artwork and playback timestamps.",
+    "RU": "Первый релиз seWer на базе Tauri v2.\r\n\r\n### Возможности\r\n\r\n- Интеграция SoundCloud — лайки, поиск, исполнители, редактирование плейлистов и скачивание треков.\r\n- Локальная библиотека — воспроизведение музыки с устройства.\r\n- Системная интеграция — системный трей и горячие клавиши.\r\n- Discord Rich Presence — отображение обложки и времени воспроизведения."
+  }
+}

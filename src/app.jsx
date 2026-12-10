@@ -4,6 +4,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
    ReactDOM.createPortal на createPortal. */
 import { createPortal, flushSync } from 'react-dom'
 import acrylicReleaseNotes from '../release-notes/v1.2.8.txt?raw'
+import { ReleaseHistory } from './release-history.jsx'
 import { motion, AnimatePresence, LayoutGroup, Reorder, useSpring, useMotionValue, useTransform } from 'framer-motion'
 import { EqContour, createEqContourModel } from './eq-contour.jsx'
 import { createSpatialEffect, SPATIAL_PRESETS, spatialPosition, spatialPresetOf, spatialSettings, updateSpatialSettings } from './spatial-audio.js'
@@ -1888,6 +1889,7 @@ const STRINGS = {
     update_idle:'Обновления', update_check:'Проверить', update_checking:'Проверяем обновления…',
     update_available:'Доступно обновление', update_install:'Обновить и перезапустить',
     update_whats_new:'Что нового', update_notes_empty:'Описание изменений для этой версии не опубликовано.',
+    update_history:'История обновлений', update_installed_version:'Установленная версия',
     update_studio_v2:'Мы обновили дизайн плеера.', update_try_studio_v2:'Попробовать Студию V2',
     update_try_acrylic:'Попробовать Acrylic',
     update_acrylic_notes:acrylicReleaseNotes.trim(),
@@ -1915,6 +1917,8 @@ const STRINGS = {
     sc_expired_hint:'Войди снова, чтобы обновить лайки.',
     sc_login_again:'Войти снова', sc_likes_error:'Не удалось загрузить лайки', sc_likes_retry:'Повторить',
     sc_err_proxy:'прокси не разобрался: нужна форма socks5://хост:порт или хост:порт',
+    sc_local_proxy:'Локальный прокси для SoundCloud',
+    sc_local_proxy_sub:'Нужен Xray с HTTP-прокси на 127.0.0.1:10809. Применяется после перезапуска seWer.',
     search_ph:'поиск',
     artists:'Исполнители', followers:'подписчиков', tracks_label:'Треки',
     search_best:'Лучшее', search_recent:'Недавние запросы', search_recent_clear:'очистить',
@@ -2181,6 +2185,7 @@ const STRINGS = {
     update_idle:'Updates', update_check:'Check for updates', update_checking:'Checking for updates…',
     update_available:'Update available', update_install:'Update and restart',
     update_whats_new:'What’s new', update_notes_empty:'Release notes are unavailable for this version.',
+    update_history:'Update history', update_installed_version:'Installed version',
     update_studio_v2:'We redesigned the player.', update_try_studio_v2:'Try Studio V2',
     update_try_acrylic:'Try Acrylic',
     update_acrylic_notes:'• New: Acrylic gives the player and its covers a translucent look.\n• Bug fixes.',
@@ -2205,6 +2210,8 @@ const STRINGS = {
     sc_expired_hint:'Sign in again to refresh your likes.',
     sc_login_again:'Sign in again', sc_likes_error:'Couldn’t load your likes', sc_likes_retry:'Retry',
     sc_err_proxy:'the proxy could not be parsed: use socks5://host:port or host:port',
+    sc_local_proxy:'Local proxy for SoundCloud',
+    sc_local_proxy_sub:'Requires Xray with an HTTP proxy on 127.0.0.1:10809. Applies after restarting seWer.',
     search_ph:'search',
     artists:'Artists', followers:'followers', tracks_label:'Tracks',
     search_best:'Top result', search_recent:'Recent searches', search_recent_clear:'clear',
@@ -7874,6 +7881,9 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
               options={[{ v:'local', label:t('source_local') }, { v:'sc', label:t('source_sc') }]}/>
           </Row>
         </Disclosure>
+        <Row label={t('sc_local_proxy')} sub={t('sc_local_proxy_sub')} last>
+          <Switch on={settings.scLocalProxy === true} onChange={v => set('scLocalProxy', v)} label={t('sc_local_proxy')}/>
+        </Row>
       </Card>
       <Card title={t('card_local')}>
         <Row label={t('music_folder')}
@@ -8469,7 +8479,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         </Row>
       </Card>
     </>),
-    about: (
+    about: (<>
       <Card>
         <div className="settings-about-header">
           <AboutEmblem label={t('about_emblem')} reduced={reduced}/>
@@ -8492,7 +8502,11 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
           <Btn onClick={onOpenRepository}>GitHub</Btn>
         </Row>
       </Card>
-    ),
+      <Card title={t('update_history')}>
+        <ReleaseHistory currentVersion={appUpdate.currentVersion} language={settings.language || 'RU'}
+          installedLabel={t('update_installed_version')}/>
+      </Card>
+    </>),
   };
 
   return (

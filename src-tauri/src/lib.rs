@@ -188,6 +188,8 @@ fn exit_now(app: &AppHandle) {
 }
 
 pub fn run() {
+    #[cfg(windows)]
+    netcmd::configure_soundcloud_proxy();
     let http = http_client();
 
     tauri::Builder::default()

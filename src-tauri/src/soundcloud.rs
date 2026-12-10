@@ -725,7 +725,7 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>, expired
     };
     if let Some(p) = proxy.as_ref() {
         settings::log(&format!("[sc-login] прокси: {}", p.host_str().unwrap_or_default()));
-    } else {
+    } else if !netcmd::soundcloud_proxy_active() {
         /* Проверка — ТОЛЬКО диагностика, а не ворота. Раньше отказ здесь
            закрывал логин ещё до открытия окна, и это ломало вход на чужих
            машинах: reqwest ходит напрямую со своим набором корневых
@@ -774,7 +774,10 @@ pub async fn sc_login(app: &tauri::AppHandle, proxy_arg: Option<String>, expired
        как раз такой аргумент. Без прокси всё остаётся как было — общий
        профиль, из которого окно и берёт уже существующую сессию. */
     if let Some(p) = proxy.clone() {
-        builder = builder.data_directory(sc_profile_dir()).proxy_url(p);
+        builder = builder.data_directory(sc_profile_dir());
+        if !netcmd::soundcloud_proxy_active() {
+            builder = builder.proxy_url(p);
+        }
     }
 
     let window = match builder.build() {
@@ -1206,7 +1209,10 @@ fn ensure_page_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
        профиль другой, сессии в нём нет, и write-запрос уходит без кук.
        С прокси — свой каталог и тот же прокси; без прокси — общий профиль. */
     if let Some(p) = sc_proxy() {
-        builder = builder.data_directory(sc_profile_dir()).proxy_url(p);
+        builder = builder.data_directory(sc_profile_dir());
+        if !netcmd::soundcloud_proxy_active() {
+            builder = builder.proxy_url(p);
+        }
     }
     let built = builder.build();
     match built {
@@ -1270,7 +1276,10 @@ pub async fn recover_session(
         .visible(false)
         .initialization_script_for_all_frames(HOOK_JS);
     if let Some(proxy) = saved["scProxy"].as_str().and_then(parse_proxy) {
-        builder = builder.data_directory(sc_profile_dir()).proxy_url(proxy);
+        builder = builder.data_directory(sc_profile_dir());
+        if !netcmd::soundcloud_proxy_active() {
+            builder = builder.proxy_url(proxy);
+        }
     }
     let Ok(window) = builder.build() else {
         settings::log("[sc-session] could not open the background session window");

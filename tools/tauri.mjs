@@ -39,20 +39,6 @@ if (process.platform === 'win32' && process.argv[2] === 'dev' && existsSync(devP
     console.error('[tauri] .sewer-dev-proxy: нужен адрес 127.0.0.1:порт')
     process.exit(1)
   }
-  // WebView2 loads audio, HLS segments and artwork itself. Keep Vite and IPC direct.
-  const pac = `function FindProxyForURL(url, host) {
-    if (host === 'soundcloud.com' || dnsDomainIs(host, '.soundcloud.com') ||
-        host === 'sndcdn.com' || dnsDomainIs(host, '.sndcdn.com') ||
-        host === 'media-streaming.soundcloud.cloud' || dnsDomainIs(host, '.media-streaming.soundcloud.cloud')) {
-      return 'PROXY ${proxy}';
-    }
-    return 'DIRECT';
-  }`
-  const pacUrl = `data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(pac).toString('base64')}`
-  env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = [
-    env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
-    `--proxy-pac-url=${pacUrl}`,
-  ].filter(Boolean).join(' ')
   env.SEWER_DEV_SC_PROXY = `http://${proxy}`
   console.error(`[tauri] SoundCloud dev proxy: ${proxy}`)
 }
