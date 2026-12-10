@@ -72,7 +72,7 @@ import { INTERFACE_FONTS, INTERFACE_FONT_SIZE, importInterfaceFont, interfaceFon
 import { SettingsNavIcon } from './settings-nav-icon.jsx'
 import { useSuccessFeedback } from './use-motion-feedback.js'
 import { useReducedMotion } from './use-motion-preference.js'
-import { reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from './motion-preference.js'
+import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from './motion-preference.js'
 
 
 /* Chromium can switch to :focus-visible even when Tab's default action is cancelled. */
@@ -1874,6 +1874,7 @@ const STRINGS = {
     /* ❌ language_sub убран вместе с самим рядом: подпись «Язык» и пояснение
        «Язык элементов управления» говорили одно и то же двумя строками */
     card_startup:'Запуск',
+    reduce_motion:'Уменьшить движение', reduce_motion_sub:'Настройка анимации Windows также учитывается',
     start_windows:'Запускать при старте Windows', minimize_tray:'Сворачивать в трей',
     card_local:'Локальная музыка', music_folder:'Папка с музыкой', no_folder:'Не выбрана',
     remove:'Удалить', choose:'Выбрать',
@@ -2007,6 +2008,7 @@ const STRINGS = {
     source_label:'Источник', source_sub:'Какую библиотеку показывает приложение',
     source_local:'Локальные', source_sc:'Облако',
     card_covers:'Обложки',
+    player_cover_mode:'Обложка в плеере', player_cover_square:'Квадратная', player_cover_full:'На весь блок',
     cover_tint:'Сила',
     cover_effect:'Эффект обложки',
     cover_preview:'Обложка текущего трека',
@@ -2163,6 +2165,7 @@ const STRINGS = {
     card_account:'Account', card_language:'Interface language', language_label:'Language',
     /* ❌ language_sub — см. ru */
     card_startup:'Startup',
+    reduce_motion:'Reduce motion', reduce_motion_sub:'Windows animation preferences also apply',
     start_windows:'Launch at Windows startup', minimize_tray:'Minimize to tray',
     card_local:'Local music', music_folder:'Music folder', no_folder:'Not selected',
     remove:'Remove', choose:'Choose',
@@ -2295,6 +2298,7 @@ const STRINGS = {
     card_covers:'Artwork',
     cover_tint:'Strength',
     cover_effect:'Artwork effect',
+    player_cover_mode:'Player artwork', player_cover_square:'Square', player_cover_full:'Full panel',
     cover_preview:'Current track artwork',
     cover_preview_empty:'The current track has no artwork',
     cover_tint_off:'off',
@@ -4910,7 +4914,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
                        presentation = DEFAULT_LYRICS_PRESENTATION,
                        query, pinned, onFindLyrics, onUnpin, onPickSource, track,
                        coverTrack: coverTrackProp, isPlaying, coverInstant, coverVisible, onCoverReady, artEntranceRef, entryHero, exitHero,
-                       playerInfoRef,
+                       playerInfoRef, fullPlayerCover,
                        onEntryCoverFlightStart, onEntryCoverFlightComplete, onExitCoverFlightComplete }) {
   const activeLine = useSyncExternalStore(lyricLine.subscribe, lyricLine.getSnapshot);
   const t = useLang();
@@ -4964,12 +4968,15 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
   const activeLyricsLineRef = useRef(activeLine);
   activeLyricsLineRef.current = activeLine;
   const coverInFlight = !!sharedCoverMotion;
+  const playerCoverSlotId = fullPlayerCover ? 'player-full-cover' : 'player-album-art';
+  const sharedCoverRadius = sharedCoverMotion?.kind === 'player-exit' ? sharedCoverMotion.targetRadius
+    : fullPlayerCover && !fullScreen && !coverInFlight ? 0 : 16;
   // Move the portal host, so the decoded artwork and its crossfade survive every handoff.
   useLayoutEffect(() => {
     const target = coverInFlight ? document.getElementById('app-shell') || document.body
-      : fullScreen ? fullscreenArtRef.current : document.getElementById('player-album-art');
+      : fullScreen ? fullscreenArtRef.current : document.getElementById(playerCoverSlotId);
     if (target && sharedCoverHost.parentNode !== target) target.appendChild(sharedCoverHost);
-  }, [coverInFlight, fullScreen, sharedCoverHost]);
+  }, [coverInFlight, fullScreen, sharedCoverHost, playerCoverSlotId]);
   useLayoutEffect(() => () => sharedCoverHost.remove(), [sharedCoverHost]);
   const setSharedCoverNode = useCallback(node => {
     sharedCoverRef.current = node;
@@ -5044,7 +5051,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
     fullscreenClosingRef.current = true;
     fullscreenTransitionRef.current = true;
     const source = sharedCoverRef.current?.getBoundingClientRect() || fullscreenArtRef.current?.getBoundingClientRect();
-    const target = document.getElementById('player-album-art')?.getBoundingClientRect();
+    const target = document.getElementById(playerCoverSlotId)?.getBoundingClientRect();
     const trackId = track?.id;
     if (fullscreenTrackIdRef.current !== trackId) {
       setFullScreen(false);
@@ -5068,7 +5075,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
        AlbumArt остаётся поверх обеих сцен и физически перемещается между
        измеренными позициями. */
     setFullScreen(false);
-  }, [fullScreen, reduced, track?.id]);
+  }, [fullScreen, reduced, track?.id, playerCoverSlotId]);
   useLayoutEffect(() => {
     if (!fullscreenFlightStart) {
       // Track changes are common while entering the player. Only clear a
@@ -5079,7 +5086,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
     }
     if (fullscreenFlightStart.trackId !== track?.id) return;
     const targetEl = fullscreenFlightStart.direction === 'out'
-      ? document.getElementById('player-album-art')
+      ? document.getElementById(playerCoverSlotId)
       : fullscreenArtRef.current;
     if (!targetEl) {
       setFullscreenFlightReady(true);
@@ -5104,7 +5111,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
       targetRect,
     });
     setFullscreenFlightReady(true);
-  }, [fullscreenFlightStart, track?.id, reduced]);
+  }, [fullscreenFlightStart, track?.id, reduced, playerCoverSlotId]);
   useLayoutEffect(() => {
     if (!sharedCoverMotion || sharedCoverMotion.kind === 'player-entry' || sharedCoverMotion.kind === 'player-exit') return;
     const el = sharedCoverRef.current;
@@ -5135,7 +5142,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
       completeEntryCoverFlight(entryHero);
       return;
     }
-    const target = document.getElementById('player-album-art')?.getBoundingClientRect();
+    const target = document.getElementById(playerCoverSlotId)?.getBoundingClientRect();
     if (!target?.width || !target.height) {
       completeEntryCoverFlight(entryHero);
       return;
@@ -5144,7 +5151,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
     setSharedCoverMotion({
       kind:'player-entry', owner:entryHero, startRect:entryHero.startRect, targetRect,
     });
-  }, [entryHero, inPlayer, reduced, fullScreen, fullscreenFlightStart, coverTrack?.id, readyCoverKey, coverKey, completeEntryCoverFlight]);
+  }, [entryHero, inPlayer, reduced, fullScreen, fullscreenFlightStart, coverTrack?.id, readyCoverKey, coverKey, completeEntryCoverFlight, playerCoverSlotId]);
   useLayoutEffect(() => {
     if (sharedCoverMotion?.kind !== 'player-entry') return;
     const el = sharedCoverRef.current;
@@ -5725,7 +5732,7 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
           ))}
         </div>, lyricsLinesHost)}
       {!detached && createPortal(<div ref={setSharedCoverNode} className="player-shared-cover" data-cover-flight={coverInFlight || undefined}
-        data-party-shared-art={!fullScreen && !fullscreenFlightStart && !sharedCoverMotion ? 'true' : undefined}
+        data-party-shared-art={!fullPlayerCover && !fullScreen && !fullscreenFlightStart && !sharedCoverMotion ? 'true' : undefined}
         aria-hidden="true" style={{
         ...(sharedCoverMotion && {
           left:sharedCoverMotion.targetRect.left, top:sharedCoverMotion.targetRect.top,
@@ -5736,10 +5743,10 @@ function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefr
         }),
         visibility:showSharedCover ? 'visible' : 'hidden',
         opacity:showSharedCover ? 1 : 0,
-        overflow:'hidden', borderRadius:sharedCoverMotion?.kind === 'player-exit' ? sharedCoverMotion.targetRadius : 16,
+        overflow:'hidden', borderRadius:sharedCoverRadius,
       }}>
         <AlbumArt track={coverTrack} isPlaying={isPlaying} instant={coverInstant} fitFrame
-          radius={sharedCoverMotion?.kind === 'player-exit' ? sharedCoverMotion.targetRadius : 16}
+          radius={sharedCoverRadius}
           onReady={handleSharedCoverReady}/>
       </div>, sharedCoverHost)}
 
@@ -7683,6 +7690,7 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
   const t = useLang();
   const lang = useLangCode();
   const reduced = useReducedMotion();
+  const reduceMotion = useSyncExternalStore(subscribeReducedMotion, appReducedMotionNow);
   const settingsScrollRef = useRef(null);
   const [appearanceSection, setAppearanceSection] = useState('theme');
   const subsection = sec === 'appearance' ? appearanceSection : '';
@@ -8212,10 +8220,17 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
       </Card>
 
     </>) : appearanceSection === 'covers' ? (<>
-      {/* Обложки. Цвет ОДИН на всё приложение, поэтому оно и читается цельно:
-          «От обложки» — тон текущего трека (переключил — перекрасилось всё),
-          «Акцент Windows» — системный цвет, тот же, которым красится мика,
-          «Свой цвет» — выбранный здесь. */}
+      <Card title={t('player_cover_mode')}>
+        <div style={{ padding:'14px 16px' }}>
+          <Segmented label={t('player_cover_mode')} value={settings.playerCoverMode === 'full' ? 'full' : 'square'}
+            onChange={value => set('playerCoverMode', value)}
+            options={[
+              { v:'square', label:t('player_cover_square') },
+              { v:'full', label:t('player_cover_full') },
+            ]}/>
+        </div>
+      </Card>
+      {/* Тонировка использует один цвет для всех обложек приложения. */}
       <Card title={t('cover_recolor')}>
         <div style={{ padding: '14px 16px 0' }}>
           <Segmented stretch id="coverTintPill" label={t('cover_recolor')} value={tintMode}
@@ -8420,6 +8435,11 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         </Row>
         <Row label={t('minimize_tray')} last>
           <Switch on={!!settings.minimizeToTray} onChange={v => set('minimizeToTray', v)} label={t('minimize_tray')}/>
+        </Row>
+      </Card>
+      <Card>
+        <Row label={t('reduce_motion')} sub={t('reduce_motion_sub')} last>
+          <Switch on={reduceMotion} onChange={setAppReducedMotion} label={t('reduce_motion')}/>
         </Row>
       </Card>
     </>),
@@ -11168,7 +11188,7 @@ function App() {
        навязывал бы палитру, а ч/б читается как «выключить цвет», а не
        «покрасить в синий»). */
     coverTint: 0.45, coverTintMode: 'cover', coverTintColor: '#000000',
-    coverEffect: 'off', coverTransparency: 35,
+    coverEffect: 'off', coverTransparency: 35, playerCoverMode: 'square',
     uiHidden: uiHiddenOf(),
     interfaceFont: 'Proxima Soft',
     interfaceFontSize: INTERFACE_FONT_SIZE.default,
@@ -11452,6 +11472,7 @@ function App() {
   const classicProgressBar = progressBarStyle === 'classic';
   const soundCloudWaveform = useSoundCloudWaveform(scPlayingTrack, settings.soundcloudAuth, playerVisible && progressBarStyle === 'waveform');
   const playerDisplayTrack = pendingPlayerTrack || track;
+  const fullPlayerCover = settings.playerCoverMode === 'full' && !!playerDisplayTrack.coverUrl;
   const playerLayout = playerLayoutOf(settings);
   useLayoutEffect(() => {
     const titlebar = document.getElementById('titlebar');
@@ -16224,12 +16245,13 @@ function App() {
         <div key="player-main" className="player-main">
           <div className="player-composition">
             {!legacyPlayer && <div className="player-card-surface" data-party-motion="surface" aria-hidden="true"/>}
+            {fullPlayerCover && <div id="player-full-cover" aria-hidden="true"/>}
             <div className="player-stage">
               <div className="player-stage-media">
                 <div className="player-artwork-slot">
                   <div className="player-artwork" data-party-motion="art">
                     <div className="player-artwork-glow" aria-hidden="true">
-                      <AmbientGlow off={settings.accentMode==='off' || settings.ambientGlow === false}
+                      <AmbientGlow off={fullPlayerCover || settings.accentMode==='off' || settings.ambientGlow === false}
                         visible={playerVisible && (legacyPlayer || hasTrack) && !((hero && !heroExiting) || reverseHero)}/>
                     </div>
                     <div id="player-album-art" ref={playerArtRef} aria-hidden="true"/>
@@ -16621,7 +16643,7 @@ function App() {
             onOpenExternalFullscreen={externalOpen.lyrics && !lyricsOpen
               ? () => externalLive.current?.actions.lyrics.fullscreen() : undefined}
             audioRef={audioRef}
-            playerInfoRef={playerInfoRef}
+            playerInfoRef={playerInfoRef} fullPlayerCover={fullPlayerCover}
             onSeek={handleLyricsSeek} onRetry={handleLyricsRefresh}
             onRefresh={handleLyricsRefresh}
             sources={settings.lyricsSources}

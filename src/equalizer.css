@@ -204,7 +204,7 @@
   .eq-band-grid { height:160px; }
   .fx-secondary { gap:10px; }
 }
-@media (prefers-reduced-motion:reduce) {
+:where(:root[data-reduced-motion]) {
   .fx-panel, .fx-panel *, .fx-panel *::before, .fx-panel *::after { transition:color 160ms ease, background-color 160ms ease, opacity 120ms ease-out !important; }
   /* Inner grips only: outer fader/rail transforms still position the true value. */
   .fx-page-button:active, .eq-reset:active, .eq-preset:active,

@@ -1,10 +1,12 @@
 /* seWer Motion IV — two stable states, CSS transitions only. */
 .sw-motion-icon {display:inline-block;position:relative;flex:none;width:var(--sw-icon-size,1em);height:var(--sw-icon-size,1em);vertical-align:middle;overflow:visible;pointer-events:none;color:inherit;transition:scale 160ms ease;}
 .sw-motion-layer {position:absolute;inset:0;display:block;background-color:currentColor;-webkit-mask:var(--sw-mask) center / contain no-repeat;mask:var(--sw-mask) center / contain no-repeat;transform-origin:var(--sw-origin,50% 50%);transform:translate(0%,0%) rotate(0deg) scale(1,1);opacity:var(--sw-base-opacity,1);transition:transform var(--sw-ms,360ms) cubic-bezier(.22,.78,.26,1),opacity var(--sw-ms,360ms) ease;}
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-:is(button,[role="button"]):not(:disabled,[aria-disabled="true"]):is(:hover,:focus-visible:not(:where([data-tab-blocked] *))) .sw-motion-layer,.sw-motion-icon[data-motion="on"] .sw-motion-layer {transform:var(--sw-to);opacity:var(--sw-opacity,1);transition-delay:var(--sw-delay,0ms);}
-:is(button,[role="button"]):not(:disabled,[aria-disabled="true"]):active .sw-motion-icon {scale:.94;}
-/* Search Clear keeps its previous timing curve. */
-:is(button,[role="button"]):not(:disabled,[aria-disabled="true"]):is(:hover,:focus-visible:not(:where([data-tab-blocked] *))) .sw-motion-icon[data-icon="player/search-clear"] .sw-motion-layer,.sw-motion-icon[data-icon="player/search-clear"][data-motion="on"] .sw-motion-layer {transition-timing-function:cubic-bezier(.18,.84,.26,1.12);}
+@media (hover: hover) and (pointer: fine) {
+  :where(:root:not([data-reduced-motion])) {
+    :is(button,[role="button"]):not(:disabled,[aria-disabled="true"]):is(:hover,:focus-visible:not(:where([data-tab-blocked] *))) .sw-motion-layer,.sw-motion-icon[data-motion="on"] .sw-motion-layer {transform:var(--sw-to);opacity:var(--sw-opacity,1);transition-delay:var(--sw-delay,0ms);}
+    :is(button,[role="button"]):not(:disabled,[aria-disabled="true"]):active .sw-motion-icon {scale:.94;}
+    /* Search Clear keeps its previous timing curve. */
+    :is(button,[role="button"]):not(:disabled,[aria-disabled="true"]):is(:hover,:focus-visible:not(:where([data-tab-blocked] *))) .sw-motion-icon[data-icon="player/search-clear"] .sw-motion-layer,.sw-motion-icon[data-icon="player/search-clear"][data-motion="on"] .sw-motion-layer {transition-timing-function:cubic-bezier(.18,.84,.26,1.12);}
+  }
 }
-@media (prefers-reduced-motion:reduce){.sw-motion-layer,.sw-motion-icon{transition:none!important;}:is(button,[role="button"]):not(:disabled,[aria-disabled="true"]):is(:hover,:focus-visible:not(:where([data-tab-blocked] *))) .sw-motion-layer,.sw-motion-icon[data-motion="on"] .sw-motion-layer{transform:none;opacity:var(--sw-base-opacity,1);}:is(button,[role="button"]):not(:disabled,[aria-disabled="true"]):active .sw-motion-icon{scale:1;}}
+:where(:root[data-reduced-motion]) {.sw-motion-layer,.sw-motion-icon{transition:none!important;}:is(button,[role="button"]):not(:disabled,[aria-disabled="true"]):is(:hover,:focus-visible:not(:where([data-tab-blocked] *))) .sw-motion-layer,.sw-motion-icon[data-motion="on"] .sw-motion-layer{transform:none;opacity:var(--sw-base-opacity,1);}:is(button,[role="button"]):not(:disabled,[aria-disabled="true"]):active .sw-motion-icon{scale:1;}}

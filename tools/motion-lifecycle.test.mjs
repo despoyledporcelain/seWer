@@ -7,7 +7,7 @@ import { fakeClock } from './motion-harness.mjs';
 
 const splashScript = readFileSync(new URL('../public/startup-splash.js', import.meta.url), 'utf8');
 
-function splashHarness({ matches = false, hash = '', fail = false, pending = false,
+function splashHarness({ matches = false, appReducedMotion = false, hash = '', fail = false, pending = false,
   themed = false, webm = true, storage = new Map(), fade } = {}) {
   const clock = fakeClock();
   const style = () => ({ setProperty() {}, removeProperty() {} });
@@ -37,6 +37,7 @@ function splashHarness({ matches = false, hash = '', fail = false, pending = fal
   };
   vm.runInNewContext(splashScript, {
     window, Event, CustomEvent, AbortController, location: { hash, reload: () => { reloads++; } }, matchMedia: () => motion,
+    localStorage: { getItem: key => key === 'sewer:reduce-motion' && appReducedMotion ? 'true' : null },
     document: {
       getElementById: id => ({ 'app-shell': shell, 'bg-fx': background, 'startup-splash': splash })[id],
       body: { classList: { contains: () => false } },
@@ -200,10 +201,12 @@ test('video errors reveal the player and progress resets the startup watchdog', 
 });
 
 test('reduced motion and external panels skip loading the startup video', () => {
-  const reduced = splashHarness({ matches: true });
-  reduced.ready();
-  assert.equal(reduced.hidden(), true);
-  assert.equal(reduced.fetches(), 0);
+  for (const options of [{ matches: true }, { appReducedMotion: true }]) {
+    const reduced = splashHarness(options);
+    reduced.ready();
+    assert.equal(reduced.hidden(), true);
+    assert.equal(reduced.fetches(), 0);
+  }
 
   const panel = splashHarness({ hash: '#panel-lyrics' });
   assert.equal(panel.splash.removed, true);

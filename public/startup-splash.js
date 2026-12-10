@@ -16,6 +16,15 @@
   let ready = false;
   let reloading = false;
 
+  function reduceStartupMotion() {
+    if (reducedMotion.matches) return true;
+    try {
+      return localStorage.getItem('sewer:reduce-motion') === 'true';
+    } catch {
+      return false;
+    }
+  }
+
   function takeReloadAppearance() {
     try {
       const saved = sessionStorage.getItem('sewer:reload-appearance');
@@ -85,7 +94,7 @@
   }
 
   async function play(surface) {
-    if (reducedMotion.matches) {
+    if (reduceStartupMotion()) {
       finish();
       return;
     }

@@ -14,7 +14,10 @@
 </div>
 
 <p align="center">
-  <img src="docs/sewer-teaser.gif" alt="Анимированное превью seWer">
+  <a href="docs/sewer-interface-preview.mp4">
+    <img src="docs/sewer-interface-preview.webp" width="760" alt="Плеер seWer с обложкой трека и волной SoundCloud"><br>
+    Смотреть превью · 20 секунд
+  </a>
 </p>
 
 ## Возможности

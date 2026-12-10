@@ -70,3 +70,5 @@ body:not(.glow-off) #startup-splash.is-playing:not([data-glow-off])::before {
   #startup-splash.is-hidden { transition: none; }
   .is-playing .startup-video { visibility: hidden; }
 }
+
+:root[data-reduced-motion] #startup-splash.is-hidden { transition: none; }

@@ -154,7 +154,7 @@
     transition-duration:100ms;
   }
   #app-shell:has(#window-material-cover.visible) { transition:none; }
-  @media (prefers-reduced-motion: reduce) {
+  :where(:root[data-reduced-motion]) {
     #window-material-cover { transition:none; }
   }
   /* Под материалом радиус не снимаем, а ФИКСИРУЕМ на системном: форму окна
@@ -350,7 +350,7 @@
   .topbar-sidebar-toggle[data-side="left"][aria-expanded="false"] .sw-motion-icon { rotate:180deg; }
   .topbar-sidebar-toggle[data-side="bottom"][aria-expanded="true"] .sw-motion-icon { rotate:-90deg; }
   .topbar-sidebar-toggle[data-side="bottom"][aria-expanded="false"] .sw-motion-icon { rotate:90deg; }
-  @media (prefers-reduced-motion: reduce) {
+  :where(:root[data-reduced-motion]) {
     .topbar-party-slot, .topbar-sidebar-toggle { transition:none; }
     .topbar-sidebar-toggle .sw-motion-icon { transition-property:opacity; }
   }
@@ -405,7 +405,7 @@
     height:100%;
     mask-image:linear-gradient(to bottom, black 66.667%, rgb(0 0 0 / .7) 66.667%, rgb(0 0 0 / .48) 100%);
   }
-  @media (prefers-reduced-motion: no-preference) {
+  :where(:root:not([data-reduced-motion])) {
     .player-wave-pattern[data-entrance="wait"] { visibility:hidden; }
     .player-wave-pattern[data-entrance="play"] path {
       transform-box:view-box;
@@ -734,7 +734,7 @@
   @container (max-width:84px) {
     .mini-player-button { width:20px; }
   }
-  @media (prefers-reduced-motion:reduce) {
+  :where(:root[data-reduced-motion]) {
     .mini-player, .mini-player[data-visible="true"] { transform:none; transition:opacity 120ms ease-out, visibility 120ms; }
     .mini-player-button, .mini-player-button:not(:disabled):active { transform:none; transition:color 140ms ease, background-color 140ms ease; }
     .mini-player-toggle-icons > span { transition:opacity 120ms ease-out; }
@@ -843,7 +843,7 @@
     .history-confirm-label { flex-basis:100%; text-align:right; }
     .history-row { gap:10px; }
   }
-  @media (prefers-reduced-motion:reduce) {
+  :where(:root[data-reduced-motion]) {
     .listening-history, .history-row, .history-cover-action, .history-text-button { transition:none; }
     .listening-history[data-visible="true"] { animation:none; }
     .history-playing i, .history-spinner { animation:none; }
@@ -1201,7 +1201,7 @@
     .settings-switch[aria-checked="false"]:enabled:hover { background:var(--settings-control-hover); }
     .settings-switch[aria-checked="true"]:enabled:hover { background:color-mix(in oklab, var(--accent) 45%, transparent); }
   }
-  @media (prefers-reduced-motion:reduce) {
+  :where(:root[data-reduced-motion]) {
     .settings-action, .settings-segment, .settings-switch, .settings-switch-thumb { transition:none; }
     .settings-action:enabled:active, .settings-segment:enabled:active { transform:none; }
   }
@@ -1261,7 +1261,7 @@
   .settings-nav-button:active::before { opacity:.72; }
   .settings-nav-button:focus-visible:not(:where([data-tab-blocked] *)) { outline:1px solid var(--focus-outline); outline-offset:-3px; }
   .settings-view[data-surface-style="flat"] :is(.settings-nav-button, .settings-action, .settings-segment):active { transform:none; }
-  @media (prefers-reduced-motion:reduce) {
+  :where(:root[data-reduced-motion]) {
     .settings-nav-button, .settings-nav-button::before { transition:none; }
     .settings-nav-button:active { transform:none; }
   }
@@ -1475,7 +1475,7 @@
     transition:none;
   }
   .lyrics-flight-layer [data-lyric-word] { transition:none; }
-  @media (prefers-reduced-motion:reduce) {
+  :where(:root[data-reduced-motion]) {
     .lyrics-fullscreen-line, [data-lyrics-effect="lift"] .lyrics-fullscreen-line.is-active {
       translate:none;
       transition:opacity 120ms var(--ease-out), color 120ms var(--ease-out), text-shadow 120ms var(--ease-out);
@@ -1614,7 +1614,7 @@
   .crossfade-preset:focus-visible:not(:where([data-tab-blocked] *)) { outline:1px solid var(--focus-outline); outline-offset:-2px; }
   .crossfade-preset-duration { font-size:var(--fs-eyebrow); font-variant-numeric:tabular-nums; white-space:nowrap; opacity:.6; }
   @media (max-width:800px) { .crossfade-presets { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-  @media (prefers-reduced-motion:reduce) { .crossfade-preset { transition:none; } }
+  :where(:root[data-reduced-motion]) { .crossfade-preset { transition:none; } }
 
   /* Layout changes once; DisclosureLayout moves neighbouring branches with
      FLIP transforms. Content remains mounted for a real, reversible exit. */
@@ -1655,7 +1655,7 @@
     position:absolute; inset:0; border-radius:inherit; z-index:-1;
     pointer-events:none; transform-origin:top center;
   }
-  @media (prefers-reduced-motion:reduce) {
+  :where(:root[data-reduced-motion]) {
     .smooth-slider-thumb, .crossfade-curve, .selection-fill, .disclosure-content { transition:none !important; }
     .disclosure-content { transform:none !important; }
   }
@@ -1758,7 +1758,7 @@
     .artist-follow:not(:disabled):hover { background-color:rgba(255,255,255,0.12); color:var(--text); }
   }
   .artist-play-all[data-pointer-pressed="true"]:not(:disabled) { transform:scale(0.97); }
-  @media (prefers-reduced-motion:reduce) {
+  :where(:root[data-reduced-motion]) {
     #root, #titlebar { transition-duration:120ms !important; }
     #app-shell > :is(#root, #titlebar, #accent-top) { transition-property:none; }
     /* These tags name purely spatial feedback, not actual layout/progress. */
@@ -1845,10 +1845,12 @@
   scale:.97;
   transition:translate 180ms var(--ease-out), scale 150ms var(--ease-out);
 }
-@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
-  .about-emblem:hover:not([data-held]) .about-emblem-object { translate:0 -3px; }
+@media (hover:hover) and (pointer:fine) {
+  :where(:root:not([data-reduced-motion])) {
+    .about-emblem:hover:not([data-held]) .about-emblem-object { translate:0 -3px; }
+  }
 }
-@media (prefers-reduced-motion:reduce) {
+:where(:root[data-reduced-motion]) {
   .about-emblem .about-emblem-object {
     transform:none !important;
     scale:none !important;

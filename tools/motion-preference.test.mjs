@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from '../src/motion-preference.js';
+import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from '../src/motion-preference.js';
 import { isFineHover } from '../src/motion-lifecycle.js';
 import { sliderFraction } from '../src/slider.js';
 import { loadSoundCloudWaveform, makeSoundCloudWaveformPath } from '../src/use-soundcloud-waveform.js';
@@ -53,6 +53,28 @@ test('preference subscriptions react live and release modern/legacy listeners, u
   assert.doesNotThrow(() => subscribeReducedMotion(() => {}, {})());
   assert.match(preference, /useSyncExternalStore\(subscribeReducedMotion, reducedMotionNow, \(\) => false\)/);
   assert.equal(reducedMotionNow(), false);
+});
+
+test('the app switch updates subscribers immediately and preserves the system preference', () => {
+  const media = { matches: false };
+  const values = [];
+  const unsubscribe = subscribeReducedMotion(event => values.push(event.matches), media);
+  try {
+    setAppReducedMotion(true);
+    assert.equal(appReducedMotionNow(), true);
+    assert.equal(reducedMotionNow(), true);
+    media.matches = true;
+    setAppReducedMotion(false);
+    assert.equal(appReducedMotionNow(), false);
+    assert.deepEqual(values, [true, true]);
+    media.matches = false;
+    setAppReducedMotion(true);
+    setAppReducedMotion(false);
+    assert.deepEqual(values, [true, true, true, false]);
+  } finally {
+    unsubscribe();
+    setAppReducedMotion(false);
+  }
 });
 
 test('imperative hover requires a real fine mouse and transport hover uses gated CSS', () => {
@@ -130,6 +152,7 @@ function sharedCoverHarness(overrides = {}) {
   const harness = hookHarness('export function Setup({ coverTrack, coverKey, readyCoverKey, inPlayer, entryHero, exitHero, reduced, sharedCoverMotion }) {'
     + normalized.slice(begin, end) + '}', {}, {
     fullScreen:false, fullscreenFlightStart:null, sharedCoverRef:{ current:cover },
+    playerCoverSlotId:'player-album-art',
     HERO_DUR_MS:430, HERO_EASE:options.easing, sharedCoverFlightFrames,
     setSharedCoverMotion: value => { state.sharedCoverMotion = typeof value === 'function' ? value(state.sharedCoverMotion) : value; },
     onEntryCoverFlightStart: () => events.push('entry-start'),
@@ -733,13 +756,13 @@ test('the same artwork host is attached to its slot before and after flights', (
   assert.ok(setup && effects);
   const placements = [];
   const slot = name => ({ appendChild(host) { host.parentNode = this; placements.push([name, host]); } });
-  const player = slot('player'), fullscreen = slot('fullscreen'), overlay = slot('overlay');
-  const harness = hookHarness(`export function Setup(fullScreen, sharedCoverMotion) {
+  const player = slot('player'), fullPlayer = slot('full-player'), fullscreen = slot('fullscreen'), overlay = slot('overlay');
+  const harness = hookHarness(`export function Setup(fullScreen, sharedCoverMotion, fullPlayerCover = false) {
     ${setup}${effects} return { host:sharedCoverHost }; }`, {}, {
     fullscreenArtRef: { current:fullscreen },
     document: {
       createElement: () => ({ remove() { this.parentNode = null; } }),
-      getElementById: id => id === 'player-album-art' ? player : overlay,
+      getElementById: id => ({ 'player-album-art':player, 'player-full-cover':fullPlayer, 'app-shell':overlay })[id],
     },
   });
   const render = (...args) => harness.render(harness.exports.Setup, ...args).host;
@@ -755,6 +778,12 @@ test('the same artwork host is attached to its slot before and after flights', (
   assert.equal(host.parentNode, overlay);
   render(false, null);
   assert.equal(host.parentNode, player);
+  render(false, null, true);
+  assert.equal(host.parentNode, fullPlayer);
+  render(true, null, true);
+  assert.equal(host.parentNode, fullscreen);
+  render(false, null, true);
+  assert.equal(host.parentNode, fullPlayer);
   assert.ok(placements.every(([, node]) => node === host));
   harness.unmount();
   assert.equal(host.parentNode, null);
@@ -1161,7 +1190,7 @@ test('reduced smooth-position retains true slider fractions and cancels its spat
   assert.equal(result.position, target); assert.equal(target.value, 0.75); assert.deepEqual(jumps, [0.75]);
   assert.match(app, /<Switch label=\{t\('accent_second'\)\} on=\{th\.accentGrad\}/);
   assert.match(css, /\.settings-switch\[aria-checked="true"\] \.settings-switch-thumb \{[^}]*transform:translateX\(18px\);/);
-  assert.match(css, /@media \(prefers-reduced-motion:reduce\) \{\s*\.settings-action, \.settings-segment, \.settings-switch, \.settings-switch-thumb \{ transition:none; \}/);
+  assert.match(css, /:where\(:root\[data-reduced-motion\]\) \{\s*\.settings-action, \.settings-segment, \.settings-switch, \.settings-switch-thumb \{ transition:none; \}/);
   const rule = css.match(/\[data-motion-position\] \{([^}]+)\}/)?.[1];
   assert.ok(rule); assert.doesNotMatch(rule, /transform\s*:|left\s*:|top\s*:|width\s*:/);
   assert.doesNotMatch(css, /\.smooth-slider-(?:fill|thumb)[^{}]*\{[^}]*transform:none/);
@@ -1173,7 +1202,7 @@ test('scoped CSS keeps reduced mini presses stationary, lyrics readable and hove
   assert.match(css, /\.lyric-wave \{ animation:none !important;/);
   assert.match(css, /@media \(hover:hover\) and \(pointer:fine\) \{\s*\.home-card-anim:hover \{ transform:scale\(1\.03\);/);
   assert.doesNotMatch(css, /\.mini-player-track[^{}]*:hover/);
-  assert.match(readFileSync(new URL('../src/main.jsx', import.meta.url), 'utf8'), /<MotionConfig reducedMotion="user">/);
+  assert.match(readFileSync(new URL('../src/main.jsx', import.meta.url), 'utf8'), /<MotionConfig reducedMotion=\{reduced \? 'always' : 'never'\}>/);
   for (const name of ['disclosure.jsx', 'party-player-layout.jsx']) assert.match(readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8'), /useReducedMotion.*from '\.\/use-motion-preference\.js'/);
 });
 

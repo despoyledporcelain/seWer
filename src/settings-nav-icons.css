@@ -6,50 +6,52 @@
 
 .settings-nav-glyph .muted { opacity: .35; }
 
-@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
-  .settings-nav-glyph :is(.sheet, .line, .bar, .gear, .hub, .bubble, .dot, .stem, .disc, .tab, .folder, .note) {
-    transform-box: view-box;
-    transform-origin: 24px 24px;
-    transition: transform 420ms cubic-bezier(.22, .85, .25, 1.12);
-  }
-
-  .settings-nav-glyph .l1 { transform-origin: 16px 24px; }
-  .settings-nav-glyph .l2 { transform-origin: 16px 32px; }
-  .settings-nav-glyph .b1 { transform-origin: 5px 24px; }
-  .settings-nav-glyph .b2 { transform-origin: 15px 24px; }
-  .settings-nav-glyph .b3 { transform-origin: 25px 24px; }
-  .settings-nav-glyph .b4 { transform-origin: 35px 24px; }
-  .settings-nav-glyph .b5 { transform-origin: 45px 24px; }
-  .settings-nav-glyph .dot { transform-origin: 24px 15px; }
-  .settings-nav-glyph .stem { transform-origin: 24px 29px; }
-  .settings-nav-glyph .folder { transform-origin: 6px 38px; }
-  .settings-nav-glyph .note { transform-origin: 24px 25px; }
-
-  :is(.settings-nav-button, .topbar-nav-button):is(:hover, :focus-visible:not(:where([data-tab-blocked] *))) .settings-nav-glyph {
-    & .sheet { transform: translateY(-1.5px) rotate(-4deg); }
-    & .l1 { transform: scaleX(.75); transition-delay: 25ms; }
-    & .l2 { transform: scaleX(1.33); transition-delay: 75ms; }
-    & .b1 { transform: scaleY(1.85); }
-    & .b2 { transform: scaleY(.63); transition-delay: 38ms; }
-    & .b3 { transform: scaleY(2.05); transition-delay: 76ms; }
-    & .b4 { transform: scaleY(.55); transition-delay: 114ms; }
-    & .b5 { transform: scaleY(1.8); transition-delay: 152ms; }
-    & .gear {
-      transform: rotate(60deg);
-      transition-duration: 620ms;
-      transition-timing-function: cubic-bezier(.19, .85, .28, 1);
+@media (hover: hover) and (pointer: fine)  {
+  :where(:root:not([data-reduced-motion])) {
+    .settings-nav-glyph :is(.sheet, .line, .bar, .gear, .hub, .bubble, .dot, .stem, .disc, .tab, .folder, .note) {
+      transform-box: view-box;
+      transform-origin: 24px 24px;
+      transition: transform 420ms cubic-bezier(.22, .85, .25, 1.12);
     }
-    & .hub { transform: scale(.88); }
-    & .bubble { transform: rotate(-6deg) scale(1.045); }
-    & .dot { transform: translateY(-3px) scale(1.10); }
-    & .stem { transform: translateY(1px) scaleY(.88); transition-delay: 40ms; }
-    & .disc {
-      transform: rotate(180deg);
-      transition-duration: 650ms;
-      transition-timing-function: cubic-bezier(.22, .8, .2, 1);
+
+    .settings-nav-glyph .l1 { transform-origin: 16px 24px; }
+    .settings-nav-glyph .l2 { transform-origin: 16px 32px; }
+    .settings-nav-glyph .b1 { transform-origin: 5px 24px; }
+    .settings-nav-glyph .b2 { transform-origin: 15px 24px; }
+    .settings-nav-glyph .b3 { transform-origin: 25px 24px; }
+    .settings-nav-glyph .b4 { transform-origin: 35px 24px; }
+    .settings-nav-glyph .b5 { transform-origin: 45px 24px; }
+    .settings-nav-glyph .dot { transform-origin: 24px 15px; }
+    .settings-nav-glyph .stem { transform-origin: 24px 29px; }
+    .settings-nav-glyph .folder { transform-origin: 6px 38px; }
+    .settings-nav-glyph .note { transform-origin: 24px 25px; }
+
+    :is(.settings-nav-button, .topbar-nav-button):is(:hover, :focus-visible:not(:where([data-tab-blocked] *))) .settings-nav-glyph {
+      & .sheet { transform: translateY(-1.5px) rotate(-4deg); }
+      & .l1 { transform: scaleX(.75); transition-delay: 25ms; }
+      & .l2 { transform: scaleX(1.33); transition-delay: 75ms; }
+      & .b1 { transform: scaleY(1.85); }
+      & .b2 { transform: scaleY(.63); transition-delay: 38ms; }
+      & .b3 { transform: scaleY(2.05); transition-delay: 76ms; }
+      & .b4 { transform: scaleY(.55); transition-delay: 114ms; }
+      & .b5 { transform: scaleY(1.8); transition-delay: 152ms; }
+      & .gear {
+        transform: rotate(60deg);
+        transition-duration: 620ms;
+        transition-timing-function: cubic-bezier(.19, .85, .28, 1);
+      }
+      & .hub { transform: scale(.88); }
+      & .bubble { transform: rotate(-6deg) scale(1.045); }
+      & .dot { transform: translateY(-3px) scale(1.10); }
+      & .stem { transform: translateY(1px) scaleY(.88); transition-delay: 40ms; }
+      & .disc {
+        transform: rotate(180deg);
+        transition-duration: 650ms;
+        transition-timing-function: cubic-bezier(.22, .8, .2, 1);
+      }
+      & .tab { transform: translateY(-1.8px); }
+      & .folder { transform: translateY(1.2px) rotate(-3deg); }
+      & .note { transform: translateY(-2px) rotate(10deg); transition-delay: 55ms; }
     }
-    & .tab { transform: translateY(-1.8px); }
-    & .folder { transform: translateY(1.2px) rotate(-3deg); }
-    & .note { transform: translateY(-2px) rotate(10deg); transition-delay: 55ms; }
   }
 }

@@ -1,15 +1,49 @@
 export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+const MOTION_STORAGE_KEY = 'sewer:reduce-motion';
+const overrideListeners = new Set();
+let appReducedMotion = false;
+
+try {
+  appReducedMotion = globalThis.localStorage?.getItem(MOTION_STORAGE_KEY) === 'true';
+} catch {}
+
+export function appReducedMotionNow() {
+  return appReducedMotion;
+}
+
+function updateAppReducedMotion(enabled) {
+  if (appReducedMotion === enabled) return;
+  appReducedMotion = enabled;
+  for (const listener of overrideListeners) listener();
+}
+
+export function setAppReducedMotion(enabled) {
+  try {
+    if (enabled) globalThis.localStorage?.setItem(MOTION_STORAGE_KEY, 'true');
+    else globalThis.localStorage?.removeItem(MOTION_STORAGE_KEY);
+  } catch {}
+  updateAppReducedMotion(enabled);
+}
+
+globalThis.addEventListener?.('storage', event => {
+  if (event.key === MOTION_STORAGE_KEY || event.key === null) {
+    updateAppReducedMotion(event.newValue === 'true');
+  }
+});
+
 export function reducedMotionNow() {
-  return !!globalThis.matchMedia?.(REDUCED_MOTION_QUERY)?.matches;
+  return appReducedMotion || !!globalThis.matchMedia?.(REDUCED_MOTION_QUERY)?.matches;
 }
 export function subscribeReducedMotion(callback, media = globalThis.matchMedia?.(REDUCED_MOTION_QUERY)) {
-  if (!media) return () => {};
-  if (media.addEventListener) {
-    media.addEventListener('change', callback);
-    return () => media.removeEventListener('change', callback);
-  }
-  media.addListener?.(callback);
-  return () => media.removeListener?.(callback);
+  const notify = () => callback({ matches: appReducedMotion || !!media?.matches });
+  overrideListeners.add(notify);
+  if (media?.addEventListener) media.addEventListener('change', notify);
+  else media?.addListener?.(notify);
+  return () => {
+    overrideListeners.delete(notify);
+    if (media?.removeEventListener) media.removeEventListener('change', notify);
+    else media?.removeListener?.(notify);
+  };
 }
 
 // Settle the known cover-only layers; never reset a positioning ancestor.

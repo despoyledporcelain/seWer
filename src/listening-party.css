@@ -198,7 +198,7 @@
     background:color-mix(in oklch, var(--party-error) 20%, transparent);
   }
 }
-@media (prefers-reduced-motion:reduce) {
+:where(:root[data-reduced-motion]) {
   .player-info, .player-info[data-visible="true"] { transition:none; transform:none; }
   @starting-style { .player-info[data-visible="true"] { opacity:1; transform:none; } }
   .party-sidebar, .party-trigger, .party-sidebar button { transition:none; }

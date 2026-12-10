@@ -512,7 +512,7 @@ test('history uses persisted settings, no remote history API, and preserves cent
   assert.match(app, /m\.listeningHistory = cleanListeningHistory\(m\.listeningHistory\)/);
   assert.match(app, /listeningHistory: addListeningHistory\(s\.listeningHistory, entry\)/);
   assert.match(app, /onClear=\{\(\)=>setSettings\(s=>\(\{ \.\.\.s, listeningHistory:\[\] \}\)\)\}/);
-  assert.match(css, /prefers-reduced-motion:reduce[\s\S]*?\.history-playing i, \.history-spinner \{ animation:none; \}/);
+  assert.match(css, /data-reduced-motion\][\s\S]*?\.history-playing i, \.history-spinner \{ animation:none; \}/);
   for (const key of ['nav_history', 'history_title', 'history_today', 'history_yesterday', 'history_empty', 'history_clear', 'history_unavailable']) {
     assert.equal((app.match(new RegExp(`\\b${key}:`, 'g')) || []).length, 2);
   }

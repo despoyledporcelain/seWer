@@ -777,7 +777,7 @@ test('artist and title visibility follows player state even when metadata remoun
     assert.match(html, /class="player-info-artist" data-lyrics-meta-anchor="artist"/);
   }
   assert.match(css, /\.player-info\[data-visible="true"\]\s*\{\s*opacity:1; visibility:visible; pointer-events:auto;/);
-  assert.match(css, /prefers-reduced-motion:reduce[\s\S]*?\.player-info[^{}]+\{ transition:none; transform:none;/);
+  assert.match(css, /data-reduced-motion\][\s\S]*?\.player-info[^{}]+\{ transition:none; transform:none;/);
   assert.doesNotMatch(app, /const el = playerInfoRef\.current|gsap\.(?:fromTo|to)\(playerInfoRef/);
 });
 
@@ -877,7 +877,7 @@ test('party icon precedes list collapse, uses the supplied PNG and preserves the
   assert.match(css, /mask:url\('\/assets\/party.png'\)/);
   assert.match(css, /@supports \(color:color-mix\(in oklch/);
   assert.match(css, /@container \(max-width:205px\)/);
-  assert.match(css, /prefers-reduced-motion:reduce[\s\S]*?transition:none/);
+  assert.match(css, /data-reduced-motion\][\s\S]*?transition:none/);
   assert.doesNotMatch(css, /backdrop-filter|\.party-sidebar[^{}]*\{[^{}]*position:(?:fixed|absolute)/);
   const image = readFileSync(new URL('../public/assets/party.png', import.meta.url));
   assert.deepEqual(Array.from(image.subarray(0, 8)), [137, 80, 78, 71, 13, 10, 26, 10]);
