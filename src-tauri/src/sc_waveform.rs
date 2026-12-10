@@ -7,7 +7,7 @@ const MAX_BYTES: usize = 1024 * 1024;
 const MAX_SAMPLES: usize = 8192;
 
 static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
-    reqwest::Client::builder()
+    crate::netcmd::soundcloud_client()
         .timeout(Duration::from_secs(8))
         .redirect(crate::netcmd::restricted_redirect(is_waveform_url))
         .build()

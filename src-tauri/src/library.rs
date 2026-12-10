@@ -351,7 +351,7 @@ pub async fn cache_cover(
         return None;
     }
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    let client = CLIENT.get_or_init(|| reqwest::Client::builder()
+    let client = CLIENT.get_or_init(|| netcmd::soundcloud_client()
         .timeout(Duration::from_secs(20))
         .redirect(netcmd::restricted_redirect(netcmd::is_soundcloud_cdn))
         .build().expect("cover client"));

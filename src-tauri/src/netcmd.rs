@@ -34,6 +34,32 @@ pub fn is_soundcloud_cdn(url: &Url) -> bool {
     https_host(url).is_some_and(|host| host == "sndcdn.com" || host.ends_with(".sndcdn.com"))
 }
 
+pub fn is_soundcloud_media(url: &Url) -> bool {
+    is_soundcloud_cdn(url) || https_host(url) == Some("playback.media-streaming.soundcloud.cloud")
+}
+
+pub fn soundcloud_client() -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder();
+    #[cfg(debug_assertions)]
+    if let Some(proxy) = dev_soundcloud_proxy() {
+        return builder.proxy(reqwest::Proxy::custom(move |url| {
+            let host = https_host(url)?;
+            (host == "soundcloud.com" || host.ends_with(".soundcloud.com") || is_soundcloud_media(url))
+                .then(|| proxy.clone())
+        }));
+    }
+    builder
+}
+
+#[cfg(debug_assertions)]
+fn dev_soundcloud_proxy() -> Option<Url> {
+    let url = Url::parse(&std::env::var("SEWER_DEV_SC_PROXY").ok()?).ok()?;
+    (url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port().is_some()
+        && url.username().is_empty() && url.password().is_none()
+        && url.path() == "/" && url.query().is_none() && url.fragment().is_none())
+        .then_some(url)
+}
+
 fn is_lyrics_host(url: &Url) -> bool {
     matches!(https_host(url), Some("lrclib.net" | "genius.com" | "www.genius.com"))
 }

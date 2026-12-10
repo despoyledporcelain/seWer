@@ -219,7 +219,7 @@ pub fn run() {
             let rpc = discord::spawn(handle.clone(), http.clone());
             let saved = settings::load_settings();
             app.manage(AppState {
-                http: reqwest::Client::builder()
+                http: netcmd::soundcloud_client()
                     .timeout(Duration::from_secs(45))
                     .connect_timeout(Duration::from_secs(20))
                     .redirect(netcmd::restricted_redirect(netcmd::is_soundcloud_api))

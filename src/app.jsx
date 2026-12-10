@@ -1997,6 +1997,7 @@ const STRINGS = {
     bg_cover_turn_on:'Взять акцент тоже от обложки',
     bg_sub_mica:'Материал окна рисует свой фон — свой поверх него класть нельзя',
     card_look:'Скругление', appearance_interface:'Интерфейс', appearance_accent:'Акцент',
+    auto_hide_topbar:'Автоматически скрывать верхнюю панель',
     ui_radius:'Скругление', ui_radius_sub:'Углы карточек в настройках. Углы самого окна рисует система',
     card_ui:'Элементы интерфейса',
     progress_bar_style:'Стиль полосы прогресса', progress_bar_waveform:'Волна SoundCloud', progress_bar_classic:'Классическая', progress_bar_signal:'Живая волна',
@@ -2286,6 +2287,7 @@ const STRINGS = {
     bg_cover_turn_on:'Take the accent from the cover too',
     bg_sub_mica:'Window material paints its own background — nothing can be layered on top',
     card_look:'Corners', appearance_interface:'Interface', appearance_accent:'Accent',
+    auto_hide_topbar:'Automatically hide the top bar',
     ui_radius:'Corner radius', ui_radius_sub:'Corners of the settings cards. The window corners are drawn by the system',
     card_ui:'Interface elements',
     progress_bar_style:'Progress bar style', progress_bar_waveform:'SoundCloud waveform', progress_bar_classic:'Classic', progress_bar_signal:'Live wave',
@@ -8341,6 +8343,9 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         })}
       </Card>
       <Card title={t('card_ui')}>
+        <Row label={t('auto_hide_topbar')}>
+          <Switch on={settings.autoHideTopbar !== false} onChange={v => set('autoHideTopbar', v)} label={t('auto_hide_topbar')}/>
+        </Row>
         <Row label={t('ui_hide_source')} sub={t('ui_hide_source_sub')}>
           <Switch on={!uiHidden.sourceSwitch} onChange={v => setHidden('sourceSwitch', !v)} label={t('ui_hide_source')}/>
         </Row>
@@ -11174,7 +11179,7 @@ function App() {
   const lyricsBypassRef = useRef(false);
   const [settings,      setSettings]      = useState({
     autoplay:false, crossfade:0, crossfadeCurve:'power', crossfadeSmart:true, crossfadeIntro:0, defaultRepeat:false,
-    startWithWindows:false, minimizeToTray:false, musicFolder:'', downloadsFolder:'',
+    startWithWindows:false, minimizeToTray:false, autoHideTopbar:true, musicFolder:'', downloadsFolder:'',
     customTitles: {}, scTitles: {}, minDuration: 30, soundcloudAuth: null,
     /* найденный текст по запросу и ручные пары «артист / название» по треку
        (см. lyricsQueryKey / lyricsTrackKey). и то и другое переживает
@@ -11286,7 +11291,8 @@ function App() {
   }, [lang]);
 
   useEffect(() => bindTopbarIconHover(document.getElementById('titlebar')), []);
-  useEffect(() => bindTopbarDock(document.getElementById('titlebar')), []);
+  const autoHideTopbar = settings.autoHideTopbar !== false;
+  useEffect(() => bindTopbarDock(document.getElementById('titlebar'), { autoHide:autoHideTopbar }), [autoHideTopbar]);
 
   const customTitlesRef = useRef({});
   customTitlesRef.current = settings.customTitles || {};
@@ -14618,8 +14624,11 @@ function App() {
       setIsPlaying(true);
       try {
         await audio.play();
-      } catch {
-        if (isCurrent()) setIsPlaying(false);
+      } catch (error) {
+        if (isCurrent()) {
+          window.electronAPI.log?.(`[sc-playback] audio.play rejected: ${error?.name || 'unknown'}`);
+          setIsPlaying(false);
+        }
       } finally {
         if (isCurrent()) {
           trackSwitchingRef.current = false;
@@ -14643,6 +14652,11 @@ function App() {
     if (Hls?.isSupported()) {
       const hls = new Hls({ backBufferLength: 30, maxBufferLength: 30, maxMaxBufferLength: 60 });
       hlsRef.current = hls;
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        if (isCurrent() && data.fatal) {
+          window.electronAPI.log?.(`[sc-playback] HLS ${data.type}/${data.details}, HTTP ${data.response?.code || 0}`);
+        }
+      });
       const onManifest = () => {
         hls.off(Hls.Events.MANIFEST_PARSED, onManifest);
         void play();

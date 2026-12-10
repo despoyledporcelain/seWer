@@ -669,7 +669,7 @@ fn token_from_cookies(win: &tauri::WebviewWindow) -> Option<String> {
 /// Явный 401 отклоняет токен. В остальных случаях вход подтверждает
 /// запрос профиля из приложения.
 async fn token_is_unauthorized(client_id: &str, token: &str) -> bool {
-    let Ok(client) = reqwest::Client::builder()
+    let Ok(client) = netcmd::soundcloud_client()
         .timeout(Duration::from_secs(10))
         .user_agent(SC_WRITE_UA)
         .build() else { return false; };

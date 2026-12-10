@@ -102,6 +102,18 @@ test('the titlebar reveals near its edge and magnifies icons by pointer distance
   unbind();
   assert.ok(!attrs.has('data-topbar-hidden'));
   assert.equal(clock.timers.size, 0);
+
+  const unbindPinned = bindTopbarDock(bar, { autoHide:false });
+  pointer(59, 100);
+  window.dispatchEvent(new Event('blur'));
+  window.dispatchEvent(new Event('sewer:startup-finished'));
+  clock.advance(1600);
+  assert.ok(!attrs.has('data-topbar-hidden'));
+  assert.equal(clock.timers.size, 0);
+  reduced = false;
+  pointer(59, 29);
+  assert.equal(buttons[0].scale(), 1.14);
+  unbindPinned();
 });
 
 function splashHarness({ matches = false, appReducedMotion = false, hash = '', fail = false, pending = false,

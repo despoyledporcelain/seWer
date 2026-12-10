@@ -35,7 +35,7 @@ const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_TAGGING_BYTES: u64 = 128 * 1024 * 1024;
 
 fn is_stream_origin(url: &Url) -> bool {
-    netcmd::is_soundcloud_cdn(url) || netcmd::is_soundcloud_api(url)
+    netcmd::is_soundcloud_media(url) || netcmd::is_soundcloud_api(url)
 }
 
 #[derive(Deserialize, Default)]
@@ -153,7 +153,7 @@ fn dl_http() -> reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
+            netcmd::soundcloud_client()
                 .http1_only()
                 .pool_max_idle_per_host(0)
                 .connect_timeout(std::time::Duration::from_secs(20))
@@ -900,6 +900,23 @@ fn guess_mime(url: &str) -> MimeType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_allows_the_playback_cdn_over_https() {
+        let playlist = Url::parse("https://playback.media-streaming.soundcloud.cloud/playlist.m3u8?Policy=signed").unwrap();
+        let segment = playlist.join("segment.m4s").unwrap();
+        assert!(is_stream_origin(&playlist));
+        assert!(is_stream_origin(&segment));
+        assert!(!netcmd::is_soundcloud_cdn(&playlist));
+        for invalid in [
+            "http://playback.media-streaming.soundcloud.cloud/playlist.m3u8",
+            "https://playback.media-streaming.soundcloud.cloud:444/playlist.m3u8",
+            "https://user@playback.media-streaming.soundcloud.cloud/playlist.m3u8",
+            "https://playback.media-streaming.soundcloud.cloud.example.com/playlist.m3u8",
+        ] {
+            assert!(!is_stream_origin(&Url::parse(invalid).unwrap()));
+        }
+    }
 
     #[test]
     fn publishing_preserves_an_existing_download() -> std::io::Result<()> {

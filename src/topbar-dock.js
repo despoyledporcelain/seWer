@@ -9,7 +9,7 @@ const DOCK_BUTTONS = '.topbar-nav-button, .party-trigger, .topbar-sidebar-toggle
 const CONTENT_CONTROLS = 'button, a[href], input, select, textarea, label, [role="button"], [role="tab"], [contenteditable="true"]';
 const PANEL_GESTURE = '[data-player-library-dragging], .player-sidebar-resizer[data-resizing]';
 
-export function bindTopbarDock(bar) {
+export function bindTopbarDock(bar, { autoHide = true } = {}) {
   if (!bar) return;
   const document = bar.ownerDocument;
   const window = document.defaultView;
@@ -82,7 +82,7 @@ export function bindTopbarDock(bar) {
   }
 
   function hideSoon() {
-    if (hideTimer !== null || bar.hasAttribute('data-topbar-hidden')) return;
+    if (!autoHide || hideTimer !== null || bar.hasAttribute('data-topbar-hidden')) return;
     hideTimer = window.setTimeout(() => {
       hideTimer = null;
       if (panelMoving()) { hideSoon(); return; }
