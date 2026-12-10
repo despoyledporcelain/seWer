@@ -14,10 +14,7 @@
 </div>
 
 <p align="center">
-  <a href="docs/sewer-interface-preview.mp4">
-    <img src="docs/sewer-interface-preview.webp" width="760" alt="seWer player with album artwork and a SoundCloud waveform"><br>
-    Watch the 20-second preview
-  </a>
+  <img src="docs/sewer-teaser.gif" alt="Animated seWer teaser">
 </p>
 
 ## Features
