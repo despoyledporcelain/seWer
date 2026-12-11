@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as crossfade from '../src/crossfade.js';
 import { Shuffle } from '../src/shuffle.js';
+import { fakeClock } from './motion-harness.mjs';
 
 const { crossfadeSettings, cleanCrossfadeSettings, crossfadeGains, crossfadeDuration,
   crossfadeIntroPosition, CrossfadeEnvelope, rotateDecks, mediaDuration, waitForDeck } = crossfade;
@@ -179,10 +180,12 @@ function transport({ local = true, tracks = trackList(local), settings = {}, sta
   current.src = tracks[0].path || tracks[0].streamUrl;
   current.currentTime = 95;
   current.paused = false;
+  const clock = fakeClock();
   const frames = new Map();
   let frameId = 0;
   const context = {
-    ...crossfade, Audio: FakeAudio, AbortController, Promise, setTimeout, clearTimeout,
+    ...crossfade, Audio: FakeAudio, AbortController, Promise,
+    setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     queueSource, queueTrackKey, moveQueueItem, BLANK_TRACK: { id: 0 }, sourceMode: local ? 'local' : 'sc',
     queuedTracksRef: ref([]), queueRunRef: ref(null), scCacheMapRef: ref(new Map()), localPlaybackQueueRef: ref(null),
     setQueuedTracks: () => {}, refreshPlaybackQueue: () => {},
@@ -196,7 +199,7 @@ function transport({ local = true, tracks = trackList(local), settings = {}, sta
     audioRef: ref(current), deckBRef: ref(standby), deckBHlsRef: ref(null), hlsRef: ref(null), deckLoadRef: ref(null),
     xfadeRef: ref(null), xfadePrimeRef: ref(null), outgoingRef: ref(null),
     partyClientRef: ref(null), pausePartyPlayback: () => { current.pause(); context.setIsPlaying(false); },
-    xfadeRafRef: ref(0), crossfadeRafRef: ref(0), xfadeTickRef: ref(null),
+    xfadeTimerRef: ref(null), xfadeTickRef: ref(null),
     trackSwitchingRef: ref(false), progressRef: ref(0.95), discordProgressRef: ref(0.95),
     searchViewRef: ref(null), state: { trackIndex: 0, nextCalls: 0, rpc: [] },
     requestAnimationFrame: callback => { frames.set(++frameId, callback); return frameId; },
@@ -223,7 +226,7 @@ function transport({ local = true, tracks = trackList(local), settings = {}, sta
     handleScTrackClick, invalidateDeckLoad };`, context);
   context.xfadeTickRef.current = context.engine.xfadeTick;
   return Object.assign(context, {
-    tracks, frames,
+    tracks, frames, timers: clock.timers,
     async tick() { context.engine.xfadeTick(); await flush(); },
     advance(seconds) {
       for (const audio of [context.audioRef.current, context.outgoingRef.current?.audio]) {
@@ -231,10 +234,8 @@ function transport({ local = true, tracks = trackList(local), settings = {}, sta
         audio.currentTime = Math.min(audio.duration, audio.currentTime + seconds * audio.playbackRate);
         audio.ended = audio.currentTime >= audio.duration;
       }
-      const callbacks = [...frames.values()];
-      frames.clear();
-      for (const callback of callbacks) callback();
-      context.engine.xfadeTick();
+      // The hidden WebView supplies audio time and timers without UI frames.
+      clock.advance(seconds * 1000);
     },
   });
 }
@@ -607,6 +608,7 @@ test('cancellation during overlap keeps the new queue position and silences the 
   assert.equal(outgoing.paused, true);
   assert.equal(outgoing.volume, 0);
   assert.equal(t.frames.size, 0);
+  assert.equal(t.timers.size, 0);
 });
 
 test('standby events cannot advance queue or overwrite progress; outgoing ended only finishes the mix', async () => {

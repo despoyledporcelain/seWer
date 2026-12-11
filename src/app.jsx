@@ -2862,7 +2862,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
 
   const drawRef = useRef(null);
   const kick = () => {
-    if (visibleRef.current && rafRef.current == null && drawRef.current) {
+    if (!document.hidden && visibleRef.current && rafRef.current == null && drawRef.current) {
       rafRef.current = requestAnimationFrame(drawRef.current);
     }
   };
@@ -2900,6 +2900,7 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
     };
     const draw = now => {
       frame = null;
+      if (document.hidden || windowMoving) return;
       if (audio !== audioRef.current) {
         tap?.dispose();
         tap = null;
@@ -2962,8 +2963,8 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
     const refreshSignal = () => {
       cancelAnimationFrame(frame);
       frame = null;
-      if (document.hidden || windowMoving) return;
-      // Reopen the visualizer's capture after returning from the background.
+      if (windowMoving && !document.hidden) return;
+      // Release the visualizer's capture in the background and reopen it on return.
       tap?.dispose();
       tap = null;
       retryAt = 0;
@@ -3019,6 +3020,8 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
     let lastElapsedText;
     let lastRemainingText;
     const draw = () => {
+      rafRef.current = null;
+      if (document.hidden || !visibleRef.current) return;
       /* ЦЕЛЬ БЕРЁТСЯ ИЗ САМОГО audio, а не из progressRef.
          progressRef обновляется событием timeupdate, а оно в html5-аудио
          шлётся примерно 4 раза в секунду, а не каждый кадр. раньше бар
@@ -3056,12 +3059,9 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
         remainingSpanRef.current.textContent = '-' + fmt(remaining);
         lastRemainingText = remaining;
       }
-      if (!visibleRef.current) { rafRef.current = null; return; }
       /* остановка на паузе: цель перестала меняться. сравнение с прошлым
          кадром, а не «сблизились два числа» — сглаживания больше нет */
-      if (!isPlayingRef.current && !dragging.current && raw === lastRaw && dur === lastDuration) {
-        rafRef.current = null; return;
-      }
+      if (!isPlayingRef.current && !dragging.current && raw === lastRaw && dur === lastDuration) return;
       lastRaw = raw;
       lastDuration = dur;
       rafRef.current = requestAnimationFrame(draw);
@@ -3077,11 +3077,21 @@ function ProgressBar({ progressRef, audioRef, total, onSeek, onSeekEnd, isPlayin
     measure();
     const ro = new ResizeObserver(() => { measure(); kick(); });
     if (trackRef.current) ro.observe(trackRef.current);
-    kick();
+    const syncVisibility = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      } else {
+        kick();
+      }
+    };
+    document.addEventListener('visibilitychange', syncVisibility);
+    syncVisibility();
     return () => {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
       drawRef.current = null;
+      document.removeEventListener('visibilitychange', syncVisibility);
       ro.disconnect();
     };
   }, []);
@@ -4906,6 +4916,7 @@ function AudioMeter({ audioRef, playing, reduced, trackId, bands = LYRIC_METER_B
     let retryAt = 0;
     let last = -Infinity;
     const draw = now => {
+      if (document.hidden) return;
       if (now - last >= 32) {
         last = now;
         const nextAudio = audioRef.current;
@@ -4938,11 +4949,27 @@ function AudioMeter({ audioRef, playing, reduced, trackId, bands = LYRIC_METER_B
       }
       frame = requestAnimationFrame(draw);
     };
-    frame = requestAnimationFrame(draw);
-    return () => {
+    const stop = () => {
       cancelAnimationFrame(frame);
       tap?.dispose();
+      tap = null;
       for (const bar of bars) bar.style.transform = '';
+    };
+    const syncVisibility = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        cancelAnimationFrame(frame);
+        retryAt = 0;
+        last = -Infinity;
+        frame = requestAnimationFrame(draw);
+      }
+    };
+    document.addEventListener('visibilitychange', syncVisibility);
+    syncVisibility();
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      stop();
     };
   }, [audioRef, playing, reduced, trackId, bands]);
 
@@ -11497,7 +11524,7 @@ function App() {
   const volumeRef         = useRef(0.7);
   const settingsRef       = useRef({});
   /* Две разные деки меняются ролями после каждого перехода. */
-  const xfadeRafRef     = useRef(null);   // rAF-цикл громкости двух дек
+  const xfadeTimerRef   = useRef(null);   // цикл громкости двух дек, включая свёрнутое окно
   const deckBRef        = useRef(null);   // второй <audio> — «standby»
   const deckBHlsRef     = useRef(null);   // hls-инстанс второй деки
   const outgoingRef     = useRef(null);   // { audio, hls } — уходящая дека
@@ -12053,37 +12080,49 @@ function App() {
     const canvas = document.getElementById('hyperglass-frame');
     const context = canvas?.getContext('2d');
     let active = true;
+    let pending = false;
     let timer;
     const update = async () => {
+      if (!active || document.hidden || pending) return;
+      pending = true;
       try {
         if (!context) throw new Error('HyperGlass canvas is unavailable');
-        if (!document.hidden) {
-          const packet = await window.electronAPI.updateHyperGlass(hyperglassFrostOf(settingsRef.current));
-          if (!active) return;
-          if (!(packet instanceof ArrayBuffer)) throw new Error('Invalid HyperGlass frame');
-          if (packet.byteLength) {
-            const header = new DataView(packet);
-            const width = header.getUint32(0, true);
-            const height = header.getUint32(4, true);
-            const pixels = new Uint8ClampedArray(packet, 8);
-            if (canvas.width !== width) canvas.width = width;
-            if (canvas.height !== height) canvas.height = height;
-            context.putImageData(new ImageData(pixels, width, height), 0, 0);
-          }
+        const packet = await window.electronAPI.updateHyperGlass(hyperglassFrostOf(settingsRef.current));
+        if (!active || document.hidden) return;
+        if (!(packet instanceof ArrayBuffer)) throw new Error('Invalid HyperGlass frame');
+        if (packet.byteLength) {
+          const header = new DataView(packet);
+          const width = header.getUint32(0, true);
+          const height = header.getUint32(4, true);
+          const pixels = new Uint8ClampedArray(packet, 8);
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
+          context.putImageData(new ImageData(pixels, width, height), 0, 0);
         }
-        timer = setTimeout(update, document.hidden ? 250 : 45);
+        timer = setTimeout(update, 45);
       } catch (error) {
         if (!active) return;
         console.error('[hyperglass]', error);
         setSettings(s => s.windowEffect === 'hyperglass' ? { ...s, windowEffect:'acrylic' } : s);
         showToast(t('hyperglass_fallback'));
+      } finally {
+        pending = false;
       }
     };
-    update();
+    const releaseFrame = () => {
+      clearTimeout(timer);
+      if (canvas) canvas.width = canvas.height = 0;
+    };
+    const syncVisibility = () => {
+      if (document.hidden) releaseFrame();
+      else update();
+    };
+    document.addEventListener('visibilitychange', syncVisibility);
+    syncVisibility();
     return () => {
       active = false;
-      clearTimeout(timer);
-      context?.clearRect(0, 0, canvas.width, canvas.height);
+      document.removeEventListener('visibilitychange', syncVisibility);
+      releaseFrame();
     };
   }, [settings.windowEffect, appliedWindowEffect, lang]);
 
@@ -12139,7 +12178,6 @@ function App() {
       audioRef.current?.pause();
       if (audioRef.current) audioRef.current.src = '';
       destroyHls();
-      cancelAnimationFrame(xfadeRafRef.current);
       /* вторая дека жила своей жизнью и про этот cleanup ничего не знала:
          на размонтировании оставался висящий hls и играющий <audio> */
       if (deckBRef.current) {
@@ -14013,7 +14051,7 @@ function App() {
       discordPushRef.current?.(0);
     };
   }
-  /* Те же коэффициенты для любого момента перекрытия. Используется в rAF,
+  /* Те же коэффициенты для любого момента перекрытия. Используется в таймере,
      в эффекте громкости и при драге ползунка — кривую нельзя дублировать,
      иначе правки в одном месте разъезжаются с остальными. */
   function xfadeGains(xf) {
@@ -14322,7 +14360,8 @@ function App() {
           xf.from.volume = gains.out * volumeRef.current;
           xf.to.volume = gains.in * volumeRef.current;
           if (xf.envelope.done || xf.from.ended) { finishCrossfade(); return; }
-          xfadeRafRef.current = requestAnimationFrame(run);
+          // Audio must keep fading while the WebView has no animation frames.
+          xfadeTimerRef.current = setTimeout(run, 16);
         };
         run();
       } catch { fail(); }
@@ -14331,13 +14370,13 @@ function App() {
   }
 
   function finishCrossfade() {
-    /* Вызывается и из конца rAF-кривой, и из 'ended' уходящей деки — то
+    /* Вызывается и из конца кривой, и из 'ended' уходящей деки — то
        есть потенциально дважды. Второй вызов обязан быть полным no-op: иначе
        он сбросил бы громкость треку, который в этот момент уже сам
        проигрывается (например, начался fade-in после ручного переключения). */
     if (!xfadeRef.current) return;
-    cancelAnimationFrame(xfadeRafRef.current);
-    xfadeRafRef.current = 0;
+    clearTimeout(xfadeTimerRef.current);
+    xfadeTimerRef.current = null;
     xfadeRef.current = null;
     const o = outgoingRef.current;
     outgoingRef.current = null;
@@ -14362,8 +14401,8 @@ function App() {
     xfadePrimeRef.current = null;
     prime?.controller?.abort();
     if (prime && prime.audio.__sewPrime === prime) prime.audio.__sewPrime = null;
-    cancelAnimationFrame(xfadeRafRef.current);
-    xfadeRafRef.current = 0;
+    clearTimeout(xfadeTimerRef.current);
+    xfadeTimerRef.current = null;
     xfadeRef.current = null;
     const o = outgoingRef.current;
     outgoingRef.current = null;
@@ -14395,7 +14434,7 @@ function App() {
     const cur = audioRef.current;
     const curTrack = trackRef.current;
     if (!cur || !curTrack || cur.paused || cur.seeking || trackSwitchingRef.current) return;
-    /* Перекрытие уже идёт — крутим rAF, ничего трогать нельзя */
+    /* Во время перекрытия timeupdate и интервал подстраховывают таймер громкости. */
     if (xfadeRef.current) {
       const xf = xfadeRef.current;
       const gains = xfadeGains(xf);

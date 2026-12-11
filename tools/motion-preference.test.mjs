@@ -471,6 +471,7 @@ test('uncached lyrics can mount their loading meter during playback and release 
   const clock = fakeClock();
   let disposed = false;
   const harness = hookHarness(`${app.slice(begin, end)}\nexport { AudioMeter };`, {}, {
+    document: new EventTarget(),
     useRef: () => ({ current: { querySelectorAll: () => bars } }),
     connectPlaybackAnalyser: () => ({
       analyser: { fftSize: 1024, frequencyBinCount: 512, context: { sampleRate: 48000 },
@@ -494,8 +495,10 @@ test('the queue meter responds to three frequency bands and releases its tap on 
   const begin = app.indexOf('const LYRIC_METER_BANDS'), end = app.indexOf('function LyricsPanel(', begin);
   const bars = Array.from({ length: 3 }, () => ({ style: {} }));
   const clock = fakeClock();
+  const document = new EventTarget();
   let toneBin = 3, connections = 0;
   const harness = hookHarness(`${app.slice(begin, end)}\nexport { AudioMeter, QUEUE_METER_BANDS };`, {}, {
+    document,
     useRef: () => ({ current: { querySelectorAll: () => bars } }),
     connectPlaybackAnalyser: () => {
       connections++;
@@ -515,6 +518,15 @@ test('the queue meter responds to three frequency bands and releases its tap on 
     assert.deepEqual(bars.map(bar => bar.style.transform),
       bars.map((_, i) => i === index ? 'scaleY(1)' : 'scaleY(0.12)'));
   }
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(connections, 0);
+  assert.equal(clock.timers.size, 0);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  clock.advance(32);
+  assert.equal(connections, 1);
+  assert.equal(bars[2].style.transform, 'scaleY(1)');
   harness.render(harness.exports.AudioMeter, { ...props, playing: false });
   assert.equal(connections, 0);
   assert.equal(clock.timers.size, 0);
@@ -704,8 +716,12 @@ test('live wave replaces a stale capture when the window returns to the foregrou
   first.stale = true;
   document.hidden = true;
   document.dispatchEvent(new Event('visibilitychange'));
+  audio.currentTime = 6;
   clock.advance(5000);
   assert.equal(captures.length, 1);
+  assert.deepEqual(disposed, [first], 'the hidden player releases its capture immediately');
+  const fill = findNode(tree, node => node.props.className === 'player-wave-played').ref.current;
+  assert.equal(fill.style.clipPath, 'inset(0 70.000% 0 0)');
   document.hidden = false;
   document.dispatchEvent(new Event('visibilitychange'));
   window.dispatchEvent(new Event('focus'));
@@ -715,6 +731,7 @@ test('live wave replaces a stale capture when the window returns to the foregrou
   assert.equal(second.refreshCapture, true);
   assert.deepEqual(disposed, [first]);
   assert.ok(levels().every(level => level > 0));
+  assert.equal(fill.style.clipPath, 'inset(0 40.000% 0 0)');
 
   // Alt+Tab can return focus without a document visibility change.
   second.stale = true;
