@@ -1,0 +1,333 @@
+.discovery-icon {
+  display: inline-block;
+  flex: none;
+  width: var(--discovery-icon-size, var(--topbar-icon-size, 24px));
+  height: var(--discovery-icon-size, var(--topbar-icon-size, 24px));
+  background-color: currentColor;
+  mask: url("./icons8-wave-lines.png") center / contain no-repeat;
+}
+
+.discovery {
+  position: absolute;
+  inset: 0;
+  container: discovery / size;
+  overflow: clip;
+  color: var(--text);
+}
+
+.discovery-content {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  padding: 12px;
+}
+
+.discovery-track-card,
+.discovery-scene,
+.discovery-controls {
+  border-radius: var(--radius);
+  background-color: var(--player-surface);
+}
+
+.discovery-hero {
+  --wave-ink: color-mix(in oklab, var(--text) 72%, var(--accent));
+  --wave-inset: clamp(14px, 3.3cqw, 34px);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.discovery-stage {
+  display: grid;
+  grid-template-columns: minmax(0, clamp(150px, 34cqw, 360px)) minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+}
+
+.discovery-track-card,
+.discovery-scene {
+  position: relative;
+  overflow: clip;
+}
+
+.discovery-track-card {
+  --wave-title-inset: clamp(6px, 4cqh, 20px);
+  container: wave-stage / size;
+}
+
+.discovery-scene {
+  background-image: radial-gradient(ellipse at center, color-mix(in oklab, var(--accent) 5%, transparent), transparent 67%);
+}
+
+.discovery-wave {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  mask-image: linear-gradient(transparent, black 10%, black 90%, transparent);
+}
+
+.discovery-wave-title {
+  position: absolute;
+  z-index: 1;
+  inset: var(--wave-title-inset) 0 auto;
+  text-align: center;
+  font-size: calc(clamp(20px, min(12cqw, 13cqh), 36px) * var(--ui-font-scale));
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+  font-weight: 700;
+  text-shadow: 0 2px 12px rgb(0 0 0 / 0.65);
+  transform-origin: center top;
+  transform: translateY(calc(50cqh - var(--wave-title-inset) - 70%));
+  transition: transform 280ms var(--ease-out);
+}
+
+.discovery-track-card[data-active="true"] .discovery-wave-title { transform: scale(0.74); }
+
+.discovery-launch {
+  position: absolute;
+  inset: calc(50% + clamp(13px, 6cqh, 34px)) 10px auto;
+  display: flex;
+  justify-content: center;
+}
+
+.discovery-wave-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 13px;
+  border: 0;
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--wave-ink) 13%, var(--player-surface));
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out);
+}
+
+.discovery-wave-action:disabled { opacity: 0.68; cursor: default; }
+.discovery-wave-action:enabled:hover {
+  background: color-mix(in oklab, var(--wave-ink) 23%, var(--player-surface));
+}
+
+.discovery-now-playing {
+  position: absolute;
+  inset: max(24px, 16%) 10px 6px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: clamp(3px, 1.8cqh, 9px);
+  animation: discovery-now-playing-in 270ms var(--ease-out) both;
+}
+
+.discovery-cover {
+  width: min(264px, 83cqw, 65cqh, max(24px, 100cqh - 110px));
+  aspect-ratio: 1;
+  border-radius: var(--radius);
+  background-color: var(--player-surface);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.23);
+}
+
+.discovery-track {
+  max-width: min(100%, 340px);
+  min-width: 0;
+  text-align: center;
+  text-shadow: 0 2px 8px rgb(0 0 0 / 0.8);
+}
+
+.discovery-track p,
+.discovery-artist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discovery-track p { font-size: var(--fs-md); line-height: 1.18; }
+
+.discovery-artist {
+  display: block;
+  max-width: 100%;
+  margin-inline: auto;
+  border: 0;
+  background: none;
+  color: var(--wave-ink);
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.discovery-artist:hover { text-decoration: underline; }
+
+.discovery-track-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.discovery-track-action {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--player-surface);
+  color: color-mix(in oklab, var(--text) 78%, transparent);
+  cursor: pointer;
+}
+
+.discovery-track-action:enabled:hover,
+.discovery-track-action[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--accent) 20%, var(--player-surface));
+  color: var(--text);
+}
+
+.discovery-track-action:disabled { opacity: 0.45; cursor: default; }
+
+.discovery-update {
+  position: absolute;
+  z-index: 2;
+  inset: 10px auto auto 10px;
+  min-height: 27px;
+  padding: 3px 8px;
+}
+
+@keyframes discovery-now-playing-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.discovery[data-reduced="true"] :is(.discovery-wave-title, .discovery-wave-action) { transition: none; }
+.discovery[data-reduced="true"] .discovery-now-playing { animation: none; }
+
+@container wave-stage (max-height: 125px) {
+  .discovery-launch .discovery-wave-action { min-height: 25px; padding-block: 3px; }
+  .discovery-now-playing { inset-block-start: 22px; inset-block-end: 3px; }
+  .discovery-track-action { height: 21px; }
+}
+
+.discovery-motion {
+  position: absolute;
+  z-index: 1;
+  inset: 10px 10px auto auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--player-surface);
+  color: color-mix(in oklab, var(--text) 78%, transparent);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+@media (hover: hover) {
+  .discovery-motion:hover {
+    background: color-mix(in oklab, var(--text) 13%, transparent);
+  }
+}
+
+.discovery-motion:active { transform: scale(0.94); }
+
+.discovery-motion:focus-visible,
+.discovery-wave-action:focus-visible,
+.discovery-track-action:focus-visible,
+.discovery-artist:focus-visible,
+.discovery-familiarity input:focus-visible {
+  outline: 1px solid var(--focus-outline);
+  outline-offset: 3px;
+}
+
+.discovery-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(14px, 4cqw, 42px);
+  padding: clamp(8px, 2.2cqh, 16px) var(--wave-inset);
+}
+
+.discovery-mood > p,
+.discovery-control-title {
+  margin-block-end: 5px;
+  font-size: var(--fs-md);
+  line-height: 1.2;
+}
+
+.discovery-controls .settings-segmented {
+  --settings-label: color-mix(in oklch, var(--text) 80%, transparent);
+  --settings-track: var(--player-surface);
+  --settings-selected-finish: color-mix(in oklab, var(--accent) 23%, transparent);
+}
+
+.discovery-controls .settings-segment {
+  min-height: 28px;
+}
+
+.discovery-controls .settings-segment:focus-visible:not(:where([data-tab-blocked] *)) {
+  outline: 1px solid var(--focus-outline);
+  outline-offset: -1px;
+}
+
+.discovery-control-title,
+.discovery-range-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.discovery-control-title span {
+  color: var(--wave-ink);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.discovery-familiarity input {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 21px;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.discovery-familiarity input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--wave-ink) var(--wave-mix), var(--player-line) var(--wave-mix));
+}
+
+.discovery-familiarity input::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -4.5px;
+  border: 1px solid var(--text);
+  border-radius: 50%;
+  background: var(--wave-ink);
+}
+
+.discovery-range-ends {
+  color: color-mix(in oklab, var(--text) 68%, transparent);
+  font-size: var(--fs-xs);
+  line-height: 1.2;
+}
+
+@container discovery (max-width: 525px) {
+  .discovery-controls { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+
+@container discovery (400px <= width <= 525px) and (height <= 410px) {
+  .discovery-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .discovery-controls .settings-segment { padding-inline: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .discovery-motion { transition: none; }
+  .discovery-motion:active { transform: none; }
+}

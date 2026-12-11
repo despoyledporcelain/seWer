@@ -109,6 +109,7 @@ function topbar() {
   const context = { React, MiniPlayer, useLang: () => key => key, useRef: initial => ({ current: initial }),
     useState: initial => [initial, () => {}], useLayoutEffect: effect => effects.push(effect),
     createPortal: tree => tree, NavIcon: () => null, MotionIcon: () => null, SettingsNavIcon: () => null,
+    DiscoveryIcon: () => null,
     document: { getElementById: () => fakeBar },
     ResizeObserver: class {
       constructor(callback) { this.callback = callback; this.targets = []; observers.push(this); }
@@ -162,16 +163,16 @@ test('opening from the mini player follows the existing full-player navigation r
 test('mini player preference defaults to visible, preserves old preferences and participates in show all', () => {
   const defaults = app.slice(app.indexOf('const UI_HIDDEN_NONE ='), app.indexOf('function SettingsView('));
   const setter = app.match(/const setHidden = \(k, v\) => onSettings\(s => \(\{[\s\S]*?\}\)\);/)[0];
-  let settings = { volume: 0.6, uiHidden: { source: false, sort: true } };
+  let settings = { volume: 0.6, uiHidden: { sourceSwitch: true, sort: true } };
   const context = { onSettings: update => { settings = update(settings); } };
   vm.runInNewContext(`${defaults}\n${setter}\nglobalThis.hiddenOf = uiHiddenOf; globalThis.setHidden = setHidden;`, context);
   for (const old of [undefined, {}, { uiHidden: null }, settings]) {
     assert.equal(context.hiddenOf(old).miniPlayer, false);
-    assert.equal(context.hiddenOf(old).sourceSwitch, true);
+    assert.equal('sourceSwitch' in context.hiddenOf(old), false);
   }
   context.setHidden('miniPlayer', true);
   assert.equal(settings.uiHidden.miniPlayer, true);
-  assert.equal(settings.uiHidden.sourceSwitch, true);
+  assert.equal('sourceSwitch' in settings.uiHidden, false);
   assert.equal('sort' in settings.uiHidden, false);
   // Another control may write before the mini player's next render.
   context.setHidden('history', true);
@@ -192,15 +193,22 @@ test('appearance switch is wired to persisted UI preferences with Russian and En
   }
 });
 
-test('titlebar hides the source by default and omits the selected tabs and party button', () => {
+test('Home sits next to Settings and opens independently of hidden titlebar controls', () => {
   const { TopBar } = topbar();
-  const options = { scAuth: {}, hideHistory: true, hidePlaylists: true, hideParty: true };
+  const destinations = [];
+  const options = { navActive: 'discovery', onNav: id => destinations.push(id),
+    hideHistory: true, hidePlaylists: true, hideParty: true };
   const tree = TopBar(options);
+  const left = find(tree, node => node.props?.className === 'topbar-left')[0];
+  const buttons = find(left, node => node.props?.label);
+  assert.deepEqual(buttons.map(node => node.props.label), ['nav_settings', 'nav_discovery']);
+  assert.equal(buttons[1].props.active, true);
+  buttons[1].props.onClick();
+  assert.deepEqual(destinations, ['discovery']);
   assert.equal(find(tree, node => node.props?.label === 'nav_local').length, 0);
   assert.equal(find(tree, node => node.props?.label === 'nav_history' || node.props?.label === 'nav_playlists').length, 0);
   assert.equal(find(tree, node => node.props?.['aria-label'] === 'nav_party').length, 0);
-  const visible = TopBar({ scAuth: {}, hideSource: false });
-  assert.equal(find(visible, node => node.props?.label === 'nav_local').length, 1);
+  const visible = TopBar({});
   assert.equal(find(visible, node => node.props?.label === 'nav_history' || node.props?.label === 'nav_playlists').length, 2);
   assert.equal(find(visible, node => node.props?.['aria-label'] === 'nav_party').length, 1);
 });

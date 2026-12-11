@@ -49,4 +49,4 @@ Get the latest installer from [GitHub Releases](https://github.com/despoyledporc
 
 ---
 
-seWer is an independent SoundCloud client. Queue and Plumpy settings icons by [Icons8](https://icons8.com).
+seWer is an independent SoundCloud client. Wave, queue and Plumpy settings icons by [Icons8](https://icons8.com).

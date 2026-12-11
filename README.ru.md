@@ -49,4 +49,4 @@
 
 ---
 
-seWer — независимый клиент SoundCloud. Значок очереди и значки Plumpy для настроек предоставлены [Icons8](https://icons8.com).
+seWer — независимый клиент SoundCloud. Значки волны, очереди и Plumpy для настроек предоставлены [Icons8](https://icons8.com).

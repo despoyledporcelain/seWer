@@ -5,6 +5,8 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
 import { createPortal, flushSync } from 'react-dom'
 import acrylicReleaseNotes from '../release-notes/v1.2.8.txt?raw'
 import { ReleaseHistory } from './release-history.jsx'
+import { Discovery, DiscoveryIcon } from './discovery.jsx'
+import { buildDiscoveryQueue, discoverySeeds } from './discovery-queue.js'
 import { motion, AnimatePresence, LayoutGroup, Reorder, useSpring, useMotionValue, useTransform } from 'framer-motion'
 import { EqContour, createEqContourModel } from './eq-contour.jsx'
 import { createSpatialEffect, SPATIAL_PRESETS, spatialPosition, spatialPresetOf, spatialSettings, updateSpatialSettings } from './spatial-audio.js'
@@ -1362,6 +1364,7 @@ function mapScTrack(t, noTitle) {
     hlsUrl: hls?.url || null,
     permalinkUrl: t.permalink_url || null,
     waveformUrl: t.waveform_url || null,
+    waveTags: [t.genre, t.tag_list].filter(Boolean).join(' '),
   };
 }
 
@@ -1759,7 +1762,17 @@ const STRINGS = {
   ru: {
     minimize:'Свернуть', close:'Закрыть',
     nav_tracks:'Треки', nav_search:'Поиск', nav_player:'Плеер', nav_playlists:'Плейлисты',
-    nav_local:'Локальная библиотека', nav_settings:'Настройки', nav_party:'слушать вместе',
+    nav_discovery:'Волна', nav_settings:'Настройки', nav_party:'слушать вместе',
+    wave_start:'Запустить волну', wave_update:'Обновить волну', wave_open:'Вернуться к волне', wave_exit:'Выйти из волны',
+    wave_loading:'Собираем волну…', wave_connect:'Подключить SoundCloud',
+    wave_seed_missing:'Включи или лайкни трек SoundCloud, чтобы запустить волну',
+    wave_error:'Не удалось запустить волну. Попробуй ещё раз',
+    wave_hide_track:'Скрыть трек из волны',
+    wave_room:'Волна доступна вне комнаты',
+    wave_mood:'Настроение', wave_mood_calm:'Спокойно', wave_mood_flow:'В потоке', wave_mood_energy:'Энергично',
+    wave_familiarity:'Знакомость', wave_new_share: value => `${value}% новых`,
+    wave_familiar:'Знакомые', wave_new:'Открытия',
+    wave_pause_motion:'Приостановить анимацию волны', wave_resume_motion:'Возобновить анимацию волны',
     show_player_sidebar:'Показать боковую панель', hide_player_sidebar:'Скрыть боковую панель',
     player_move_sidebar:'Переместить колонку треков',
     player_move_bottom_list:'Переместить ленту треков обратно вбок',
@@ -1885,8 +1898,9 @@ const STRINGS = {
     min_dur:'Мин. длительность аудиофайлов', min_dur_sub:'Файлы короче этого значения пропускаются при сканировании',
     min_dur_decrease:'Уменьшить минимальную длительность', min_dur_increase:'Увеличить минимальную длительность',
     secs:'сек',
-    version:'Версия', repository:'Репозиторий', about_emblem:'Оживить значок seWer',
+    version:'Версия', about_emblem:'Оживить значок seWer',
     repository_error:'Не удалось открыть GitHub',
+    website:'Сайт', website_error:'Не удалось открыть сайт',
     update_idle:'Обновления', update_check:'Проверить', update_checking:'Проверяем обновления…',
     update_available:'Доступно обновление', update_install:'Обновить и перезапустить',
     update_whats_new:'Что нового', update_notes_empty:'Описание изменений для этой версии не опубликовано.',
@@ -2015,7 +2029,6 @@ const STRINGS = {
     ui_radius:'Скругление', ui_radius_sub:'Углы карточек в настройках. Углы самого окна рисует система',
     card_ui:'Элементы интерфейса',
     progress_bar_style:'Стиль полосы прогресса', progress_bar_waveform:'Волна SoundCloud', progress_bar_classic:'Классическая', progress_bar_signal:'Живая волна',
-    ui_hide_source:'Переключатель источника', ui_hide_source_sub:'Иконка папки в шапке: локальные треки ↔ облако. Переключать можно и в «Библиотеке»',
     ui_hide_mini_player:'Миниплеер в шапке', ui_hide_mini_player_sub:'Обложка и управление треком вне плеера',
     ui_show_history:'История прослушивания', ui_show_playlists:'Плейлисты', ui_show_party:'Пати-режим',
     interface_font:'Шрифт интерфейса', interface_font_size:'Размер шрифта', interface_font_custom:'Свой шрифт',
@@ -2075,7 +2088,17 @@ const STRINGS = {
   en: {
     minimize:'Minimize', close:'Close',
     nav_tracks:'Tracks', nav_search:'Search', nav_player:'Player', nav_playlists:'Playlists',
-    nav_local:'Local library', nav_settings:'Settings', nav_party:'listen together',
+    nav_discovery:'Wave', nav_settings:'Settings', nav_party:'listen together',
+    wave_start:'Start Wave', wave_update:'Refresh Wave', wave_open:'Return to Wave', wave_exit:'Leave Wave',
+    wave_loading:'Building your Wave…', wave_connect:'Connect SoundCloud',
+    wave_seed_missing:'Play or like a SoundCloud track to start your Wave',
+    wave_error:'Couldn’t start your Wave. Try again',
+    wave_hide_track:'Hide track from Wave',
+    wave_room:'Wave is available outside listening rooms',
+    wave_mood:'Mood', wave_mood_calm:'Calm', wave_mood_flow:'In the zone', wave_mood_energy:'Energetic',
+    wave_familiarity:'Familiarity', wave_new_share: value => `${value}% new`,
+    wave_familiar:'Familiar', wave_new:'Discoveries',
+    wave_pause_motion:'Pause wave animation', wave_resume_motion:'Resume wave animation',
     show_player_sidebar:'Show sidebar', hide_player_sidebar:'Hide sidebar',
     player_move_sidebar:'Move the track sidebar',
     player_move_bottom_list:'Move the track strip back to the side',
@@ -2190,8 +2213,9 @@ const STRINGS = {
     min_dur:'Min. audio file duration', min_dur_sub:'Files shorter than this are skipped when scanning',
     min_dur_decrease:'Decrease minimum duration', min_dur_increase:'Increase minimum duration',
     secs:'sec',
-    version:'Version', repository:'Repository', about_emblem:'Animate the seWer icon',
+    version:'Version', about_emblem:'Animate the seWer icon',
     repository_error:'Could not open GitHub',
+    website:'Website', website_error:'Could not open the website',
     update_idle:'Updates', update_check:'Check for updates', update_checking:'Checking for updates…',
     update_available:'Update available', update_install:'Update and restart',
     update_whats_new:'What’s new', update_notes_empty:'Release notes are unavailable for this version.',
@@ -2317,7 +2341,6 @@ const STRINGS = {
     ui_radius:'Corner radius', ui_radius_sub:'Corners of the settings cards. The window corners are drawn by the system',
     card_ui:'Interface elements',
     progress_bar_style:'Progress bar style', progress_bar_waveform:'SoundCloud waveform', progress_bar_classic:'Classic', progress_bar_signal:'Live wave',
-    ui_hide_source:'Source switch', ui_hide_source_sub:'Folder icon in the titlebar: local tracks ↔ cloud. You can also switch it in Library',
     ui_hide_mini_player:'Titlebar mini player', ui_hide_mini_player_sub:'Artwork and playback controls outside the player',
     ui_show_history:'Listening history', ui_show_playlists:'Playlists', ui_show_party:'Listening party',
     interface_font:'Interface font', interface_font_size:'Font size', interface_font_custom:'Custom font',
@@ -3798,7 +3821,7 @@ function PlayBtn({ isPlaying, onToggle, trackKey = null, disabled = false, title
 /* ── NavIcon ─────────────────────────────────────────────────────────────── */
 function NavIcon({ icon, label, active, onClick, noActiveBg=false }) {
   return (
-    <button type="button" className="topbar-nav-button" onClick={onClick} aria-label={label}
+    <button type="button" className="topbar-nav-button" onClick={onClick} aria-label={label} aria-current={active ? 'page' : undefined}
       data-active={active} data-active-fill={active && !noActiveBg}>
       <span className="topbar-nav-icon" aria-hidden="true">{icon}</span>
     </button>
@@ -6742,11 +6765,11 @@ function HeroClone({ hero, exiting, reverse = false, portalTarget = document.bod
 }
 
 /* ── TopBar ──────────────────────────────────────────────────────────────── */
-/* навигация в тайтлбаре: слева настройки→source-тумблер→миниплеер, по центру
+/* навигация в тайтлбаре: слева настройки→главная→миниплеер, по центру
    (абсолютно на окно) сегмент Плейлисты|Треки|Плеер|Поиск с горизонтальным
    пиллом, справа комнаты и collapse библиотеки (только в плеере). рендерится порталами в
    #topbar-slot и #titlebar (тайтлбар — статический html вне react-root) */
-function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPlayer, scAuth, sourceMode, onToggleSource, hideSource = true, hideMiniPlayer,
+function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPlayer, hideMiniPlayer,
   hideHistory, hidePlaylists, hideParty,
   track, hasTrack, isPlaying, onPrev, onTogglePlayback, onNext, partyOpen, partyActive, onToggleParty, partyTriggerRef, partyLocked }) {
   const t = useLang();
@@ -6759,7 +6782,6 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
     { id:"search",  label:t('nav_search'),  icon: navIcon('search')  },
     { id:"history", label:t('nav_history'), icon:navIcon('history') },
   ];
-  const folderIcon = navIcon('source-folder');
 
   const navRefs = useRef({});
   const navWrapRef = useRef(null);
@@ -6828,11 +6850,10 @@ function TopBar({ navActive, onNav, libCollapsed, librarySide, onToggleLib, inPl
               <NavIcon label={t('nav_settings')} active={navActive==='settings'} onClick={()=>onNav('settings')}
                 icon={<SettingsNavIcon name="system"/>}/>
             </div>
-            {scAuth && !hideSource && (
-              <div className="topbar-box">
-                <NavIcon label={t('nav_local')} active={sourceMode==='local'} onClick={onToggleSource} icon={folderIcon}/>
-              </div>
-            )}
+            <div className="topbar-box">
+              <NavIcon label={t('nav_discovery')} active={navActive==='discovery'} onClick={()=>onNav('discovery')}
+                icon={<DiscoveryIcon/>}/>
+            </div>
             <MiniPlayer visible={showMiniPlayer} track={track} isPlaying={isPlaying} transportLocked={partyLocked}
               onPrev={onPrev} onToggle={onTogglePlayback} onNext={onNext} onOpen={()=>onNav('library')}
               labels={{ player:t('mini_player'), previous:t('playback_previous'), next:t('playback_next'),
@@ -7787,13 +7808,9 @@ function WhatsNewDialog({ version, notes, onDismiss, onTry, tryLabel }) {
 /* ── что можно спрятать в интерфейсе ──────────────────────────────────────────
    Оформление → «Элементы интерфейса». Один объект вместо отдельных полей
    настроек: все ключи читаются одним смыслом («этот кусок скрыт»), и
-   «вернуть всё» получается одной записью.
-
-   Новый ключ sourceSwitch отделяет явно сохранённый выбор от старого
-   значения source, которое по умолчанию показывало кнопку. */
-const UI_HIDDEN_NONE = { sourceSwitch:false, miniPlayer:false, history:false, playlists:false, party:false };
+   «вернуть всё» получается одной записью. */
+const UI_HIDDEN_NONE = { miniPlayer:false, history:false, playlists:false, party:false };
 const uiHiddenOf = s => ({
-  sourceSwitch:s?.uiHidden?.sourceSwitch !== false,
   miniPlayer:s?.uiHidden?.miniPlayer === true,
   history:s?.uiHidden?.history === true,
   playlists:s?.uiHidden?.playlists === true,
@@ -7802,7 +7819,7 @@ const uiHiddenOf = s => ({
 const playerLayoutOf = settings => settings.playerLayout === 'v1' ? 'v1' : 'v2';
 const fxPlacementOf = settings => settings.fxPlacement === 'window' ? 'window' : 'sidebar';
 
-function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFolder, onClearCoversCache, onClearLikesCache, appAccent, coverAccent, scAuth, scSessionExpired, scLogin, onScLogin, onScLogout, onOpenRepository, sec, setSec, discordStatus, winAccent, appUpdate, crossfadeFocus = 0, acrylicFocus = 0, currentTrack }) {
+function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFolder, onClearCoversCache, onClearLikesCache, appAccent, coverAccent, scAuth, scSessionExpired, scLogin, onScLogin, onScLogout, onOpenRepository, onOpenWebsite, sec, setSec, discordStatus, winAccent, appUpdate, crossfadeFocus = 0, acrylicFocus = 0, currentTrack }) {
   const t = useLang();
   const lang = useLangCode();
   const reduced = useReducedMotion();
@@ -7956,10 +7973,6 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
             </div>
           </div>
         )}
-        {/* Источник библиотеки. Раньше переключался только иконкой папки в
-            шапке — а её можно спрятать (Оформление → Элементы интерфейса), и
-            тогда переключение осталось бы без единой ручки в интерфейсе.
-            Здесь же оно и по смыслу: облако — это про аккаунт. */}
         <Disclosure open={!!scAuth}>
           <Row label={t('source_label')} sub={t('source_sub')}>
             <Segmented id="segSource" value={settings.sourceMode === 'sc' ? 'sc' : 'local'}
@@ -8440,9 +8453,6 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
         <Row label={t('auto_hide_topbar')}>
           <Switch on={settings.autoHideTopbar !== false} onChange={v => set('autoHideTopbar', v)} label={t('auto_hide_topbar')}/>
         </Row>
-        <Row label={t('ui_hide_source')} sub={t('ui_hide_source_sub')}>
-          <Switch on={!uiHidden.sourceSwitch} onChange={v => setHidden('sourceSwitch', !v)} label={t('ui_hide_source')}/>
-        </Row>
         <Row label={t('ui_hide_mini_player')} sub={t('ui_hide_mini_player_sub')}>
           <Switch on={!uiHidden.miniPlayer} onChange={v => setHidden('miniPlayer', !v)} label={t('ui_hide_mini_player')}/>
         </Row>
@@ -8567,28 +8577,29 @@ function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFold
       <Card>
         <div className="settings-about-header">
           <AboutEmblem label={t('about_emblem')} reduced={reduced}/>
-          <div>
+          <div className="settings-about-copy">
             <h2 className="settings-about-name">seWer</h2>
             <div className="settings-about-version" style={{ color: SN.mid }}>
               {t('version')} {appUpdate.currentVersion ?? '—'}
             </div>
           </div>
+          <div className="settings-about-links">
+            <Btn onClick={onOpenWebsite}>{t('website')}</Btn>
+            <Btn onClick={onOpenRepository}>GitHub</Btn>
+          </div>
         </div>
         {appUpdate.enabled && (
-          <Row wrap label={<span role="status">{t(`update_${updateStatus}`)}{updateStatus === 'available' && ` · ${availableVersion}`}</span>}>
+          <Row wrap last label={<span role="status">{t(`update_${updateStatus}`)}{updateStatus === 'available' && ` · ${availableVersion}`}</span>}>
             <button type="button" className="settings-action" data-tone="accent" disabled={updateBusy}
               onClick={availableVersion ? appUpdate.install : () => appUpdate.checkNow(true)}>
               {t(availableVersion ? 'update_install' : 'update_check')}
             </button>
           </Row>
         )}
-        <Row label={t('repository')} last>
-          <Btn onClick={onOpenRepository}>GitHub</Btn>
-        </Row>
       </Card>
-      <Card title={t('update_history')}>
+      <Card>
         <ReleaseHistory currentVersion={appUpdate.currentVersion} language={settings.language || 'RU'}
-          installedLabel={t('update_installed_version')}/>
+          title={t('update_history')} installedLabel={t('update_installed_version')} reduced={reduced}/>
       </Card>
     </>),
   };
@@ -11344,6 +11355,7 @@ function App() {
   const [trackMenu,     setTrackMenu]     = useState(null);
   const [dlTrack,       setDlTrack]       = useState(null);   /* трек в диалоге скачивания */
   const [stationActive, setStationActive] = useState(null);
+  const [discoveryLoading, setDiscoveryLoading] = useState(false);
   /* плейлисты: список во вкладке + активный (паттерн станции) + редактор */
   const [playlistActive, setPlaylistActive] = useState(null);
   const [playlists, setPlaylists]               = useState(null);
@@ -11495,6 +11507,7 @@ function App() {
   const searchRef         = useRef('');
   const searchQueueRef    = useRef(null);
   const stationRequestRef = useRef(null);
+  const discoveryRequestRef = useRef(null);
   const queueEndRequestRef = useRef(null);
   const scPlaybackOriginRef = useRef(null);
   const localPlaybackQueueRef = useRef(null);
@@ -11623,8 +11636,8 @@ function App() {
      читает refs намеренно, чтобы не тащить себя в deps обработчика
      mouseup, — поэтому это отдельная переменная, а не эта */
   const hasTrack = !!pendingPlayerTrack || !!scPlayingTrack || (trackIdx >= 0 && !!tracks[trackIdx]);
-  const lyricsInPlayer = inlineLyrics && lyricsOpen && hasTrack;
   const fullPlayerCover = settings.playerCoverMode === 'full' && hasTrack;
+  const lyricsInPlayer = inlineLyrics && lyricsOpen && hasTrack;
   const clearPendingPlayerTrack = id => setPendingPlayerTrack(current =>
     current && String(current.id) === String(id) ? null : current);
 
@@ -12793,6 +12806,10 @@ function App() {
       rememberLocalQueue([]);
     } else {
       scPlaybackOriginRef.current = null;
+      if (discoveryRequestRef.current && stationRequestRef.current === discoveryRequestRef.current) {
+        stationRequestRef.current = null;
+      }
+      if (stationActive?.wave) setStationActive(null);
       if (stationQueueRef.current) stationQueueRef.current = [];
       else if (playlistQueueRef.current) playlistQueueRef.current = [];
       else searchQueueRef.current = [];
@@ -13018,7 +13035,7 @@ function App() {
       if (next) {
         if (shuffle ? shuffleStateRef.current.left() <= 3 : next.index >= list.length - 3) loadMorePlaybackSource();
         playSourceTrack(next);
-      } else if ((ended === true || settingsRef.current.queueAutoplay) && !skippingUnavailable && !trackSwitchingRef.current) {
+      } else if ((ended === true || settingsRef.current.queueAutoplay || stationActive?.wave) && !skippingUnavailable && !trackSwitchingRef.current) {
         const request = { id:scReqRef.current, audio:audioRef.current };
         const pending = queueEndRequestRef.current;
         if (pending?.id === request.id && pending.audio === request.audio) return;
@@ -13030,6 +13047,9 @@ function App() {
             handleNextRef.current?.(false);
           } else {
             if (ended || request.audio?.ended) setIsPlaying(false);
+            if (stationActive?.wave && stationQueueRef.current?.length && !autoplayStationRef.current) {
+              return handleStartDiscovery(stationActive.wave, { continueFrom:cloud, seen:stationActive.seen });
+            }
             if (settingsRef.current.queueAutoplay) return handleStartStation(cloud, true, ended);
           }
         }).catch(() => {}).finally(() => {
@@ -13482,7 +13502,6 @@ function App() {
     window.electronAPI.scSaveLikesCache([]).catch(() => {});
     setSettings(s => ({ ...s, soundcloudAuth: null, sourceMode: 'local' }));
   }, []);
-  const handleToggleSource = useCallback(() => setSettings(s => ({ ...s, sourceMode: s.sourceMode === 'sc' ? 'local' : 'sc' })), []);
   const sourceMode = (settings.soundcloudAuth && settings.sourceMode === 'sc') ? 'sc' : 'local';
   const queuePanelSource = track.path ? 'local' : scPlayingTrack ? 'sc' : sourceMode;
   const queueHasEntries = partyActive ? !!partyState.room.suggestions?.length
@@ -15258,6 +15277,109 @@ function App() {
     return !currentlyFollowing;
   }, [t]);
 
+  const loadRelatedTracks = async (seed, auth) => {
+    const res = await window.electronAPI.scFetch(
+      `https://api-v2.soundcloud.com/stations/soundcloud:track-stations:${seed.id}/tracks?limit=50`,
+      auth.token, auth.clientId
+    );
+    const items = Array.isArray(res?.data?.collection) ? res.data.collection : [];
+    return [...new Map(items.filter(item => item?.id != null).map(raw => {
+      const item = mapScTrack(raw, STRINGS[langRef.current]?.no_title ?? 'Без названия');
+      return [item.id, item];
+    })).values()];
+  };
+
+  async function handleStartDiscovery(wave, { continueFrom, seen } = {}) {
+    const auth = scAuthRef.current;
+    const roomBusy = () => partyClientRef.current?.active || partyClientRef.current?.request;
+    if (!auth || roomBusy() || !isScSessionCurrent(auth)
+      || (discoveryRequestRef.current && discoveryRequestRef.current === stationRequestRef.current)) return;
+    const current = scPlayingTrackRef.current;
+    const likes = scTracksRef.current;
+    const history = cleanListeningHistory(settingsRef.current.listeningHistory)
+      .filter(entry => entry.source === 'sc').map(entry => entry.track);
+    const seeds = discoverySeeds(continueFrom || current, likes, history);
+    const seed = seeds[0];
+    if (!seed) { showToast(t('wave_seed_missing')); return; }
+    const request = { playback:scReqRef.current };
+    stationRequestRef.current = discoveryRequestRef.current = request;
+    setDiscoveryLoading(true);
+    const ownsRequest = () => stationRequestRef.current === request && isScSessionCurrent(auth) && !roomBusy();
+    const exclude = new Set([...(seen ?? []), ...(settingsRef.current.waveHiddenTracks ?? [])]);
+    if (current) exclude.add(String(current.id));
+    try {
+      const feeds = await Promise.all(seeds.map(track => loadRelatedTracks(track, auth).catch(() => [])));
+      if (!ownsRequest() || scReqRef.current !== request.playback) return;
+      const related = [];
+      const feedLength = Math.max(...feeds.map(feed => feed.length));
+      for (let i = 0; i < feedLength; i++) {
+        for (const feed of feeds) if (feed[i]) related.push(feed[i]);
+      }
+      const queue = buildDiscoveryQueue({ related, likes, history, current, ...wave, exclude });
+      if (!queue.length) {
+        if (!continueFrom) showToast(t('wave_error'));
+        return;
+      }
+
+      const commit = list => {
+        queueRunRef.current = null;
+        if (xfadeRef.current || xfadePrimeRef.current) abortCrossfade();
+        autoplayStationRef.current = false;
+        stationQueueRef.current = list;
+        playlistQueueRef.current = searchQueueRef.current = scPlaybackOriginRef.current = null;
+        setPlaylistActive(null);
+        const used = new Set([...exclude, ...list.map(item => String(item.id))]);
+        setStationActive({ origTrack:seed, tracks:list, wave, seen:used });
+        if (shuffleOnRef.current) shuffleStateRef.current.start(list, list[0].id);
+      };
+      // Only replace the source queue when the next track can be opened.
+      // Try a few alternatives if SoundCloud lists an unplayable track.
+      for (let attempt = 0; attempt < Math.min(3, queue.length); attempt++) {
+        let failed = false;
+        const opening = handleScTrackClick(queue[attempt], -1, true, 0, 1, {
+          pending: ownsRequest,
+          start: () => commit(queue.slice(attempt)),
+          fail: () => { failed = true; },
+          resume: () => {},
+        });
+        const playback = scReqRef.current;
+        await opening;
+        if (!failed || !ownsRequest() || scReqRef.current !== playback) return;
+        exclude.add(String(queue[attempt].id));
+      }
+      showToast(t('wave_error'));
+    } catch {
+      if (ownsRequest()) showToast(t('wave_error'));
+    } finally {
+      // An automatic station or a newer Wave can supersede this request.
+      if (discoveryRequestRef.current === request) {
+        discoveryRequestRef.current = null;
+        setDiscoveryLoading(false);
+      }
+    }
+  }
+
+  function handleHideDiscoveryTrack(track) {
+    const current = scPlayingTrackRef.current;
+    if (!stationActive?.wave || !current || current.id !== track.id || trackSwitchingRef.current
+      || partyClientRef.current?.active || partyClientRef.current?.request) return;
+    const id = String(current.id);
+    const next = upcomingSourceTracks(current)[0];
+    setSettings(previous => ({
+      ...previous,
+      waveHiddenTracks: [...new Set([...(previous.waveHiddenTracks ?? []), id])],
+    }));
+    const tracks = (stationQueueRef.current ?? []).filter(item => String(item.id) !== id);
+    stationQueueRef.current = tracks;
+    setStationActive(previous => previous?.wave ? { ...previous, tracks } : previous);
+    if (next && String(next.track.id) !== id) {
+      playSourceTrack(next);
+    } else {
+      setIsPlaying(false);
+      void handleStartDiscovery(stationActive.wave, { continueFrom:current, seen:stationActive.seen });
+    }
+  }
+
   const handleStartStation = useCallback(async (track, autoplay = false, requireEnded = true) => {
     const auth = scAuthRef.current;
     if (!auth || !track?.id) { showToast(t('station_err')); return; }
@@ -15269,10 +15391,7 @@ function App() {
     const cur = scPlayingTrackRef.current;
     const keepCurrent = !!cur && cur.id === track.id;
     try {
-      const res = await window.electronAPI.scFetch(
-        `https://api-v2.soundcloud.com/stations/soundcloud:track-stations:${track.id}/tracks?limit=50`,
-        auth.token, auth.clientId
-      );
+      const mapped = await loadRelatedTracks(track, auth);
       if (stationRequestRef.current !== request || scReqRef.current !== request.playback
         || scAuthRef.current?.token !== request.auth.token || partyClientRef.current?.active || partyClientRef.current?.request) return;
       if (autoplay) {
@@ -15282,12 +15401,7 @@ function App() {
           return;
         }
       }
-      const items = res?.data?.collection || [];
-      if (items.length === 0) { showToast(t('station_err')); return; }
-      const mapped = [...new Map(items.map(it => {
-        const item = mapScTrack(it, STRINGS[langRef.current]?.no_title ?? 'Без названия');
-        return [item.id, item];
-      })).values()];
+      if (mapped.length === 0) { showToast(t('station_err')); return; }
       /* играющий трек обязан быть в очереди станции: следующий берётся по
          его позиции в списке. api обычно отдаёт сид первым, но не обещает —
          если его нет, ставим сами в начало */
@@ -15320,6 +15434,9 @@ function App() {
   }, [t]);
 
   const handleExitStation = useCallback(() => {
+    if (discoveryRequestRef.current && stationRequestRef.current === discoveryRequestRef.current) {
+      stationRequestRef.current = null;
+    }
     if (!autoplayStationRef.current) stationQueueRef.current = null;
     setStationActive(null);
   }, []);
@@ -15814,7 +15931,7 @@ function App() {
         setHomeVisible(true);
         setView('home');
         if (scrollTarget !== null) smoothScroll(scrollEl, scrollTarget, 520);
-      } else if (view === 'settings' || view === 'search' || view === 'history' || view === 'artist' || view === 'playlists' || view === 'playlistEditor') {
+      } else if (view !== 'home') {
         setHomeVisible(true);
         setView('home');
       } else if (view === 'home') {
@@ -15822,6 +15939,10 @@ function App() {
         const el = homeScrollRef.current;
         if (el) smoothScroll(el, 0, 420);
       }
+    } else if (id === 'discovery') {
+      setHomeVisible(false);
+      setPlayerVisible(false);
+      setView('discovery');
     } else if (id === 'search') {
       if (view === 'home') setHomeVisible(false);
       if (view === 'player') setPlayerVisible(false);
@@ -15868,7 +15989,7 @@ function App() {
     } else if (view === 'settings') {
       setPlayerVisible(true);
       setView('player');
-    } else if (view === 'search' || view === 'history') {
+    } else if (view === 'search' || view === 'history' || view === 'discovery') {
       setPlayerVisible(true);
       setView('player');
     } else if (view === 'artist') {
@@ -16083,10 +16204,7 @@ function App() {
   /* какие записи истории «наши». чужие (about:blank, служебные) трогать
      нельзя — иначе «назад» уводил бы в никуда */
   const HISTORY_TAG = 'sewer';
-  /* ⚠️ храним ТОЛЬКО факт «home или player». трек сюда намеренно не кладём:
-     состояние плеера и так живёт в react, а копия id в истории дала бы
-     второй источник правды — при расхождении «вперёд» возвращал бы на
-     карточку трека, которого уже нет в сетке */
+  /* История хранит только экран. Текущий трек остаётся в состоянии плеера. */
   const pushView = (v) => {
     try {
       history.pushState({ [HISTORY_TAG]: 1, view: v }, '');
@@ -16110,20 +16228,18 @@ function App() {
       if (!st || !st[HISTORY_TAG]) return;
       if (st.view === 'player' && viewRef.current !== 'player') onPop.current?.('player');
       else if (st.view === 'home' && viewRef.current !== 'home') onPop.current?.('home');
+      else if (st.view === 'discovery' && viewRef.current !== 'discovery') onPop.current?.('discovery');
     };
     window.addEventListener('popstate', handler);
     return () => window.removeEventListener('popstate', handler);
   }, []);
 
-  /* обработчик popstate. ведёт себя ровно как нажатие соответствующей
-     кнопки UI: handleNav('home') уносит обложку на карточку, handleNav
-     любого другого раздела возвращает в плеер */
+  /* popstate использует те же переходы, что и кнопки шапки. */
   onPop.current = (target) => {
     /* запоминаем, В КАКОЙ view нас должны были привести — и идём туда же,
        куда вёл бы клик по кнопке UI */
     popTargetRef.current = target;
-    if (target === 'home') handleNavRef.current?.('home');
-    else handleNavRef.current?.('library');
+    handleNavRef.current?.(target === 'player' ? 'library' : target);
   };
 
   /* ⚠️ ЗАПИСЫВАТЬ ИСТОРИЮ НАДО ЗДЕСЬ, а не внутри handleNav/selectTrack:
@@ -16153,7 +16269,7 @@ function App() {
     if (popTargetRef.current === view) { popTargetRef.current = null; return; }
     popTargetRef.current = null;
 
-    if (view !== 'home' && view !== 'player') return;   /* остальные разделы в историю не пишем */
+    if (view !== 'home' && view !== 'player' && view !== 'discovery') return;
     pushView(view);
   }, [view]);
 
@@ -16176,10 +16292,9 @@ function App() {
           setLibCollapsed(!sidebarCollapsed);
           setFxOpen(false);
         }}
-        inPlayer={view==='player'} scAuth={settings.soundcloudAuth||null}
+        inPlayer={view==='player'}
         track={playerDisplayTrack} hasTrack={hasTrack} isPlaying={isPlaying} onPrev={handlePrev} onNext={handleNext}
         onTogglePlayback={togglePlayback}
-        sourceMode={sourceMode} onToggleSource={handleToggleSource} hideSource={uiHidden.sourceSwitch}
         hideHistory={uiHidden.history} hidePlaylists={uiHidden.playlists} hideParty={uiHidden.party}
         hideMiniPlayer={uiHidden.miniPlayer} partyOpen={externalOpen.party || (partyOpen && view === 'player')} partyActive={partyActive} partyLocked={partyLocked}
         onToggleParty={toggleParty} partyTriggerRef={partyTriggerRef}/>
@@ -16199,6 +16314,21 @@ function App() {
            библиотеку и на панель громкости. */
         overflow:'clip visible',
       }}>
+
+        <Discovery visible={view==='discovery'} reduced={reduced} t={t} accent={appAccent}
+          Segment={Segmented} Artwork={AlbumArt}
+          wave={auth && !partyActive && scPlayingTrack
+            && (pendingPlayerTrack || discoveryLoading || !settings.waveHiddenTracks?.includes(String(scPlayingTrack.id)))
+            ? stationActive?.wave : null}
+          track={scPlayingTrack} loading={discoveryLoading} connected={!!auth && scError !== 'expired'}
+          liked={!!scPlayingTrack && likedIds.has(scPlayingTrack.id)} trackPending={!!pendingPlayerTrack}
+          onLike={handleLike} onHide={handleHideDiscoveryTrack}
+          roomLocked={partyActive || partyState.busy} onStart={handleStartDiscovery}
+          onConnect={() => { setSettingsSec('account'); handleNav('settings'); }}
+          onArtist={name => handleOpenArtist(!scPlayingTrack.uploaderUsername
+            || name.toLowerCase() === scPlayingTrack.uploaderUsername.toLowerCase()
+            ? { id:scPlayingTrack.artistId, username:name, avatarUrl:scPlayingTrack.artistAvatarUrl }
+            : { username:name })}/>
 
         {(
           <div ref={homeScrollRef} className="scroll-thin scroll-home" style={{
@@ -16596,7 +16726,23 @@ function App() {
           <div className="queue-library-layer" data-queue-active={!queueOpen} data-queue-instant={queueInstant}
             inert={queueOpen ? '' : undefined} aria-hidden={queueOpen || undefined}>
           <AnimatePresence initial={false} mode="wait">
-          {stationActive ? (
+          {stationActive?.wave ? (
+            <div className="player-library-context" key="wave-chip">
+              <div className="player-wave-context">
+                <button type="button" className="player-wave-context-link" aria-label={t('wave_open')} title={t('wave_open')}
+                  onClick={() => handleNav('discovery')}>
+                  <DiscoveryIcon size={18}/>
+                  <span>{t('nav_discovery')}</span>
+                  <MotionIcon name="party/arrow" size={15}/>
+                </button>
+                {!libraryBelow && <QueueToggle compact buttonRef={queueToggleRef} hasEntries={queueHasEntries} onClick={toggleQueue} t={t}/>}
+                <button type="button" className="player-wave-context-exit" onClick={handleExitStation}
+                  aria-label={t('wave_exit')} title={t('wave_exit')}>
+                  <MotionIcon name="topbar/window-close" size={15}/>
+                </button>
+              </div>
+            </div>
+          ) : stationActive ? (
             <motion.div key="station-chip" data-motion-spatial=""
               className="player-library-context"
               initial={{ opacity: 0, y: -10, scale: 0.97 }}
@@ -16860,6 +17006,7 @@ function App() {
         )}
 
         <SettingsView settings={settings} onSettings={setSettings}
+          onOpenWebsite={() => window.electronAPI.openWebsite().catch(() => showToast(t('website_error')))}
           onOpenRepository={() => window.electronAPI.openRepository().catch(() => showToast(t('repository_error')))} visible={view==='settings'} onScanTracks={handleScanTracks} onClearFolder={handleClearFolder} onClearCoversCache={handleClearCoversCache} onClearLikesCache={handleClearLikesCache} appAccent={appAccent} coverAccent={accentRGB} winAccent={winAccent} appUpdate={appUpdate} scAuth={settings.soundcloudAuth||null} scSessionExpired={scError === 'expired'} scLogin={scLogin} onScLogin={handleScLogin} onScLogout={handleScLogout} sec={settingsSec} setSec={setSettingsSec} discordStatus={discordStatus} crossfadeFocus={crossfadeFocus} acrylicFocus={acrylicFocus} currentTrack={track}/>
         <ListeningHistory visible={view==='history'} entries={listeningHistory} localTracks={tracks} cloudTracks={scTracks} auth={auth}
           coverRevision={coversGenerationRef.current}

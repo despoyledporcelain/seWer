@@ -143,6 +143,38 @@
 }
 .player-library-context { padding:10px 10px 8px; flex-shrink:0; }
 .player-library-panel[data-side="bottom"] .player-library-context { padding:2px 8px 0; }
+.player-wave-context {
+  display:flex;
+  align-items:center;
+  gap:4px;
+  padding:4px;
+  border-radius:var(--radius);
+  background:var(--player-surface);
+}
+.player-wave-context-link, .player-wave-context-exit {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:0 6px;
+  min-height:30px;
+  border:0;
+  border-radius:8px;
+  background:transparent;
+  color:var(--text);
+  font:inherit;
+  font-size:var(--fs-sm);
+  cursor:pointer;
+  transition:background-color 140ms var(--ease-out);
+}
+.player-wave-context-link { flex:1; min-width:0; text-align:start; }
+.player-wave-context-link > span:nth-child(2) { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.player-wave-context-link .discovery-icon { color:var(--accent); }
+.player-wave-context-exit { color:var(--player-muted); }
+:is(.player-wave-context-link,.player-wave-context-exit):hover { background:var(--player-surface); }
+:is(.player-wave-context-link,.player-wave-context-exit):focus-visible {
+  outline:1px solid var(--focus-outline);
+  outline-offset:-1px;
+}
 .player-library-panel[data-side="bottom"] .player-library-toolbar { display:none; }
 .player-library-tools {
   display:flex;

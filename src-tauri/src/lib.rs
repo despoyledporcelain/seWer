@@ -316,6 +316,7 @@ pub fn run() {
                 win_minimize,
                 win_close,
                 open_repository,
+                open_website,
                 set_external_panel,
                 set_external_panels_visibility,
                 dialog_select_folder,
@@ -534,6 +535,17 @@ fn win_minimize(app: AppHandle) {
 
 #[tauri::command(rename = "open-repository")]
 fn open_repository() -> Result<(), String> {
+    open_browser(windows::core::w!("https://github.com/despoyledporcelain/seWer"))
+        .map_err(|()| "Could not open the repository".into())
+}
+
+#[tauri::command(rename = "open-website")]
+fn open_website() -> Result<(), String> {
+    open_browser(windows::core::w!("https://sewer-player.vercel.app/"))
+        .map_err(|()| "Could not open the website".into())
+}
+
+fn open_browser(url: windows::core::PCWSTR) -> Result<(), ()> {
     use windows::{
         core::{w, PCWSTR},
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
@@ -543,14 +555,14 @@ fn open_repository() -> Result<(), String> {
         ShellExecuteW(
             None,
             w!("open"),
-            w!("https://github.com/despoyledporcelain/seWer"),
+            url,
             PCWSTR::null(),
             PCWSTR::null(),
             SW_SHOWNORMAL,
         )
     };
     if result.0 as isize <= 32 {
-        return Err("Could not open the repository".into());
+        return Err(());
     }
     Ok(())
 }

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as crossfade from '../src/crossfade.js';
 import { Shuffle } from '../src/shuffle.js';
+import { buildDiscoveryQueue, discoverySeeds } from '../src/discovery-queue.js';
 import { fakeClock } from './motion-harness.mjs';
 
 const { crossfadeSettings, cleanCrossfadeSettings, crossfadeGains, crossfadeDuration,
@@ -194,6 +195,7 @@ function transport({ local = true, tracks = trackList(local), settings = {}, sta
     volumeRef: ref(0.8), trackRef: ref(tracks[0]), scPlayingTrackRef: ref(local ? null : tracks[0]),
     scTracksRef: ref(local ? [] : tracks), localTracksRef: ref(local ? tracks : []),
     filteredRef: ref(tracks), filteredScRef: ref(tracks), searchRef: ref(''),
+    stationActive:null, discoveryRequestRef:ref(null), stationRequestRef:ref(null),
     stationQueueRef: ref(null), playlistQueueRef: ref(null), searchQueueRef: ref(null),
     shuffleOnRef: ref(false), repeatRef: ref('off'), scAuthRef: ref({ token: 'token' }),
     audioRef: ref(current), deckBRef: ref(standby), deckBHlsRef: ref(null), hlsRef: ref(null), deckLoadRef: ref(null),
@@ -321,6 +323,93 @@ test('an exhausted search waits for its next page before requesting an autoplay 
   await flush();
   assert.deepEqual(station, [[current.id, true]]);
   assert.equal(ctx.queueEndRequestRef.current, null);
+});
+
+test('Wave mixes related tracks without replaying the seed or recent listens', () => {
+  const [current, like, heard, newTrack] = trackList(false);
+  const energetic = { id:5, waveTags:'techno energetic' };
+  const hidden = { id:6 };
+  const unrelatedLike = { id:7 };
+  const args = { related:[current, newTrack, heard, energetic, like, newTrack, hidden],
+    likes:[current, like, unrelatedLike], current, history:[heard], mood:'energy', exclude:new Set(['6']) };
+  assert.deepEqual(buildDiscoveryQueue({ ...args, familiarity:50 }).map(track => track.id), [5, 2, 4]);
+  assert.deepEqual(buildDiscoveryQueue({ ...args, familiarity:0 }).map(track => track.id), [2]);
+  assert.deepEqual(buildDiscoveryQueue({ ...args, familiarity:100 }).map(track => track.id), [5, 4]);
+  assert.deepEqual(buildDiscoveryQueue({ ...args, related:[current, heard], familiarity:50 }), [heard]);
+  assert.deepEqual(discoverySeeds(current, [current], [heard]), [current, heard]);
+});
+
+test('Wave keeps the current queue until a candidate opens and leaves navigation alone', async () => {
+  const begin = app.indexOf('  async function handleStartDiscovery(');
+  const end = app.indexOf('  const handleStartStation', begin);
+  const [current, first, second] = trackList(false);
+  const auth = { token:'token' };
+  const oldQueue = [current];
+  const opened = [], loading = [];
+  const context = {
+    scAuthRef:ref(auth), isScSessionCurrent:value => value === auth, partyClientRef:ref(null),
+    stationRequestRef:ref(null), discoveryRequestRef:ref(null), scReqRef:ref(0),
+    scPlayingTrackRef:ref(current), scTracksRef:ref([]), settingsRef:ref({}),
+    cleanListeningHistory:() => [], t:key => key, showToast:message => assert.fail(message),
+    loadRelatedTracks:async () => [current, first, second], buildDiscoveryQueue, discoverySeeds, audioRef:ref({}),
+    setDiscoveryLoading:value => loading.push(value), queueRunRef:ref(null), xfadeRef:ref(null), xfadePrimeRef:ref(null),
+    autoplayStationRef:ref(false), stationQueueRef:ref(oldQueue), playlistQueueRef:ref(null), searchQueueRef:ref(null),
+    scPlaybackOriginRef:ref(null), setPlaylistActive:() => {}, shuffleOnRef:ref(false),
+    setStationActive:value => { context.station = value; },
+    handleScTrackClick:async (track, idx, auto, count, direction, selection) => {
+      context.scReqRef.current++;
+      opened.push(track.id);
+      assert.equal(context.stationQueueRef.current, oldQueue);
+      assert.equal(selection.pending(), true);
+      if (track === first) selection.fail();
+      else selection.start();
+    },
+  };
+  vm.runInNewContext(app.slice(begin,end) + '\nglobalThis.start = handleStartDiscovery;', context);
+  const wave = { mood:'flow', familiarity:100 };
+  await context.start(wave);
+  assert.deepEqual(opened, [first.id, second.id]);
+  assert.deepEqual(loading, [true, false]);
+  assert.deepEqual(context.stationQueueRef.current, [second]);
+  assert.equal(context.station.wave, wave);
+});
+
+test('an active Wave can refill when autoplay is disabled', async () => {
+  const ctx = transport({ local:false });
+  const wave = { mood:'calm', familiarity:50 };
+  const seen = new Set([String(ctx.tracks[0].id)]);
+  const calls = [];
+  Object.assign(ctx, {
+    repeat:'off', scReqRef:ref(0), queueEndRequestRef:ref(null), scPlaybackOriginRef:ref(null),
+    stationActive:{ wave, seen }, autoplayStationRef:ref(false), partyCanControl:() => true,
+    handleStartDiscovery:(options, continuation) => calls.push([options, continuation.continueFrom, continuation.seen]),
+  });
+  ctx.stationQueueRef.current = [ctx.tracks[0]];
+  ctx.audioRef.current.ended = true;
+  ctx.engine.handleNext(true);
+  await flush();
+  assert.deepEqual(calls, [[wave, ctx.tracks[0], seen]]);
+});
+
+test('hiding a Wave track saves the exclusion and skips within the Wave', () => {
+  const start = app.indexOf('  function handleHideDiscoveryTrack(');
+  const end = app.indexOf('  const handleStartStation', start);
+  const [current, next] = trackList(false);
+  const step = { track:next };
+  let settings = { waveHiddenTracks:['9'] };
+  const context = {
+    stationActive:{ wave:{}, tracks:[current, next] },
+    scPlayingTrackRef:ref(current), trackSwitchingRef:ref(false), partyClientRef:ref(null),
+    stationQueueRef:ref([current, next]), upcomingSourceTracks:() => [step],
+    setSettings:update => { settings = update(settings); },
+    setStationActive:update => { context.stationActive = update(context.stationActive); },
+    playSourceTrack:item => { context.played = item; },
+  };
+  vm.runInNewContext(app.slice(start,end) + '\nglobalThis.hideTrack = handleHideDiscoveryTrack;', context);
+  context.hideTrack(current);
+  assert.deepEqual(Array.from(settings.waveHiddenTracks), ['9', String(current.id)]);
+  assert.deepEqual(context.stationQueueRef.current, [next]);
+  assert.equal(context.played, step);
 });
 
 test('queued local tracks take priority and crossfade returns to the original list position', async () => {

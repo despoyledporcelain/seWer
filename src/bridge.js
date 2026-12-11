@@ -74,6 +74,7 @@ window.electronAPI = {
   close: () => invoke('win-close'),
   startWindowDrag: () => getCurrentWindow().startDragging().catch(error => log(`[window] startDragging: ${error}`)),
   openRepository: () => invoke('open-repository'),
+  openWebsite: () => invoke('open-website'),
   onWindowMoving: cb => on('window-moving', cb),
   setExternalPanel: (kind, open, english) => invoke('set-external-panel', { kind, open, english }),
   setExternalPanelsVisibility: (visible, kinds) => invoke('set-external-panels-visibility', { visible, kinds }),

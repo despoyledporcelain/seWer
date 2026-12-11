@@ -2,6 +2,7 @@ import { isFineHover } from './motion-lifecycle.js';
 import { subscribeReducedMotion } from './motion-preference.js';
 
 const REVEAL_EDGE = 10;
+const NEAR_CONTROL_MARGIN = 14;
 const HIDE_DELAY = 800;
 const REVEAL_TIMING = { duration:360, easing:'ease-in-out' };
 const MAGNIFY_RADIUS = 88;
@@ -16,6 +17,7 @@ export function bindTopbarDock(bar, { autoHide = true } = {}) {
   const listeners = new AbortController();
   const options = { passive:true, capture:true, signal:listeners.signal };
   let hideTimer = null;
+  let pointerKeepsOpen = false;
   let scaledButtons = [];
   let animations = [];
   const visual = bar.firstElementChild;
@@ -82,7 +84,7 @@ export function bindTopbarDock(bar, { autoHide = true } = {}) {
   }
 
   function hideSoon() {
-    if (!autoHide || hideTimer !== null || bar.hasAttribute('data-topbar-hidden')) return;
+    if (!autoHide || pointerKeepsOpen || hideTimer !== null || bar.hasAttribute('data-topbar-hidden')) return;
     hideTimer = window.setTimeout(() => {
       hideTimer = null;
       if (panelMoving()) { hideSoon(); return; }
@@ -104,9 +106,11 @@ export function bindTopbarDock(bar, { autoHide = true } = {}) {
     const insideBar = bar.contains(event.target);
     const overControl = !insideBar && !!event.target?.closest?.(CONTENT_CONTROLS);
     const hidden = bar.hasAttribute('data-topbar-hidden');
-    const near = event.clientY <= (hidden ? REVEAL_EDGE : bar.offsetHeight);
-    if (event.buttons || overControl || panelMoving()) cancelHide();
-    else if (near || insideBar) reveal();
+    const overBarArea = !hidden && (insideBar || event.clientY <= bar.offsetHeight);
+    const closeControl = !hidden && overControl && event.clientY <= bar.offsetHeight + NEAR_CONTROL_MARGIN;
+    pointerKeepsOpen = overBarArea || closeControl || !!event.buttons;
+    if (pointerKeepsOpen || panelMoving()) cancelHide();
+    else if (hidden && event.clientY <= REVEAL_EDGE && !overControl) reveal();
     else hideSoon();
 
     if (!insideBar || !isFineHover(event, window.matchMedia.bind(window)) ||
@@ -129,6 +133,7 @@ export function bindTopbarDock(bar, { autoHide = true } = {}) {
   }
 
   function leave() {
+    pointerKeepsOpen = false;
     resetMagnification();
     hideSoon();
   }
@@ -142,7 +147,14 @@ export function bindTopbarDock(bar, { autoHide = true } = {}) {
   document.addEventListener('pointerover', updatePointer, options);
   document.addEventListener('pointerdown', updatePointer, options);
   document.addEventListener('pointerup', updatePointer, options);
-  document.addEventListener('pointerout', event => { if (!event.relatedTarget) leave(); }, options);
+  document.addEventListener('pointerout', event => {
+    if (event.relatedTarget) return;
+    // The WebView can report a null target when entering the native drag region.
+    if (event.clientX > 0 && event.clientX < window.innerWidth && event.clientY > 0 &&
+      event.clientY <= bar.offsetHeight && !bar.hasAttribute('data-topbar-hidden')) {
+      updatePointer(event);
+    } else leave();
+  }, options);
   marker?.addEventListener('pointerenter', reveal, options);
   window.addEventListener('blur', leave, options);
   window.addEventListener('sewer:startup-finished', showAfterStartup, options);

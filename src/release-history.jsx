@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import archive from '../release-notes/archive.json';
+import { Disclosure, DisclosureLayout } from './disclosure.jsx';
 
 const releaseFiles = import.meta.glob('../release-notes/v*.txt', { eager:true, query:'?raw', import:'default' });
 const releases = { ...archive };
@@ -31,32 +32,48 @@ function formatNotes(notes) {
   return blocks;
 }
 
-export function ReleaseHistory({ currentVersion, language, installedLabel }) {
+export function ReleaseHistory({ currentVersion, language, title, installedLabel, reduced }) {
+  const [expanded, setExpanded] = useState(false);
+  const [selectedTag, setSelectedTag] = useState(null);
   const installed = currentVersion?.replace(/^v/, '');
   return (
-    <div className="settings-release-history">
-      {history.map(([tag, notes]) => {
-        const isCurrent = tag.slice(1) === installed;
-        const blocks = formatNotes(notes[language] || notes.RU);
-        return (
-          <details key={tag} name="sewer-release-history">
-            <summary>
-              <span className="settings-release-version">{tag}</span>
-              {isCurrent && <span className="settings-release-installed">{installedLabel}</span>}
-              <span className="settings-release-chevron" aria-hidden="true"/>
-            </summary>
-            <div className="settings-release-body">
-              {blocks.map((block, index) => {
-                if (block.kind === 'heading') return <h3 key={index}>{block.text}</h3>;
-                if (block.kind === 'list') return <ul key={index}>
-                  {block.items.map((item, position) => <li key={position}>{item}</li>)}
-                </ul>;
-                return <p key={index}>{block.text}</p>;
-              })}
-            </div>
-          </details>
-        );
-      })}
-    </div>
+    <DisclosureLayout reduced={reduced} motionKey={expanded ? selectedTag : false}>
+      <h2 className="settings-release-heading">
+        <button type="button" className="settings-release-toggle" aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}>
+          {title}
+          <span className="settings-release-chevron" aria-hidden="true"/>
+        </button>
+      </h2>
+      <Disclosure open={expanded}>
+        <div className="settings-release-history">
+          {history.map(([tag, notes]) => {
+            const isCurrent = tag.slice(1) === installed;
+            const selected = tag === selectedTag;
+            return (
+              <div className="settings-release-entry" key={tag} data-selected={selected}>
+                <button type="button" className="settings-release-toggle" aria-expanded={selected}
+                  onClick={() => setSelectedTag(selected ? null : tag)}>
+                  <span className="settings-release-version">{tag}</span>
+                  {isCurrent && <span className="settings-release-installed">{installedLabel}</span>}
+                  <span className="settings-release-chevron" aria-hidden="true"/>
+                </button>
+                <Disclosure open={selected}>
+                  <div className="settings-release-body">
+                    {formatNotes(notes[language] || notes.RU).map((block, index) => {
+                      if (block.kind === 'heading') return <h3 key={index}>{block.text}</h3>;
+                      if (block.kind === 'list') return <ul key={index}>
+                        {block.items.map((item, position) => <li key={position}>{item}</li>)}
+                      </ul>;
+                      return <p key={index}>{block.text}</p>;
+                    })}
+                  </div>
+                </Disclosure>
+              </div>
+            );
+          })}
+        </div>
+      </Disclosure>
+    </DisclosureLayout>
   );
 }

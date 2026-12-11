@@ -10,7 +10,7 @@ const splashScript = readFileSync(new URL('../public/startup-splash.js', import.
 
 test('the titlebar reveals near its edge and magnifies icons by pointer distance', () => {
   const clock = fakeClock();
-  const window = Object.assign(new EventTarget(), clock, { matchMedia: () => ({ matches:true }) });
+  const window = Object.assign(new EventTarget(), clock, { innerWidth:900, matchMedia: () => ({ matches:true }) });
   let reduced = false;
   let overControl = false;
   let pointerY = 0;
@@ -96,14 +96,21 @@ test('the titlebar reveals near its edge and magnifies icons by pointer distance
   clock.advance(400);
   assert.ok(!attrs.has('data-topbar-hidden'));
   overControl = false;
+  document.dispatchEvent(Object.assign(new Event('pointerout'), {
+    relatedTarget:null, clientX:450, clientY:25, pointerType:'mouse', buttons:0,
+  }));
+  clock.advance(800);
+  assert.ok(!attrs.has('data-topbar-hidden'), 'empty native drag area keeps the titlebar open');
+  overControl = true;
   pointer(59, 100);
   clock.advance(800);
-  assert.ok(attrs.has('data-topbar-hidden'));
+  assert.ok(attrs.has('data-topbar-hidden'), 'a distant control does not delay hiding');
   unbind();
   assert.ok(!attrs.has('data-topbar-hidden'));
   assert.equal(clock.timers.size, 0);
 
   const unbindPinned = bindTopbarDock(bar, { autoHide:false });
+  overControl = false;
   pointer(59, 100);
   window.dispatchEvent(new Event('blur'));
   window.dispatchEvent(new Event('sewer:startup-finished'));

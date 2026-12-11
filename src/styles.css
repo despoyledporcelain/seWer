@@ -1889,6 +1889,7 @@
 
 .settings-about-header {
   display:flex;
+  flex-wrap:wrap;
   align-items:center;
   gap:20px;
   padding:22px 18px 16px;
@@ -1906,32 +1907,48 @@
   font-size:var(--fs-sm);
   font-variant-numeric:tabular-nums;
 }
+.settings-about-copy { min-width:0; }
+.settings-about-links {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  margin-inline-start:auto;
+}
+.settings-release-heading {
+  margin:0;
+  padding:4px 10px;
+  font-size:var(--fs-lg);
+  font-weight:600;
+}
 .settings-release-history {
   display:grid;
   gap:4px;
   padding:0 10px 10px;
 }
-.settings-release-history details {
+.settings-release-entry {
   min-width:0;
   border-radius:calc(var(--radius, 12px) * .75);
 }
-.settings-release-history details[open] {
+.settings-release-entry[data-selected="true"] {
   background:var(--settings-control-base);
 }
-.settings-release-history summary {
+.settings-release-toggle {
   display:flex;
   align-items:center;
   gap:10px;
+  width:100%;
   min-height:40px;
   padding:8px 12px;
-  border-radius:inherit;
+  border:0;
+  border-radius:calc(var(--radius, 12px) * .75);
+  background:none;
+  font:inherit;
+  text-align:start;
   color:var(--text);
   cursor:pointer;
-  list-style:none;
 }
-.settings-release-history summary::-webkit-details-marker { display:none; }
-.settings-release-history summary:hover { background:var(--settings-control-hover); }
-.settings-release-history summary:focus-visible { outline:1px solid currentColor; outline-offset:-2px; }
+.settings-release-toggle:hover { background:var(--settings-control-hover); }
+.settings-release-toggle:focus-visible { outline:1px solid currentColor; outline-offset:-2px; }
 .settings-release-version { font-size:var(--fs-sm); font-weight:600; font-variant-numeric:tabular-nums; }
 .settings-release-installed {
   color:color-mix(in oklab, var(--text) 66%, transparent);
@@ -1947,8 +1964,10 @@
   border-width:0 1px 1px 0;
   opacity:.65;
   transform:rotate(45deg);
+  transition:transform 180ms var(--ease-out);
 }
-.settings-release-history details[open] .settings-release-chevron { transform:rotate(225deg); }
+.settings-release-toggle[aria-expanded="true"] .settings-release-chevron { transform:rotate(225deg); }
+:root[data-reduced-motion] .settings-release-chevron { transition:none; }
 .settings-release-body {
   display:grid;
   gap:8px;
