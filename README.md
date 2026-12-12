@@ -12,6 +12,7 @@
     <a href="README.ru.md">Русский</a>
   </p>
   <img src="docs/sewer-teaser.gif" width="100%" alt="Animated preview of the seWer music player">
+  <p><a href="https://github.com/despoyledporcelain/seWer/issues/1">Watch the seWer video review (with sound)</a></p>
 </div>
 
 ## Start with a track

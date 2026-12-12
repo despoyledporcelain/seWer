@@ -12,6 +12,7 @@
     <a href="README.md">English</a>
   </p>
   <img src="docs/sewer-teaser.gif" width="100%" alt="Анимированное превью плеера seWer">
+  <p><a href="https://github.com/despoyledporcelain/seWer/issues/1">Смотреть видеообзор seWer со звуком</a></p>
 </div>
 
 ## С чего начать
