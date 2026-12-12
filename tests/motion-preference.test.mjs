@@ -11,6 +11,7 @@ import { sharedCoverFlightFrames } from '../src/shared/motion/party-player-motio
 import { hookHarness, animationElement, fakeClock, findNode } from './motion-harness.mjs';
 
 const albumArt = readFileSync(new URL('../src/shared/tracks/album-art.jsx', import.meta.url), 'utf8');
+const geometry = readFileSync(new URL('../src/features/lyrics/lyrics-geometry.js', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const scroll = readFileSync(new URL('../src/shared/motion/scroll.js', import.meta.url), 'utf8');
@@ -842,8 +843,8 @@ test('the same artwork host is attached to its slot before and after flights', (
 });
 
 test('fullscreen lyrics aligns the title and artist separately, including a reversed flight', () => {
-  const anchorStart = app.indexOf('function lyricsMetadataAnchor(');
-  const anchorEnd = app.indexOf('function lyricsFlightSource(', anchorStart);
+  const anchorStart = geometry.indexOf('function lyricsMetadataAnchor(');
+  const anchorEnd = geometry.indexOf('function lyricsFlightSource(', anchorStart);
   const effectStart = app.lastIndexOf('  useLayoutEffect(() => {', app.indexOf('const source = fullscreenFlightStart?.metaSource'));
   const deps = '}, [fullscreenFlightStart, reduced, playerInfoRef]);';
   const effectEnd = app.indexOf(deps, effectStart) + deps.length;
@@ -857,7 +858,7 @@ test('fullscreen lyrics aligns the title and artist separately, including a reve
   const compactArtist = node(500, 140, 20), compactTitle = node(500, 165, 42);
   full.querySelector = selector => selector.includes('artist') ? artist : title;
   compact.querySelector = selector => selector.includes('artist') ? compactArtist : compactTitle;
-  const source = `${app.slice(anchorStart, anchorEnd)}
+  const source = `${geometry.slice(anchorStart, anchorEnd)}
     export { lyricsMetadataAnchor };
     export function Setup(fullscreenFlightStart, reduced, playerInfoRef) { ${app.slice(effectStart, effectEnd)} }`;
   const harness = hookHarness(source, {}, {
@@ -989,8 +990,9 @@ test('F opens a visible synced lyric, closes fullscreen and forwards the externa
 });
 
 test('closing after manual scrolling anchors the flight to a visible lyric', () => {
-  const begin = app.indexOf('function lyricsFlightSource(');
-  const end = app.indexOf('const playbackCaptureTaps', begin);
+  const begin = geometry.indexOf('function lyricsFlightSource(');
+  const end = geometry.lastIndexOf('export {');
+  assert.ok(begin >= 0 && end > begin);
   const lineAt = (top, bottom) => ({
     rect: { top, bottom, height:bottom - top },
     getBoundingClientRect() { return this.rect; },
@@ -1000,7 +1002,7 @@ test('closing after manual scrolling anchors the flight to a visible lyric', () 
   layer.setAttribute = () => {};
   const list = { style:{ width:'100px' }, scrollTop:90, cloneNode:() => layer,
     getBoundingClientRect:() => ({ left:50, width:100, height:120, top:80, bottom:200 }) };
-  const harness = hookHarness(`${app.slice(begin, end)}\nexport { lyricsFlightSource };`, {}, {
+  const harness = hookHarness(`${geometry.slice(begin, end)}\nexport { lyricsFlightSource };`, {}, {
     lyricOpeningWordRect: line => line?.rect,
     getComputedStyle: () => ({ getPropertyValue:() => '0px', fontSize:'16px' }),
   });
