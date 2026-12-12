@@ -6,7 +6,7 @@ import { cleanLyricsPresentation, isLyricsFullscreenShortcut } from '../src/feat
 import { prepareLyricWords, lyricWordProgress } from '../src/features/lyrics/lyrics-words.js';
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
-const lyrics = app.slice(app.indexOf('function cleanTrackName('), app.indexOf('/* ── кеш текста'));
+const lyrics = app.slice(app.indexOf('function cleanTrackName('), app.indexOf('/* ── live accent'));
 
 function lyricsLookup(handleRequest = () => { throw new Error('Unexpected request'); }) {
   return runInNewContext(lyrics + '\n({ trackQueries, lyricsMatch, fetchLrclib, fetchGenius })', {
@@ -128,7 +128,7 @@ test('a provider with an incomplete search reports failure instead of a miss', a
 
 function sourceSearch(fetchLrclib, fetchGenius) {
   const start = app.indexOf('async function fetchLyrics(');
-  const end = app.indexOf('/* ── кеш текста', start);
+  const end = app.indexOf('/* ── live accent', start);
   return runInNewContext(app.slice(start, end) + '\n({ fetchLyrics, lyricsSourceStatus })', {
     LYRICS_BUDGET_MS:500, setTimeout, clearTimeout, fetchLrclib, fetchGenius,
     trackQueries:() => [{ artist:'Artist', title:'Title' }],
