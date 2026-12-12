@@ -15,6 +15,10 @@ const geometry = readFileSync(new URL('../src/features/lyrics/lyrics-geometry.js
 const menuSource = readFileSync(new URL('../src/features/library/track-context-menu.jsx', import.meta.url), 'utf8');
 const downloadSource = readFileSync(new URL('../src/features/downloads/download-dialog.jsx', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
+const progressStart = app.indexOf('function ProgressBar(');
+const progressEnd = app.indexOf('\n}', progressStart);
+assert.ok(progressStart > 0 && progressEnd > progressStart);
+const progressSource = app.slice(progressStart, progressEnd + 2);
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const scroll = readFileSync(new URL('../src/shared/motion/scroll.js', import.meta.url), 'utf8');
 const preference = readFileSync(new URL('../src/shared/motion/use-motion-preference.js', import.meta.url), 'utf8');
@@ -390,10 +394,9 @@ test('starting the player with no SoundCloud track renders without a waveform', 
 });
 
 test('track waveform entrance follows the player reveal and both color layers restart together', () => {
-  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('\n}', begin) + 2;
   const clock = fakeClock();
   let reduced = false;
-  const harness = hookHarness(`${app.slice(begin, end)}\nexport { ProgressBar };`, {}, {
+  const harness = hookHarness(`${progressSource}\nexport { ProgressBar };`, {}, {
     useReducedMotion: () => reduced, fmt: String,
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     requestAnimationFrame: fn => clock.setTimeout(fn, 16), cancelAnimationFrame: clock.clearTimeout,
@@ -425,10 +428,8 @@ test('track waveform entrance follows the player reveal and both color layers re
 });
 
 test('progress clips the track waveform at the decoder position and keeps seeking available', () => {
-  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('\n}', begin) + 2;
-  assert.ok(begin > 0 && end > begin);
   const clock = fakeClock(), seeks = [];
-  const harness = hookHarness(`${app.slice(begin, end)}\nexport { ProgressBar };`, {}, {
+  const harness = hookHarness(`${progressSource}\nexport { ProgressBar };`, {}, {
     useReducedMotion: () => true, isFineHover: event => isFineHover(event, () => ({ matches: true })),
     fmt: String, requestAnimationFrame: fn => clock.setTimeout(fn, 16), cancelAnimationFrame: clock.clearTimeout,
     document: { addEventListener() {}, removeEventListener() {} },
@@ -550,11 +551,10 @@ function mountLiveMeter(tree) {
 }
 
 test('live wave reads the active audio and keeps seeking usable with reduced motion', () => {
-  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('\n}', begin) + 2;
   const clock = fakeClock();
   const connected = [], released = [];
   let reduced = true;
-  const harness = hookHarness(`${app.slice(begin, end)}\nexport { ProgressBar };`, {}, {
+  const harness = hookHarness(`${progressSource}\nexport { ProgressBar };`, {}, {
     useReducedMotion: () => reduced, fmt: String,
     requestAnimationFrame: fn => clock.setTimeout(() => fn(clock.now), 16), cancelAnimationFrame: clock.clearTimeout,
     document: new EventTarget(), window: new EventTarget(),
@@ -648,7 +648,6 @@ test('live wave reads the active audio and keeps seeking usable with reduced mot
 });
 
 test('live wave replaces a stale capture when the window returns to the foreground', () => {
-  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('\n}', begin) + 2;
   const clock = fakeClock();
   const document = new EventTarget(), window = new EventTarget();
   const captures = [], disposed = [];
@@ -662,7 +661,7 @@ test('live wave replaces a stale capture when the window returns to the foregrou
   let resizeTrack;
   document.hidden = false;
   const audio = { currentTime: 1, duration: 10, readyState: 2 };
-  const harness = hookHarness(`${app.slice(begin, end)}\nexport { ProgressBar };`, {}, {
+  const harness = hookHarness(`${progressSource}\nexport { ProgressBar };`, {}, {
     useReducedMotion: () => false, fmt: String, document, window,
     requestAnimationFrame: fn => clock.setTimeout(() => fn(clock.now), 16), cancelAnimationFrame: clock.clearTimeout,
     ResizeObserver: class {
