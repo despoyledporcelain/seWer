@@ -6,6 +6,10 @@ import { createPortal, flushSync } from 'react-dom'
 import { RECENT_MAX, loadRecent, saveRecent } from './features/search/recent-searches.js'
 import { STRINGS } from './shared/i18n/strings.js'
 import { LangContext, useLang, useLangCode } from './shared/i18n/language.js'
+import { clampNum } from './shared/numbers.js'
+import { cleanDiscordSettings } from './shell/discord-settings.js'
+import { UI_HIDDEN_NONE, uiHiddenOf, playerLayoutOf, fxPlacementOf, HIDE_DIVIDERS } from './shared/ui/layout-settings.js'
+import { AppUpdateDialog, WhatsNewDialog } from './features/updates/update-dialogs.jsx'
 import { ReleaseHistory } from './features/updates/release-history.jsx'
 import { Discovery, DiscoveryIcon } from './features/discovery/discovery.jsx'
 import { buildDiscoveryQueue, discoverySeeds } from './features/discovery/discovery-queue.js'
@@ -115,7 +119,6 @@ const ACCENT_PRESETS = {
    строкой. Поэтому конвертации живут здесь, модулем, а не внутри
    компонента настроек: ими пользуются и пикер, и пресеты, и экспорт. */
 
-const clampNum = (v, a, b) => (v < a ? a : v > b ? b : v);
 const windowEffectOf = value => ['mica', 'acrylic', 'hyperglass'].includes(value) ? value : 'off';
 const acrylicValue = (value, min, max, fallback) =>
   Number.isFinite(value) ? clampNum(value, min, max) : fallback;
@@ -411,19 +414,6 @@ const LYRICS_SOURCE_IDS = LYRICS_SOURCES.map(s => s.id);
 function cleanLyricsSources(arr) {
   if (!Array.isArray(arr)) return LYRICS_SOURCE_IDS.slice();
   return [...new Set(arr.filter(id => LYRICS_SOURCE_IDS.includes(id)))];
-}
-
-/* значения RPC-настроек. мусор из settings.json (или значения из будущей
-   версии) раньше уезжали в main как есть: 'Progress' не совпадал ни с одним
-   чипом в ui и в main проваливался в ветку 'elapsed' молча, без ошибки */
-const DISCORD_TS    = ['progress', 'elapsed', 'none'];
-const DISCORD_PAUSE = ['show', 'hide'];
-function cleanDiscordSettings(s) {
-  s.discordRpc        = s.discordRpc   !== false;
-  s.discordCover      = s.discordCover !== false;
-  s.discordTimestamp  = DISCORD_TS.includes(s.discordTimestamp)    ? s.discordTimestamp    : 'progress';
-  s.discordPause      = DISCORD_PAUSE.includes(s.discordPause)     ? s.discordPause        : 'show';
-  return s;
 }
 
 /* Локальные переименования sc-треков. мусор из старого/битого settings.json
@@ -7089,86 +7079,10 @@ function LyricsSettings({ settings, onSettings }) {
   </>);
 }
 
-function AppUpdateDialog({ version, status, onInstall, onDismiss }) {
-  const t = useLang();
-  const dialogRef = useRef(null);
-  const titleId = useId();
-  const versionId = useId();
-  const busy = status === 'downloading' || status === 'installing';
-  const message = busy || status === 'installFailed' ? t(`update_${status}`) : t('update_dialog_restart');
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-
-  return (
-    <dialog ref={dialogRef} className="app-update-dialog" aria-labelledby={titleId} aria-describedby={versionId}
-      onKeyDown={e => e.stopPropagation()}
-      onCancel={e => { e.preventDefault(); if (!busy) onDismiss(); }}>
-      <div className="app-update-heading">
-        <span className="app-update-symbol" aria-hidden="true">↑</span>
-        <div>
-          <h2 id={titleId}>{t('update_available')}</h2>
-          <p id={versionId}>seWer {version}</p>
-        </div>
-      </div>
-      <p className="app-update-message" role="status">{message}</p>
-      {busy && <progress aria-label={message}/>}
-      <div className="app-update-actions">
-        <button type="button" disabled={busy} onClick={onDismiss}>{t('update_later')}</button>
-        <button type="button" disabled={busy} className="app-update-primary" onClick={onInstall}>
-          {t('update_dialog_install')}
-        </button>
-      </div>
-    </dialog>
-  );
-}
-
 const STUDIO_V2_RELEASE = '1.2.5';
 const ACRYLIC_RELEASE = '1.2.8';
 
-function WhatsNewDialog({ version, notes, onDismiss, onTry, tryLabel }) {
-  const t = useLang();
-  const dialogRef = useRef(null);
-  const titleId = useId();
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  return (
-    <dialog ref={dialogRef} className="app-update-dialog" aria-labelledby={titleId}
-      onKeyDown={event => event.stopPropagation()}
-      onCancel={event => { event.preventDefault(); onDismiss(); }}>
-      <div className="app-update-heading">
-        <div><h2 id={titleId}>{t('update_whats_new')}</h2><p>seWer {version}</p></div>
-      </div>
-      <div className="app-update-message app-release-notes" tabIndex={0}>{notes || t('update_notes_empty')}</div>
-      <div className="app-update-actions">
-        <button type="button" className={onTry ? undefined : 'app-update-primary'} onClick={onDismiss}>{t('close')}</button>
-        {onTry && <button type="button" className="app-update-primary" onClick={onTry}>{tryLabel}</button>}
-      </div>
-    </dialog>
-  );
-}
-
 /* ── SettingsView ─────────────────────────────────────────────────────────── */
-/* ── что можно спрятать в интерфейсе ──────────────────────────────────────────
-   Оформление → «Элементы интерфейса». Один объект вместо отдельных полей
-   настроек: все ключи читаются одним смыслом («этот кусок скрыт»), и
-   «вернуть всё» получается одной записью. */
-const UI_HIDDEN_NONE = { miniPlayer:false, history:false, playlists:false, party:false };
-const uiHiddenOf = s => ({
-  miniPlayer:s?.uiHidden?.miniPlayer === true,
-  history:s?.uiHidden?.history === true,
-  playlists:s?.uiHidden?.playlists === true,
-  party:s?.uiHidden?.party === true,
-});
-const playerLayoutOf = settings => settings.playerLayout === 'v1' ? 'v1' : 'v2';
-const fxPlacementOf = settings => settings.fxPlacement === 'window' ? 'window' : 'sidebar';
-
 function SettingsView({ settings, onSettings, visible, onScanTracks, onClearFolder, onClearCoversCache, onClearLikesCache, appAccent, coverAccent, scAuth, scSessionExpired, scLogin, onScLogin, onScLogout, onOpenRepository, onOpenWebsite, sec, setSec, discordStatus, winAccent, appUpdate, crossfadeFocus = 0, acrylicFocus = 0, currentTrack }) {
   const t = useLang();
   const lang = useLangCode();
@@ -10535,15 +10449,6 @@ const ArtistView = React.forwardRef(function ArtistView({ artist, visible, onClo
    на всё приложение. Поля те же, что нужны потребителям: пустой путь — по
    нему эффект смены трека сбрасывает src вместо попытки грузить файл */
 const BLANK_TRACK = { id: 0, title: '', artist: '', duration: 0, color: '#333' };
-
-/* Разделители между пунктами и треками: тумблер «Отключить разделители»
-   удалён по просьбе, поведение осталось включённым (разделителей нет).
-
-   Именно константа, а не чтение настройки: ключ `hideDividers` остался бы в
-   `%APPDATA%\sewer-tauri\settings.json` у всех, кто успел его получить, и
-   `...saved` в загрузке настроек вернул бы `false` — разделители появились бы
-   сами. Единственное место, где это можно перевернуть обратно. */
-const HIDE_DIVIDERS = true;
 
 function App() {
   const reduced = useReducedMotion();

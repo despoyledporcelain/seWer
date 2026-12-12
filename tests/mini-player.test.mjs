@@ -1,3 +1,4 @@
+import { UI_HIDDEN_NONE, uiHiddenOf } from '../src/shared/ui/layout-settings.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -162,11 +163,10 @@ test('opening from the mini player follows the existing full-player navigation r
 });
 
 test('mini player preference defaults to visible, preserves old preferences and participates in show all', () => {
-  const defaults = app.slice(app.indexOf('const UI_HIDDEN_NONE ='), app.indexOf('function SettingsView('));
   const setter = app.match(/const setHidden = \(k, v\) => onSettings\(s => \(\{[\s\S]*?\}\)\);/)[0];
   let settings = { volume: 0.6, uiHidden: { sourceSwitch: true, sort: true } };
-  const context = { onSettings: update => { settings = update(settings); } };
-  vm.runInNewContext(`${defaults}\n${setter}\nglobalThis.hiddenOf = uiHiddenOf; globalThis.setHidden = setHidden;`, context);
+  const context = { UI_HIDDEN_NONE, uiHiddenOf, onSettings: update => { settings = update(settings); } };
+  vm.runInNewContext(`${setter}\nglobalThis.hiddenOf = uiHiddenOf; globalThis.setHidden = setHidden;`, context);
   for (const old of [undefined, {}, { uiHidden: null }, settings]) {
     assert.equal(context.hiddenOf(old).miniPlayer, false);
     assert.equal('sourceSwitch' in context.hiddenOf(old), false);
