@@ -278,11 +278,9 @@ test('disclosures animate their first opening after the content was hidden', () 
 
 test('active chips have their own stationary fills, never shared layout projections', () => {
   const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
-  const start = app.indexOf('function SelectionFill(');
-  const end = app.indexOf('function Segmented(', start);
-  const component = transformSync(`${app.slice(start, end)}\nexport { SelectionFill };`,
-    { loader: 'jsx', format: 'cjs' }).code;
-  const context = { React, module: { exports: {} } };
+  const choices = readFileSync(new URL('../src/shared/ui/choice-controls.jsx', import.meta.url), 'utf8');
+  const component = transformSync(choices, { loader: 'jsx', format: 'cjs' }).code;
+  const context = { module: { exports: {} }, require(name) { assert.equal(name, 'react'); return React; } };
   vm.runInNewContext(component, context);
   const fill = context.module.exports.SelectionFill;
   for (const active of [false, true, false, true]) {
@@ -294,7 +292,9 @@ test('active chips have their own stationary fills, never shared layout projecti
     assert.equal(node.props.style.transform, undefined);
   }
   assert.equal(app.includes('layoutId='), false);
-  assert.equal((app.match(/<SelectionFill active=/g) || []).length, 4);
+  assert.equal(choices.includes('layoutId='), false);
+  assert.equal((app.match(/<SelectionFill active=/g) || []).length, 3);
+  assert.equal((choices.match(/<SelectionFill active=/g) || []).length, 1);
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.selection-fill \{ opacity:0; pointer-events:none; transition:opacity 140ms ease-out; \}/);
   assert.match(css, /\.selection-fill\[data-active="true"\] \{ opacity:1; \}/);
