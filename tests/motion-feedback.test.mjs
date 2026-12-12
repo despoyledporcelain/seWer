@@ -247,9 +247,10 @@ test('rapid pulse starts from rendered geometry and a stale completion cannot ca
 
 test('actual PlayBtn does not pulse on mount, repeats on tracks and keeps its transport button/press layer', () => {
   let reduced = false;
-  const begin = app.indexOf('function PlayBtn('), end = app.indexOf('/* ── NavIcon', begin);
+  const buttons = readFileSync(new URL('../src/features/player/transport-buttons.jsx', import.meta.url), 'utf8');
+  const begin = buttons.indexOf('function PlayBtn('), end = buttons.indexOf('function ShuffleBtn(', begin);
   assert.ok(begin > 0 && end > begin);
-  const harness = hookHarness(`${app.slice(begin, end)}\nexport { PlayBtn };`, {}, {
+  const harness = hookHarness(`${buttons.slice(begin, end)}\nexport { PlayBtn };`, {}, {
     motion: { button: 'button', path: 'path' }, useReducedMotion: () => reduced,
     createFeedbackMotion: lifecycle.createFeedbackMotion, isFineHover: event => event.pointerType === 'mouse',
   });

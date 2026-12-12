@@ -87,7 +87,7 @@ test('imperative hover requires a real fine mouse and transport hover uses gated
   assert.equal(isFineHover({ pointerType: 'touch' }, fine), false);
   assert.equal(isFineHover({ pointerType: 'pen' }, fine), false);
   assert.equal(isFineHover({}, fine), false);
-  const transport = app.slice(app.indexOf('function TransportButton('), app.indexOf('function PlayBtn('));
+  const transport = readFileSync(new URL('../src/features/player/transport-buttons.jsx', import.meta.url), 'utf8');
   assert.doesNotMatch(transport, /onPointerMove|useSpring/);
   assert.match(css, /@media \(hover: hover\) and \(pointer: fine\) \{\s*\.player-transport-button:where\(:enabled:hover\)/);
   assert.match(css, /\.player-transport-button\[data-reduced-motion="true"\] \.player-transport-icon \{\s*transform:none/);

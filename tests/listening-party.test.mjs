@@ -337,7 +337,7 @@ test('the pre-commit layout snapshot handles room switches, avoids hero flights 
   assert.match(app, /data-party-motion=\{!hasTrack \? 'info' : undefined\}[\s\S]*?ref=\{playerInfoRef\}/);
   assert.match(app, /data-party-motion="art"/);
   assert.match(app, /className="player-progress-layout"[\s\S]*?className="player-stage-progress"/);
-  assert.match(app, /data-party-motion="control"/);
+  assert.match(readFileSync(new URL('../src/features/player/transport-buttons.jsx', import.meta.url), 'utf8'), /data-party-motion="control"/);
 });
 
 test('with the track list closed, visible track text moves underneath the cover when lyrics fade in', () => {
