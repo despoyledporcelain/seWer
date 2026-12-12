@@ -6,12 +6,12 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { transformSync } from 'esbuild';
 import * as model from '../src/features/party/listening-party.js';
-import { snapshotPartyPlayer, animatePartyPlayer, cancelPartyPlayerMotion, sharedCoverFlightFrames, PARTY_PLAYER_EASE } from '../src/party-player-motion.js';
+import { snapshotPartyPlayer, animatePartyPlayer, cancelPartyPlayerMotion, sharedCoverFlightFrames, PARTY_PLAYER_EASE } from '../src/shared/motion/party-player-motion.js';
 
 const { initialPartyState, partyReducer, cleanPartyCode, validPartyCode, sharedPartyTrack } = model;
 const source = readFileSync(new URL('../src/features/party/listening-party.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/features/party/listening-party.css', import.meta.url), 'utf8');
-const playerCss = readFileSync(new URL('../src/player.css', import.meta.url), 'utf8');
+const playerCss = readFileSync(new URL('../src/features/player/player.css', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const jsx = transformSync(source, { loader: 'jsx', format: 'cjs' }).code;
 
@@ -257,7 +257,7 @@ test('reduced motion, keyboard toggles, missing WAAPI and removed elements skip 
 });
 
 test('the pre-commit layout snapshot handles room switches, avoids hero flights and cleans up on unmount', () => {
-  const layoutSource = transformSync(readFileSync(new URL('../src/party-player-layout.jsx', import.meta.url), 'utf8'),
+  const layoutSource = transformSync(readFileSync(new URL('../src/features/player/party-player-layout.jsx', import.meta.url), 'utf8'),
     { loader: 'jsx', format: 'cjs' }).code;
   const context = { module: { exports: {} }, require: name => name === 'react' ? React
     : name === 'framer-motion' ? { useReducedMotion: () => false }

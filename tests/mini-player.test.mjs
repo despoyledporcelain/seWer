@@ -8,7 +8,7 @@ import { transformSync } from 'esbuild';
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-const source = readFileSync(new URL('../src/mini-player.jsx', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/features/player/mini-player.jsx', import.meta.url), 'utf8');
 const context = { module: { exports: {} }, require: name => name === 'react' ? React : () => null };
 vm.runInNewContext(transformSync(source, { loader: 'jsx', format: 'cjs' }).code, context);
 const { MiniPlayer } = context.module.exports;

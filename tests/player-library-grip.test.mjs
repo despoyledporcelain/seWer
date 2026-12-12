@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fakeClock, findNode, hookHarness } from './motion-harness.mjs';
 
-const source = readFileSync(new URL('../src/player-library-shell.jsx', import.meta.url), 'utf8');
-const resizeSource = readFileSync(new URL('../src/player-sidebar-resizer.jsx', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/features/player/player-library-shell.jsx', import.meta.url), 'utf8');
+const resizeSource = readFileSync(new URL('../src/features/player/player-sidebar-resizer.jsx', import.meta.url), 'utf8');
 
 function grip(side, reduced = false, roomOpen = false, vertical = false, party = false) {
   const flights = [];
@@ -342,7 +342,7 @@ function resize(side, { reduced = false, withTransport = false } = {}) {
     const flight = { from, to, stop() {}, finish() { options.onUpdate(to); options.onComplete(); } };
     flights.push(flight);
     return flight;
-  } }, './party-player-motion.js': { PARTY_PLAYER_EASE:'ease-out' } }, {
+  } }, '../../shared/motion/party-player-motion.js': { PARTY_PLAYER_EASE:'ease-out' } }, {
     requestAnimationFrame: callback => clock.setTimeout(callback, 16), cancelAnimationFrame: clock.clearTimeout,
     setTimeout:clock.setTimeout, clearTimeout:clock.clearTimeout,
     getComputedStyle: node => node === deck

@@ -1,6 +1,6 @@
 import React from 'react';
-import { useReducedMotion } from './shared/motion/use-motion-preference.js';
-import { snapshotPartyPlayer, animatePartyPlayer, cancelPartyPlayerMotion } from './party-player-motion.js';
+import { useReducedMotion } from '../../shared/motion/use-motion-preference.js';
+import { snapshotPartyPlayer, animatePartyPlayer, cancelPartyPlayerMotion } from '../../shared/motion/party-player-motion.js';
 
 // Like DisclosureLayout, a pre-commit snapshot avoids reading the old layout
 // too late in a layout effect. The actual artwork instance is never replaced.

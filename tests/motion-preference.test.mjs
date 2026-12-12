@@ -7,7 +7,7 @@ import { sliderFraction } from '../src/shared/ui/slider.js';
 import { loadSoundCloudWaveform, makeSoundCloudWaveformPath } from '../src/soundcloud/use-soundcloud-waveform.js';
 import { lyricsListFlight } from '../src/features/lyrics/lyrics-transition.js';
 import { isLyricsFullscreenShortcut } from '../src/features/lyrics/lyrics-presentation.js';
-import { sharedCoverFlightFrames } from '../src/party-player-motion.js';
+import { sharedCoverFlightFrames } from '../src/shared/motion/party-player-motion.js';
 import { hookHarness, animationElement, fakeClock, findNode } from './motion-harness.mjs';
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
@@ -1253,7 +1253,7 @@ test('scoped CSS keeps reduced mini presses stationary, lyrics readable and hove
   assert.doesNotMatch(css, /\.mini-player-track[^{}]*:hover/);
   assert.match(readFileSync(new URL('../src/main.jsx', import.meta.url), 'utf8'), /<MotionConfig reducedMotion=\{reduced \? 'always' : 'never'\}>/);
   assert.match(readFileSync(new URL('../src/shared/ui/disclosure.jsx', import.meta.url), 'utf8'), /useReducedMotion.*from '\.\.\/motion\/use-motion-preference\.js'/);
-  assert.match(readFileSync(new URL('../src/party-player-layout.jsx', import.meta.url), 'utf8'), /useReducedMotion.*from '\.\/shared\/motion\/use-motion-preference\.js'/);
+  assert.match(readFileSync(new URL('../src/features/player/party-player-layout.jsx', import.meta.url), 'utf8'), /useReducedMotion.*from '\.\.\/\.\.\/shared\/motion\/use-motion-preference\.js'/);
 });
 
 test('only generic popup exits use the existing strong ease-out with unchanged durations and origins', () => {

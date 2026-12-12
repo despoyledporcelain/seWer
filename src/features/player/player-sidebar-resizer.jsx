@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { animate } from 'framer-motion';
-import { PARTY_PLAYER_EASE } from './party-player-motion.js';
+import { PARTY_PLAYER_EASE } from '../../shared/motion/party-player-motion.js';
 
 const PANEL_WIDTH = '--player-panel-width';
 const COLLAPSE_DISTANCE = 44;
