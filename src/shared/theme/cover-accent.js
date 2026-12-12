@@ -9,10 +9,10 @@ function extractAccentColor(url) {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     let done = false;
-    const finish = val => {
+    const finish = (val, remember = true) => {
       if (done) return;
       done = true;
-      if (cacheable) {
+      if (cacheable && remember) {
         _accentCache.set(url, val);
         if (_accentCache.size > 128) _accentCache.delete(_accentCache.keys().next().value);
       }
@@ -92,7 +92,8 @@ function extractAccentColor(url) {
         finish({ r, g, b });
       } catch { finish(null); }
     };
-    img.onerror = () => finish(null);
+    // A temporary load failure says nothing about the colors of this cover.
+    img.onerror = () => finish(null, false);
     img.src = url;
   });
 }
