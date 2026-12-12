@@ -114,6 +114,7 @@ import { INTERFACE_FONTS, INTERFACE_FONT_SIZE, importInterfaceFont, interfaceFon
 import { SettingsNavIcon } from './features/settings/settings-nav-icon.jsx'
 import { TopBar } from './shell/top-bar.jsx'
 import { lyricOpeningWordRect, lyricsMetadataAnchor, lyricsFlightSource } from './features/lyrics/lyrics-geometry.js'
+import { LyricWords } from './shared/tracks/lyric-words.jsx'
 import { useSuccessFeedback } from './shared/motion/use-motion-feedback.js'
 import { useReducedMotion } from './shared/motion/use-motion-preference.js'
 import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from './shared/motion/motion-preference.js'
@@ -1939,13 +1940,6 @@ function AudioMeter({ audioRef, playing, reduced, trackId, bands = LYRIC_METER_B
     {bands.slice(0, -1).map(edge => <i key={edge}/>)}
   </span>;
 }
-
-const LyricWords = React.memo(function LyricWords({ row, preview }) {
-  return row?.parts.map(({ text, word }, index) => word < 0 ? text : (
-    <span key={index} data-lyric-word=""
-      style={preview ? { '--lyric-word-progress':word === 0 ? '100%' : word === 1 ? '52%' : '0%' } : undefined}>{text}</span>
-  ));
-});
 
 function LyricsPanel({ open, inPlayer, state, lyricLine, onSeek, onRetry, onRefresh, sources, audioRef, clockRef, detached, placementRef, inline,
                        fullscreenRequest, onOpenFullscreen, onOpenExternalFullscreen, lyricsMotionRef,
