@@ -1,51 +1,52 @@
 <div align="center">
-  <img src="docs/sewer-app-icon.png" width="112" height="112" alt="seWer icon">
+  <img src="docs/sewer-app-icon.png" width="96" height="96" alt="">
   <h1>seWer</h1>
-  <p>SoundCloud and your local music in one Windows player.</p>
+  <p><strong>SoundCloud and your local tracks. One queue on Windows.</strong></p>
   <p>
-    <a href="https://github.com/despoyledporcelain/seWer/releases/latest"><strong>Download for Windows</strong></a>
-    · <a href="#features">Features</a>
-    · <a href="README.ru.md">Русский</a>
+    <a href="https://github.com/despoyledporcelain/seWer/releases/latest"><img src="https://img.shields.io/github/v/release/despoyledporcelain/seWer?style=for-the-badge&amp;label=Download%20for%20Windows&amp;labelColor=25252b&amp;color=bbadff" alt="Download for Windows"></a>
   </p>
   <p>
-    <img src="https://img.shields.io/github/v/release/despoyledporcelain/seWer?style=flat-square&color=27272a&label=release" alt="Latest release">
-    <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-27272a?style=flat-square" alt="Windows 10 and 11, x64">
+    Windows 10 / 11 · x64 &nbsp; · &nbsp;
+    <a href="https://github.com/despoyledporcelain/seWer/releases">Release notes</a> &nbsp; · &nbsp;
+    <a href="https://github.com/despoyledporcelain/seWer/issues">Feedback</a> &nbsp; · &nbsp;
+    <a href="README.ru.md">Русский</a>
   </p>
+  <img src="docs/sewer-teaser.gif" width="100%" alt="Animated preview of the seWer music player">
 </div>
 
-<p align="center">
-  <img src="docs/sewer-teaser.gif" alt="Animated seWer teaser">
-</p>
+## Start with a track
 
-## Features
+[Download the latest installer](https://github.com/despoyledporcelain/seWer/releases/latest), run it, then open a music folder or find a track on SoundCloud. Add songs from either source to the same queue.
 
-### Your library
+| Feature | What you can do |
+| :--- | :--- |
+| **Wave** | Discover SoundCloud tracks based on what you’ve been listening to. |
+| **Library** | Make playlists, revisit your history and download tracks to your PC. |
+| **Playback** | Preview the shuffle order, adjust the crossfade and fine-tune the equalizer, speed and pitch. |
+| **Lyrics** | Follow along with synced lines when available. Lyrics come from LRCLIB and Genius. |
+| **Listening Party** | Play music in sync with friends in a room. Share your current track through Discord Rich Presence. |
+| **Appearance** | Match the accent to the cover art, build a theme or switch to the mini player. Mica and Acrylic are available on supported systems. |
 
-Browse SoundCloud and your local music from one player. Queue tracks from either source and download tracks to your PC.
+<details>
+<summary><strong>Build from source</strong></summary>
 
-### Playback you can fine-tune
+On Windows, install Node.js 22, stable Rust, the MSVC C++ build tools and WebView2. From the repository root, run
 
-- **Advanced crossfade** with adjustable transitions between tracks.
-- **Smart shuffle** that keeps upcoming tracks visible in the queue.
-- **Equalizer and playback speed** controls you can adjust while listening.
+```powershell
+npm ci
+npm run app:dev
+```
 
-### Lyrics and listening together
+Run the tests and build the frontend in a second terminal.
 
-- **Lyrics** from LRCLIB and Genius, with synchronized lines when available.
-- **Listening Party** rooms for playing music in sync with friends.
-- **Discord Rich Presence** to show what you’re listening to.
+```powershell
+npm test
+npm run build
+```
 
-### Make it yours
+[Project map](AGENTS.md) · [Player screens](src/features/) · [Native code](src-tauri/src/) · [Tests](tests/)
 
-Create your own theme, match the accent to the current cover art, or use Mica and Acrylic where Windows supports them.
-
-## Installation
-
-Get the latest installer from [GitHub Releases](https://github.com/despoyledporcelain/seWer/releases/latest) and run it on Windows 10 or 11 (x64).
-
-## Feedback
-
-[Open an issue](https://github.com/despoyledporcelain/seWer/issues) to report a bug or suggest an improvement.
+</details>
 
 ---
 

@@ -1,51 +1,52 @@
 <div align="center">
-  <img src="docs/sewer-app-icon.png" width="112" height="112" alt="Иконка seWer">
+  <img src="docs/sewer-app-icon.png" width="96" height="96" alt="">
   <h1>seWer</h1>
-  <p>SoundCloud и музыка с компьютера в одном плеере для Windows.</p>
+  <p><strong>SoundCloud и музыка с компьютера в одной очереди на Windows.</strong></p>
   <p>
-    <a href="https://github.com/despoyledporcelain/seWer/releases/latest"><strong>Скачать для Windows</strong></a>
-    · <a href="#возможности">Возможности</a>
-    · <a href="README.md">English</a>
+    <a href="https://github.com/despoyledporcelain/seWer/releases/latest"><img src="https://img.shields.io/github/v/release/despoyledporcelain/seWer?style=for-the-badge&amp;label=%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20Windows&amp;labelColor=25252b&amp;color=bbadff" alt="Скачать для Windows"></a>
   </p>
   <p>
-    <img src="https://img.shields.io/github/v/release/despoyledporcelain/seWer?style=flat-square&color=27272a&label=release" alt="Последний релиз">
-    <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-27272a?style=flat-square" alt="Windows 10 и 11, x64">
+    Windows 10 / 11 · x64 &nbsp; · &nbsp;
+    <a href="https://github.com/despoyledporcelain/seWer/releases">Что нового</a> &nbsp; · &nbsp;
+    <a href="https://github.com/despoyledporcelain/seWer/issues">Обратная связь</a> &nbsp; · &nbsp;
+    <a href="README.md">English</a>
   </p>
+  <img src="docs/sewer-teaser.gif" width="100%" alt="Анимированное превью плеера seWer">
 </div>
 
-<p align="center">
-  <img src="docs/sewer-teaser.gif" alt="Анимированное превью seWer">
-</p>
+## С чего начать
 
-## Возможности
+[Скачайте установщик](https://github.com/despoyledporcelain/seWer/releases/latest) и запустите его. Откройте папку с музыкой или найдите трек в SoundCloud. Песни из обоих источников можно добавлять в одну очередь.
 
-### Вся музыка в одном месте
+| Раздел | Возможности |
+| :--- | :--- |
+| **Волна** | Открывайте новые треки в SoundCloud по мотивам недавних прослушиваний. |
+| **Библиотека** | Собирайте плейлисты, возвращайтесь к истории прослушиваний и скачивайте треки на компьютер. |
+| **Звук** | Смотрите порядок треков после перемешивания. Настраивайте кроссфейд, эквалайзер, скорость и высоту тона. |
+| **Тексты** | Читайте тексты из LRCLIB и Genius. Если есть таймкоды, строки подсвечиваются в такт музыке. |
+| **Комнаты** | Слушайте музыку синхронно с друзьями. Через Discord Rich Presence можно показывать, что играет сейчас. |
+| **Оформление** | Подбирайте акцент под обложку, создавайте темы и переключайтесь на мини-плеер. Mica и Acrylic доступны на поддерживаемых системах. |
 
-Открывайте SoundCloud и локальную библиотеку в одном плеере. Добавляйте треки из обоих источников в очередь и скачивайте музыку на компьютер.
+<details>
+<summary><strong>Сборка из исходников</strong></summary>
 
-### Воспроизведение под себя
+Для Windows понадобятся Node.js 22, стабильная версия Rust, инструменты сборки MSVC C++ и WebView2. В корне репозитория выполните
 
-- **Кроссфейд** с настройкой плавных переходов между треками.
-- **Умное перемешивание** с видимым порядком следующих треков в очереди.
-- **Эквалайзер и скорость воспроизведения** с настройкой на ходу.
+```powershell
+npm ci
+npm run app:dev
+```
 
-### Тексты и совместное прослушивание
+Во втором терминале можно запустить тесты и собрать фронтенд.
 
-- **Тексты песен** из LRCLIB и Genius. Если есть таймкоды, строки идут в такт с треком.
-- **Комнаты** для синхронного прослушивания с друзьями.
-- **Discord Rich Presence** показывает, какой трек вы слушаете.
+```powershell
+npm test
+npm run build
+```
 
-### Своё оформление
+[Карта проекта](AGENTS.md) · [Экраны плеера](src/features/) · [Нативная часть](src-tauri/src/) · [Тесты](tests/)
 
-Создавайте темы, подбирайте акцент под обложку трека и включайте Mica или Acrylic, если Windows поддерживает эти материалы.
-
-## Установка
-
-Скачайте свежий установщик из [GitHub Releases](https://github.com/despoyledporcelain/seWer/releases/latest) и запустите его на Windows 10 или 11 (x64).
-
-## Обратная связь
-
-[Создайте задачу на GitHub](https://github.com/despoyledporcelain/seWer/issues), чтобы сообщить об ошибке или предложить улучшение.
+</details>
 
 ---
 
