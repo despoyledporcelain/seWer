@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "node --test tests/lyrics.test.mjs tests/shuffle.test.mjs tests/discord-presence.test.mjs tests/crossfade.test.mjs tests/slider.test.mjs tests/disclosure.test.mjs tests/installer.test.mjs tests/mini-player.test.mjs tests/listening-history.test.mjs tests/listening-party.test.mjs tests/player-library-grip.test.mjs tests/party-worker.test.mjs tests/party-client.test.mjs tests/motion-lifecycle.test.mjs tests/motion-preference.test.mjs tests/motion-feedback.test.mjs tests/soundcloud-followings.test.mjs tests/soundcloud-login.test.mjs tests/spatial-audio.test.mjs tests/settings-writer.test.mjs tests/artwork-and-lyrics.test.mjs",
+    "test": "node --test tests/recent-searches.test.mjs tests/lyrics.test.mjs tests/shuffle.test.mjs tests/discord-presence.test.mjs tests/crossfade.test.mjs tests/slider.test.mjs tests/disclosure.test.mjs tests/installer.test.mjs tests/mini-player.test.mjs tests/listening-history.test.mjs tests/listening-party.test.mjs tests/player-library-grip.test.mjs tests/party-worker.test.mjs tests/party-client.test.mjs tests/motion-lifecycle.test.mjs tests/motion-preference.test.mjs tests/motion-feedback.test.mjs tests/soundcloud-followings.test.mjs tests/soundcloud-login.test.mjs tests/spatial-audio.test.mjs tests/settings-writer.test.mjs tests/artwork-and-lyrics.test.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "node tools/tauri.mjs",
