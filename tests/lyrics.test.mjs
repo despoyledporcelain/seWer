@@ -5,8 +5,10 @@ import { runInNewContext } from 'node:vm';
 import { cleanLyricsPresentation, isLyricsFullscreenShortcut } from '../src/features/lyrics/lyrics-presentation.js';
 import { prepareLyricWords, lyricWordProgress } from '../src/features/lyrics/lyrics-words.js';
 
-const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
-const lyrics = app.slice(app.indexOf('function cleanTrackName('), app.indexOf('/* ── live accent'));
+const source = readFileSync(new URL('../src/features/lyrics/lyrics-lookup.js', import.meta.url), 'utf8');
+const end = source.lastIndexOf('\nexport {');
+assert.ok(end > 0);
+const lyrics = source.slice(0, end);
 
 function lyricsLookup(handleRequest = () => { throw new Error('Unexpected request'); }) {
   return runInNewContext(lyrics + '\n({ trackQueries, lyricsMatch, fetchLrclib, fetchGenius })', {
@@ -127,9 +129,9 @@ test('a provider with an incomplete search reports failure instead of a miss', a
 });
 
 function sourceSearch(fetchLrclib, fetchGenius) {
-  const start = app.indexOf('async function fetchLyrics(');
-  const end = app.indexOf('/* ── live accent', start);
-  return runInNewContext(app.slice(start, end) + '\n({ fetchLyrics, lyricsSourceStatus })', {
+  const start = lyrics.indexOf('async function fetchLyrics(');
+  assert.ok(start > 0);
+  return runInNewContext(lyrics.slice(start) + '\n({ fetchLyrics, lyricsSourceStatus })', {
     LYRICS_BUDGET_MS:500, setTimeout, clearTimeout, fetchLrclib, fetchGenius,
     trackQueries:() => [{ artist:'Artist', title:'Title' }],
   });
