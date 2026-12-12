@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { createTrackArtwork } from '../src/track-artwork.js';
+import { createTrackArtwork } from '../src/shared/tracks/track-artwork.js';
 
 // Exercise the old and new loaders with the same fixture and mock IPC wire.
 // The asset protocol transfers the original picture separately from the invoke.

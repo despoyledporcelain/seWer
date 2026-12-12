@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createTrackArtwork } from '../src/track-artwork.js';
+import { createTrackArtwork } from '../src/shared/tracks/track-artwork.js';
 import { createLyricLine, lyricTimeline, watchLyricPosition } from '../src/lyric-clock.js';
 
 const settle = () => new Promise(resolve => setImmediate(resolve));

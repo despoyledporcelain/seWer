@@ -34,7 +34,7 @@ import { authenticateSoundCloud, soundCloudLikesError } from './soundcloud-login
 import { useAppUpdate } from './use-app-update.js'
 import { createSettingsWriter } from './settings-writer.js'
 import { createLyricLine, lyricTimeline, watchLyricPosition } from './lyric-clock.js'
-import { createTrackArtwork, TrackArtworkContext, useTrackCover } from './track-artwork.js'
+import { createTrackArtwork, TrackArtworkContext, useTrackCover } from './shared/tracks/track-artwork.js'
 /* порядок перемешивания: перестановка + курсор в одном месте (src/shuffle.js) */
 import { Shuffle } from './shuffle.js'
 import { discordSnapshot, updateDiscordPlayback } from './discord-presence.js'
@@ -73,7 +73,7 @@ import { bindTopbarIconHover } from './shared/motion/topbar-icon-motion.js'
 import { bindTopbarDock } from './topbar-dock.js'
 import MotionIcon from './shared/ui/motion-icon.jsx'
 import { INTERFACE_FONTS, INTERFACE_FONT_SIZE, importInterfaceFont, interfaceFontSize,
-  useInterfaceFont, useInterfaceFontSize } from './interface-font.js'
+  useInterfaceFont, useInterfaceFontSize } from './shared/theme/interface-font.js'
 import { SettingsNavIcon } from './settings-nav-icon.jsx'
 import { useSuccessFeedback } from './shared/motion/use-motion-feedback.js'
 import { useReducedMotion } from './shared/motion/use-motion-preference.js'

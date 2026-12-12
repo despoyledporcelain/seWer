@@ -327,7 +327,7 @@ function viewHarness() {
     ...React, useState: () => [state.confirmClear, value => { state.confirmClear = value; }],
     useEffect: () => {}, useMemo: fn => fn(),
   } : id === './use-history-covers.js' ? { useHistoryCovers: () => state.covers || {} }
-    : id === './track-artwork.js' ? { useTrackCover: track => track?.coverUrl } : history };
+    : id === './shared/tracks/track-artwork.js' ? { useTrackCover: track => track?.coverUrl } : history };
   vm.runInNewContext(transformSync(readFileSync(new URL('../src/listening-history.jsx', import.meta.url), 'utf8'),
     { loader: 'jsx', format: 'cjs' }).code, context);
   return { render: props => context.module.exports.ListeningHistory(props), state };
