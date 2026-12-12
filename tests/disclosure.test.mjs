@@ -221,7 +221,10 @@ test('playback settings keep crossfade, speed and pitch; EQ remains only in the 
   assert.ok(playback.indexOf('<CrossfadeControls') < playback.indexOf("t('speed_pitch')"));
   assert.equal(playback.includes('eq'), false);
   assert.equal((playback.match(/<Card/g) || []).length, 1);
-  assert.ok(app.slice(app.indexOf('function FxPanel('), app.indexOf('/* ── HomeCard')).includes('<EqFader'));
+  const fxStart = app.indexOf('function FxPanel(');
+  const fxEnd = app.indexOf('export function ExternalPanelWindow', fxStart);
+  assert.ok(fxStart > 0 && fxEnd > fxStart);
+  assert.ok(app.slice(fxStart, fxEnd).includes('<EqFader'));
   assert.equal(app.includes('maxHeight: settings.discordRpc'), false);
   const crossfade = app.slice(app.indexOf('function CrossfadeControls('), app.indexOf('function ClearCacheCard('));
   assert.ok(crossfade.includes('<Disclosure open={config.seconds > 0}>'));
