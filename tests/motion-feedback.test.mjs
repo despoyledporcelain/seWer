@@ -8,6 +8,7 @@ import { hookHarness, animationElement, findNode } from './motion-harness.mjs';
 
 const playlists = readFileSync(new URL('../src/features/playlists/playlists-view.jsx', import.meta.url), 'utf8');
 const editor = readFileSync(new URL('../src/features/playlists/playlist-editor.jsx', import.meta.url), 'utf8');
+const artist = readFileSync(new URL('../src/features/search/artist-view.jsx', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const feedbackHook = readFileSync(new URL('../src/shared/motion/use-motion-feedback.js', import.meta.url), 'utf8');
 
@@ -334,12 +335,12 @@ test('room-copy uses the real clipboard result, fixed icon slot and immediate ac
 });
 
 test('artist play-all press is pointer-only, disabled is real and transport executes immediately', () => {
-  const begin = app.indexOf('<button type="button" className="artist-play-all"');
-  const end = app.indexOf('</button>', begin) + '</button>'.length;
+  const begin = artist.indexOf('<button type="button" className="artist-play-all"');
+  const end = artist.indexOf('</button>', begin) + '</button>'.length;
   assert.ok(begin > 0 && end > begin);
   const tracks = [{ id: 1 }, { id: 2 }], calls = [];
   const playbackOrigin = { kind:'artist', key:'1:popular' };
-  const harness = hookHarness(`export function Button({ canPlay }) { return (${app.slice(begin, end)}); }`, {}, {
+  const harness = hookHarness(`export function Button({ canPlay }) { return (${artist.slice(begin, end)}); }`, {}, {
     artistTracks: tracks, playbackOrigin, onPlayTrack: (...args) => calls.push(args), t: key => key,
   });
   let tree = harness.render(harness.exports.Button, { canPlay: false });
