@@ -1,3 +1,5 @@
+> **Архив миграции с Electron.** Команды генерации и пути ниже исторические. Сейчас исходники редактируются в `src/`. Не запускайте старый генератор, он перезапишет приложение. [Код генератора](archive/electron/extract-renderer.mjs.txt) · [Снимок](archive/electron/snapshot/index.html.txt) · [Завершённые планы](archive/motion/README.md).
+
 # seWer Tauri — сборка на Tauri v2
 
 Та же версия 1.0.0, что в electron-репозитории, но оболочка переписана:
