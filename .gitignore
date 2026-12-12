@@ -5,5 +5,17 @@ src-tauri/gen/
 release/
 *.log
 
-# ��������� ���� electron-������ (���� .git, 288 ��) � � ���� ����������� �� �����
+# вложенный клон electron-версии (свой .git, 288 МБ) — в этот репозиторий не кладём
 seWer/
+
+# Локальный анализ проекта и настройки разработчика
+/.ua/
+/.sewer-dev-proxy
+.env
+.env.*
+!.env.example
+
+# Файлы оболочки ОС
+[Dd]esktop.ini
+Thumbs.db
+.DS_Store
