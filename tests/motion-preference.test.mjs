@@ -5,8 +5,8 @@ import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeRe
 import { isFineHover } from '../src/shared/motion/motion-lifecycle.js';
 import { sliderFraction } from '../src/shared/ui/slider.js';
 import { loadSoundCloudWaveform, makeSoundCloudWaveformPath } from '../src/soundcloud/use-soundcloud-waveform.js';
-import { lyricsListFlight } from '../src/lyrics-transition.js';
-import { isLyricsFullscreenShortcut } from '../src/lyrics-presentation.js';
+import { lyricsListFlight } from '../src/features/lyrics/lyrics-transition.js';
+import { isLyricsFullscreenShortcut } from '../src/features/lyrics/lyrics-presentation.js';
 import { sharedCoverFlightFrames } from '../src/party-player-motion.js';
 import { hookHarness, animationElement, fakeClock, findNode } from './motion-harness.mjs';
 

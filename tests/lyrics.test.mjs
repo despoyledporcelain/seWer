@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { cleanLyricsPresentation, isLyricsFullscreenShortcut } from '../src/lyrics-presentation.js';
-import { prepareLyricWords, lyricWordProgress } from '../src/lyrics-words.js';
+import { cleanLyricsPresentation, isLyricsFullscreenShortcut } from '../src/features/lyrics/lyrics-presentation.js';
+import { prepareLyricWords, lyricWordProgress } from '../src/features/lyrics/lyrics-words.js';
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const lyrics = app.slice(app.indexOf('function cleanTrackName('), app.indexOf('/* ── кеш текста'));
