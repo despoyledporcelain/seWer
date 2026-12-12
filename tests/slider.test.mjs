@@ -24,11 +24,11 @@ test('discrete values are rounded relative to minimum without float tails', () =
   assert.equal(sliderValue(0.501, -12, 12, 0.5), 0);
 });
 
-const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
-const begin = app.indexOf('function useRail(');
-const end = app.indexOf('function EqFader(', begin);
+const railModule = readFileSync(new URL('../src/features/effects/use-rail.js', import.meta.url), 'utf8');
+const begin = railModule.indexOf('function useRail(');
+const end = railModule.lastIndexOf('export {');
 assert.ok(begin >= 0 && end > begin);
-const railSource = app.slice(begin, end).replace(/\/\*[\s\S]*?\*\//g, '').trim();
+const railSource = railModule.slice(begin, end).replace(/\/\*[\s\S]*?\*\//g, '').trim();
 assert.match(railSource, /\}\s*$/);
 
 function rail({ value = 0, min = -12, max = 12, step = 0.5, vertical = true } = {}) {

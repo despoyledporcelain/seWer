@@ -45,7 +45,7 @@ import { TransportButton, PlayBtn, ShuffleBtn } from './features/player/transpor
 import { ReleaseHistory } from './features/updates/release-history.jsx'
 import { Discovery, DiscoveryIcon } from './features/discovery/discovery.jsx'
 import { buildDiscoveryQueue, discoverySeeds } from './features/discovery/discovery-queue.js'
-import { motion, AnimatePresence, LayoutGroup, Reorder, useSpring, useMotionValue, useTransform } from 'framer-motion'
+import { motion, AnimatePresence, LayoutGroup, Reorder, useMotionValue, useTransform } from 'framer-motion'
 import { EqContour, createEqContourModel } from './features/effects/eq-contour.jsx'
 import { createSpatialEffect, SPATIAL_PRESETS, spatialPosition, spatialPresetOf, spatialSettings } from './playback/spatial-audio.js'
 import { SpatialStage } from './features/effects/spatial-stage.jsx'
@@ -79,7 +79,7 @@ import { discordSnapshot, updateDiscordPlayback } from './shell/discord-presence
 import { CROSSFADE_MAX, CROSSFADE_PRESETS, crossfadeSettings, cleanCrossfadeSettings,
   crossfadeDuration, crossfadeIntroPosition, crossfadeCurvePoints, mixCurvePoints,
   mediaDuration, rotateDecks, CrossfadeEnvelope, waitForDeck } from './playback/crossfade.js'
-import { sliderFraction, sliderValue, pointerFraction } from './shared/ui/slider.js'
+import { sliderFraction, pointerFraction } from './shared/ui/slider.js'
 import { Disclosure, DisclosureLayout } from './shared/ui/disclosure.jsx'
 import { PlaybackQueue, QueueIcon, QueueToggle } from './features/queue/playback-queue.jsx'
 import { moveQueueItem, moveQueuedTrack, queueSource, queueTrackKey } from './playback/playback-queue.js'
@@ -115,6 +115,8 @@ import { SettingsNavIcon } from './features/settings/settings-nav-icon.jsx'
 import { TopBar } from './shell/top-bar.jsx'
 import { lyricOpeningWordRect, lyricsMetadataAnchor, lyricsFlightSource } from './features/lyrics/lyrics-geometry.js'
 import { LyricWords } from './shared/tracks/lyric-words.jsx'
+import { useRail } from './features/effects/use-rail.js'
+import { useSmoothPosition } from './shared/ui/use-smooth-position.js'
 import { useSuccessFeedback } from './shared/motion/use-motion-feedback.js'
 import { useReducedMotion } from './shared/motion/use-motion-preference.js'
 import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from './shared/motion/motion-preference.js'
@@ -2922,102 +2924,6 @@ const fmtDb = v => (v === 0 ? '0' : `${v > 0 ? '+' : ''}${Math.round(v * 10) / 1
 const hzShort = hz => (hz >= 1000
   ? `${hz % 1000 ? (hz / 1000).toFixed(1) : hz / 1000}k`
   : String(hz));
-
-/* Позиция непрерывна даже при дискретном шаге значения. Один критически
-   затухающий spring для настроек, эквалайзера и скорости. Двигается DOM,
-   а не React, поэтому анимация не пересобирает плеер каждым кадром. */
-function useSmoothPosition(value, min, max, dragging) {
-  const reduced = useReducedMotion();
-  const target = useMotionValue(sliderFraction(value, min, max));
-  const spring = useSpring(target, { stiffness: 700, damping: 38, mass: 0.45 });
-  useLayoutEffect(() => {
-    if (!dragging.current) target.set(sliderFraction(value, min, max));
-  }, [value, min, max, target, dragging]);
-  useLayoutEffect(() => { if (reduced) spring.jump(target.get()); }, [reduced, spring, target]);
-  return { target, position: reduced ? target : spring };
-}
-
-/* Звук получает округлённое значение раз в кадр; ручка следует всем
-   событиям указателя, не прыгая по ступенькам 0.5 дБ. */
-function useRail({ value, min, max, step, vertical, onChange }) {
-  const ref = useRef(null);
-  const dragging = useRef(false);
-  const { target, position } = useSmoothPosition(value, min, max, dragging);
-  const live = useRef(onChange);
-  live.current = onChange;
-  const pending = useRef(null);
-  const frame = useRef(0);
-  const committed = useRef(value);
-  if (!dragging.current && pending.current === null) committed.current = value;
-  const flush = useCallback(() => {
-    frame.current = 0;
-    if (pending.current !== null) {
-      const v = pending.current;
-      pending.current = null;
-      committed.current = v;
-      live.current(v);
-    }
-  }, []);
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  /* от чего считать шаг стрелками: от ещё не применённого значения, иначе
-     быстрые нажатия считались бы от одного и того же props.value */
-  const base = () => (pending.current !== null ? pending.current : committed.current);
-  /* округление через *100: шаг 0.05 — это 0.05000000000000001 в двоичной
-     дроби, и без него ползунок выдаёт значения вида 1.3000000000000003,
-     которые потом не сравниваются ни с пресетом, ни с дефолтом */
-  const apply = v => {
-    pending.current = sliderValue(sliderFraction(v, min, max), min, max, step);
-    if (!frame.current) frame.current = requestAnimationFrame(flush);
-  };
-  const pick = e => {
-    const r = ref.current?.getBoundingClientRect();
-    if (!r || !r.height || !r.width) return;
-    const fraction = pointerFraction(e, r, vertical);
-    target.set(fraction);
-    apply(min + fraction * (max - min));
-  };
-  const finish = () => {
-    cancelAnimationFrame(frame.current);
-    const final = pending.current ?? committed.current;
-    flush();
-    dragging.current = false;
-    target.set(sliderFraction(final, min, max));
-  };
-  return {
-    ref, position,
-    onPointerDown: e => {
-      if (e.button) return;                     /* правый клик — не наше дело */
-      e.currentTarget.setPointerCapture(e.pointerId);
-      dragging.current = true;
-      pick(e);
-    },
-    onPointerMove: e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) pick(e); },
-    onPointerUp: e => {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-      finish();
-    },
-    onPointerCancel: finish,
-    onLostPointerCapture: () => { if (dragging.current) finish(); },
-    /* мгновенный сброс (двойной клик по полосе). отменяем ещё не применённое
-       значение от клика: иначе кадр после сброса вернул бы его обратно */
-    reset: v => {
-      pending.current = null;
-      cancelAnimationFrame(frame.current);
-      frame.current = 0;
-      committed.current = v;
-      target.set(sliderFraction(v, min, max));
-      live.current(v);
-    },
-    onKeyDown: e => {
-      const dir = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1
-                : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -1 : 0;
-      if (!dir) return;
-      e.preventDefault();                       /* иначе стрелка крутит панель */
-      apply(base() + dir * step * (e.shiftKey ? 5 : 1));
-      target.set(sliderFraction(pending.current, min, max));
-    },
-  };
-}
 
 /* Семь вертикальных зон ввода остаются фейдерами, но визуально это ручки
    единой кривой. Передаём ей spring-position, чтобы линия не обгоняла ручки.

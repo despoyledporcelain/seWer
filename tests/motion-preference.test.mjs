@@ -1236,12 +1236,13 @@ test('GSAP entrance rejects delayed loaders and settles active art when the pref
 });
 
 test('reduced smooth-position retains true slider fractions and cancels its spatial spring', () => {
-  const begin = app.indexOf('function useSmoothPosition('), end = app.indexOf('function useRail(', begin);
-  assert.ok(begin > 0 && end > begin);
+  const positionSource = readFileSync(new URL('../src/shared/ui/use-smooth-position.js', import.meta.url), 'utf8');
   const target = { value: 0, set(value) { this.value = value; }, get() { return this.value; } }, jumps = [];
   const spring = { jump: value => jumps.push(value) };
-  const harness = hookHarness(`${app.slice(begin, end)}\nexport { useSmoothPosition };`, {}, {
-    useReducedMotion: () => true, useMotionValue: () => target, useSpring: () => spring, sliderFraction,
+  const harness = hookHarness(positionSource, {
+    '../motion/use-motion-preference.js': { useReducedMotion: () => true },
+    'framer-motion': { useMotionValue: () => target, useSpring: () => spring },
+    './slider.js': { sliderFraction },
   });
   const result = harness.render(harness.exports.useSmoothPosition, 6, -12, 12, { current: false });
   assert.equal(result.position, target); assert.equal(target.value, 0.75); assert.deepEqual(jumps, [0.75]);
