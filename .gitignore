@@ -19,3 +19,24 @@ seWer/
 [Dd]esktop.ini
 Thumbs.db
 .DS_Store
+
+# Отдельный сайт, монтажные материалы и прототипы
+/site/
+/media/teaser/
+/sewer-icons-for-animation.zip
+/topbar-motion.html
+
+# Локальные материалы прошлых версий README
+/docs/logo.png
+/docs/sc.png
+/docs/screenshot1.png
+/docs/sewer-interface-preview.mp4
+/docs/sewer-interface-preview.webp
+/docs/sewer-teaser.mp4
+/docs/sewer-teaser.webp
+
+# Рабочие карты рефакторинга
+/docs/refactoring/README.md
+/docs/refactoring/app-map.csv
+/docs/refactoring/files.csv
+/docs/refactoring/github.md
