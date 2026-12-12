@@ -1,5 +1,5 @@
 /* Pure envelope checks and the actual App transport, with fake audio elements.
- * No browser, WebView, network or audible playback: node --test tools/crossfade.test.mjs */
+ * No browser, WebView, network or audible playback: node --test tests/crossfade.test.mjs */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
