@@ -33,6 +33,10 @@ import { SoundCloudIcon } from './soundcloud/icons.jsx'
 import { SoundCloudLoginButton, SoundCloudLikesNotice } from './soundcloud/login-controls.jsx'
 import { fileNameFor } from './features/downloads/file-name.js'
 import { fetchPlaylistTracks, fetchPlaylistTrackIds, plRecsUrl, prepareArtwork } from './soundcloud/playlists.js'
+import { LikeHeart } from './shared/tracks/like-heart.jsx'
+import { openTrackContext } from './shared/tracks/open-track-context.js'
+import { MarqueeText } from './shared/ui/marquee-text.jsx'
+import { stackRoot } from './shared/ui/stack-root.js'
 import { ReleaseHistory } from './features/updates/release-history.jsx'
 import { Discovery, DiscoveryIcon } from './features/discovery/discovery.jsx'
 import { buildDiscoveryQueue, discoverySeeds } from './features/discovery/discovery-queue.js'
@@ -137,92 +141,6 @@ function onAccentChange(fn) {
   return () => _accentSubs.delete(fn);
 }
 
-
-/* ── MarqueeText ─────────────────────────────────────────────────────────── */
-function MarqueeText({ text, style, onClick, maxWidth }) {
-  const outerRef = useRef(null);
-  const [clipped, setClipped] = useState(false);
-  const [showTip, setShowTip] = useState(false);
-
-  useLayoutEffect(() => {
-    const el = outerRef.current;
-    if (!el) return;
-    setClipped(el.scrollWidth > el.clientWidth + 1);
-  }, [text, maxWidth]);
-
-  return (
-    <div style={{
-      position:'relative',
-      ...(maxWidth != null ? { width:'fit-content', maxWidth } : { flex:1, minWidth:0 }),
-    }}>
-      <div ref={outerRef} data-marquee-text="" onClick={onClick}
-        onMouseEnter={() => { if (clipped) setShowTip(true); }}
-        onMouseLeave={() => setShowTip(false)}
-        style={{
-          overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap',
-          textAlign:'center',
-          cursor: onClick ? 'pointer' : 'default',
-          ...style,
-        }}>
-        {text}
-      </div>
-      {showTip && (
-        <div style={{
-          position:'absolute', bottom:'calc(100% + 8px)', left:'50%',
-          translate:'-50% 0',
-          background:'rgba(18,18,24,0.97)',
-          border:'1px solid rgba(255,255,255,0.08)',
-          borderRadius:8, padding:'6px 12px',
-          fontSize: 'var(--fs-md)', whiteSpace:'nowrap',
-          pointerEvents:'none', zIndex:1000,
-          color:'rgba(255,255,255,0.78)',
-          boxShadow:'0 4px 20px rgba(0,0,0,0.55)',
-          animation:'fadeInUp 0.15s ease',
-        }}>
-          {text}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ── LikeHeart ───────────────────────────────────────────────────────────── */
-/* сердце-лайк: маска по PNG, заливка currentColor → красится в accent без фильтров */
-function LikeHeart({ liked, size, className, style }) {
-  return (
-    <span className={className} style={{
-      display:'block', width:size, height:size,
-      background: liked ? 'var(--accent)' : 'currentColor',
-      WebkitMaskImage:`url('${liked ? '../assets/heart1.png' : '../assets/heart0.png'}')`,
-      WebkitMaskSize:'contain', WebkitMaskRepeat:'no-repeat', WebkitMaskPosition:'center',
-      ...style,
-    }}/>
-  );
-}
-
-/* ── корни вкладок («стопка») ──────────────────────────────────────────────
-   Все вьюхи лежат одной стопкой (position:absolute; inset:0) и прячутся
-   прозрачностью, а не размонтированием: так дешевле, и анимация входа не
-   рвётся. Но `opacity:0` в WebView2 НЕ исключает поддерево из hit-test:
-   элемент невидим, а клики ловит — стоит потомку вернуть себе
-   `pointerEvents:'auto'`, а он есть почти у каждой кнопки.
-   `pointerEvents:'none'` на корне поэтому не спасал: скрытая вкладка
-   продолжала перехватывать клики у видимой. Отсюда были и «ушёл с поиска, а
-   он всё ещё нажимается», и «в настройках кнопки не те, что под курсором» —
-   просто вкладка лежит в дереве ПОСЛЕ текущей и перекрывает её.
-
-   `visibility:hidden` выключает hit-test на всём поддереве гарантированно и
-   на layout не влияет (размеры остаются, framer измеряет как обычно).
-   Задержка в transition нужна только на скрытие — чтобы анимация opacity
-   успела доехать; при показе visibility переключается сразу, иначе первое
-   0.14с элемент был бы невидим. */
-const stackRoot = (visible, fadeMs = 0.14) => ({
-  position:'absolute', inset:0,
-  opacity: visible ? 1 : 0,
-  visibility: visible ? 'visible' : 'hidden',
-  pointerEvents: visible ? 'auto' : 'none',
-  transition:`opacity ${fadeMs}s ease, visibility 0s linear ${visible ? '0s' : `${fadeMs}s`}`,
-});
 
 /* ── аудио-движок: эквалайзер, скорость, тон ───────────────────────────────
    Зачем свой граф. Web Audio — единственный способ и править тембр, и менять
@@ -4164,15 +4082,6 @@ export function ExternalPanelWindow({ kind }) {
 // За пределами этого запаса браузер может освободить изображения.
 const homeArtworkListeners = new WeakMap();
 const homeArtworkObservers = new WeakMap();
-
-function openTrackContext(event, track, onContextMenu) {
-  if (!onContextMenu) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const anchor = event.currentTarget.getBoundingClientRect();
-  const keyboard = event.button !== 2;
-  onContextMenu(track, keyboard ? anchor.left + 8 : event.clientX, keyboard ? anchor.bottom : event.clientY, keyboard);
-}
 
 const HomeCard = React.memo(function HomeCard({ track, onSelect, onContextMenu, artHidden, showArtwork, isLiked, onLike, coverRadius = '3%' }) {
   const handleClick = useCallback(() => onSelect(track), [onSelect, track]);
