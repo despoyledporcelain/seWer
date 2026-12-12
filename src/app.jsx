@@ -9,7 +9,7 @@ import { Discovery, DiscoveryIcon } from './discovery.jsx'
 import { buildDiscoveryQueue, discoverySeeds } from './discovery-queue.js'
 import { motion, AnimatePresence, LayoutGroup, Reorder, useSpring, useMotionValue, useTransform } from 'framer-motion'
 import { EqContour, createEqContourModel } from './eq-contour.jsx'
-import { createSpatialEffect, SPATIAL_PRESETS, spatialPosition, spatialPresetOf, spatialSettings, updateSpatialSettings } from './spatial-audio.js'
+import { createSpatialEffect, SPATIAL_PRESETS, spatialPosition, spatialPresetOf, spatialSettings, updateSpatialSettings } from './playback/spatial-audio.js'
 import { SpatialStage } from './spatial-stage.jsx'
 import { crossfadeBoltEnvelope, crossfadeBoltPath, crossfadeBoltBranches } from './crossfade-preview-motion.js'
 import './equalizer.css'
@@ -35,17 +35,17 @@ import { useAppUpdate } from './use-app-update.js'
 import { createSettingsWriter } from './settings-writer.js'
 import { createLyricLine, lyricTimeline, watchLyricPosition } from './lyric-clock.js'
 import { createTrackArtwork, TrackArtworkContext, useTrackCover } from './shared/tracks/track-artwork.js'
-/* порядок перемешивания: перестановка + курсор в одном месте (src/shuffle.js) */
-import { Shuffle } from './shuffle.js'
+/* порядок перемешивания: перестановка + курсор в одном месте (src/playback/shuffle.js) */
+import { Shuffle } from './playback/shuffle.js'
 import { discordSnapshot, updateDiscordPlayback } from './discord-presence.js'
 import { CROSSFADE_MAX, CROSSFADE_PRESETS, crossfadeSettings, cleanCrossfadeSettings,
   crossfadeDuration, crossfadeIntroPosition, crossfadeCurvePoints, mixCurvePoints,
-  mediaDuration, rotateDecks, CrossfadeEnvelope, waitForDeck } from './crossfade.js'
+  mediaDuration, rotateDecks, CrossfadeEnvelope, waitForDeck } from './playback/crossfade.js'
 import { sliderFraction, sliderValue, pointerFraction } from './shared/ui/slider.js'
 import { Disclosure, DisclosureLayout } from './shared/ui/disclosure.jsx'
 import { MiniPlayer } from './mini-player.jsx'
 import { PlaybackQueue, QueueIcon, QueueToggle } from './playback-queue.jsx'
-import { moveQueueItem, moveQueuedTrack, queueSource, queueTrackKey } from './playback-queue.js'
+import { moveQueueItem, moveQueuedTrack, queueSource, queueTrackKey } from './playback/playback-queue.js'
 import { useSoundCloudWaveform } from './use-soundcloud-waveform.js'
 import { lyricsListFlight } from './lyrics-transition.js'
 import { prepareLyricWords, lyricWordProgress } from './lyrics-words.js'
@@ -11528,7 +11528,7 @@ function App() {
   const albumKindLogged   = useRef(false); /* один лог playlist_kind за сессию */
   const playlistActiveRef = useRef(null); /* зеркало playlistActive для хендлеров вне рендера */
   /* Порядок перемешивания — перестановка + курсор внутри одного объекта (см.
-     src/shuffle.js). Раньше здесь были три отдельных ref'а: массив порядка,
+     src/playback/shuffle.js). Раньше здесь были три отдельных ref'а: массив порядка,
      курсор и флаг «не пересобирай» для эффекта [shuffle]. Перестановку двигали
      руками десять мест, и все они должны были сходиться; теперь у движка есть
      peek() (ничего не меняет) и commit() (двигает). */

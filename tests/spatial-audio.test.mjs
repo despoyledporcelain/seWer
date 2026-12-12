@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spatialPosition, spatialPositionAt, spatialPresetOf, spatialSettings, updateSpatialSettings } from '../src/spatial-audio.js';
+import { spatialPosition, spatialPositionAt, spatialPresetOf, spatialSettings, updateSpatialSettings } from '../src/playback/spatial-audio.js';
 
 function assertPosition(actual, x, z) {
   assert.ok(Math.abs(actual.x - x) < 1e-10);

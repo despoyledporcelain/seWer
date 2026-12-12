@@ -3,7 +3,7 @@
  *
  * Math.random подменяется детерминированной последовательностью, чтобы
  * проверки не зависели от удачи. */
-import { Shuffle } from '../src/shuffle.js';
+import { Shuffle } from '../src/playback/shuffle.js';
 
 let failed = 0, passed = 0;
 function ok(name, cond, extra = '') {

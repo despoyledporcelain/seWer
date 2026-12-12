@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import * as lifecycle from '../src/shared/motion/motion-lifecycle.js';
-import { queueTrackKey } from '../src/playback-queue.js';
+import { queueTrackKey } from '../src/playback/playback-queue.js';
 import * as queueReorder from '../src/queue-reorder-motion.js';
 import { hookHarness, animationElement, findNode } from './motion-harness.mjs';
 
@@ -73,7 +73,7 @@ test('queue pointer capture opens the destination gap, commits on release and cl
   const source = readFileSync(new URL('../src/playback-queue.jsx', import.meta.url), 'utf8');
   let captured;
   const harness = hookHarness(source + '\nexport { QueueRows };', {
-    './playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, './shared/ui/motion-icon.jsx': () => null,
+    './playback/playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, './shared/ui/motion-icon.jsx': () => null,
     './queue-reorder-motion.js': queueReorder, 'react-dom': { flushSync: commit => commit() }, './shared/tracks/track-artwork.js': {},
   });
   const items = [1, 2, 3].map(id => ({ track: { id } }));
@@ -137,7 +137,7 @@ test('queue release springs from the painted positions after the DOM order chang
   }).exports;
   const source = readFileSync(new URL('../src/playback-queue.jsx', import.meta.url), 'utf8');
   const harness = hookHarness(source + '\nexport { QueueRows };', {
-    './playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, './shared/ui/motion-icon.jsx': () => null,
+    './playback/playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, './shared/ui/motion-icon.jsx': () => null,
     './queue-reorder-motion.js': motion, 'react-dom': { flushSync: commit => commit() }, './shared/tracks/track-artwork.js': {},
   });
   let items = [1, 2, 3].map(id => ({ track: { id } }));

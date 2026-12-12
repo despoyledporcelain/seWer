@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import * as crossfade from '../src/crossfade.js';
-import { Shuffle } from '../src/shuffle.js';
+import * as crossfade from '../src/playback/crossfade.js';
+import { Shuffle } from '../src/playback/shuffle.js';
 import { buildDiscoveryQueue, discoverySeeds } from '../src/discovery-queue.js';
 import { fakeClock } from './motion-harness.mjs';
 
@@ -171,7 +171,7 @@ const selectionEnd = app.indexOf('  function partyCanControl()', selectionStart)
 assert.ok(selectionStart > 0 && selectionEnd > selectionStart);
 const source = app.slice(queueStart, queueEnd) + app.slice(resultsStart, resultsEnd) + app.slice(start, end)
   + invalidateDeckLoad + '\n' + app.slice(selectionStart, selectionEnd);
-const { queueSource, queueTrackKey, moveQueueItem, moveQueuedTrack } = await import('../src/playback-queue.js');
+const { queueSource, queueTrackKey, moveQueueItem, moveQueuedTrack } = await import('../src/playback/playback-queue.js');
 const ref = current => ({ current });
 const trackList = (local = true) => Array.from({ length: 4 }, (_, i) => ({ id: i + 1,
   title: `song ${i + 1}`, duration: 100, ...(local ? { path: `${i + 1}.mp3` } : { streamUrl: `stream:${i + 1}` }) }));
