@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from '../src/shared/motion/motion-preference.js';
 import { isFineHover } from '../src/shared/motion/motion-lifecycle.js';
 import { sliderFraction } from '../src/shared/ui/slider.js';
-import { loadSoundCloudWaveform, makeSoundCloudWaveformPath } from '../src/use-soundcloud-waveform.js';
+import { loadSoundCloudWaveform, makeSoundCloudWaveformPath } from '../src/soundcloud/use-soundcloud-waveform.js';
 import { lyricsListFlight } from '../src/lyrics-transition.js';
 import { isLyricsFullscreenShortcut } from '../src/lyrics-presentation.js';
 import { sharedCoverFlightFrames } from '../src/party-player-motion.js';
@@ -378,7 +378,7 @@ test('SoundCloud waveform refreshes a missing or stale URL and stops after switc
 });
 
 test('starting the player with no SoundCloud track renders without a waveform', () => {
-  const source = readFileSync(new URL('../src/use-soundcloud-waveform.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/soundcloud/use-soundcloud-waveform.js', import.meta.url), 'utf8');
   const harness = hookHarness(source, {}, { window:{} });
   assert.equal(harness.render(harness.exports.useSoundCloudWaveform, null, null, false), null);
 });

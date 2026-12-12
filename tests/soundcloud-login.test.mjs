@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { authenticateSoundCloud, soundCloudLikesError } from '../src/soundcloud-login.js';
+import { authenticateSoundCloud, soundCloudLikesError } from '../src/soundcloud/soundcloud-login.js';
 import { findNode, hookHarness } from './motion-harness.mjs';
 
 test('an expired library session opens sign-in and verifies the replacement credentials', async () => {

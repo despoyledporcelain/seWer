@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkSoundCloudFollowing } from '../src/soundcloud-followings.js';
+import { checkSoundCloudFollowing } from '../src/soundcloud/soundcloud-followings.js';
 
 const auth = { userId: 'soundcloud:users:12', token: 'token', clientId: 'client' };
 const endpoint = 'https://api-v2.soundcloud.com/users/12/followings';

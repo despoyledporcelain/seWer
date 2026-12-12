@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSettingsWriter } from '../src/settings-writer.js';
+import { createSettingsWriter } from '../src/shell/settings-writer.js';
 
 test('shutdown flush waits for the newest snapshot behind an in-flight save', async () => {
   const writes = [];

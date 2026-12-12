@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createNavigationOwner, createToastOwner } from '../src/shared/motion/motion-lifecycle.js';
-import { bindTopbarDock } from '../src/topbar-dock.js';
+import { bindTopbarDock } from '../src/shell/topbar-dock.js';
 import { fakeClock } from './motion-harness.mjs';
 
 const splashScript = readFileSync(new URL('../public/startup-splash.js', import.meta.url), 'utf8');

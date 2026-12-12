@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { discordSnapshot, updateDiscordPlayback } from '../src/discord-presence.js';
+import { discordSnapshot, updateDiscordPlayback } from '../src/shell/discord-presence.js';
 
 const track = { id: 1, title: 'song', artist: 'artist', duration: 200,
   coverUrl: 'http://asset.localhost/C%3A%5Ccovers%5C1.jpg' };
