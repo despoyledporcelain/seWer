@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import archive from '../release-notes/archive.json';
-import { Disclosure, DisclosureLayout } from './shared/ui/disclosure.jsx';
+import archive from '../../../release-notes/archive.json';
+import { Disclosure, DisclosureLayout } from '../../shared/ui/disclosure.jsx';
 
-const releaseFiles = import.meta.glob('../release-notes/v*.txt', { eager:true, query:'?raw', import:'default' });
+const releaseFiles = import.meta.glob('../../../release-notes/v*.txt', { eager:true, query:'?raw', import:'default' });
 const releases = { ...archive };
 
 for (const [path, notes] of Object.entries(releaseFiles)) {

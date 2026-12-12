@@ -10,9 +10,9 @@ const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const feedbackHook = readFileSync(new URL('../src/shared/motion/use-motion-feedback.js', import.meta.url), 'utf8');
 
 test('the About emblem tracks a captured drag and resets it on release, cancellation or blur', () => {
-  const source = readFileSync(new URL('../src/about-emblem.jsx', import.meta.url), 'utf8');
-  const logo = '../src-tauri/icons/128x128@2x.png';
-  const harness = hookHarness(source, { './shared/motion/motion-lifecycle.js':lifecycle, [logo]:logo });
+  const source = readFileSync(new URL('../src/features/settings/about-emblem.jsx', import.meta.url), 'utf8');
+  const logo = '../../../src-tauri/icons/128x128@2x.png';
+  const harness = hookHarness(source, { '../../shared/motion/motion-lifecycle.js':lifecycle, [logo]:logo });
   let captured;
   const button = {
     dataset:{}, offsetWidth:112,

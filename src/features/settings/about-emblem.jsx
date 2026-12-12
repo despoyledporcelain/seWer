@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import logo from '../src-tauri/icons/128x128@2x.png';
-import { createFeedbackMotion } from './shared/motion/motion-lifecycle.js';
+import logo from '../../../src-tauri/icons/128x128@2x.png';
+import { createFeedbackMotion } from '../../shared/motion/motion-lifecycle.js';
 
 export function AboutEmblem({ label, reduced }) {
   const objectRef = useRef(null);

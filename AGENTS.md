@@ -12,7 +12,7 @@ seWer — музыкальный плеер для Windows на Tauri v2, React 
 
 ## Карта проекта
 
-- `src/main.jsx` — точка входа React. `src/app.jsx` — экраны, состояние плеера и основная логика воспроизведения. Профильные модули и стили лежат рядом в `src/`, статические ресурсы — в `public/`.
+- `src/main.jsx` — точка входа React. `src/app.jsx` — экраны, состояние плеера и основная логика воспроизведения. Экраны и их стили находятся в `src/features/`, общие модули в `src/shared/`, логика воспроизведения в `src/playback/`, интеграция SoundCloud в `src/soundcloud/`, оболочка в `src/shell/`, статические ресурсы — в `public/`.
 - `src/bridge.js` связывает фасад `window.electronAPI` с командами и событиями Tauri. При изменении IPC проверяй обе стороны, включая регистрацию команд в `src-tauri/src/lib.rs`.
 - `src-tauri/src/` — нативная часть, включая локальную библиотеку, настройки, загрузки, SoundCloud и Discord. Конфигурация Tauri — в `src-tauri/tauri.conf.json`, NSIS-установщик — в `src-tauri/installer/`.
 - `workers/listening-party/` — серверная часть совместного прослушивания. Клиентские модули комнаты находятся в `src/features/party/`.
