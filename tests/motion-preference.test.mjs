@@ -10,6 +10,7 @@ import { isLyricsFullscreenShortcut } from '../src/features/lyrics/lyrics-presen
 import { sharedCoverFlightFrames } from '../src/shared/motion/party-player-motion.js';
 import { hookHarness, animationElement, fakeClock, findNode } from './motion-harness.mjs';
 
+const albumArt = readFileSync(new URL('../src/shared/tracks/album-art.jsx', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const scroll = readFileSync(new URL('../src/shared/motion/scroll.js', import.meta.url), 'utf8');
@@ -1067,10 +1068,10 @@ test('the lyrics return to the compact slot while only the departing layer float
 });
 
 test('AlbumArt reports only the requested drawn cover, and failed new artwork cannot uncover the old layer', () => {
-  const begin = app.indexOf('function AlbumArt('), end = app.indexOf('/* ── AmbientGlow', begin);
+  const begin = albumArt.indexOf('function AlbumArt('), end = albumArt.lastIndexOf('export {');
   assert.ok(begin > 0 && end > begin);
   const clock = fakeClock(), reported = [];
-  const harness = hookHarness(`${app.slice(begin, end)}\nexport { AlbumArt };`, {}, {
+  const harness = hookHarness(`${albumArt.slice(begin, end)}\nexport { AlbumArt };`, {}, {
     window: {}, CoverLayer: 'cover-layer', CoverTint: 'tint', setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
   });
   const props = { track: { coverUrl: 'old' }, instant: true, onReady: () => reported.push(props.track.coverUrl) };
@@ -1090,10 +1091,10 @@ test('AlbumArt reports only the requested drawn cover, and failed new artwork ca
 });
 
 function albumArtHarness(initialUrl, instant = true) {
-  const begin = app.indexOf('function AlbumArt('), end = app.indexOf('/* ── AmbientGlow', begin);
+  const begin = albumArt.indexOf('function AlbumArt('), end = albumArt.lastIndexOf('export {');
   assert.ok(begin > 0 && end > begin);
   const clock = fakeClock(), reported = [];
-  const harness = hookHarness(`${app.slice(begin, end)}\nexport { AlbumArt };`, {}, {
+  const harness = hookHarness(`${albumArt.slice(begin, end)}\nexport { AlbumArt };`, {}, {
     window: {}, CoverLayer: 'cover-layer', CoverTint: 'tint', setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
   });
   const props = { track: { id: 1, coverUrl: initialUrl }, instant, onReady: () => reported.push(props.track.coverUrl) };
