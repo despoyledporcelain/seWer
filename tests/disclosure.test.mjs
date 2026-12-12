@@ -1,3 +1,4 @@
+import { THEME_PRESETS, cleanTheme, cleanUserThemes, themeBackgroundColor, applyThemePreset } from '../src/shared/theme/theme.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -239,18 +240,6 @@ test('library settings put SoundCloud before the local music folder', () => {
 });
 
 test('Standard absorbs Old and applying presets preserves unrelated settings', () => {
-  const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
-  const start = app.indexOf('const THEME_BG_MODES =');
-  const end = app.indexOf('/* Фон оболочки', start);
-  const theme = transformSync(`${app.slice(start, end)}
-    export { THEME_PRESETS, cleanTheme, cleanUserThemes, themeBackgroundColor, applyThemePreset };`, { format: 'cjs' }).code;
-  const context = {
-    module: { exports: {} },
-    hexOr: (value, fallback) => /^#[0-9a-f]{6}$/i.test(value) ? value : fallback,
-    clampNum: (value, min, max) => Math.max(min, Math.min(max, value)),
-  };
-  vm.runInNewContext(theme, context);
-  const { THEME_PRESETS, cleanTheme, cleanUserThemes, themeBackgroundColor, applyThemePreset } = context.module.exports;
   assert.equal(THEME_PRESETS.map(preset => preset.id).join(','), 'default,cover,mica,acrylic');
   const [standard, cover, mica, acrylic] = THEME_PRESETS;
   const original = { windowEffect: 'mica', accentMode: 'cover', coverTransparency: 15, volume: 0.37 };

@@ -16,7 +16,8 @@ const preference = readFileSync(new URL('../src/shared/motion/use-motion-prefere
 
 test('Tab is consumed in both phases without showing focus, and modifiers leave it blocked', () => {
   const begin = app.indexOf('function blockTab(');
-  const end = app.indexOf('/* ── accent presets', begin);
+  const end = app.indexOf('\n', app.indexOf("window.addEventListener('pointerdown'", begin));
+  assert.ok(begin >= 0 && end > begin);
   const window = new EventTarget();
   const attributes = new Map();
   const document = { documentElement:{
