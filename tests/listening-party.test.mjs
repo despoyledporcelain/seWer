@@ -875,7 +875,7 @@ test('party entry switches only the player view and preserves the unsaved playli
 });
 
 test('party icon precedes list collapse, uses the supplied PNG and preserves the theme and reduced-motion settings', () => {
-  const topbar = app.slice(app.indexOf('function TopBar('), app.indexOf('/* ── примитивы настроек'));
+  const topbar = readFileSync(new URL('../src/shell/top-bar.jsx', import.meta.url), 'utf8');
   const triggerIndex = topbar.indexOf('className="party-trigger"');
   const collapseIndex = topbar.indexOf('onClick={onToggleLib}');
   assert.ok(triggerIndex > 0 && triggerIndex < collapseIndex);

@@ -10,6 +10,7 @@ import { loadHistoryCovers } from '../src/features/history/history-covers.js';
 
 const { HISTORY_LIMIT, ListeningRecorder, historyEntry, historyTrackKey, cleanListeningHistory,
   addListeningHistory, groupListeningHistory, historyDay } = history;
+const topBar = readFileSync(new URL('../src/shell/top-bar.jsx', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const strings = readFileSync(new URL('../src/shared/i18n/strings.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
@@ -349,7 +350,7 @@ test('history uses the provided PNG silhouette with theme-aware color in navigat
   assert.equal(icon.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   assert.match(css, /\.history-icon\s*\{[^}]*background-color:currentColor;[^}]*mask:url\('\/assets\/history\.png'\) center \/ contain no-repeat;/);
   assert.match(css, /\.history-empty > \.history-icon/);
-  assert.match(app, /id:"history"[^\n]*navIcon\('history'\)/);
+  assert.match(topBar, /id:"history"[^\n]*navIcon\('history'\)/);
   const source = readFileSync(new URL('../src/features/history/listening-history.jsx', import.meta.url), 'utf8');
   assert.match(source, /className="history-icon" style=\{\{ width:size, height:size \}\} aria-hidden="true"/);
   assert.match(source, /<HistoryIcon size=\{32\}\/>/);
@@ -506,7 +507,7 @@ test('late cloud replay cannot override a local selection, different account or 
 });
 
 test('history uses persisted settings, no remote history API, and preserves centered navigation', () => {
-  assert.match(app, /id:"search"[^\n]+\n\s*\{ id:"history"/);
+  assert.match(topBar, /id:"search"[^\n]+\n\s*\{ id:"history"/);
   const nav = app.slice(app.indexOf('  const handleNav = async'), app.indexOf('  handleNavRef.current = handleNav;'));
   assert.match(nav, /id === 'history'[\s\S]*?setView\('history'\)/);
   assert.match(nav, /view === 'search' \|\| view === 'history'/);
@@ -517,7 +518,7 @@ test('history uses persisted settings, no remote history API, and preserves cent
   for (const key of ['nav_history', 'history_title', 'history_today', 'history_yesterday', 'history_empty', 'history_clear', 'history_unavailable']) {
     assert.equal((strings.match(new RegExp(`\\b${key}:`, 'g')) || []).length, 2);
   }
-  assert.doesNotMatch(app + strings + hook + readFileSync(new URL('../src/features/history/listening-history.js', import.meta.url), 'utf8'),
+  assert.doesNotMatch(app + topBar + strings + hook + readFileSync(new URL('../src/features/history/listening-history.js', import.meta.url), 'utf8'),
     /play-history\/|recently-played\/|accountHistory|historyPageUrl|fetchListeningHistory/);
   assert.doesNotThrow(() => transformSync(app, { loader: 'jsx' }));
 });

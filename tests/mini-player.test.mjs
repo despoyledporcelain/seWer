@@ -7,6 +7,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { transformSync } from 'esbuild';
 
+const topBarSource = readFileSync(new URL('../src/shell/top-bar.jsx', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const strings = readFileSync(new URL('../src/shared/i18n/strings.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
@@ -103,7 +104,10 @@ test('metadata is escaped, missing artwork has a fallback and failed artwork can
 });
 
 function topbar() {
-  const functionSource = app.slice(app.indexOf('function TopBar('), app.indexOf('/* ── примитивы настроек'));
+  const start = topBarSource.indexOf('function TopBar(');
+  const end = topBarSource.lastIndexOf('export {');
+  assert.ok(start > 0 && end > start);
+  const functionSource = topBarSource.slice(start, end);
   const effects = [], observers = [], properties = new Map();
   const fakeBar = { clientWidth: 900, style: {
     setProperty: (name, value) => properties.set(name, value), removeProperty: name => properties.delete(name),
@@ -256,7 +260,7 @@ test('room guests retain open-player navigation but cannot focus or invoke mini 
 });
 
 test('layout keeps centered navigation, collapses metadata first and honors reduced motion', () => {
-  assert.match(app, /bar\.clientWidth \/ 2 - playerCenter - 10/);
+  assert.match(topBarSource, /bar\.clientWidth \/ 2 - playerCenter - 10/);
   assert.match(css, /container-type:inline-size/);
   assert.match(css, /@container \(max-width:220px\)[\s\S]*?\.mini-player-meta \{ display:none; \}/);
   assert.match(css, /@container \(max-width:140px\)[\s\S]*?\.mini-player-cover \{ display:none; \}/);
