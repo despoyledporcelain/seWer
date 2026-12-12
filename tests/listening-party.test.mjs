@@ -18,7 +18,7 @@ const jsx = transformSync(source, { loader: 'jsx', format: 'cjs' }).code;
 function componentContext(react = React, extras = {}) {
   const context = { module: { exports: {} }, require: name => {
     if (name === 'react') return react;
-    if (name === './MotionIcon.jsx') return () => null;
+    if (name === './shared/ui/motion-icon.jsx') return () => null;
     if (name === './listening-party.js') return model;
     // Pure JSX/SSR checks inspect the ref only; the real hook has its own lifecycle tests.
     if (name === './shared/motion/use-motion-feedback.js') return { useSuccessFeedback: () => ({ current: null }) };

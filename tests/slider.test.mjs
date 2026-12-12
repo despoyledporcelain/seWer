@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { sliderFraction, sliderValue, pointerFraction } from '../src/slider.js';
+import { sliderFraction, sliderValue, pointerFraction } from '../src/shared/ui/slider.js';
 import { findNode, hookHarness } from './motion-harness.mjs';
 
 test('horizontal and vertical pointer positions are bounded and respect the native thumb inset', () => {

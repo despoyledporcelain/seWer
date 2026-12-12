@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import React from 'react';
 import { transformSync } from 'esbuild';
-import { snapshotDisclosures, animateDisclosureLayout } from '../src/disclosure-motion.js';
+import { snapshotDisclosures, animateDisclosureLayout } from '../src/shared/ui/disclosure-motion.js';
 
 class Element {
   children = [];
@@ -137,7 +137,7 @@ test('removed branches and a missing Web Animations API are safe', () => {
 
 // Execute the actual JSX component with a tiny hook harness. No application,
 // WebView, audio or browser is started by these checks.
-const source = transformSync(readFileSync(new URL('../src/disclosure.jsx', import.meta.url), 'utf8'),
+const source = transformSync(readFileSync(new URL('../src/shared/ui/disclosure.jsx', import.meta.url), 'utf8'),
   { loader: 'jsx', format: 'cjs' }).code;
 function disclosureHarness() {
   const hooks = [], effects = [];
@@ -153,7 +153,7 @@ function disclosureHarness() {
     useLayoutEffect(effect) { effects.push(effect); },
   };
   const context = { module: { exports: {} }, require: id => id === 'react' ? react
-    : id === './shared/motion/use-motion-preference.js' ? { useReducedMotion: () => false }
+    : id === '../motion/use-motion-preference.js' ? { useReducedMotion: () => false }
       : { snapshotDisclosures, animateDisclosureLayout } };
   vm.runInNewContext(source, context);
   return {

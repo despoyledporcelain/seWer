@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import archive from '../release-notes/archive.json';
-import { Disclosure, DisclosureLayout } from './disclosure.jsx';
+import { Disclosure, DisclosureLayout } from './shared/ui/disclosure.jsx';
 
 const releaseFiles = import.meta.glob('../release-notes/v*.txt', { eager:true, query:'?raw', import:'default' });
 const releases = { ...archive };

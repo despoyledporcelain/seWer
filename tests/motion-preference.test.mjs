@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from '../src/shared/motion/motion-preference.js';
 import { isFineHover } from '../src/shared/motion/motion-lifecycle.js';
-import { sliderFraction } from '../src/slider.js';
+import { sliderFraction } from '../src/shared/ui/slider.js';
 import { loadSoundCloudWaveform, makeSoundCloudWaveformPath } from '../src/use-soundcloud-waveform.js';
 import { lyricsListFlight } from '../src/lyrics-transition.js';
 import { isLyricsFullscreenShortcut } from '../src/lyrics-presentation.js';
@@ -1252,7 +1252,7 @@ test('scoped CSS keeps reduced mini presses stationary, lyrics readable and hove
   assert.match(css, /@media \(hover:hover\) and \(pointer:fine\) \{\s*\.home-card-anim:hover \{ transform:scale\(1\.03\);/);
   assert.doesNotMatch(css, /\.mini-player-track[^{}]*:hover/);
   assert.match(readFileSync(new URL('../src/main.jsx', import.meta.url), 'utf8'), /<MotionConfig reducedMotion=\{reduced \? 'always' : 'never'\}>/);
-  assert.match(readFileSync(new URL('../src/disclosure.jsx', import.meta.url), 'utf8'), /useReducedMotion.*from '\.\/shared\/motion\/use-motion-preference\.js'/);
+  assert.match(readFileSync(new URL('../src/shared/ui/disclosure.jsx', import.meta.url), 'utf8'), /useReducedMotion.*from '\.\.\/motion\/use-motion-preference\.js'/);
   assert.match(readFileSync(new URL('../src/party-player-layout.jsx', import.meta.url), 'utf8'), /useReducedMotion.*from '\.\/shared\/motion\/use-motion-preference\.js'/);
 });
 

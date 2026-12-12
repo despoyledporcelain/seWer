@@ -1,5 +1,5 @@
 import React from 'react';
-import MotionIcon from './MotionIcon.jsx';
+import MotionIcon from './shared/ui/motion-icon.jsx';
 
 /* One transport, two surfaces. App owns both playback and navigation. */
 export function MiniPlayer({ visible, track, isPlaying, onPrev, onToggle, onNext, onOpen, labels, transportLocked = false }) {

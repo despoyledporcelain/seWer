@@ -1,4 +1,4 @@
-import MotionIcon from './MotionIcon.jsx';
+import MotionIcon from './shared/ui/motion-icon.jsx';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { queueTrackKey } from './playback-queue.js';

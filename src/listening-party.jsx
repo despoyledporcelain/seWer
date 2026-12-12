@@ -1,4 +1,4 @@
-import MotionIcon from './MotionIcon.jsx';
+import MotionIcon from './shared/ui/motion-icon.jsx';
 import React, { useEffect, useRef } from 'react';
 import { validPartyCode } from './listening-party.js';
 import './listening-party.css';

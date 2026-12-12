@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import './styles.css'
 import App, { ExternalPanelWindow } from './app.jsx'
 import { MotionConfig } from 'framer-motion'
-import MotionIcon from './MotionIcon.jsx'
+import MotionIcon from './shared/ui/motion-icon.jsx'
 import { reducedMotionNow, subscribeReducedMotion } from './shared/motion/motion-preference.js'
 import { useReducedMotion } from './shared/motion/use-motion-preference.js'
 
