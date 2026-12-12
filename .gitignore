@@ -35,8 +35,10 @@ Thumbs.db
 /docs/sewer-teaser.mp4
 /docs/sewer-teaser.webp
 
-# Рабочие карты рефакторинга
-/docs/refactoring/README.md
-/docs/refactoring/app-map.csv
-/docs/refactoring/files.csv
-/docs/refactoring/github.md
+# Локальная документация и архивы
+/AGENTS.md
+/DESIGN.md
+/PRODUCT.md
+/docs/TECHNOTES.md
+/docs/archive/
+/docs/refactoring/
