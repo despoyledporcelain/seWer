@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { PartyClient, PARTY_ENDPOINT, PARTY_PROTOCOL, partySnapshot, partyPosition } from '../src/party-client.js';
-import { cleanPartyCode, validPartyCode, partyImageURL, sharedPartyTrack } from '../src/listening-party.js';
-import { waitForPartyAudio } from '../src/party-audio.js';
-import { withScArtwork, resolvePartyArtwork } from '../src/party-artwork.js';
+import { PartyClient, PARTY_ENDPOINT, PARTY_PROTOCOL, partySnapshot, partyPosition } from '../src/features/party/party-client.js';
+import { cleanPartyCode, validPartyCode, partyImageURL, sharedPartyTrack } from '../src/features/party/listening-party.js';
+import { waitForPartyAudio } from '../src/features/party/party-audio.js';
+import { withScArtwork, resolvePartyArtwork } from '../src/features/party/party-artwork.js';
 
 const ref = current => ({ current });
 const song = (id = 123) => ({ source: 'soundcloud', id: String(id), title: 'a song', artist: 'an artist', duration: 180,
@@ -77,7 +77,7 @@ function harness(options = {}) {
 }
 
 test('default timers preserve the browser Window receiver during creation and cleanup', async () => {
-  const source = readFileSync(new URL('../src/party-client.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/features/party/party-client.js', import.meta.url), 'utf8');
   const context = vm.createContext({ cleanPartyCode, validPartyCode, partyImageURL, sharedPartyTrack, AbortController });
   vm.runInContext(`
     globalThis.calls = [];

@@ -1,8 +1,8 @@
-import MotionIcon from './shared/ui/motion-icon.jsx';
+import MotionIcon from '../../shared/ui/motion-icon.jsx';
 import React, { useEffect, useRef } from 'react';
 import { validPartyCode } from './listening-party.js';
 import './listening-party.css';
-import { useSuccessFeedback } from './shared/motion/use-motion-feedback.js';
+import { useSuccessFeedback } from '../../shared/motion/use-motion-feedback.js';
 
 const STRINGS = {
   ru: {

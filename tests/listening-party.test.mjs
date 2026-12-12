@@ -5,12 +5,12 @@ import vm from 'node:vm';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { transformSync } from 'esbuild';
-import * as model from '../src/listening-party.js';
+import * as model from '../src/features/party/listening-party.js';
 import { snapshotPartyPlayer, animatePartyPlayer, cancelPartyPlayerMotion, sharedCoverFlightFrames, PARTY_PLAYER_EASE } from '../src/party-player-motion.js';
 
 const { initialPartyState, partyReducer, cleanPartyCode, validPartyCode, sharedPartyTrack } = model;
-const source = readFileSync(new URL('../src/listening-party.jsx', import.meta.url), 'utf8');
-const css = readFileSync(new URL('../src/listening-party.css', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/features/party/listening-party.jsx', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../src/features/party/listening-party.css', import.meta.url), 'utf8');
 const playerCss = readFileSync(new URL('../src/player.css', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const jsx = transformSync(source, { loader: 'jsx', format: 'cjs' }).code;
@@ -18,10 +18,10 @@ const jsx = transformSync(source, { loader: 'jsx', format: 'cjs' }).code;
 function componentContext(react = React, extras = {}) {
   const context = { module: { exports: {} }, require: name => {
     if (name === 'react') return react;
-    if (name === './shared/ui/motion-icon.jsx') return () => null;
+    if (name === '../../shared/ui/motion-icon.jsx') return () => null;
     if (name === './listening-party.js') return model;
     // Pure JSX/SSR checks inspect the ref only; the real hook has its own lifecycle tests.
-    if (name === './shared/motion/use-motion-feedback.js') return { useSuccessFeedback: () => ({ current: null }) };
+    if (name === '../../shared/motion/use-motion-feedback.js') return { useSuccessFeedback: () => ({ current: null }) };
     if (name.endsWith('.css')) return {};
     throw new Error(`unexpected import: ${name}`);
   }, ...extras };

@@ -311,7 +311,7 @@ test('real success hook excludes initial saved/errors, cancels on preference upd
 });
 
 test('room-copy uses the real clipboard result, fixed icon slot and immediate accessible status', async () => {
-  const source = readFileSync(new URL('../src/listening-party.jsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/features/party/listening-party.jsx', import.meta.url), 'utf8');
   const begin = source.indexOf('  const copy = async () => {'), end = source.indexOf('\n  return <section', begin);
   assert.ok(begin > 0 && end > begin);
   const body = source.slice(begin, end);
@@ -326,7 +326,7 @@ test('room-copy uses the real clipboard result, fixed icon slot and immediate ac
   assert.match(source, /useSuccessFeedback\(state\.copied \? 'saved' : 'saving', 160\)/);
   assert.match(source, /ref=\{copiedFeedbackRef\} className="party-copy-icon"/);
   assert.match(source, /party-copy-status" role="status">\{copyStatus\}/);
-  const css = readFileSync(new URL('../src/listening-party.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/features/party/listening-party.css', import.meta.url), 'utf8');
   assert.match(css, /\.party-copy-icon \{[^}]*width:14px; height:14px;/);
 });
 
