@@ -68,16 +68,16 @@ import { initialPartyState, partyReducer, sharedPartyTrack } from './listening-p
 import { PartyClient } from './party-client.js'
 import { withScArtwork, resolvePartyArtwork } from './party-artwork.js'
 import { waitForPartyAudio } from './party-audio.js'
-import { createNavigationOwner, createToastOwner, createFeedbackMotion, isFineHover } from './motion-lifecycle.js'
-import { bindTopbarIconHover } from './topbar-icon-motion.js'
+import { createNavigationOwner, createToastOwner, createFeedbackMotion, isFineHover } from './shared/motion/motion-lifecycle.js'
+import { bindTopbarIconHover } from './shared/motion/topbar-icon-motion.js'
 import { bindTopbarDock } from './topbar-dock.js'
 import MotionIcon from './MotionIcon.jsx'
 import { INTERFACE_FONTS, INTERFACE_FONT_SIZE, importInterfaceFont, interfaceFontSize,
   useInterfaceFont, useInterfaceFontSize } from './interface-font.js'
 import { SettingsNavIcon } from './settings-nav-icon.jsx'
-import { useSuccessFeedback } from './use-motion-feedback.js'
-import { useReducedMotion } from './use-motion-preference.js'
-import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from './motion-preference.js'
+import { useSuccessFeedback } from './shared/motion/use-motion-feedback.js'
+import { useReducedMotion } from './shared/motion/use-motion-preference.js'
+import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from './shared/motion/motion-preference.js'
 
 
 /* Chromium can switch to :focus-visible even when Tab's default action is cancelled. */

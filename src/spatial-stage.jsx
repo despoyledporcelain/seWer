@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { FEEDBACK_EASE } from './motion-lifecycle.js';
+import { FEEDBACK_EASE } from './shared/motion/motion-lifecycle.js';
 import { spatialPosition, spatialPositionAt } from './spatial-audio.js';
 
 const WIDTH = 260;

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from '../src/motion-preference.js';
-import { isFineHover } from '../src/motion-lifecycle.js';
+import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from '../src/shared/motion/motion-preference.js';
+import { isFineHover } from '../src/shared/motion/motion-lifecycle.js';
 import { sliderFraction } from '../src/slider.js';
 import { loadSoundCloudWaveform, makeSoundCloudWaveformPath } from '../src/use-soundcloud-waveform.js';
 import { lyricsListFlight } from '../src/lyrics-transition.js';
@@ -12,7 +12,7 @@ import { hookHarness, animationElement, fakeClock, findNode } from './motion-har
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-const preference = readFileSync(new URL('../src/use-motion-preference.js', import.meta.url), 'utf8');
+const preference = readFileSync(new URL('../src/shared/motion/use-motion-preference.js', import.meta.url), 'utf8');
 
 test('Tab is consumed in both phases without showing focus, and modifiers leave it blocked', () => {
   const begin = app.indexOf('function blockTab(');
@@ -1252,7 +1252,8 @@ test('scoped CSS keeps reduced mini presses stationary, lyrics readable and hove
   assert.match(css, /@media \(hover:hover\) and \(pointer:fine\) \{\s*\.home-card-anim:hover \{ transform:scale\(1\.03\);/);
   assert.doesNotMatch(css, /\.mini-player-track[^{}]*:hover/);
   assert.match(readFileSync(new URL('../src/main.jsx', import.meta.url), 'utf8'), /<MotionConfig reducedMotion=\{reduced \? 'always' : 'never'\}>/);
-  for (const name of ['disclosure.jsx', 'party-player-layout.jsx']) assert.match(readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8'), /useReducedMotion.*from '\.\/use-motion-preference\.js'/);
+  assert.match(readFileSync(new URL('../src/disclosure.jsx', import.meta.url), 'utf8'), /useReducedMotion.*from '\.\/shared\/motion\/use-motion-preference\.js'/);
+  assert.match(readFileSync(new URL('../src/party-player-layout.jsx', import.meta.url), 'utf8'), /useReducedMotion.*from '\.\/shared\/motion\/use-motion-preference\.js'/);
 });
 
 test('only generic popup exits use the existing strong ease-out with unchanged durations and origins', () => {

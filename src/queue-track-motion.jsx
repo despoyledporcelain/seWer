@@ -1,5 +1,5 @@
 import React from 'react';
-import { FEEDBACK_EASE } from './motion-lifecycle.js';
+import { FEEDBACK_EASE } from './shared/motion/motion-lifecycle.js';
 
 const shift = y => `translateY(${y}px)`;
 

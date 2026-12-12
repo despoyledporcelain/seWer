@@ -1,5 +1,5 @@
-import { isFineHover } from './motion-lifecycle.js';
-import { subscribeReducedMotion } from './motion-preference.js';
+import { isFineHover } from './shared/motion/motion-lifecycle.js';
+import { subscribeReducedMotion } from './shared/motion/motion-preference.js';
 
 const REVEAL_EDGE = 10;
 const NEAR_CONTROL_MARGIN = 14;

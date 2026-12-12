@@ -4,8 +4,8 @@ import './styles.css'
 import App, { ExternalPanelWindow } from './app.jsx'
 import { MotionConfig } from 'framer-motion'
 import MotionIcon from './MotionIcon.jsx'
-import { reducedMotionNow, subscribeReducedMotion } from './motion-preference.js'
-import { useReducedMotion } from './use-motion-preference.js'
+import { reducedMotionNow, subscribeReducedMotion } from './shared/motion/motion-preference.js'
+import { useReducedMotion } from './shared/motion/use-motion-preference.js'
 
 /* bridge.js импортируется из app.jsx — фасад window.electronAPI к этому
    моменту уже стоит (порядок модулей: bridge → react → app) */

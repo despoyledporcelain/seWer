@@ -2,7 +2,7 @@ import MotionIcon from './MotionIcon.jsx';
 import React, { useEffect, useRef } from 'react';
 import { validPartyCode } from './listening-party.js';
 import './listening-party.css';
-import { useSuccessFeedback } from './use-motion-feedback.js';
+import { useSuccessFeedback } from './shared/motion/use-motion-feedback.js';
 
 const STRINGS = {
   ru: {

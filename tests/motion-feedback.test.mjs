@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import * as lifecycle from '../src/motion-lifecycle.js';
+import * as lifecycle from '../src/shared/motion/motion-lifecycle.js';
 import { queueTrackKey } from '../src/playback-queue.js';
 import * as queueReorder from '../src/queue-reorder-motion.js';
 import { hookHarness, animationElement, findNode } from './motion-harness.mjs';
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
-const feedbackHook = readFileSync(new URL('../src/use-motion-feedback.js', import.meta.url), 'utf8');
+const feedbackHook = readFileSync(new URL('../src/shared/motion/use-motion-feedback.js', import.meta.url), 'utf8');
 
 test('the About emblem tracks a captured drag and resets it on release, cancellation or blur', () => {
   const source = readFileSync(new URL('../src/about-emblem.jsx', import.meta.url), 'utf8');
   const logo = '../src-tauri/icons/128x128@2x.png';
-  const harness = hookHarness(source, { './motion-lifecycle.js':lifecycle, [logo]:logo });
+  const harness = hookHarness(source, { './shared/motion/motion-lifecycle.js':lifecycle, [logo]:logo });
   let captured;
   const button = {
     dataset:{}, offsetWidth:112,
@@ -188,7 +188,7 @@ test('queue release springs from the painted positions after the DOM order chang
 
 test('queue promotes the actual upcoming row and cancels the handoff when reduced motion turns on', () => {
   const source = readFileSync(new URL('../src/queue-track-motion.jsx', import.meta.url), 'utf8');
-  const harness = hookHarness(source, { './motion-lifecycle.js': lifecycle }, { getComputedStyle: () => ({ opacity: '1' }) });
+  const harness = hookHarness(source, { './shared/motion/motion-lifecycle.js': lifecycle }, { getComputedStyle: () => ({ opacity: '1' }) });
   const { QueueTrackMotion } = harness.exports;
   const rect = top => ({ top, bottom: top + 42, height: 42 });
   const oldProps = { enabled: true, reduced: false, trackKey: 'sc:1' };

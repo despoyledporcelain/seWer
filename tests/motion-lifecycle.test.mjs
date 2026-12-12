@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { createNavigationOwner, createToastOwner } from '../src/motion-lifecycle.js';
+import { createNavigationOwner, createToastOwner } from '../src/shared/motion/motion-lifecycle.js';
 import { bindTopbarDock } from '../src/topbar-dock.js';
 import { fakeClock } from './motion-harness.mjs';
 

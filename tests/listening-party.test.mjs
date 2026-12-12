@@ -21,7 +21,7 @@ function componentContext(react = React, extras = {}) {
     if (name === './MotionIcon.jsx') return () => null;
     if (name === './listening-party.js') return model;
     // Pure JSX/SSR checks inspect the ref only; the real hook has its own lifecycle tests.
-    if (name === './use-motion-feedback.js') return { useSuccessFeedback: () => ({ current: null }) };
+    if (name === './shared/motion/use-motion-feedback.js') return { useSuccessFeedback: () => ({ current: null }) };
     if (name.endsWith('.css')) return {};
     throw new Error(`unexpected import: ${name}`);
   }, ...extras };
