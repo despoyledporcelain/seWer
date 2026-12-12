@@ -12,6 +12,7 @@ import { hookHarness, animationElement, fakeClock, findNode } from './motion-har
 
 const albumArt = readFileSync(new URL('../src/shared/tracks/album-art.jsx', import.meta.url), 'utf8');
 const geometry = readFileSync(new URL('../src/features/lyrics/lyrics-geometry.js', import.meta.url), 'utf8');
+const menuSource = readFileSync(new URL('../src/features/library/track-context-menu.jsx', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const scroll = readFileSync(new URL('../src/shared/motion/scroll.js', import.meta.url), 'utf8');
@@ -388,7 +389,7 @@ test('starting the player with no SoundCloud track renders without a waveform', 
 });
 
 test('track waveform entrance follows the player reveal and both color layers restart together', () => {
-  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('const MENU_VARIANTS', begin);
+  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('\n}', begin) + 2;
   const clock = fakeClock();
   let reduced = false;
   const harness = hookHarness(`${app.slice(begin, end)}\nexport { ProgressBar };`, {}, {
@@ -423,7 +424,7 @@ test('track waveform entrance follows the player reveal and both color layers re
 });
 
 test('progress clips the track waveform at the decoder position and keeps seeking available', () => {
-  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('const MENU_VARIANTS', begin);
+  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('\n}', begin) + 2;
   assert.ok(begin > 0 && end > begin);
   const clock = fakeClock(), seeks = [];
   const harness = hookHarness(`${app.slice(begin, end)}\nexport { ProgressBar };`, {}, {
@@ -548,7 +549,7 @@ function mountLiveMeter(tree) {
 }
 
 test('live wave reads the active audio and keeps seeking usable with reduced motion', () => {
-  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('const MENU_VARIANTS', begin);
+  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('\n}', begin) + 2;
   const clock = fakeClock();
   const connected = [], released = [];
   let reduced = true;
@@ -646,7 +647,7 @@ test('live wave reads the active audio and keeps seeking usable with reduced mot
 });
 
 test('live wave replaces a stale capture when the window returns to the foreground', () => {
-  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('const MENU_VARIANTS', begin);
+  const begin = app.indexOf('function ProgressBar('), end = app.indexOf('\n}', begin) + 2;
   const clock = fakeClock();
   const document = new EventTarget(), window = new EventTarget();
   const captures = [], disposed = [];
@@ -1266,14 +1267,14 @@ test('scoped CSS keeps reduced mini presses stationary, lyrics readable and hove
 });
 
 test('only generic popup exits use the existing strong ease-out with unchanged durations and origins', () => {
-  const exits = app.split(/\r?\n/).filter(line => line.includes('exit={{') && line.includes('transition:'));
+  const exits = [app, menuSource].flatMap(source => source.split(/\r?\n/).filter(line => line.includes('exit={{') && line.includes('transition:')));
   const responsive = exits.filter(exit => /ease:\s*\[0\.22,\s*1,\s*0\.36,\s*1\]/.test(exit));
   assert.equal(responsive.length, 6);
   assert.equal(responsive.filter(exit => /duration:\s*0\.14/.test(exit)).length, 3);
   assert.equal(responsive.filter(exit => /duration:\s*0\.13/.test(exit)).length, 2);
   assert.equal(responsive.filter(exit => /duration:\s*0\.12/.test(exit)).length, 1);
   assert.doesNotMatch(exits.join('\n'), /easeIn|\[0\.4, 0, 1, 1\]/);
-  assert.match(app, /transformOrigin: 'top left'/); assert.match(app, /variants=\{MENU_VARIANTS\}/);
-  assert.match(app, /const MENU_VARIANTS =/); assert.match(readFileSync(new URL('../src/shared/motion/hero.js', import.meta.url), 'utf8'), /const HERO_DUR_MS\s*= 430/);
-  assert.match(app, /const MENU_VARIANTS = \{\s*hidden: \{ opacity: 0, scale: 0\.92, y: -7 \}/);
+  assert.match(menuSource, /transformOrigin: 'top left'/); assert.match(menuSource, /variants=\{MENU_VARIANTS\}/);
+  assert.match(menuSource, /const MENU_VARIANTS =/); assert.match(readFileSync(new URL('../src/shared/motion/hero.js', import.meta.url), 'utf8'), /const HERO_DUR_MS\s*= 430/);
+  assert.match(menuSource, /const MENU_VARIANTS = \{\s*hidden: \{ opacity: 0, scale: 0\.92, y: -7 \}/);
 });
