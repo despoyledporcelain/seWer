@@ -11,7 +11,20 @@
   <img src="docs/sewer-teaser.gif" width="100%" alt="Интерфейс плеера seWer">
 </div>
 
-Откройте папку с музыкой или найдите трек на SoundCloud. «Волна» подберёт похожую музыку по истории прослушивания. Чтобы слушать вместе, создайте комнату и пригласите друзей.
+- **Волна** подбирает музыку в SoundCloud по лайкам и истории.
+- **Плеер** поддерживает кроссфейд, семиполосный эквалайзер и синхронные тексты песен.
+- **Комнаты** позволяют слушать один трек вместе с друзьями.
+
+<details>
+<summary><strong>Скриншоты</strong></summary>
+
+<p align="center">
+  <a href="docs/screens/player.webp"><img src="docs/screens/player.webp" width="32%" alt="Плеер и очередь"></a>
+  <a href="docs/screens/equalizer.webp"><img src="docs/screens/equalizer.webp" width="32%" alt="Эквалайзер"></a>
+  <a href="docs/screens/lyrics.webp"><img src="docs/screens/lyrics.webp" width="32%" alt="Текст песни"></a>
+</p>
+
+</details>
 
 <details>
 <summary><strong>Сборка из исходников</strong></summary>

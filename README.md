@@ -11,7 +11,20 @@
   <img src="docs/sewer-teaser.gif" width="100%" alt="seWer player preview">
 </div>
 
-Open a music folder or search SoundCloud. Wave suggests tracks based on your listening history. To listen together, start a room and invite friends.
+- **Wave** suggests SoundCloud tracks based on your likes and listening history.
+- **Playback** includes crossfade, a seven-band equalizer and synced lyrics.
+- **Listening rooms** let you play music in sync with friends.
+
+<details>
+<summary><strong>Screenshots</strong></summary>
+
+<p align="center">
+  <a href="docs/screens/player.webp"><img src="docs/screens/player.webp" width="32%" alt="Player and queue"></a>
+  <a href="docs/screens/equalizer.webp"><img src="docs/screens/equalizer.webp" width="32%" alt="Equalizer"></a>
+  <a href="docs/screens/lyrics.webp"><img src="docs/screens/lyrics.webp" width="32%" alt="Synced lyrics"></a>
+</p>
+
+</details>
 
 <details>
 <summary><strong>Build from source</strong></summary>
