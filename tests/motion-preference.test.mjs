@@ -13,6 +13,7 @@ import { hookHarness, animationElement, fakeClock, findNode } from './motion-har
 const albumArt = readFileSync(new URL('../src/shared/tracks/album-art.jsx', import.meta.url), 'utf8');
 const geometry = readFileSync(new URL('../src/features/lyrics/lyrics-geometry.js', import.meta.url), 'utf8');
 const menuSource = readFileSync(new URL('../src/features/library/track-context-menu.jsx', import.meta.url), 'utf8');
+const downloadSource = readFileSync(new URL('../src/features/downloads/download-dialog.jsx', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const scroll = readFileSync(new URL('../src/shared/motion/scroll.js', import.meta.url), 'utf8');
@@ -1267,7 +1268,7 @@ test('scoped CSS keeps reduced mini presses stationary, lyrics readable and hove
 });
 
 test('only generic popup exits use the existing strong ease-out with unchanged durations and origins', () => {
-  const exits = [app, menuSource].flatMap(source => source.split(/\r?\n/).filter(line => line.includes('exit={{') && line.includes('transition:')));
+  const exits = [app, menuSource, downloadSource].flatMap(source => source.split(/\r?\n/).filter(line => line.includes('exit={{') && line.includes('transition:')));
   const responsive = exits.filter(exit => /ease:\s*\[0\.22,\s*1,\s*0\.36,\s*1\]/.test(exit));
   assert.equal(responsive.length, 6);
   assert.equal(responsive.filter(exit => /duration:\s*0\.14/.test(exit)).length, 3);
