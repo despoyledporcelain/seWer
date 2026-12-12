@@ -69,10 +69,9 @@ test('EQ drag remains continuous between value steps and commits the last positi
 });
 
 test('player volume applies drag changes live and commits on release or keyboard input', () => {
-  const begin = app.indexOf('const VOL_GAMMA');
-  const end = app.indexOf('/* ── Album Art', begin);
+  const volumeSource = readFileSync(new URL('../src/features/player/playback-volume.jsx', import.meta.url), 'utf8');
   const listeners = new Map(), applied = [], committed = [];
-  const harness = hookHarness(app.slice(begin, end) + '\nexport { PlaybackVolume };', {}, {
+  const harness = hookHarness(volumeSource, {}, {
     window: {
       addEventListener: (event, callback) => listeners.set(event, callback),
       removeEventListener: event => listeners.delete(event),
