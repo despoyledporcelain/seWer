@@ -225,7 +225,10 @@ test('playback settings keep crossfade, speed and pitch; EQ remains only in the 
   const fxStart = effects.indexOf('function FxPanel(');
   assert.ok(fxStart > 0 && effects.slice(fxStart).includes('<EqFader'));
   assert.equal(app.includes('maxHeight: settings.discordRpc'), false);
-  const crossfade = app.slice(app.indexOf('function CrossfadeControls('), app.indexOf('function ClearCacheCard('));
+  const controls = readFileSync(new URL('../src/features/settings/crossfade-controls.jsx', import.meta.url), 'utf8');
+  const start = controls.indexOf('function CrossfadeControls(');
+  assert.ok(start > 0);
+  const crossfade = controls.slice(start);
   assert.ok(crossfade.includes('<Disclosure open={config.seconds > 0}>'));
   for (const key of ['crossfade_length', 'crossfade_curve', 'crossfade_smart', 'crossfade_intro']) {
     assert.ok(crossfade.includes(`t('${key}')`));
@@ -296,9 +299,12 @@ test('active chips have their own stationary fills, never shared layout projecti
   const artist = readFileSync(new URL('../src/features/search/artist-view.jsx', import.meta.url), 'utf8');
   assert.equal(artist.includes('layoutId='), false);
   assert.equal((artist.match(/<SelectionFill active=/g) || []).length, 1);
+  const crossfade = readFileSync(new URL('../src/features/settings/crossfade-controls.jsx', import.meta.url), 'utf8');
+  assert.equal(crossfade.includes('layoutId='), false);
+  assert.equal((crossfade.match(/<SelectionFill active=/g) || []).length, 1);
   assert.equal(app.includes('layoutId='), false);
   assert.equal(choices.includes('layoutId='), false);
-  assert.equal((app.match(/<SelectionFill active=/g) || []).length, 1);
+  assert.equal((app.match(/<SelectionFill active=/g) || []).length, 0);
   assert.equal((choices.match(/<SelectionFill active=/g) || []).length, 1);
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.selection-fill \{ opacity:0; pointer-events:none; transition:opacity 140ms ease-out; \}/);

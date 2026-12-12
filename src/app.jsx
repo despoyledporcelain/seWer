@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useDeferredValue, useId, useReducer, useSyncExternalStore } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useDeferredValue, useReducer, useSyncExternalStore } from 'react'
 /* createPortal шёл через глобальный ReactDOM из cdn-скрипта; в es-модуле
    глобала нет, поэтому импортируем точечно. Правка в PATCHES — замена
    ReactDOM.createPortal на createPortal. */
@@ -35,7 +35,6 @@ import { Discovery, DiscoveryIcon } from './features/discovery/discovery.jsx'
 import { buildDiscoveryQueue, discoverySeeds } from './features/discovery/discovery-queue.js'
 import { motion, AnimatePresence } from 'framer-motion'
 import { createSpatialEffect, spatialPosition, spatialSettings } from './playback/spatial-audio.js'
-import { crossfadeBoltEnvelope, crossfadeBoltPath, crossfadeBoltBranches } from './features/settings/crossfade-preview-motion.js'
 import './features/effects/equalizer.css'
 /* ⚠️ hls.js и gsap грузятся ЛЕНИВО, а не в шапке модуля. Оба нужны не на
    старте: hls — только когда включаем SC-трек (и только для hls-стримов),
@@ -62,9 +61,7 @@ import { createTrackArtwork, TrackArtworkContext, useTrackCover } from './shared
 /* порядок перемешивания: перестановка + курсор в одном месте (src/playback/shuffle.js) */
 import { Shuffle } from './playback/shuffle.js'
 import { discordSnapshot, updateDiscordPlayback } from './shell/discord-presence.js'
-import { CROSSFADE_MAX, CROSSFADE_PRESETS, crossfadeSettings, cleanCrossfadeSettings,
-  crossfadeDuration, crossfadeIntroPosition, crossfadeCurvePoints, mixCurvePoints,
-  mediaDuration, rotateDecks, CrossfadeEnvelope, waitForDeck } from './playback/crossfade.js'
+import { crossfadeSettings, cleanCrossfadeSettings, crossfadeDuration, crossfadeIntroPosition, mediaDuration, rotateDecks, CrossfadeEnvelope, waitForDeck } from './playback/crossfade.js'
 import { Disclosure, DisclosureLayout } from './shared/ui/disclosure.jsx'
 import { PlaybackQueue, QueueToggle } from './features/queue/playback-queue.jsx'
 import { moveQueueItem, moveQueuedTrack, queueSource, queueTrackKey } from './playback/playback-queue.js'
@@ -106,7 +103,7 @@ import { VirtualTrackList } from './features/library/virtual-track-list.jsx'
 import { DownloadDialog } from './features/downloads/download-dialog.jsx'
 import { HomeGrid } from './features/home/home-grid.jsx'
 import { HomeGridSkeleton } from './shared/tracks/skeletons.jsx'
-import { Switch, SelectionFill, Segmented } from './shared/ui/choice-controls.jsx'
+import { Switch, Segmented } from './shared/ui/choice-controls.jsx'
 import { PlaylistsView } from './features/playlists/playlists-view.jsx'
 import { PlaylistEditor } from './features/playlists/playlist-editor.jsx'
 import { SearchView } from './features/search/search-view.jsx'
@@ -118,6 +115,8 @@ import {
 import { HappProxyRow } from './features/settings/happ-proxy-row.jsx'
 import { ColorPad, ColorField, ThRow, ThemeTile } from './features/settings/theme-controls.jsx'
 import { FxPanel } from './features/effects/fx-panel.jsx'
+import { ClearCacheCard } from './features/settings/clear-cache-card.jsx'
+import { CrossfadeControls } from './features/settings/crossfade-controls.jsx'
 import { useReducedMotion } from './shared/motion/use-motion-preference.js'
 import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion } from './shared/motion/motion-preference.js'
 
@@ -2042,176 +2041,6 @@ export function ExternalPanelWindow({ kind }) {
           onMoveSuggestion={(item, target, offset) => send('move', item.id, target.id, offset)}/>}
       </main>
     </LangContext.Provider>
-  );
-}
-
-/* Геометрия морфится от уже показанного кадра: быстрые повторные клики не
-   сбрасывают линии. Разряд следует обеим кривым независимо от эффекта EQ. */
-function CrossfadeCurvePreview({ curve }) {
-  const t = useLang();
-  const reduced = useReducedMotion();
-  const filterId = `crossfade-glow-${useId().replace(/:/g, '')}`;
-  const lines = useRef({});
-  const bolts = useRef({});
-  const shown = useRef(crossfadeCurvePoints(curve));
-  const previous = useRef(curve);
-  const path = points => points.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ');
-  const paint = points => {
-    shown.current = points;
-    lines.current.out?.setAttribute('d', path(points.out));
-    lines.current.in?.setAttribute('d', path(points.in));
-  };
-  const clear = () => {
-    for (const el of Object.values(bolts.current)) {
-      el?.setAttribute('d', '');
-      if (el) el.style.opacity = 0;
-    }
-  };
-  useLayoutEffect(() => { paint(shown.current); }, []);
-  useEffect(() => {
-    const changed = previous.current !== curve;
-    previous.current = curve;
-    const from = shown.current;
-    const to = crossfadeCurvePoints(curve);
-    clear();
-    if (!changed || reduced) { paint(to); return; }
-    let frame;
-    const start = performance.now();
-    const tick = now => {
-      const elapsed = Math.max(0, now - start);
-      const progress = Math.min(1, elapsed / 420);
-      const points = mixCurvePoints(from, to, 1 - (1 - progress) ** 4);
-      paint(points);
-      const alpha = crossfadeBoltEnvelope(elapsed) * 0.72;
-      if (!alpha) { clear(); return; }
-      const anchors = channel => points[channel].filter((_, i) => i % 6 === 0);
-      const outgoing = anchors('out'), incoming = anchors('in');
-      const d = `${crossfadeBoltPath(outgoing)} ${crossfadeBoltPath(incoming)}`;
-      bolts.current.main.setAttribute('d', d);
-      bolts.current.glow.setAttribute('d', d);
-      bolts.current.bits.setAttribute('d', `${crossfadeBoltBranches(outgoing)} ${crossfadeBoltBranches(incoming)}`);
-      bolts.current.main.style.opacity = alpha;
-      bolts.current.glow.style.opacity = alpha * 0.36;
-      bolts.current.bits.style.opacity = alpha * 0.5;
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(frame); clear(); };
-  }, [curve, reduced]);
-  return <div className="crossfade-preview">
-    <svg viewBox="0 0 320 132" role="img" aria-label={t('crossfade_preview')}>
-      <defs>
-        <filter id={filterId} x="-30%" y="-80%" width="160%" height="260%">
-          <feGaussianBlur stdDeviation="3"/>
-        </filter>
-      </defs>
-      <path ref={el => { lines.current.out = el; }} fill="none" stroke="var(--text)" strokeOpacity="0.46" strokeWidth="2.6" strokeLinecap="round"/>
-      <path ref={el => { lines.current.in = el; }} fill="none" stroke="var(--accent)" strokeWidth="2.6" strokeLinecap="round"/>
-      <g aria-hidden="true" fill="none" strokeLinecap="round" strokeLinejoin="round">
-        <path ref={el => { bolts.current.glow = el; }} stroke="var(--accent)" strokeWidth="7" filter={`url(#${filterId})`} opacity="0"/>
-        <path ref={el => { bolts.current.bits = el; }} stroke="var(--accent)" strokeWidth="1" opacity="0"/>
-        <path ref={el => { bolts.current.main = el; }} stroke="var(--text)" strokeWidth="1.25" opacity="0"/>
-      </g>
-    </svg>
-    <div className="crossfade-preview-labels">
-      <span>{t('crossfade_current')}</span><span>{t('crossfade_next')}</span>
-    </div>
-  </div>;
-}
-
-function CrossfadeCurvePicker({ value, onChange }) {
-  const t = useLang();
-  const reduced = useReducedMotion();
-  return <div className="crossfade-curves" role="group" aria-label={t('crossfade_curve')}>
-    {['power', 'smooth', 'linear'].map(curve => {
-      const active = curve === value;
-      const sample = crossfadeCurvePoints(curve).in;
-      const path = sample.map((p, i) => `${i ? 'L' : 'M'}${(p.x - 12) / 296 * 38 + 3},${(p.y - 14) / 104 * 18 + 3}`).join(' ');
-      return <motion.button key={curve} data-motion-spatial="" type="button" className="crossfade-curve" aria-pressed={active}
-        whileTap={reduced ? undefined : { scale: 0.96 }} onClick={() => { if (!active) onChange(curve); }}>
-        <SelectionFill active={active} className="crossfade-curve-active"/>
-        <svg viewBox="0 0 44 24" aria-hidden="true"><path d={path} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
-        <span>{t('crossfade_' + curve)}</span>
-      </motion.button>;
-    })}
-  </div>;
-}
-
-/* Кривая на схеме и в звуке считается одной функцией. Дополнительные
-   настройки остаются в дереве до завершения плавного закрытия. */
-function CrossfadeControls({ settings, onSettings }) {
-  const t = useLang();
-  const config = crossfadeSettings(settings);
-  const matched = CROSSFADE_PRESETS.find(preset =>
-    Math.abs(config.seconds - preset.seconds) < 0.01 && config.curve === preset.curve
-    && config.smart === preset.smart && Math.abs(config.intro - preset.intro) < 0.01)?.id;
-  const setPreset = preset => {
-    if (matched === preset.id) return;
-    onSettings(s => ({ ...s, crossfade: preset.seconds, crossfadeLast: preset.seconds,
-      crossfadeCurve: preset.curve, crossfadeSmart: preset.smart, crossfadeIntro: preset.intro }));
-  };
-  const set = (key, value) => onSettings({ ...settings, [key]: value });
-  return <Card>
-    <div className="settings-target-highlight" aria-hidden="true"/>
-    <Row label={t('crossfade')} lead last>
-      <Switch label={t('crossfade')} on={config.seconds > 0} onChange={on => onSettings({ ...settings,
-        crossfade: on ? (crossfadeSettings({ crossfade: settings.crossfadeLast ?? 5 }).seconds || 5) : 0,
-        crossfadeLast: config.seconds || settings.crossfadeLast || 5,
-      })}/>
-    </Row>
-    <div className="crossfade-presets" role="group" aria-label={t('crossfade')}>
-      {CROSSFADE_PRESETS.map(preset => <button type="button" key={preset.id} className="crossfade-preset"
-        aria-pressed={matched === preset.id} onClick={() => setPreset(preset)}>
-        <span>{t('crossfade_' + preset.id)}</span>
-        <span className="crossfade-preset-duration">{preset.seconds} {t('sec')}</span>
-      </button>)}
-    </div>
-    <Disclosure open={config.seconds > 0}>
-      <MiniSlider label={t('crossfade_length')} min={0.5} max={CROSSFADE_MAX} step={0.5}
-        value={config.seconds} display={`${config.seconds} ${t('sec')}`}
-        onChange={value => set('crossfade', value)}/>
-      <Row label={t('crossfade_curve')} last wrap>
-        <CrossfadeCurvePicker value={config.curve} onChange={value => set('crossfadeCurve', value)}/>
-      </Row>
-      <CrossfadeCurvePreview curve={config.curve}/>
-      <Row label={t('crossfade_smart')} last>
-        <Switch label={t('crossfade_smart')} on={config.smart} onChange={value => set('crossfadeSmart', value)}/>
-      </Row>
-      <MiniSlider label={t('crossfade_intro')} min={0} max={10} step={0.5} value={config.intro}
-        display={config.intro ? `${config.intro} ${t('sec')}` : t('off')}
-        onChange={value => set('crossfadeIntro', value)}/>
-    </Disclosure>
-  </Card>;
-}
-
-/* ── ClearCacheCard ───────────────────────────────────────────────────────── */
-function ClearCacheCard({ onClearCoversCache, onClearLikesCache }) {
-  const t = useLang();
-  const reduced = useReducedMotion();
-  const [confirm, setConfirm] = useState(null);
-  /* один confirm на оба кэша вместо двух: подтверждение относится к строке,
-     а не к карточке, и два независимых флага держали в состоянии то, что
-     всегда нужно не больше одного */
-  const row = (label, sub, key, action, last) => (
-    <Row label={label} sub={sub} last={last}>
-      <Disclosure inline open={confirm === key} style={{ marginLeft: confirm === key ? 0 : -7 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <Btn onClick={() => setConfirm(null)}>{t('cancel')}</Btn>
-          <Btn tone="danger" onClick={() => { action(); setConfirm(null); }}>{t('del')}</Btn>
-        </div>
-      </Disclosure>
-      <Disclosure inline open={confirm !== key} style={{ marginLeft: confirm === key ? -7 : 0 }}>
-        <Btn onClick={() => setConfirm(key)}>{t('clear')}</Btn>
-      </Disclosure>
-    </Row>
-  );
-  return (
-    <DisclosureLayout motionKey={confirm} reduced={reduced}>
-      <Card title={t('cache')}>
-        {row(t('covers_cache'), t('covers_cache_sub'), 'covers', onClearCoversCache)}
-        {row(t('likes_cache'), t('likes_cache_sub'), 'likes', onClearLikesCache, true)}
-      </Card>
-    </DisclosureLayout>
   );
 }
 
