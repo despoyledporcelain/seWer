@@ -291,9 +291,12 @@ test('active chips have their own stationary fills, never shared layout projecti
     assert.equal(node.props.layoutId, undefined);
     assert.equal(node.props.style.transform, undefined);
   }
+  const editor = readFileSync(new URL('../src/features/playlists/playlist-editor.jsx', import.meta.url), 'utf8');
+  assert.equal(editor.includes('layoutId='), false);
+  assert.equal((editor.match(/<SelectionFill active=/g) || []).length, 1);
   assert.equal(app.includes('layoutId='), false);
   assert.equal(choices.includes('layoutId='), false);
-  assert.equal((app.match(/<SelectionFill active=/g) || []).length, 3);
+  assert.equal((app.match(/<SelectionFill active=/g) || []).length, 2);
   assert.equal((choices.match(/<SelectionFill active=/g) || []).length, 1);
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.selection-fill \{ opacity:0; pointer-events:none; transition:opacity 140ms ease-out; \}/);

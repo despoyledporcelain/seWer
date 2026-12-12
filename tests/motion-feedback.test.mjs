@@ -7,6 +7,7 @@ import * as queueReorder from '../src/features/queue/queue-reorder-motion.js';
 import { hookHarness, animationElement, findNode } from './motion-harness.mjs';
 
 const playlists = readFileSync(new URL('../src/features/playlists/playlists-view.jsx', import.meta.url), 'utf8');
+const editor = readFileSync(new URL('../src/features/playlists/playlist-editor.jsx', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const feedbackHook = readFileSync(new URL('../src/shared/motion/use-motion-feedback.js', import.meta.url), 'utf8');
 
@@ -360,10 +361,10 @@ test('artist play-all press is pointer-only, disabled is real and transport exec
 });
 
 test('saved and Discord feedback remain local and do not modify saving/RPC/playback logic', () => {
-  assert.match(app, /useSuccessFeedback\(status, 180\)/);
-  assert.match(app, /setStatus\(artFailed \? 'error' : 'saved'\)/);
-  assert.match(app, /if \(!\(await verify\(\)\)\)[\s\S]*?setStatus\('error'\)/);
-  assert.match(app, /<span ref=\{savedFeedbackRef\} role="status">\{STATUS\.text\}<\/span>/);
+  assert.match(editor, /useSuccessFeedback\(status, 180\)/);
+  assert.match(editor, /setStatus\(artFailed \? 'error' : 'saved'\)/);
+  assert.match(editor, /if \(!\(await verify\(\)\)\)[\s\S]*?setStatus\('error'\)/);
+  assert.match(editor, /<span ref=\{savedFeedbackRef\} role="status">\{STATUS\.text\}<\/span>/);
   const begin = app.indexOf('width:6, height:6, borderRadius:\'50%\', background:map.c');
   assert.ok(begin > 0);
   const dot = app.slice(begin, app.indexOf('/>', begin));
