@@ -31,6 +31,7 @@ import { smoothScroll, stopSmoothScroll, bindScrollInterrupt, followLyricRow } f
 import { fmt, fmtHMS, fmtCount, fmtYear, formatArtistDisplay, splitArtists } from './shared/tracks/format.js'
 import { SoundCloudIcon } from './soundcloud/icons.jsx'
 import { SoundCloudLoginButton, SoundCloudLikesNotice } from './soundcloud/login-controls.jsx'
+import { fileNameFor } from './features/downloads/file-name.js'
 import { ReleaseHistory } from './features/updates/release-history.jsx'
 import { Discovery, DiscoveryIcon } from './features/discovery/discovery.jsx'
 import { buildDiscoveryQueue, discoverySeeds } from './features/discovery/discovery-queue.js'
@@ -134,15 +135,6 @@ function onAccentChange(fn) {
   _accentSubs.add(fn);
   return () => _accentSubs.delete(fn);
 }
-
-/* имя файла: Windows не любит \/:*?"<>| и хвостовые точки */
-const ILLEGAL_FS = /[<>:"/\\|?*\x00-\x1f]/g;
-const fileNameFor = (artist, title) =>
-  (artist && artist !== '—' ? `${artist} - ${title}` : (title || 'track'))
-    .replace(ILLEGAL_FS, '_')
-    .replace(/\s+/g, ' ')
-    .replace(/[. ]+$/, '')
-    .trim() || 'track';
 
 /* полный список треков плейлиста. /playlists/{id}/tracks отдаёт голый массив
    ИЛИ {collection, next_href}, и там бывают заглушки {id} без title/media —
