@@ -5,14 +5,14 @@ import vm from 'node:vm';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { transformSync } from 'esbuild';
-import * as history from '../src/listening-history.js';
-import { loadHistoryCovers } from '../src/history-covers.js';
+import * as history from '../src/features/history/listening-history.js';
+import { loadHistoryCovers } from '../src/features/history/history-covers.js';
 
 const { HISTORY_LIMIT, ListeningRecorder, historyEntry, historyTrackKey, cleanListeningHistory,
   addListeningHistory, groupListeningHistory, historyDay } = history;
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-const hook = readFileSync(new URL('../src/use-listening-history.js', import.meta.url), 'utf8');
+const hook = readFileSync(new URL('../src/features/history/use-listening-history.js', import.meta.url), 'utf8');
 const local = { id: 1, path: 'C:\\music\\song.mp3', title: 'song', artist: 'artist', duration: 100 };
 const cloud = { id: 42, title: 'cloud song', artist: 'cloud artist', duration: 100,
   coverUrl: 'https://example.com/art.jpg', streamUrl: 'private-stream', resolvedUrl: 'signed-url', token: 'secret' };
@@ -154,7 +154,7 @@ test('artwork hook loads only in the history tab, discards late results and prun
       useRef: () => retained,
     } : id === './listening-history.js' ? history
       : { loadHistoryCovers: (entries, options) => { loads.push({ entries, ...options }); } } };
-  const source = readFileSync(new URL('../src/use-history-covers.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/features/history/use-history-covers.js', import.meta.url), 'utf8');
   vm.runInNewContext(transformSync(source, { format: 'cjs' }).code, context);
   const render = context.module.exports.useHistoryCovers;
   const entries = [historyEntry(cloud, 'sc', stamp)];
@@ -327,8 +327,8 @@ function viewHarness() {
     ...React, useState: () => [state.confirmClear, value => { state.confirmClear = value; }],
     useEffect: () => {}, useMemo: fn => fn(),
   } : id === './use-history-covers.js' ? { useHistoryCovers: () => state.covers || {} }
-    : id === './shared/tracks/track-artwork.js' ? { useTrackCover: track => track?.coverUrl } : history };
-  vm.runInNewContext(transformSync(readFileSync(new URL('../src/listening-history.jsx', import.meta.url), 'utf8'),
+    : id === '../../shared/tracks/track-artwork.js' ? { useTrackCover: track => track?.coverUrl } : history };
+  vm.runInNewContext(transformSync(readFileSync(new URL('../src/features/history/listening-history.jsx', import.meta.url), 'utf8'),
     { loader: 'jsx', format: 'cjs' }).code, context);
   return { render: props => context.module.exports.ListeningHistory(props), state };
 }
@@ -349,7 +349,7 @@ test('history uses the provided PNG silhouette with theme-aware color in navigat
   assert.match(css, /\.history-icon\s*\{[^}]*background-color:currentColor;[^}]*mask:url\('\/assets\/history\.png'\) center \/ contain no-repeat;/);
   assert.match(css, /\.history-empty > \.history-icon/);
   assert.match(app, /id:"history"[^\n]*navIcon\('history'\)/);
-  const source = readFileSync(new URL('../src/listening-history.jsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/features/history/listening-history.jsx', import.meta.url), 'utf8');
   assert.match(source, /className="history-icon" style=\{\{ width:size, height:size \}\} aria-hidden="true"/);
   assert.match(source, /<HistoryIcon size=\{32\}\/>/);
 });
@@ -516,7 +516,7 @@ test('history uses persisted settings, no remote history API, and preserves cent
   for (const key of ['nav_history', 'history_title', 'history_today', 'history_yesterday', 'history_empty', 'history_clear', 'history_unavailable']) {
     assert.equal((app.match(new RegExp(`\\b${key}:`, 'g')) || []).length, 2);
   }
-  assert.doesNotMatch(app + hook + readFileSync(new URL('../src/listening-history.js', import.meta.url), 'utf8'),
+  assert.doesNotMatch(app + hook + readFileSync(new URL('../src/features/history/listening-history.js', import.meta.url), 'utf8'),
     /play-history\/|recently-played\/|accountHistory|historyPageUrl|fetchListeningHistory/);
   assert.doesNotThrow(() => transformSync(app, { loader: 'jsx' }));
 });

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { groupListeningHistory, historyDay, recentListeningTracks } from './listening-history.js';
 import { useHistoryCovers } from './use-history-covers.js';
-import { useTrackCover } from './shared/tracks/track-artwork.js';
+import { useTrackCover } from '../../shared/tracks/track-artwork.js';
 
 export function HistoryIcon({ size = 17 }) {
   return <span className="history-icon" style={{ width:size, height:size }} aria-hidden="true">
