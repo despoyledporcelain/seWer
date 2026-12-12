@@ -97,8 +97,11 @@ test('vertical docking cancels if the pointer backs out of the threshold', () =>
 });
 
 test('the virtual track list preserves scroll position across axes and reveals tracks horizontally', () => {
-  const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
-  const list = app.slice(app.indexOf('function VirtualTrackList('), app.indexOf('/* ── LyricsPanel'));
+  const moduleSource = readFileSync(new URL('../src/features/library/virtual-track-list.jsx', import.meta.url), 'utf8');
+  const start = moduleSource.indexOf('function VirtualTrackList(');
+  const end = moduleSource.lastIndexOf('export {');
+  assert.ok(start > 0 && end > start);
+  const list = moduleSource.slice(start, end);
   const scroller = Object.assign(new EventTarget(), {
     scrollTop:1000, scrollLeft:0, clientHeight:200, clientWidth:620, scrollWidth:20800, scrollHeight:5000,
   });

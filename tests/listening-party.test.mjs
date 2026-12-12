@@ -723,13 +723,15 @@ test('the heart keeps its place and reads the incoming SoundCloud track during a
 });
 
 test('the sidebar uses the same row height for rendering and virtual track offsets', () => {
-  const start = app.indexOf('function VirtualTrackList(');
-  const end = app.indexOf('/* ── LyricsPanel', start);
+  const moduleSource = readFileSync(new URL('../src/features/library/virtual-track-list.jsx', import.meta.url), 'utf8');
+  const start = moduleSource.indexOf('function VirtualTrackList(');
+  const end = moduleSource.lastIndexOf('export {');
+  assert.ok(start > 0 && end > start);
   const context = { module: { exports: {} }, React, useLang: () => key => key,
     useRef: value => ({ current: value }), useState: () => [{ start: 41, end: 51 }],
     useCallback: fn => fn, useMemo:factory => factory(), useReducedMotion:() => false, useEffect() {}, useLayoutEffect() {},
     TrackRow: ({ track, isActive }) => React.createElement('button', { 'aria-current': isActive || undefined }, track.title) };
-  vm.runInNewContext(transformSync(app.slice(start, end) + '\nmodule.exports = VirtualTrackList;', { loader: 'jsx' }).code, context);
+  vm.runInNewContext(transformSync(moduleSource.slice(start, end) + '\nmodule.exports = VirtualTrackList;', { loader: 'jsx' }).code, context);
   const items = Array.from({ length: 100 }, (_, id) => ({ id, title: `Track ${id}` }));
   const html = renderToStaticMarkup(React.createElement(context.module.exports, { items, activeId: 46,
     pinned: { id: 100, title: 'Pinned track' } }));
