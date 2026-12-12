@@ -1,3 +1,4 @@
+import { isPlayerPanelsShortcut } from '../src/shell/panel-protocol.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -790,7 +791,6 @@ test('artist and title visibility follows player state even when metadata remoun
 });
 
 test('Ctrl+S works in both layouts and restores the player panels it hid', async () => {
-  const shortcut = app.slice(app.indexOf('function isPlayerPanelsShortcut('), app.indexOf('export function ExternalPanelWindow'));
   const toggleStart = app.indexOf('  const togglePlayerPanels = ');
   const toggle = app.slice(toggleStart, app.indexOf('\n  /* панель уезжает', toggleStart));
   const externalCalls = [];
@@ -814,7 +814,7 @@ test('Ctrl+S works in both layouts and restores the player panels it hid', async
     setLibCollapsed:'libCollapsed', setPartyOpen:'partyOpen', setLyricsOpen:'lyricsOpen',
     setFxOpen:'fxOpen', setQueueOpen:'queueOpen',
   })) context[setter] = value => { context[property] = value; };
-  const { isPlayerPanelsShortcut, togglePlayerPanels } = vm.runInNewContext(`${shortcut}\n${toggle}\n({ isPlayerPanelsShortcut, togglePlayerPanels });`, context);
+  const togglePlayerPanels = vm.runInNewContext(`${toggle}\ntogglePlayerPanels;`, context);
   assert.equal(isPlayerPanelsShortcut({ ctrlKey:true, key:'s' }), true);
   assert.equal(isPlayerPanelsShortcut({ ctrlKey:true, key:'ы' }), true);
   assert.equal(isPlayerPanelsShortcut({ ctrlKey:true, key:'Ы', code:'KeyS' }), true);

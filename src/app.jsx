@@ -117,6 +117,7 @@ import { lyricOpeningWordRect, lyricsMetadataAnchor, lyricsFlightSource } from '
 import { LyricWords } from './shared/tracks/lyric-words.jsx'
 import { useRail } from './features/effects/use-rail.js'
 import { useSmoothPosition } from './shared/ui/use-smooth-position.js'
+import { EXTERNAL_PANEL_CHANNEL, isPlayerPanelsShortcut } from './shell/panel-protocol.js'
 import { useSuccessFeedback } from './shared/motion/use-motion-feedback.js'
 import { useReducedMotion } from './shared/motion/use-motion-preference.js'
 import { appReducedMotionNow, setAppReducedMotion, reducedMotionNow, subscribeReducedMotion, animateHeroFlight } from './shared/motion/motion-preference.js'
@@ -3162,13 +3163,7 @@ function FxPanel({ open, inPlayer, settings, onChange, onOpenCrossfade, partyAct
   );
 }
 
-const EXTERNAL_PANEL_CHANNEL = 'sewer-external-panels';
 const ARTIST_PROFILE_CACHE_LIMIT = 128;
-
-function isPlayerPanelsShortcut(event) {
-  return event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && !event.isComposing
-    && (event.code === 'KeyS' || /^[sы]$/i.test(event.key));
-}
 
 export function ExternalPanelWindow({ kind }) {
   const [snapshot, setSnapshot] = useState(null);
