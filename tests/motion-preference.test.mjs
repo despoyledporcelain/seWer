@@ -1274,6 +1274,6 @@ test('only generic popup exits use the existing strong ease-out with unchanged d
   assert.equal(responsive.filter(exit => /duration:\s*0\.12/.test(exit)).length, 1);
   assert.doesNotMatch(exits.join('\n'), /easeIn|\[0\.4, 0, 1, 1\]/);
   assert.match(app, /transformOrigin: 'top left'/); assert.match(app, /variants=\{MENU_VARIANTS\}/);
-  assert.match(app, /const MENU_VARIANTS =/); assert.match(app, /const HERO_DUR_MS\s*= 430/);
+  assert.match(app, /const MENU_VARIANTS =/); assert.match(readFileSync(new URL('../src/shared/motion/hero.js', import.meta.url), 'utf8'), /const HERO_DUR_MS\s*= 430/);
   assert.match(app, /const MENU_VARIANTS = \{\s*hidden: \{ opacity: 0, scale: 0\.92, y: -7 \}/);
 });
