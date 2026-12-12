@@ -73,10 +73,10 @@ test('a token captured before sign-in cannot hide a new token in SoundCloud stor
 });
 
 test('the notice sends HTTP 401 to sign-in and connection errors to library retry', () => {
-  const source = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
-  const components = source.slice(source.indexOf('function SoundCloudLoginButton('), source.indexOf('/* Степпер числовой настройки.'));
-  const harness = hookHarness(`${components}\nmodule.exports = { SoundCloudLikesNotice, SoundCloudLoginButton };`, {}, {
-    useLang: () => key => key, SoundCloudIcon: () => null,
+  const source = readFileSync(new URL('../src/soundcloud/login-controls.jsx', import.meta.url), 'utf8');
+  const harness = hookHarness(source, {
+    '../shared/i18n/language.js': { useLang: () => key => key },
+    './icons.jsx': { SoundCloudIcon: () => null },
   });
   const { SoundCloudLikesNotice, SoundCloudLoginButton } = harness.exports;
   const calls = [];
