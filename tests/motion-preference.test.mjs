@@ -12,6 +12,7 @@ import { hookHarness, animationElement, fakeClock, findNode } from './motion-har
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+const scroll = readFileSync(new URL('../src/shared/motion/scroll.js', import.meta.url), 'utf8');
 const preference = readFileSync(new URL('../src/shared/motion/use-motion-preference.js', import.meta.url), 'utf8');
 
 test('Tab is consumed in both phases without showing focus, and modifiers leave it blocked', () => {
@@ -928,10 +929,11 @@ test('both lyric layouts move along the same anchor before blending', () => {
 });
 
 test('following a lyric glides to its center and settles immediately with reduced motion', () => {
-  const start = app.indexOf('function followLyricRow(');
-  const end = app.indexOf('function fmt(', start);
+  const start = scroll.indexOf('function followLyricRow(');
+  const end = scroll.lastIndexOf('export {');
+  assert.ok(start > 0 && end > start);
   const calls = [];
-  const harness = hookHarness(`${app.slice(start, end)}\nexport { followLyricRow };`, {}, {
+  const harness = hookHarness(`${scroll.slice(start, end)}\nexport { followLyricRow };`, {}, {
     smoothScroll: (...args) => calls.push(args),
   });
   const list = { clientHeight:180, scrollTop:0 };
@@ -1189,11 +1191,13 @@ test('replacement heroes reset exit state and only the current cover can reach t
 });
 
 test('actual smooth scroll cancels active frames on preference changes, wheel interrupts and newer targets win', () => {
-  const begin = app.indexOf('const _smoothScrolls ='), end = app.indexOf('function fmt(', begin);
-  assert.ok(begin > 0 && end > begin);
   const clock = fakeClock(), listeners = new Set(); let reduced = false;
-  const harness = hookHarness(`${app.slice(begin, end)}\nexport { smoothScroll, stopSmoothScroll, bindScrollInterrupt };`, {}, {
-    reducedMotionNow: () => reduced, subscribeReducedMotion: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+  const harness = hookHarness(scroll, {
+    './motion-preference.js': {
+      reducedMotionNow: () => reduced,
+      subscribeReducedMotion: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+    },
+  }, {
     performance: { now: () => clock.now }, requestAnimationFrame: fn => clock.setTimeout(() => fn(clock.now), 16), cancelAnimationFrame: clock.clearTimeout,
   });
   const handlers = new Map(), el = { scrollTop: 0, addEventListener: (name, fn) => handlers.set(name, fn), removeEventListener: name => handlers.delete(name) };

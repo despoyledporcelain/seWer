@@ -27,6 +27,8 @@ import { cleanScTitles, SC_TITLES, scTitleKey, applyScTitles, mapScTrack, mapScP
 import { cleanTrackMeta, squeezeScTitle, tidyScArtist, scQueryFor, cleanScTrackForSearch, softenScName } from './soundcloud/track-titles.js'
 import { fetchLyrics, lyricsSourceStatus } from './features/lyrics/lyrics-lookup.js'
 import { extractAccentColor } from './shared/theme/cover-accent.js'
+import { smoothScroll, stopSmoothScroll, bindScrollInterrupt, followLyricRow } from './shared/motion/scroll.js'
+import { fmt, fmtHMS, fmtCount, fmtYear, formatArtistDisplay, splitArtists } from './shared/tracks/format.js'
 import { ReleaseHistory } from './features/updates/release-history.jsx'
 import { Discovery, DiscoveryIcon } from './features/discovery/discovery.jsx'
 import { buildDiscoveryQueue, discoverySeeds } from './features/discovery/discovery-queue.js'
@@ -129,105 +131,6 @@ const _accentSubs = new Set();
 function onAccentChange(fn) {
   _accentSubs.add(fn);
   return () => _accentSubs.delete(fn);
-}
-
-/* Плавный скролл с перехватом пользователем. ⚠️ раньше анимацию было
-   невозможно прервать: колесо мыши во время автоскролла (переход к треку
-   из библиотеки, ведение по тексту песни) — список 420-480мс «убегал»
-   из-под руки, потому что rAF продолжал перезаписывать `scrollTop`.
-   плюс два вызова подряд (быстрое next/prev) писали в один scrollTop
-   ДВУМЯ циклами, и порог был `if (!delta)` — только на точное равенство
-   нулю, то есть при delta 0.4px анимация 420мс рисовала нулевое изменение. */
-const _smoothScrolls = new WeakMap();
-function smoothScroll(el, targetTop, duration, onComplete, axis = 'scrollTop',
-                      ease = x => x < 0.5 ? 2*x*x : 1 - Math.pow(-2*x + 2, 2)/2) {
-  stopSmoothScroll(el);
-  if (reducedMotionNow()) { el[axis] = targetTop; onComplete?.(); return; }
-  const startTop = el[axis];
-  const delta    = targetTop - startTop;
-  if (Math.abs(delta) < 1) { onComplete?.(); return; }
-  const t0 = performance.now();
-  const unsubscribe = subscribeReducedMotion(event => {
-    if (!event.matches) return;
-    el[axis] = targetTop;
-    owner.onComplete = null;
-    stopSmoothScroll(el);
-    onComplete?.();
-  });
-  const owner = { frame: 0, unsubscribe, cancelled: false, onComplete };
-  const tick = now => {
-    if (owner.cancelled) return;
-    const p = Math.min((now - t0) / duration, 1);
-    el[axis] = startTop + delta * ease(p);
-    if (p < 1) owner.frame = requestAnimationFrame(tick);
-    else { unsubscribe(); _smoothScrolls.delete(el); onComplete?.(); }
-  };
-  owner.frame = requestAnimationFrame(tick);
-  _smoothScrolls.set(el, owner);
-}
-function stopSmoothScroll(el) {
-  const h = _smoothScrolls.get(el);
-  if (h) {
-    h.cancelled = true;
-    cancelAnimationFrame(h.frame);
-    h.unsubscribe();
-    _smoothScrolls.delete(el);
-    h.onComplete?.();
-  }
-}
-/* пользователь перехватывает автоскролл. вешается на сам скроллер */
-function bindScrollInterrupt(el) {
-  const stop = () => stopSmoothScroll(el);
-  el.addEventListener('wheel', stop, { passive: true });
-  el.addEventListener('touchstart', stop, { passive: true });
-  el.addEventListener('pointerdown', stop);
-  return () => {
-    el.removeEventListener('wheel', stop);
-    el.removeEventListener('touchstart', stop);
-    el.removeEventListener('pointerdown', stop);
-    stopSmoothScroll(el);
-  };
-}
-
-function followLyricRow(list, row, reduced) {
-  const top = Math.max(0, row.offsetTop + (row.offsetHeight - list.clientHeight) / 2);
-  if (reduced) list.scrollTop = top;
-  else smoothScroll(list, top, 460, undefined, 'scrollTop', progress => 1 - (1 - progress) ** 3);
-}
-
-function fmt(s) {
-  const m = Math.floor(s/60), sec = Math.floor(s%60);
-  return `${m}:${sec.toString().padStart(2,'0')}`;
-}
-
-/* суммарная длительность в H:MM:SS — для чипа плейлиста. `fmt` тут не
-   годится: у него минуты без разряда часов, и «135:07» читается как
-   полтора часа только если помнить, что это минуты. часы всегда на
-   месте, даже когда их ноль («0:04:12») — колонка не прыгает по ширине */
-function fmtHMS(s) {
-  const t = Math.max(0, Math.floor(s) || 0);
-  const h = Math.floor(t / 3600);
-  const m = Math.floor((t % 3600) / 60);
-  const sec = t % 60;
-  return `${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
-}
-
-function fmtCount(n) {
-  if (!n) return null;
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M';
-  if (n >= 1_000) return (n / 1_000).toFixed(1).replace(/\.0$/, '') + 'K';
-  return String(n);
-}
-
-/* Год выхода трека для колонки в строке: «2019», а не полная дата.
-   Ровно год, потому что колонка узкая, а месяц и день в списке из сотни
-   треков — шум: разница между соседними релизами всё равно не читается.
-   Разбираем UTC, не локальное время: `new Date('2019-01-01')` без часового
-   пояса — это полночь UTC, и на машине к востоку от Гринвича getFullYear()
-   отдавала бы 2018-й год на бóльшую часть суток */
-function fmtYear(ms) {
-  if (!ms) return null;
-  return String(new Date(ms).getUTCFullYear());
 }
 
 /* логотип discord в том же приёме, что SoundCloudIcon: инлайн-svg с
@@ -360,45 +263,6 @@ function prepareArtwork({ dataUrl, name }) {
     img.onerror = () => resolve(null);
     img.src = dataUrl;
   });
-}
-
-/* Разделитель артистов в SoundCloud часто без пробелов: «a,b», «a&b».
-   Раньше это уезжало в интерфейс как есть, и подряд стоящие имена
-   читались как одно («@emo3ater2000,@nowagz»). Разбирать строку заново
-   НЕЛЬЗЯ: `splitArtists` считает точку и амперсанд разделителями
-   (на проверенных примерах «R&B» → R + B, «Dr. Dre» → Dr + Dre, «A.B» → A
-   + B), то есть он годится для разбора кредитов, а не для показа имени.
-   Поэтому здесь только КОСМЕТИКА: ставим пробел вокруг запятой и ничего
-   больше не трогаем.
-
-   ⚠️ `&` и `.` намеренно НЕ трогаем. «R&B» — это одно название, и любая
-   попытка вставить пробел вокруг амперсанда разорвёт его надвое; в точке
-   сразу «Dr. Dre», «A.B.», номера вроде «S1.E2». Только запятая: в
-   отличие от них, перед запятой артист всегда заканчивается. */
-function formatArtistDisplay(str) {
-  return String(str || '')
-    /* серия запятых (пустой сегмент между ними) схлопывается в одну:
-       иначе «A,,B» превратилось бы в «A, , B» — висячая запятая посреди
-       строки выглядит хуже, чем было изначально */
-    .replace(/(?:\s*,\s*){2,}/g, ', ')
-    .replace(/\s*,\s*/g, ', ')
-    .replace(/\s{2,}/g, ' ')
-    .trim()
-    /* запятая в конце строки — просто мусор, её убираем */
-    .replace(/,\s*$/, '');
-}
-
-function splitArtists(str) {
-  if (!str) return [{ name: '', sep: null }];
-  const re = /(\s*[&×,.]\s*|\s+(?:ft\.?|feat\.?|with|vs\.?)\s+)/gi;
-  const raw = str.split(re);
-  const result = [];
-  for (let i = 0; i < raw.length; i += 2) {
-    const name = raw[i]?.trim();
-    const sep  = raw[i + 1] || null;
-    if (name) result.push({ name, sep });
-  }
-  return result.length ? result : [{ name: str, sep: null }];
 }
 
 
