@@ -44,7 +44,7 @@ import { CROSSFADE_MAX, CROSSFADE_PRESETS, crossfadeSettings, cleanCrossfadeSett
 import { sliderFraction, sliderValue, pointerFraction } from './shared/ui/slider.js'
 import { Disclosure, DisclosureLayout } from './shared/ui/disclosure.jsx'
 import { MiniPlayer } from './mini-player.jsx'
-import { PlaybackQueue, QueueIcon, QueueToggle } from './playback-queue.jsx'
+import { PlaybackQueue, QueueIcon, QueueToggle } from './features/queue/playback-queue.jsx'
 import { moveQueueItem, moveQueuedTrack, queueSource, queueTrackKey } from './playback/playback-queue.js'
 import { useSoundCloudWaveform } from './soundcloud/use-soundcloud-waveform.js'
 import { lyricsListFlight } from './lyrics-transition.js'

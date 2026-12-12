@@ -1,10 +1,10 @@
-import MotionIcon from './shared/ui/motion-icon.jsx';
+import MotionIcon from '../../shared/ui/motion-icon.jsx';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { queueTrackKey } from './playback/playback-queue.js';
+import { queueTrackKey } from '../../playback/playback-queue.js';
 import { moveQueueRow, queueDropIndex, resetQueueRow, ROW_REST, stopQueueRow } from './queue-reorder-motion.js';
 import { QueueTrackMotion } from './queue-track-motion.jsx';
-import { useTrackCover } from './shared/tracks/track-artwork.js';
+import { useTrackCover } from '../../shared/tracks/track-artwork.js';
 import './playback-queue.css';
 
 const iconPaths = {

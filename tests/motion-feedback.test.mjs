@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import * as lifecycle from '../src/shared/motion/motion-lifecycle.js';
 import { queueTrackKey } from '../src/playback/playback-queue.js';
-import * as queueReorder from '../src/queue-reorder-motion.js';
+import * as queueReorder from '../src/features/queue/queue-reorder-motion.js';
 import { hookHarness, animationElement, findNode } from './motion-harness.mjs';
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
@@ -70,11 +70,11 @@ test('the About emblem tracks a captured drag and resets it on release, cancella
 });
 
 test('queue pointer capture opens the destination gap, commits on release and clears a cancelled drag', () => {
-  const source = readFileSync(new URL('../src/playback-queue.jsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/features/queue/playback-queue.jsx', import.meta.url), 'utf8');
   let captured;
   const harness = hookHarness(source + '\nexport { QueueRows };', {
-    './playback/playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, './shared/ui/motion-icon.jsx': () => null,
-    './queue-reorder-motion.js': queueReorder, 'react-dom': { flushSync: commit => commit() }, './shared/tracks/track-artwork.js': {},
+    '../../playback/playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, '../../shared/ui/motion-icon.jsx': () => null,
+    './queue-reorder-motion.js': queueReorder, 'react-dom': { flushSync: commit => commit() }, '../../shared/tracks/track-artwork.js': {},
   });
   const items = [1, 2, 3].map(id => ({ track: { id } }));
   const moves = [];
@@ -126,7 +126,7 @@ test('queue pointer capture opens the destination gap, commits on release and cl
 });
 
 test('queue release springs from the painted positions after the DOM order changes', () => {
-  const motionSource = readFileSync(new URL('../src/queue-reorder-motion.js', import.meta.url), 'utf8');
+  const motionSource = readFileSync(new URL('../src/features/queue/queue-reorder-motion.js', import.meta.url), 'utf8');
   const flights = [];
   const motion = hookHarness(motionSource, {
     'framer-motion': { animate: (_, __, options) => {
@@ -135,10 +135,10 @@ test('queue release springs from the painted positions after the DOM order chang
       return flight;
     } },
   }).exports;
-  const source = readFileSync(new URL('../src/playback-queue.jsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/features/queue/playback-queue.jsx', import.meta.url), 'utf8');
   const harness = hookHarness(source + '\nexport { QueueRows };', {
-    './playback/playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, './shared/ui/motion-icon.jsx': () => null,
-    './queue-reorder-motion.js': motion, 'react-dom': { flushSync: commit => commit() }, './shared/tracks/track-artwork.js': {},
+    '../../playback/playback-queue.js': { queueTrackKey }, './playback-queue.css': {}, './queue-track-motion.jsx': {}, '../../shared/ui/motion-icon.jsx': () => null,
+    './queue-reorder-motion.js': motion, 'react-dom': { flushSync: commit => commit() }, '../../shared/tracks/track-artwork.js': {},
   });
   let items = [1, 2, 3].map(id => ({ track: { id } }));
   const render = () => harness.render(harness.exports.QueueRows, { items, limit: 3, group: 'source', t: key => key,
@@ -187,8 +187,8 @@ test('queue release springs from the painted positions after the DOM order chang
 });
 
 test('queue promotes the actual upcoming row and cancels the handoff when reduced motion turns on', () => {
-  const source = readFileSync(new URL('../src/queue-track-motion.jsx', import.meta.url), 'utf8');
-  const harness = hookHarness(source, { './shared/motion/motion-lifecycle.js': lifecycle }, { getComputedStyle: () => ({ opacity: '1' }) });
+  const source = readFileSync(new URL('../src/features/queue/queue-track-motion.jsx', import.meta.url), 'utf8');
+  const harness = hookHarness(source, { '../../shared/motion/motion-lifecycle.js': lifecycle }, { getComputedStyle: () => ({ opacity: '1' }) });
   const { QueueTrackMotion } = harness.exports;
   const rect = top => ({ top, bottom: top + 42, height: 42 });
   const oldProps = { enabled: true, reduced: false, trackKey: 'sc:1' };
