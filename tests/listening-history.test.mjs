@@ -11,6 +11,7 @@ import { loadHistoryCovers } from '../src/features/history/history-covers.js';
 const { HISTORY_LIMIT, ListeningRecorder, historyEntry, historyTrackKey, cleanListeningHistory,
   addListeningHistory, groupListeningHistory, historyDay } = history;
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
+const strings = readFileSync(new URL('../src/shared/i18n/strings.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const hook = readFileSync(new URL('../src/features/history/use-listening-history.js', import.meta.url), 'utf8');
 const local = { id: 1, path: 'C:\\music\\song.mp3', title: 'song', artist: 'artist', duration: 100 };
@@ -514,9 +515,9 @@ test('history uses persisted settings, no remote history API, and preserves cent
   assert.match(app, /onClear=\{\(\)=>setSettings\(s=>\(\{ \.\.\.s, listeningHistory:\[\] \}\)\)\}/);
   assert.match(css, /data-reduced-motion\][\s\S]*?\.history-playing i, \.history-spinner \{ animation:none; \}/);
   for (const key of ['nav_history', 'history_title', 'history_today', 'history_yesterday', 'history_empty', 'history_clear', 'history_unavailable']) {
-    assert.equal((app.match(new RegExp(`\\b${key}:`, 'g')) || []).length, 2);
+    assert.equal((strings.match(new RegExp(`\\b${key}:`, 'g')) || []).length, 2);
   }
-  assert.doesNotMatch(app + hook + readFileSync(new URL('../src/features/history/listening-history.js', import.meta.url), 'utf8'),
+  assert.doesNotMatch(app + strings + hook + readFileSync(new URL('../src/features/history/listening-history.js', import.meta.url), 'utf8'),
     /play-history\/|recently-played\/|accountHistory|historyPageUrl|fetchListeningHistory/);
   assert.doesNotThrow(() => transformSync(app, { loader: 'jsx' }));
 });

@@ -13,6 +13,7 @@ const source = readFileSync(new URL('../src/features/party/listening-party.jsx',
 const css = readFileSync(new URL('../src/features/party/listening-party.css', import.meta.url), 'utf8');
 const playerCss = readFileSync(new URL('../src/features/player/player.css', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
+const strings = readFileSync(new URL('../src/shared/i18n/strings.js', import.meta.url), 'utf8');
 const jsx = transformSync(source, { loader: 'jsx', format: 'cjs' }).code;
 
 function componentContext(react = React, extras = {}) {
@@ -880,7 +881,7 @@ test('party icon precedes list collapse, uses the supplied PNG and preserves the
   assert.ok(triggerIndex > 0 && triggerIndex < collapseIndex);
   assert.match(topbar, /aria-controls="listening-party-stage"/);
   assert.doesNotMatch(topbar, /aria-haspopup=/);
-  assert.equal((app.match(/\bnav_party:/g) || []).length, 2);
+  assert.equal((strings.match(/\bnav_party:/g) || []).length, 2);
   assert.match(css, /mask:url\('\/assets\/party.png'\)/);
   assert.match(css, /@supports \(color:color-mix\(in oklch/);
   assert.match(css, /@container \(max-width:205px\)/);

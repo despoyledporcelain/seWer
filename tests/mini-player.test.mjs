@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { transformSync } from 'esbuild';
 
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
+const strings = readFileSync(new URL('../src/shared/i18n/strings.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../src/features/player/mini-player.jsx', import.meta.url), 'utf8');
 const context = { module: { exports: {} }, require: name => name === 'react' ? React : () => null };
@@ -189,7 +190,7 @@ test('appearance switch is wired to persisted UI preferences with Russian and En
   assert.match(app, /<Row label=\{t\('ui_hide_mini_player'\)\} sub=\{t\('ui_hide_mini_player_sub'\)\}>\s*<Switch on=\{!uiHidden\.miniPlayer\} onChange=\{v => setHidden\('miniPlayer', !v\)\}/);
   assert.match(app, /hideMiniPlayer=\{uiHidden\.miniPlayer\}/);
   for (const key of ['ui_hide_mini_player', 'ui_hide_mini_player_sub']) {
-    assert.equal((app.match(new RegExp(`\\b${key}:`, 'g')) || []).length, 2);
+    assert.equal((strings.match(new RegExp(`\\b${key}:`, 'g')) || []).length, 2);
   }
 });
 
@@ -236,7 +237,7 @@ test('app owns transport and navigation, with Russian and English accessible lab
   assert.match(integration, /onTogglePlayback=\{togglePlayback\}/);
   assert.doesNotMatch(source, /new Audio|setView|onNav|\.play\(|requestAnimationFrame/);
   for (const key of ['mini_player', 'mini_player_open', 'playback_previous', 'playback_next', 'playback_play', 'playback_pause', 'track_untitled']) {
-    assert.equal((app.match(new RegExp(`\\b${key}:`, 'g')) || []).length, 2);
+    assert.equal((strings.match(new RegExp(`\\b${key}:`, 'g')) || []).length, 2);
   }
 });
 
