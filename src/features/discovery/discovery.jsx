@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import MotionIcon from './shared/ui/motion-icon.jsx';
+import MotionIcon from '../../shared/ui/motion-icon.jsx';
 import './discovery.css';
 
 const MOODS = ['calm', 'flow', 'energy'];

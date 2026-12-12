@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as crossfade from '../src/playback/crossfade.js';
 import { Shuffle } from '../src/playback/shuffle.js';
-import { buildDiscoveryQueue, discoverySeeds } from '../src/discovery-queue.js';
+import { buildDiscoveryQueue, discoverySeeds } from '../src/features/discovery/discovery-queue.js';
 import { fakeClock } from './motion-harness.mjs';
 
 const { crossfadeSettings, cleanCrossfadeSettings, crossfadeGains, crossfadeDuration,
