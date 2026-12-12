@@ -8,11 +8,11 @@ import { ReleaseHistory } from './release-history.jsx'
 import { Discovery, DiscoveryIcon } from './features/discovery/discovery.jsx'
 import { buildDiscoveryQueue, discoverySeeds } from './features/discovery/discovery-queue.js'
 import { motion, AnimatePresence, LayoutGroup, Reorder, useSpring, useMotionValue, useTransform } from 'framer-motion'
-import { EqContour, createEqContourModel } from './eq-contour.jsx'
+import { EqContour, createEqContourModel } from './features/effects/eq-contour.jsx'
 import { createSpatialEffect, SPATIAL_PRESETS, spatialPosition, spatialPresetOf, spatialSettings, updateSpatialSettings } from './playback/spatial-audio.js'
-import { SpatialStage } from './spatial-stage.jsx'
+import { SpatialStage } from './features/effects/spatial-stage.jsx'
 import { crossfadeBoltEnvelope, crossfadeBoltPath, crossfadeBoltBranches } from './crossfade-preview-motion.js'
-import './equalizer.css'
+import './features/effects/equalizer.css'
 /* ⚠️ hls.js и gsap грузятся ЛЕНИВО, а не в шапке модуля. Оба нужны не на
    старте: hls — только когда включаем SC-трек (и только для hls-стримов),
    gsap — на первом hero-перелёте и на входе в плеер. Статический импорт
