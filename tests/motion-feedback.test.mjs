@@ -6,6 +6,7 @@ import { queueTrackKey } from '../src/playback/playback-queue.js';
 import * as queueReorder from '../src/features/queue/queue-reorder-motion.js';
 import { hookHarness, animationElement, findNode } from './motion-harness.mjs';
 
+const playlists = readFileSync(new URL('../src/features/playlists/playlists-view.jsx', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const feedbackHook = readFileSync(new URL('../src/shared/motion/use-motion-feedback.js', import.meta.url), 'utf8');
 
@@ -371,10 +372,10 @@ test('saved and Discord feedback remain local and do not modify saving/RPC/playb
 });
 
 test('playlist card keeps its normal spring but requires actual fine-mouse hover, including after a preference update', () => {
-  const begin = app.indexOf('function PlaylistCard('), end = app.indexOf('/* ── PlaylistsView', begin);
+  const begin = playlists.indexOf('function PlaylistCard('), end = playlists.indexOf('function PlaylistsView(', begin);
   assert.ok(begin > 0 && end > begin);
   let fine = true, reduced = false;
-  const harness = hookHarness(`${app.slice(begin, end)}\nexport { PlaylistCard };`, {}, {
+  const harness = hookHarness(`${playlists.slice(begin, end)}\nexport { PlaylistCard };`, {}, {
     useReducedMotion: () => reduced, useLang: () => key => key, CoverTint: 'tint', motion: { div: 'div' },
     isFineHover: event => lifecycle.isFineHover(event, () => ({ matches: fine })),
   });
