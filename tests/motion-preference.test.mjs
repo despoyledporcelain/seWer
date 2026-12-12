@@ -16,6 +16,7 @@ const menuSource = readFileSync(new URL('../src/features/library/track-context-m
 const downloadSource = readFileSync(new URL('../src/features/downloads/download-dialog.jsx', import.meta.url), 'utf8');
 const editor = readFileSync(new URL('../src/features/playlists/playlist-editor.jsx', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
+const settingsView = readFileSync(new URL('../src/features/settings/settings-view.jsx', import.meta.url), 'utf8');
 const progressStart = app.indexOf('function ProgressBar(');
 const progressEnd = app.indexOf('\n}', progressStart);
 assert.ok(progressStart > 0 && progressEnd > progressStart);
@@ -319,7 +320,7 @@ test('reverse shared artwork flies for 430ms and live reduction releases its scr
 });
 
 test('settings focus cancels native smooth movement on live reduction while retaining the requested final scroll', () => {
-  const normalized = app.replace(/\r\n/g, '\n');
+  const normalized = settingsView.replace(/\r\n/g, '\n');
   const start = normalized.indexOf('  useEffect(() => {\n    if (!visible) return;\n    const acrylic =');
   const stop = normalized.indexOf('  /* Материал окна', start);
   assert.ok(start > 0 && stop > start);
@@ -1248,7 +1249,7 @@ test('reduced smooth-position retains true slider fractions and cancels its spat
   });
   const result = harness.render(harness.exports.useSmoothPosition, 6, -12, 12, { current: false });
   assert.equal(result.position, target); assert.equal(target.value, 0.75); assert.deepEqual(jumps, [0.75]);
-  assert.match(app, /<Switch label=\{t\('accent_second'\)\} on=\{th\.accentGrad\}/);
+  assert.match(settingsView, /<Switch label=\{t\('accent_second'\)\} on=\{th\.accentGrad\}/);
   assert.match(css, /\.settings-switch\[aria-checked="true"\] \.settings-switch-thumb \{[^}]*transform:translateX\(18px\);/);
   assert.match(css, /:where\(:root\[data-reduced-motion\]\) \{\s*\.settings-action, \.settings-segment, \.settings-switch, \.settings-switch-thumb \{ transition:none; \}/);
   const rule = css.match(/\[data-motion-position\] \{([^}]+)\}/)?.[1];

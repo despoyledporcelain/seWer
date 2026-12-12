@@ -214,8 +214,8 @@ test('keyboard toggles skip motion, while pointer interaction restores it', () =
 });
 
 test('playback settings keep crossfade, speed and pitch; EQ remains only in the player', () => {
-  const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
-  const playback = app.slice(app.indexOf('    playback: ('), app.indexOf('    lyrics: (', app.indexOf('    playback: (')));
+  const settingsView = readFileSync(new URL('../src/features/settings/settings-view.jsx', import.meta.url), 'utf8');
+  const playback = settingsView.slice(settingsView.indexOf('    playback: ('), settingsView.indexOf('    lyrics: (', settingsView.indexOf('    playback: (')));
   for (const key of ['speed', 'pitch', 'hold_pitch']) assert.ok(playback.includes(`t('${key}')`));
   assert.ok(playback.includes('<CrossfadeControls settings={settings} onSettings={onSettings}/>'));
   assert.ok(playback.indexOf('<CrossfadeControls') < playback.indexOf("t('speed_pitch')"));
@@ -224,7 +224,7 @@ test('playback settings keep crossfade, speed and pitch; EQ remains only in the 
   const effects = readFileSync(new URL('../src/features/effects/fx-panel.jsx', import.meta.url), 'utf8');
   const fxStart = effects.indexOf('function FxPanel(');
   assert.ok(fxStart > 0 && effects.slice(fxStart).includes('<EqFader'));
-  assert.equal(app.includes('maxHeight: settings.discordRpc'), false);
+  assert.equal(settingsView.includes('maxHeight: settings.discordRpc'), false);
   const controls = readFileSync(new URL('../src/features/settings/crossfade-controls.jsx', import.meta.url), 'utf8');
   const start = controls.indexOf('function CrossfadeControls(');
   assert.ok(start > 0);
@@ -233,13 +233,13 @@ test('playback settings keep crossfade, speed and pitch; EQ remains only in the 
   for (const key of ['crossfade_length', 'crossfade_curve', 'crossfade_smart', 'crossfade_intro']) {
     assert.ok(crossfade.includes(`t('${key}')`));
   }
-  assert.ok(app.includes('crossfadeSettings(settings).seconds > 0,'));
+  assert.ok(settingsView.includes('crossfadeSettings(settings).seconds > 0,'));
 });
 
 test('library settings put SoundCloud before the local music folder', () => {
-  const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
-  const start = app.indexOf('    account: (<>');
-  const library = app.slice(start, app.indexOf('    playback: (<>', start));
+  const settingsView = readFileSync(new URL('../src/features/settings/settings-view.jsx', import.meta.url), 'utf8');
+  const start = settingsView.indexOf('    account: (<>');
+  const library = settingsView.slice(start, settingsView.indexOf('    playback: (<>', start));
   assert.match(library, /^    account: \(<>\s*<Card title="SoundCloud">/);
   assert.ok(library.includes("t('card_local')"));
 });

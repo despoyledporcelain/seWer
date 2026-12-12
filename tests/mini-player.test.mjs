@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { transformSync } from 'esbuild';
 
 const topBarSource = readFileSync(new URL('../src/shell/top-bar.jsx', import.meta.url), 'utf8');
+const settingsView = readFileSync(new URL('../src/features/settings/settings-view.jsx', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
 const strings = readFileSync(new URL('../src/shared/i18n/strings.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
@@ -167,7 +168,7 @@ test('opening from the mini player follows the existing full-player navigation r
 });
 
 test('mini player preference defaults to visible, preserves old preferences and participates in show all', () => {
-  const setter = app.match(/const setHidden = \(k, v\) => onSettings\(s => \(\{[\s\S]*?\}\)\);/)[0];
+  const setter = settingsView.match(/const setHidden = \(k, v\) => onSettings\(s => \(\{[\s\S]*?\}\)\);/)[0];
   let settings = { volume: 0.6, uiHidden: { sourceSwitch: true, sort: true } };
   const context = { UI_HIDDEN_NONE, uiHiddenOf, onSettings: update => { settings = update(settings); } };
   vm.runInNewContext(`${setter}\nglobalThis.hiddenOf = uiHiddenOf; globalThis.setHidden = setHidden;`, context);
@@ -191,7 +192,7 @@ test('mini player preference defaults to visible, preserves old preferences and 
 });
 
 test('appearance switch is wired to persisted UI preferences with Russian and English copy', () => {
-  assert.match(app, /<Row label=\{t\('ui_hide_mini_player'\)\} sub=\{t\('ui_hide_mini_player_sub'\)\}>\s*<Switch on=\{!uiHidden\.miniPlayer\} onChange=\{v => setHidden\('miniPlayer', !v\)\}/);
+  assert.match(settingsView, /<Row label=\{t\('ui_hide_mini_player'\)\} sub=\{t\('ui_hide_mini_player_sub'\)\}>\s*<Switch on=\{!uiHidden\.miniPlayer\} onChange=\{v => setHidden\('miniPlayer', !v\)\}/);
   assert.match(app, /hideMiniPlayer=\{uiHidden\.miniPlayer\}/);
   for (const key of ['ui_hide_mini_player', 'ui_hide_mini_player_sub']) {
     assert.equal((strings.match(new RegExp(`\\b${key}:`, 'g')) || []).length, 2);

@@ -9,7 +9,7 @@ import { hookHarness, animationElement, findNode } from './motion-harness.mjs';
 const playlists = readFileSync(new URL('../src/features/playlists/playlists-view.jsx', import.meta.url), 'utf8');
 const editor = readFileSync(new URL('../src/features/playlists/playlist-editor.jsx', import.meta.url), 'utf8');
 const artist = readFileSync(new URL('../src/features/search/artist-view.jsx', import.meta.url), 'utf8');
-const app = readFileSync(new URL('../src/app.jsx', import.meta.url), 'utf8');
+const settingsView = readFileSync(new URL('../src/features/settings/settings-view.jsx', import.meta.url), 'utf8');
 const feedbackHook = readFileSync(new URL('../src/shared/motion/use-motion-feedback.js', import.meta.url), 'utf8');
 
 test('the About emblem tracks a captured drag and resets it on release, cancellation or blur', () => {
@@ -366,9 +366,9 @@ test('saved and Discord feedback remain local and do not modify saving/RPC/playb
   assert.match(editor, /setStatus\(artFailed \? 'error' : 'saved'\)/);
   assert.match(editor, /if \(!\(await verify\(\)\)\)[\s\S]*?setStatus\('error'\)/);
   assert.match(editor, /<span ref=\{savedFeedbackRef\} role="status">\{STATUS\.text\}<\/span>/);
-  const begin = app.indexOf('width:6, height:6, borderRadius:\'50%\', background:map.c');
+  const begin = settingsView.indexOf('width:6, height:6, borderRadius:\'50%\', background:map.c');
   assert.ok(begin > 0);
-  const dot = app.slice(begin, app.indexOf('/>', begin));
+  const dot = settingsView.slice(begin, settingsView.indexOf('/>', begin));
   assert.match(dot, /transition:'background-color 160ms ease, box-shadow 160ms ease'/);
   assert.doesNotMatch(dot, /animation|setSettings|onClick|scale/);
 });
