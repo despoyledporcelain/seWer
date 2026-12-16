@@ -70,7 +70,9 @@ public:
     qint64 position() const { return mixer.position(); }
     qint64 duration() const { return mixer.duration(); }
     QVariantList levels() const;
+    void monitorBass(bool enabled);
 signals:
+    void bassHit(double strength);
     void tick();
     void stateChanged();
     void transitioned();
@@ -78,6 +80,15 @@ signals:
     void failed(QString error);
 private:
     void pump();
+    void analyzeBass(std::span<const float> pcm);
+    void resetBass();
+    struct BassMeter {
+        double low=0, filtered=0, energy=0, fast=0, floor=0, peak=0;
+        int frames=0, hold=0;
+    } bass;
+    bool bassEnabled=false;
+    double outputGain=1;
+    quint64 bassGeneration=0;
     void initDevice();
     void beginOutput(const QUrl &src,bool paused);
     void pollStage();

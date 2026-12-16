@@ -1,14 +1,35 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import SeWer
 
 Item {
     id: timeline
     readonly property bool live: Ui.prefs.progressBarStyle === "live"
-    readonly property bool wave: Ui.prefs.progressBarStyle === "waveform" && Player.waveform.length > 0
-    readonly property bool bars: live || wave
+    readonly property bool soundCloud: Ui.prefs.progressBarStyle === "waveform"
+    readonly property bool wave: soundCloud && Player.waveform.length > 0
+    readonly property bool loading: soundCloud && Player.waveformLoading
+    readonly property bool bars: live || wave || loading
+    readonly property bool animate: visible && Window.window?.visibility !== Window.Minimized
+                                    && !Ui.reduced && !Ui.windowMoving
+    readonly property var levels: live && animate && Player.playing ? Player.levels : []
+    // Interpolate the meter updates independently of the audio thread.
+    property real bass: levels[0] ?? 0
+    property real lowMid: levels[1] ?? 0
+    property real mid: levels[2] ?? 0
+    property real presence: levels[3] ?? 0
+    property real treble: levels[4] ?? 0
+    component Response: Behavior {
+        enabled: timeline.animate
+        NumberAnimation { duration: Player.playing ? 110 : 250; easing.type: Easing.OutCubic }
+    }
+    Response on bass {}
+    Response on lowMid {}
+    Response on mid {}
+    Response on presence {}
+    Response on treble {}
     readonly property bool beside: Ui.classic && width > 330
     property real extraHeight: Ui.hasPanels ? 0 : 14
-    implicitHeight: (beside ? 26 : 40) + (bars ? 10 + (live ? extraHeight : 0) : 0)
+    implicitHeight: (beside ? 26 : 42) + (live || soundCloud ? 20 + extraHeight : 0)
     Rail {
         id: seek
         objectName: "seek"
@@ -18,7 +39,7 @@ Item {
         from: 0
         to: Math.max(1, Player.duration)
         enabled: Player.duration > 0 && !Player.room.guest
-        accent: Ui.accent
+        accent: Ui.tint(Ui.accent, Ui.ink, 0.42)
         thickness: hovered ? 8 : 6
         thumb: !timeline.bars && (hovered || pressed || visualFocus)
         reduced: Ui.reduced
@@ -40,22 +61,84 @@ Item {
                     width: parent.width * seek.position
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: Ui.accent }
-                        GradientStop { position: 1; color: Ui.endAccent }
+                        GradientStop { position: 0; color: seek.accent }
+                        GradientStop { position: 1; color: Ui.tint(Ui.endAccent, Ui.ink, 0.64) }
                     }
                 }
             }
+            HoverHandler { id: wavePointer; blocking: false; enabled: timeline.wave }
             SignalBar {
+                id: waveform
                 objectName: "waveProgress"
                 anchors.fill: parent
                 visible: timeline.bars
                 live: timeline.live
-                ink: Ui.accent
-                endInk: Ui.endAccent
-                progress: visible ? seek.position : 0
-                precise: seek.hovered || seek.visualFocus || seek.pressed
-                samples: !visible ? [] : !live ? Player.waveform :
-                    Player.playing && !Ui.reduced && !Ui.windowMoving ? Player.levels : []
+                ink: seek.accent
+                endInk: Ui.tint(Ui.endAccent, Ui.ink, 0.64)
+                property real smoothPosition: seek.position
+                Behavior on smoothPosition {
+                    enabled: timeline.animate && timeline.wave && Player.playing && !seek.pressed
+                    NumberAnimation { duration: 110; easing.type: Easing.Linear }
+                }
+                progress: visible ? (timeline.wave && !seek.pressed ? smoothPosition : seek.position) : 0
+                precise: false
+                samples: !visible ? [] : !timeline.live ? Player.waveform :
+                    [timeline.bass, timeline.lowMid, timeline.mid, timeline.presence, timeline.treble]
+                NumberAnimation on phase {
+                    from: 0; to: 1
+                    loops: Animation.Infinite
+                    duration: timeline.loading ? 1100 : 3400
+                    running: timeline.animate && (timeline.loading || (timeline.live && Player.playing))
+                }
+                function unfold() {
+                    grow.stop()
+                    if (timeline.animate && timeline.wave) grow.start()
+                    else reveal = 1
+                }
+                Component.onCompleted: unfold()
+                Connections {
+                    target: Player
+                    // A cache hit can precede the style option notification in the same event.
+                    function onWaveformChanged() { Qt.callLater(waveform.unfold) }
+                }
+                Connections {
+                    target: timeline
+                    function onAnimateChanged() { if (!timeline.animate) waveform.unfold() }
+                }
+                NumberAnimation {
+                    id: grow
+                    target: waveform; property: "reveal"
+                    from: 0; to: 1; duration: 460
+                }
+            }
+            Rectangle {
+                id: preview
+                visible: timeline.wave && (wavePointer.hovered || seek.pressed || seek.visualFocus)
+                readonly property real fraction: seek.pressed || !wavePointer.hovered ? seek.position
+                    : Math.max(0, Math.min(1, wavePointer.point.position.x / Math.max(1, parent.width)))
+                readonly property int count: Math.max(1, Math.min(Player.waveform.length, Math.floor(parent.width / 3)))
+                readonly property real pitch: parent.width / count
+                readonly property real stroke: Math.max(1.5, Math.min(4.5, pitch * 0.64))
+                readonly property real span: {
+                    if (!visible) return 0
+                    const pos = Math.max(0, Math.min(count - 1, fraction * count - 0.5))
+                    const i = Math.floor(pos)
+                    const values = Player.waveform
+                    function amplitude(j) {
+                        const u = (j + 0.5) / count
+                        const k = Math.max(0, Math.min(1, (waveform.reveal - 0.58 * u) / 0.42))
+                        return (values[Math.floor(u * values.length)] ?? 0) * k*k*(3 - 2*k)
+                    }
+                    return (amplitude(i) * (1 - pos + i) + amplitude(Math.min(count - 1, i + 1)) * (pos - i))
+                        * Math.max(0, parent.height - stroke - 4)
+                }
+                width: stroke + 1
+                height: 2 + stroke + 0.93 * span
+                x: Math.max(0, Math.min(parent.width - width, fraction * parent.width - width / 2))
+                y: (parent.height - height) / 2 - 0.035 * span
+                radius: width / 2
+                color: "white"
+                Accessible.ignored: true
             }
         }
         onMoved: if (!pressed) Player.seek(value)

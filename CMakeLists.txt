@@ -88,6 +88,9 @@ set(qml_files
     ui/CoverFlight.qml
     ui/DownloadDialog.qml
     ui/DiscordSettings.qml
+    ui/DiscoButton.qml
+    ui/DiscoMotion.qml
+    ui/DiscoWindow.qml
     ui/PinnedTrack.qml
     ui/SearchHeader.qml
     ui/ArtistHeader.qml
@@ -113,6 +116,7 @@ set(qml_files
     ui/PanelWindow.qml
     ui/PlaybackSettings.qml
     ui/PlayerPane.qml
+    ui/PlayerOrnaments.qml
     ui/QueueCurrent.qml
     ui/PlaylistsPane.qml
     ui/ListEditor.qml
@@ -164,9 +168,10 @@ qt_add_qml_module(sewer_ui
 qt_add_shaders(sewer_ui "glass_shader"
     PREFIX "/sewer"
     BATCHABLE
-    FILES assets/glass.frag assets/arrival.frag assets/dock.vert
+    FILES assets/glass.frag assets/arrival.frag assets/disco.frag assets/dock.vert
 )
 file(GLOB icons CONFIGURE_DEPENDS assets/*.png)
+list(APPEND icons assets/fonts/nunito-black.ttf assets/fonts/july-bubble.otf)
 list(APPEND icons assets/fonts/nunito.ttf assets/fonts/inter.ttf assets/fonts/comfortaa.ttf assets/fonts/ibmplexsans.ttf assets/fonts/rubik.ttf)
 qt_add_resources(sewer_ui "sewer_art"
     PREFIX "/sewer"

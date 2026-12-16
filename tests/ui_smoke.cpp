@@ -11,6 +11,7 @@
 #include <QTest>
 #include <QFile>
 #include <QImage>
+#include <QPainter>
 #include <QFontDatabase>
 #include <QtQml/QQmlExtensionPlugin>
 Q_IMPORT_QML_PLUGIN(SeWerPlugin)
@@ -28,8 +29,9 @@ int main(int argc,char **argv) {
     // The layout and artwork assertions below use the original 900 x 700 viewport.
     fixture.prefs["windowPreset"]="legacy";
     fixture.current.path=tmp.filePath("Song.wav");
-    QImage coverImage(96,96,QImage::Format_RGB32);
-    coverImage.fill(Qt::darkCyan);
+    QImage coverImage(768,768,QImage::Format_RGB32);
+    coverImage.fill(Qt::black);
+    QPainter(&coverImage).drawImage(coverImage.rect(),QImage(":/sewer/assets/icon.png"));
     const auto coverPath=tmp.filePath("cover.png");
     if (!coverImage.save(coverPath)) return 85;
     fixture.current.art=QUrl::fromLocalFile(coverPath).toString();
@@ -93,6 +95,59 @@ int main(int argc,char **argv) {
                            <<"controls"<<controls<<"cover"<<cover<<"side"<<side<<"room"<<room;
         return ok;
     };
+    if (!separate()) return 45;
+    if (bounds("sidePanel").width()!=252 || bounds("center").width()!=612 ||
+        !bounds("sidePanel").contains(bounds("trackList"))) return 50;
+    shell->resize(900,900);
+    if (!separate()) return 140;
+    const auto plain=bounds("squareCover");
+    if (plain.width()<550 || !bounds("playerStar").isEmpty()) return 149;
+    player.setOption("playerOrnaments",true);
+    QTest::qWait(60);
+    const auto square=bounds("squareCover"), ornament=bounds("playerStar");
+    if (square.width()<450 || square.width()>510 || ornament.isEmpty() || ornament.intersects(square)
+        || !bounds("playerPane").contains(ornament) || square.intersects(bounds("upperCaption"))) return 141;
+    frame("player-decorated");
+    player.setOption("playerOrnaments",false);
+    QTest::qWait(60);
+    frame("player-standard");
+    player.setOption("progressBarStyle","live");
+    QTest::qWait(80);
+    auto *wave=root->findChild<QQuickItem *>("waveProgress");
+    if (!wave || !wave->isVisible() || bounds("squareCover").intersects(bounds("seek"))) return 142;
+    player.seek(49000);
+    wave->setProperty("samples",QVariantList{.91,.56,.64,.65,.66});
+    QTest::qWait(40);
+    frame("player-live");
+    player.setOption("progressBarStyle","waveform");
+    QTest::qWait(60);
+    if (wave->isVisible() || player.waveformLoading()) return 143;
+    // Let the auto-hiding toolbar finish moving the entire workspace first.
+    QTest::qWait(950);
+    const auto waitingCover=bounds("squareCover");
+    FixtureNetwork::startWaveform(player);
+    QTest::qWait(220);
+    if (!wave->isVisible() || wave->property("phase").toReal()<=0) return 144;
+    frame("player-loading");
+    QVariantList samples;
+    for (int i=0;i<144;++i) samples.append(.2+.8*qAbs(qSin(i*.71)*qCos(i*.095)));
+    FixtureNetwork::completeWaveform(player,samples);
+    QTest::qWait(180);
+    const auto reveal=wave->property("reveal").toReal();
+    if (reveal<=0 || reveal>=1 || bounds("squareCover")!=waitingCover) {
+        qWarning()<<"Waveform reveal"<<reveal<<waitingCover<<bounds("squareCover");
+        return 145;
+    }
+    frame("player-reveal");
+    QTest::qWait(340);
+    if (wave->property("reveal").toReal()!=1 || wave->property("samples").toList()!=samples) return 146;
+    frame("player-wave");
+    player.setOption("reduceMotion",true);
+    FixtureNetwork::completeWaveform(player,{});
+    if (wave->isVisible()) return 147;
+    player.setOption("reduceMotion",false);
+    player.seek(0);
+    player.setOption("progressBarStyle","classic");
     player.selectSource("sc");
     for (int i=0;i<80;++i) {
         auto row=t;
@@ -101,16 +156,13 @@ int main(int argc,char **argv) {
         if (i==47) row=fixture.current;
         player.library()->append(row);
     }
-    if (!separate()) return 45;
-    if (bounds("sidePanel").width()!=252 || bounds("center").width()!=612 ||
-        !bounds("sidePanel").contains(bounds("trackList"))) return 50;
     shell->resize(740,540);
     player.setOption("sideWidth",420);
     if (!separate()) return 46;
     shell->resize(1260,820);
     if (!separate()) return 47;
     player.setOption("sideWidth",252);
-    shell->resize(900,700);
+    shell->resize(900,900);
     auto navigate=[&](QString page) {
         return QMetaObject::invokeMethod(ui,"navigate",Q_ARG(QString,page));
     };
@@ -167,6 +219,9 @@ int main(int argc,char **argv) {
     QTest::qWait(820);
     if (arrival()!=1 || !bounds("coverFlight").isEmpty() || bounds("squareCover").isEmpty()) return 88;
     if (!shared || shared->parentItem()!=root->findChild<QQuickItem *>("squareCover")) return 92;
+    if (shared->property("pixels").toInt()!=900) return 148;
+    shell->resize(900,700);
+    QTest::qWait(60);
     ui->setProperty("page",QString("tracks"));
     QTest::qWait(100);
     if (!shared || shared->parentItem()!=root->findChild<QQuickItem *>("flyingArtwork")) return 93;

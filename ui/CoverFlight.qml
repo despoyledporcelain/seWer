@@ -12,7 +12,7 @@ Item {
     property real initialStretch: 0
     property real initialRadius: -1
     property real initialGlow: 0
-    readonly property real stretch: initialStretch * (1 - travel) + 0.047 * settle
+    readonly property real stretch: initialStretch * (1 - travel) + 0.032 * settle
     readonly property real glow: lift + initialGlow * (1 - lift) * (1 - travel)
 
     // Snapshot the painted pose before the page loader replaces its destination.
@@ -38,7 +38,9 @@ Item {
     Component.onCompleted: {
         trip = Ui.transfer
         origin = trip.origin
+        initialRadius = trip.corner * card.width
         trip.image.parent = card
+        if (!trip.back) trip.image.pixels = 900
         Qt.callLater(begin)
     }
     function begin() {
@@ -67,13 +69,14 @@ Item {
         return target.mapToItem(root, Qt.rect((target.width-side)/2, (target.height-side)/2, side, side))
     }
     function mix(a: real, b: real): real { return a + (b-a)*travel }
-    // A quick lift, a long deceleration and one shallow compression on contact.
-    readonly property real travel: 1 - Math.pow(1-progress, 3) * (1+2.6*progress)
+    // Let the centre lead the growth so large squares clear the sidebar first.
+    readonly property real travel: 1 - Math.pow(1-progress, 3) * (1+2*progress)
     readonly property real lift: 4*travel*(1-travel)
     readonly property real settle: Math.sin(2*Math.PI*progress) * Math.pow(Math.sin(Math.PI*progress), 2)
-    readonly property real side: mix(start.width, end.width) * (1 + 0.11*lift - 0.039*settle)
+    readonly property real growth: travel - (trip?.back ? -0.07 : 0.09) * lift
+    readonly property real side: (start.width + (end.width-start.width)*growth) * (1 - 0.022*settle)
     readonly property real dx: end.x + end.width/2 - start.x - start.width/2
-    readonly property real arc: Math.min(74, 0.18*end.width, Math.max(0, end.y*0.7 + 12))
+    readonly property real arc: Math.min(48, Math.abs(dx)*0.12 + 10, Math.max(0, Math.min(start.y,end.y)*0.36))
     NumberAnimation {
         id: motion
         target: root; property: "progress"
@@ -91,15 +94,15 @@ Item {
     Item {
         id: card
         readonly property string artUrl: root.trip?.url ?? ""
-        readonly property real artRadius: root.mix(root.initialRadius >= 0 ? root.initialRadius : root.trip?.back ? Ui.radius * 320 / Math.max(1, root.start.width) : 12.8,
-                                                    root.trip?.back ? 12.8 : Ui.radius * 320 / Math.max(1, root.end.width))
+        readonly property real artRadius: root.mix(root.initialRadius, root.target
+            ? root.target.artRadius * width / Math.max(1, root.target.width) : root.initialRadius) + 14 * root.lift
         objectName: "flyingArtwork"
         width: 320
         height: 320
         x: root.start.x + root.start.width/2 + root.dx*root.travel - width/2
         y: root.mix(root.start.y + root.start.height/2, root.end.y + root.end.height/2)
            - root.arc*root.lift - height/2
-        rotation: root.initialAngle * (1 - root.travel) - 4.5*Math.tanh(root.dx/145)*root.lift
+        rotation: root.initialAngle * (1 - root.travel) - 2.8*Math.tanh(root.dx/145)*root.lift
         transform: Scale {
             origin.x: 160; origin.y: 160
             xScale: root.side/320 * (1 + root.stretch)
@@ -111,9 +114,9 @@ Item {
             scale: 3.35
             mode: "halo"
             startColor: "transparent"
-            accent: "#ebe5ff"
+            accent: Ui.bright
             z: -2
-            opacity: root.glow * 0.75
+            opacity: Ui.prefs.ambientGlow ? root.glow * 0.65 : 0
         }
         Item {
             anchors.fill: parent
@@ -122,8 +125,6 @@ Item {
                 anchors.fill: parent
                 radius: parent.radius
                 opacity: root.glow
-                border.width: 1.5
-                border.color: "#60ffffff"
                 gradient: Gradient {
                     GradientStop { position: 0; color: "#66ffffff" }
                     GradientStop { position: 0.28; color: "#0affffff" }
@@ -132,11 +133,16 @@ Item {
                 }
             }
         }
-        BrandStar {
-            x: 270; y: -20
+        Image {
+            source: "qrc:/sewer/assets/settings-star.png"
+            sourceSize: Qt.size(324,324)
+            mipmap: true
+            width: 70; height: width
+            x: 266 + 26 * root.travel; y: -24 + 40 * root.travel
             opacity: root.glow
-            scale: 0.2 + 0.8*root.glow
-            rotation: 28*root.travel - 14
+            scale: 0.68 + 0.32*root.glow
+            rotation: 90*root.travel - 12
+            Accessible.ignored: true
         }
     }
 }

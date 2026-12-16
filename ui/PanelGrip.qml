@@ -29,13 +29,15 @@ FocusScope {
             onHoveredChanged: if (hovered && !Ui.reduced && !drag.active) {
                 spin.stop()
                 spin.from = star.rotation % 360
-                spin.to = spin.from + 360
+                spin.to = star.restAngle + 360
                 spin.start()
             }
         }
     }
     BrandStar {
         id: star
+        readonly property real restAngle: grip.room || grip.belowPlayer ? 0 : 22.5
+        rotation: restAngle
         anchors.centerIn: parent
         opacity: starHover.hovered || grip.activeFocus || drag.active ? 1 : 0.68
         scale: Ui.reduced ? 0.39 : drag.active ? 0.34 : starHover.hovered ? 0.46 : 0.39
@@ -44,7 +46,7 @@ FocusScope {
             running: false
             duration: Ui.reduced ? 0 : 680
             easing.type: Easing.InOutCubic
-            onFinished: star.rotation = 0
+            onFinished: star.rotation = star.restAngle
         }
         Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
         Behavior on scale { NumberAnimation { duration: Ui.reduced ? 0 : 260; easing.type: Easing.OutBack } }

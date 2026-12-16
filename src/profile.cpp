@@ -52,7 +52,8 @@ QVariantMap Profile::defaults() {
         {"playerLibrarySide","right"},{"playerCoverMode","square"},{"lyricsPlacement","sidebar"},
         {"interfaceFont","Nunito"},{"interfaceFontSize",100},{"uiHidden",QVariantMap{}},
         {"windowPreset","standard"},
-        {"liquidScroll",true},{"liquidStrength",40},{"liquidReturnSpeed",200},
+        {"playerOrnaments",false},{"liquidScroll",true},{"liquidStrength",40},{"liquidReturnSpeed",200},
+        {"discoStrength",90},{"discoReach",100},
         {"fxPlacement","sidebar"},{"partyPlacement","sidebar"},{"userThemes",QVariantList{}},
         {"accentMode","cover"},{"theme",theme({{"bgMode","cover"},{"radius",20},
             {"preset","cover"},{"accent","#7cf7ff"}})},
@@ -111,6 +112,8 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     const int port=prefs["scLocalProxyPort"].toInt();
     if (port<1 || port>65535) prefs["scLocalProxyPort"]=10809;
     prefs["sideWidth"]=qBound(184,prefs["sideWidth"].toInt(),420);
+    prefs["discoStrength"]=qBound(10,prefs["discoStrength"].toInt(),100);
+    prefs["discoReach"]=qBound(40,prefs["discoReach"].toInt(),140);
     prefs["coverTint"]=qBound(0.,prefs["coverTint"].toDouble(),1.);
     // Migrate the original Acrylic-backed preset once, retaining custom levels.
     if (!data.contains("clearGlassDefaults") && prefs["hyperglassFrost"].toInt()==35 &&

@@ -61,6 +61,14 @@ public:
         player.cloud.setSession();
         emit player.accountChanged();
     }
+    static void startWaveform(Player &player) {
+        player.loadingPeaks=true;
+        emit player.waveformChanged();
+    }
+    static void completeWaveform(Player &player,QVariantList samples) {
+        player.finishPeaks(std::move(samples));
+        player.waveforms.remove(player.peakKey);
+    }
     QList<QUrl> requests;
     QList<QPointer<FixtureReply>> delayed;
     bool delay=false,failTracks=false,stallFirst=false;

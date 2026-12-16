@@ -52,7 +52,7 @@ signals:
     void pixelsChanged();
     void readyChanged();
 private:
-    void load();
+    void load(bool resizing=false);
     void decode(int generation,QString key,QByteArray bytes,QString path);
     QUrl url;
     QImage art;
@@ -69,6 +69,8 @@ class SignalBar : public QQuickPaintedItem {
     Q_PROPERTY(QColor endInk MEMBER endInk NOTIFY changed)
     Q_PROPERTY(QVariantList samples MEMBER samples NOTIFY changed)
     Q_PROPERTY(bool live MEMBER live NOTIFY changed)
+    Q_PROPERTY(qreal phase MEMBER phase NOTIFY changed)
+    Q_PROPERTY(qreal reveal MEMBER reveal NOTIFY changed)
     Q_PROPERTY(bool precise MEMBER precise NOTIFY changed)
 public:
     explicit SignalBar(QQuickItem *parent=nullptr);
@@ -76,7 +78,7 @@ public:
 signals:
     void changed();
 private:
-    qreal progress=0;
+    qreal progress=0,phase=0,reveal=1;
     QColor ink=Qt::white,endInk=Qt::white;
     QVariantList samples;
     bool live=false,precise=false;

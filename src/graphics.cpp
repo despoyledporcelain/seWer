@@ -102,40 +102,90 @@ void SignalBar::paint(QPainter *p) {
     const auto w=width(),h=height();
     if (w<1 || h<1) return;
     p->setRenderHint(QPainter::Antialiasing);
-    const int count=live ? qBound(12,qRound(w/4.2),360) : int(samples.size());
-    if (!count) return;
-    const double pitch=w/count,stroke=std::clamp(pitch*.51,1.,4.);
     const double mark=progress*w;
-    QLinearGradient silver(0,0,0,h);
-    silver.setColorAt(0,ink);
-    silver.setColorAt(.46,QColor(232,232,241));
-    silver.setColorAt(1,endInk);
+    double markerY=h*.5;
     QLinearGradient gradient(0,0,w,0);
     gradient.setColorAt(0,ink);
     gradient.setColorAt(1,endInk);
-    p->setPen(QPen(QBrush(live ? silver : gradient),stroke,Qt::SolidLine,Qt::RoundCap));
-    for (int i=0;i<count;++i) {
-        const auto x=(i+.5)*pitch;
-        p->setOpacity(x<=mark ? 1. : .31);
-        if (live) {
+    if (live) {
+        // The two edges meet at the ends. Bass moves the whole ribbon,
+        // upper bands add shorter ripples to its reflected edge.
+        double band[5]{};
+        if (samples.size()==5)
+            for (int i=0;i<5;++i) band[i]=std::sqrt(std::clamp(samples.at(i).toDouble(),0.,1.));
+        const auto t=phase*2*M_PI;
+        const int steps=qBound(48,qCeil(w/3),480);
+        QPainterPath crest,reflection;
+        crest.moveTo(0,h/2);
+        reflection.moveTo(0,h/2);
+        for (int i=1;i<=steps;++i) {
+            const double u=double(i)/steps,x=u*w,a=u*2*M_PI;
+            const double edge=std::min(1.,std::min(u,1-u)*5);
+            const double envelope=(h*.5-2)*edge*edge*(3-2*edge);
+            const double swell=.46*band[0]*std::sin(2*a-t)+.28*band[1]*std::sin(3*a+2*t);
+            const double ripple=.26*band[2]*std::sin(5*a-2*t)+.15*band[3]*std::sin(8*a+3*t);
+            const auto y=h*.5+envelope*(swell+ripple*.6);
+            const auto prev=crest.currentPosition();
+            if (prev.x()<=mark && x>=mark)
+                markerY=std::lerp(prev.y(),y,(mark-prev.x())/(x-prev.x()));
+            crest.lineTo(x,y);
+            reflection.lineTo(x,h*.5-envelope*(swell*.65-ripple+.13*band[4]*std::sin(12*a-4*t)));
+        }
+        auto ribbon=crest;
+        ribbon.connectPath(reflection.toReversed());
+        for (int pass=0;pass<2;++pass) {
+            p->save();
+            p->setClipRect(pass ? QRectF(0,0,mark,h) : QRectF(mark,0,w-mark,h));
+            const double strength=pass ? 1. : .45;
+            p->setOpacity(.42*strength);
+            p->fillPath(ribbon,gradient);
+            p->setOpacity(.8*strength);
+            p->strokePath(reflection,QPen(gradient,1.6));
+            p->setOpacity(strength);
+            p->strokePath(crest,QPen(gradient,3.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            p->strokePath(crest,QPen(QColor(255,255,255,155),1.2));
+            p->restore();
+        }
+    } else {
+        const bool loading=samples.isEmpty();
+        const int count=loading ? qBound(12,qRound(w/4),144) : std::min(int(samples.size()),std::max(1,int(w/3)));
+        const double pitch=w/count,stroke=std::clamp(pitch*.64,1.5,4.5);
+        p->setPen(QPen(QBrush(gradient),stroke,Qt::SolidLine,Qt::RoundCap));
+        for (int i=0;i<count;++i) {
+            const double u=(i+.5)/count,x=u*w;
             double amplitude=0;
-            if (samples.size()==5) {
-                const double u=4.*i/(count-1);
-                const int band=std::min(3,int(u));
-                amplitude=std::lerp(samples.at(band).toDouble(),samples.at(band+1).toDouble(),u-band);
-                amplitude*=.55+.45*std::abs(std::sin(i*.79+band)*std::cos(i*.31));
+            if (loading) {
+                const auto d=(u-1.6*phase+.3)*6;
+                amplitude=.38*std::exp(-d*d);
+            } else {
+                const auto k=std::clamp((reveal-.58*u)/.42,0.,1.);
+                const auto value=samples.at(int(u*samples.size())).toDouble();
+                amplitude=value*k*k*(3-2*k);
             }
-            const auto bar=2.2+std::max(0.,h*.5-5)*amplitude;
-            p->drawLine(QPointF(x,h/2-bar),QPointF(x,h/2+bar));
-        } else {
-            const auto a=samples.at(i).toDouble();
-            p->drawLine(QPointF(x,h*(.59-.49*a)),QPointF(x,h*(.64+.26*a)));
+            const double span=std::max(0.,h-stroke-4)*amplitude;
+            const auto played=std::clamp((mark-x)/pitch+.5,0.,1.);
+            p->setOpacity(.39+.61*played);
+            p->drawLine(QPointF(x,h*.5-1-span*.50),QPointF(x,h*.5+1+span*.43));
         }
     }
-    if (precise) {
-        p->setOpacity(1);
-        p->setPen(QPen(Qt::white,1.5));
-        p->drawLine(QPointF(mark,0),QPointF(mark,h));
+    p->setOpacity(1);
+    if (live && w>=18 && h>=18) {
+        p->translate(std::clamp(mark,9.,w-9.),std::clamp(markerY,9.,h-9.));
+        QRadialGradient glow(0,0,13);
+        glow.setColorAt(0,QColor(255,255,255,185));
+        glow.setColorAt(1,Qt::transparent);
+        p->fillRect(QRectF(-13,-13,26,26),glow);
+        // Same rounded tips and concave sides as BrandStar.qml.
+        p->scale(.42,.42);
+        QPainterPath star;
+        star.moveTo(-2,-17);
+        QTransform turn;
+        for (int i=0;i<4;++i) {
+            star.quadTo(turn.map(QPointF(0,-23)),turn.map(QPointF(2,-17)));
+            star.cubicTo(turn.map(QPointF(6,-6)),turn.map(QPointF(6,-6)),turn.map(QPointF(17,-2)));
+            turn.rotate(90);
+        }
+        p->fillPath(star,Qt::white);
     }
 }
 
@@ -205,7 +255,7 @@ void ThemeBackdrop::paint(QPainter *p) {
 Cover::Cover(QQuickItem *parent):QQuickPaintedItem(parent) {
     setAntialiasing(true);
     connect(this,&Cover::appearanceChanged,this,[this]{ update(); });
-    connect(this,&Cover::pixelsChanged,this,&Cover::load);
+    connect(this,&Cover::pixelsChanged,this,[this]{ load(true); });
 }
 QColor Cover::glowColor() const { return ready() ? Media::accent(art) : QColor(Qt::transparent); }
 void Cover::setSource(QUrl next) {
@@ -214,11 +264,14 @@ void Cover::setSource(QUrl next) {
     emit sourceChanged();
     load();
 }
-void Cover::load() {
+void Cover::load(bool resizing) {
     ++serial;
-    art={};
-    emit readyChanged();
-    update();
+    // A library thumbnail stays on screen while the player decodes a larger copy.
+    if (!resizing) {
+        art={};
+        emit readyChanged();
+        update();
+    }
     if (url.isEmpty()) return;
     const QString key=url.toString()+"#"+QString::number(pixels);
     if (auto *cached=pictures().object(key)) {
@@ -239,6 +292,7 @@ void Cover::decode(int generation,QString key,QByteArray bytes,QString path) {
     connect(watch,&QFutureWatcher<QImage>::finished,this,[this,watch,key,generation] {
         watch->deleteLater();
         if (generation!=serial || watch->isCanceled()) return;
+        if (watch->result().isNull()) return;
         art=watch->result();
         if (!art.isNull()) pictures().insert(key,new QImage(art),int(art.sizeInBytes()/1024)+1);
         emit readyChanged();

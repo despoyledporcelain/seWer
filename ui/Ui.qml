@@ -28,6 +28,14 @@ QtObject {
     readonly property bool reduced: prefs.reduceMotion
     readonly property bool classic: prefs.playerLayout === "v1"
     readonly property real scale: prefs.interfaceFontSize / 100
+    readonly property string fontPath: {
+        const exe = Qt.application.arguments[0].replace(/\\/g, "/")
+        if (Qt.application.name === "seWer Dev" && /^[A-Za-z]:\//.test(exe))
+            return "file:///" + encodeURI(exe.slice(0, exe.lastIndexOf("/") + 1)) + "../../assets/fonts/"
+        return "qrc:/sewer/assets/fonts/"
+    }
+    readonly property FontLoader julyBubble: FontLoader { source: root.fontPath + "july-bubble.otf" }
+    readonly property FontLoader nunitoBlack: FontLoader { source: root.fontPath + "nunito-black.ttf" }
     readonly property string family: prefs.interfaceFont || "Nunito"
     readonly property color ink: "#ededf4"
     readonly property color muted: "#a7adb9"
@@ -52,6 +60,15 @@ QtObject {
     readonly property color accent: fromCover && Player.hasColor ? Player.coverColor :
                                     (prefs.accentMode === "windows" ? palette.highlight : prefs.accentMode === "color" ? prefs.theme.accent : "#b2b2b2")
     readonly property color endAccent: prefs.theme.accentGrad ? prefs.theme.accent2 : accent
+    // Disco is opt-in for the current session. Only its tuning is saved.
+    property bool discoEnabled: false
+    property real discoKick: 0
+    readonly property color discoInk: prefs.theme.preset === "default" || prefs.accentMode === "off"
+        ? "#dadada" : tint(accent, "#ffffff", 0.30)
+    property int previewStrength: 90
+    property int previewReach: 100
+    readonly property real discoStrength: (prefs.discoStrength ?? previewStrength) / 100
+    readonly property int discoReach: prefs.discoReach ?? previewReach
     readonly property color bright: tint(ink, accent, 0.26)
     readonly property color selected: alpha(accent, 0.19)
     readonly property color foreground: accent.r * 0.30 + accent.g * 0.59 + accent.b * 0.11 > 0.55 ? "#111116" : "#ffffff"
@@ -103,6 +120,8 @@ QtObject {
         windowSizeRequested()
     }
     property var scrollPreview: ({})
+    property bool ornamentPreview: false
+    readonly property bool ornaments: prefs.playerOrnaments ?? ornamentPreview
     readonly property bool liquidScroll: prefs.liquidScroll ?? scrollPreview.liquidScroll ?? true
     readonly property int liquidStrength: prefs.liquidStrength ?? scrollPreview.liquidStrength ?? 40
     readonly property int liquidReturnSpeed: prefs.liquidReturnSpeed ?? scrollPreview.liquidReturnSpeed ?? 200
@@ -157,9 +176,19 @@ QtObject {
     property var transfer: null
     readonly property Component artFactory: Component {
         Art {
+            id: sharedArtwork
             objectName: "sharedArt"
             anchors.fill: parent
             z: -1
+            readonly property real retreat: parent === root.playerSlot && parent ? parent.exitAmount : 0
+            readonly property real tilt: parent === root.playerSlot && parent ? parent.exitDirection : 1
+            readonly property real pulse: parent === root.playerSlot && parent ? parent.beat : 0
+            opacity: 1 - retreat * retreat
+            scale: 1 - 0.075 * retreat - 0.027 * pulse
+            rotation: -tilt * (1.8 * retreat + 0.6 * pulse)
+            transform: Translate {
+                x: -sharedArtwork.tilt * Math.min(32, sharedArtwork.width * 0.065) * sharedArtwork.retreat
+            }
             radius: parent?.artRadius ?? 12
             url: parent?.artUrl ?? ""
         }
@@ -170,7 +199,7 @@ QtObject {
         const origin = image.mapToItem(null, Qt.rect(0,0,image.width,image.height))
         if (origin.width <= 0) return
         slot.image = null
-        transfer = { image, key, origin, back, url: image.url }
+        transfer = { image, key, origin, back, url: image.url, corner: slot.artRadius / slot.width }
     }
     function mount(slot: Item, key: string, pixels: int) {
         if (transfer && transfer.key === key && transfer.back === (slot !== playerSlot) && !transfer.target) {

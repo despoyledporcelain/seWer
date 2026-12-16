@@ -5,7 +5,7 @@ import SeWer
 
 ColumnLayout {
     id: root
-    readonly property var fonts: ["Nunito","Rubik","Comfortaa","Inter","IBM Plex Sans"]
+    readonly property var fonts: ["Nunito","Nunito Black","July Bubble","Rubik","Comfortaa","Inter","IBM Plex Sans"]
     readonly property var accents: ["#b2b2b2","#9b7dff","#82dcc3","#ff91af","#ffb264"]
     Native.FileDialog {
         id: chooseFont
@@ -176,6 +176,45 @@ ColumnLayout {
     SettingGroup {
         visible: Ui.appearanceTab === 2
         objectName: "artwork"
+        SettingRail {
+            label: Ui.t("Диско · сила движения", "Disco · intensity")
+            number: Math.round(Ui.discoStrength * 100)
+            start: 10; end: 100; step: 5; unit: "%"
+            onChange: v => {
+                if (Ui.prefs.discoStrength === undefined) Ui.previewStrength = v
+                else Player.setOption("discoStrength", v)
+            }
+        }
+        SettingRail {
+            label: Ui.t("Диско · дальность волн", "Disco · wave reach")
+            number: Ui.discoReach
+            start: 40; end: 140; step: 5; unit: " px"
+            onChange: v => {
+                if (Ui.prefs.discoReach === undefined) Ui.previewReach = v
+                else Player.setOption("discoReach", v)
+            }
+        }
+        SwitchRow {
+            id: decorations
+            label: Ui.t("Декор вокруг обложки", "Artwork decorations")
+            checked: Ui.ornaments
+            onToggle: {
+                if (Ui.prefs.playerOrnaments === undefined) Ui.ornamentPreview = !checked
+                else Player.setOption("playerOrnaments", !checked)
+            }
+            contentItem: RowLayout {
+                spacing: 10
+                LabelText { text: decorations.label; Layout.maximumWidth: Math.max(50, decorations.width - 136) }
+                Rectangle {
+                    implicitWidth: badge.implicitWidth + 18
+                    implicitHeight: 22
+                    radius: 11
+                    color: Ui.bright
+                    LabelText { id: badge; anchors.centerIn: parent; text: "Try it"; color: "#17171b"; size: 11; font.bold: true }
+                }
+                Item { Layout.fillWidth: true }
+            }
+        }
         SwitchRow {
             label: Ui.t("Мягкое свечение за обложкой","Soft glow behind artwork")
             checked: Ui.prefs.ambientGlow
@@ -280,7 +319,7 @@ ColumnLayout {
         objectName: "type"
         GridLayout {
             Layout.fillWidth: true
-            columns: 3
+            columns: width >= 480 ? 4 : 2
             rowSpacing: 7; columnSpacing: 7
             Repeater {
                 model: root.fonts

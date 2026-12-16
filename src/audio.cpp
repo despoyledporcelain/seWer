@@ -6,6 +6,7 @@
 #include <QAudioDevice>
 #include <QMediaDevices>
 #include <SoundTouch.h>
+#include <algorithm>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -444,6 +445,7 @@ void Audio::pollStage() {
 }
 
 void Audio::beginOutput(const QUrl &src,bool paused) {
+    resetBass();
     if (sink) sink->reset();
     pending.clear();
     nextSource.clear();
@@ -457,9 +459,13 @@ void Audio::beginOutput(const QUrl &src,bool paused) {
 }
 void Audio::prime(const QUrl &src,qint64 length) { nextSource=src; mixer.prepare(src,length); }
 void Audio::discard() { nextSource.clear(); mixer.cancelNext(); }
-void Audio::setEffects(const Effects &next) { mixer.configure(next); }
+void Audio::setEffects(const Effects &next) {
+    outputGain=next.volume;
+    mixer.configure(next);
+}
 void Audio::pause(bool paused) {
     if (current.isEmpty() || paused==!running) return;
+    resetBass();
     running=!paused;
     if (paused) {
         timer.stop();
@@ -473,6 +479,7 @@ void Audio::pause(bool paused) {
 }
 void Audio::seek(qint64 at) {
     if (current.isEmpty()) return;
+    resetBass();
     auto length=duration();
     at=std::clamp<qint64>(at,0,length>0 ? length-1 : std::max<qint64>(0,at));
     cancelStage();
@@ -486,6 +493,7 @@ void Audio::seek(qint64 at) {
     emit tick();
 }
 void Audio::stop() {
+    resetBass();
     timer.stop();
     if (sink) sink->reset();
     io=nullptr;
@@ -499,6 +507,51 @@ QVariantList Audio::levels() const {
     auto v=mixer.levels();
     return {v[0],v[1],v[2],v[3],v[4]};
 }
+void Audio::monitorBass(bool enabled) {
+    if (enabled==bassEnabled) return;
+    bassEnabled=enabled;
+    resetBass();
+}
+
+void Audio::resetBass() {
+    ++bassGeneration;
+    bass={};
+}
+
+void Audio::analyzeBass(std::span<const float> pcm) {
+    // Analyze the final mix once, before conversion or partial device writes.
+    // 20 ms RMS windows avoid triggering on each cycle of a sustained bass note.
+    constexpr int window=frameRate/50;
+    const double gain=std::max(.001,outputGain);
+    for (size_t i=0;i+1<pcm.size();i+=2) {
+        const double mono=(pcm[i]+pcm[i+1])*.5;
+        // Two cascaded 145 Hz low passes at 48 kHz.
+        bass.low+=.0188*(mono-bass.low);
+        bass.filtered+=.0188*(bass.low-bass.filtered);
+        bass.energy+=bass.filtered*bass.filtered;
+        if (++bass.frames<window) continue;
+        const double rms=std::sqrt(bass.energy/window)/gain;
+        bass.energy=0;
+        bass.frames=0;
+        const double rise=rms-bass.fast;
+        const double gate=std::max({.046,bass.floor*1.28,bass.peak*.42});
+        bass.fast+=.48*rise;
+        bass.floor+=.055*(rms-bass.floor);
+        bass.peak=std::max(rms,bass.peak*.974);
+        if (bass.hold>0) { --bass.hold; continue; }
+        if (rms<gate || rise<std::max(.019,bass.floor*.32)) continue;
+        bass.hold=10;
+        const auto strength=std::clamp(.32+rise*2.7+rms*.95,.35,1.);
+        // Allow one frame for presentation and the first part of the spring.
+        const auto queued=sink ? std::max<qsizetype>(0,sink->bufferSize()-sink->bytesFree()) : 0;
+        const int lead=sink ? int(sink->format().durationForBytes(queued)/1000) : 0;
+        const auto generation=bassGeneration;
+        QTimer::singleShot(std::clamp(lead-54,0,250),this,[this,generation,strength] {
+            if (generation==bassGeneration && running && bassEnabled) emit bassHit(strength);
+        });
+    }
+}
+
 void Audio::pump() {
     if (!running || !io) return;
     if (!pcmOut && sink->state()==QAudio::StoppedState && sink->error()!=QAudio::NoError) {
@@ -515,6 +568,7 @@ void Audio::pump() {
             std::array<float,blockFrames*2> tmp;
             int n=mixer.render({tmp.data(),size_t(frames*2)});
             if (mixer.takeTransition()) {
+                resetBass();
                 current=std::exchange(nextSource,{});
                 emit transitioned();
             }
@@ -529,6 +583,7 @@ void Audio::pump() {
                 }
                 break;
             }
+            if (bassEnabled && outputGain>0) analyzeBass({tmp.data(),size_t(n)*2});
             if (floating) pending=QByteArray(reinterpret_cast<char *>(tmp.data()),n*stride);
             else {
                 pending.resize(n*stride);

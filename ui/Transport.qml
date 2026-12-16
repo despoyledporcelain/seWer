@@ -1,19 +1,49 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import SeWer
 
 Item {
     id: root
-    readonly property bool narrow: width < (Ui.classic ? 494 : 555)
-    function sizeAt(w: real): real { return Math.max(49, Math.min(68, w * 0.11)) }
-    function stackAt(w: real): real { return Math.max(0, Math.min(1, ((Ui.classic ? 528 : 594) - w) / 58)) }
+    readonly property bool narrow: width < (Ui.classic ? 510 : 554)
+    function sizeAt(w: real): real { return Math.max(52, Math.min(68, w * 0.12)) }
+    function stackAt(w: real): real { return Math.max(0, Math.min(1, ((Ui.classic ? 548 : 570) - w) / 38)) }
     function heightAt(w: real): real {
         const size = sizeAt(w), stack = stackAt(w)
-        return (size + 42) * stack + (1 - stack) * Math.max(size, Ui.classic ? 76 : 0)
+        return (size + 54) * stack + (1 - stack) * Math.max(size, Ui.classic ? 80 : 0)
     }
     readonly property real buttonSize: sizeAt(width)
     readonly property real stacked: stackAt(width)
     implicitHeight: heightAt(width)
+    component Well: Rectangle {
+        required property Item group
+        x: group.x - 4
+        y: group.y - 4
+        width: group.width + 8
+        height: group.height + 8
+        radius: Math.min(height / 2, Ui.radius * 1.3)
+        color: Ui.settingsWell
+    }
+    Well { group: modes }
+    Well { group: sound }
+    Rectangle {
+        readonly property real goal: modes.x + 19 + 39 * modes.slot
+        property real leading: goal
+        property real trailing: goal
+        readonly property real stretch: Math.min(42, Math.abs(leading - trailing))
+        x: (leading + trailing - width) / 2
+        y: modes.y + (modes.height - height) / 2
+        width: 34 + stretch
+        height: 34 - stretch * 0.13
+        radius: Math.min(17, Ui.radius)
+        color: Ui.alpha(Ui.accent, 0.24)
+        opacity: pointer.hovered ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
+        Behavior on leading { NumberAnimation { duration: Ui.reduced ? 0 : 160; easing.type: Easing.OutCubic } }
+        Behavior on trailing {
+            NumberAnimation { duration: Ui.reduced ? 0 : 340; easing.type: Easing.OutBack; easing.overshoot: 0.72 }
+        }
+    }
     Row {
         anchors.horizontalCenter: parent.horizontalCenter
         y: (1 - root.stacked) * (root.height - height) / 2
@@ -29,13 +59,78 @@ Item {
             onClicked: Player.previous()
         }
         Action {
+            id: play
             objectName: "playPause"
             extent: root.buttonSize
             iconSize: root.buttonSize * 0.52
             rounding: width / 2
             primary: true
-            symbol: Player.resolving ? "" : Player.playing ? "pause" : "play"
-            text: Player.resolving ? "…" : ""
+            paint: "#17171b"
+            scale: Ui.reduced ? 1 : down ? 0.93 : hovered ? 1.045 : 1
+            Behavior on scale { NumberAnimation { duration: Ui.reduced ? 0 : 160; easing.type: Easing.OutCubic } }
+            background: Rectangle {
+                radius: width / 2
+                scale: play.visualFocus ? 1.06 : 1
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "#ffffff" }
+                    GradientStop { position: 0.5; color: Ui.tint("#f2f2f5", Ui.accent, 0.09) }
+                    GradientStop { position: 1; color: Ui.tint("#c4c4ca", Ui.accent, 0.26) }
+                }
+            }
+            contentItem: Item {
+                Canvas {
+                    anchors.centerIn: parent
+                    width: play.iconSize
+                    height: width
+                    visible: !Player.resolving
+                    property real blend: Player.playing ? 1 : 0
+                    Behavior on blend { NumberAnimation { duration: Ui.reduced ? 0 : 260; easing.type: Easing.InOutCubic } }
+                    onBlendChanged: requestPaint()
+                    onVisibleChanged: if (visible) requestPaint()
+                    rotation: -8 * Math.sin(Math.PI * blend)
+                    onPaint: {
+                        const c = getContext("2d"), t = blend
+                        c.reset()
+                        c.scale(width / 36, height / 36)
+                        c.fillStyle = c.strokeStyle = play.paint
+                        c.lineJoin = "round"
+                        c.lineWidth = 4
+                        function half(left, right, a, b) {
+                            c.beginPath()
+                            c.moveTo(left, 18 - a)
+                            c.lineTo(right, 18 - b)
+                            c.lineTo(right, 18 + b)
+                            c.lineTo(left, 18 + a)
+                            c.closePath()
+                            c.fill()
+                            c.stroke()
+                        }
+                        half(10 - t, 19 - 6*t, 10, 5 + 5*t)
+                        half(19 + 4*t, 28 - t, 5 + 5*t, 10*t)
+                    }
+                }
+                Row {
+                    id: dots
+                    visible: Player.resolving
+                    anchors.centerIn: parent
+                    spacing: 4
+                    property real phase: 0
+                    NumberAnimation on phase {
+                        running: dots.visible && !Ui.reduced
+                        loops: Animation.Infinite
+                        from: 0; to: 2 * Math.PI; duration: 1100
+                    }
+                    Repeater {
+                        model: 3
+                        delegate: Rectangle {
+                            required property int index
+                            width: 5; height: 5; radius: 2.5
+                            color: play.paint
+                            scale: Ui.reduced ? 1 : 1 + 0.32 * Math.sin(dots.phase - index * 1.4)
+                        }
+                    }
+                }
+            }
             enabled: !Player.room.guest
             label: Player.resolving ? Ui.t("Отменить загрузку", "Cancel loading") : Ui.play
             onClicked: Player.toggle()
@@ -52,31 +147,72 @@ Item {
         }
     }
     Row {
+        id: modes
+        HoverHandler { id: pointer; blocking: false }
+        readonly property int slot: Math.max(0, Math.min(3, Math.floor(pointer.point.position.x / 39)))
+        property real cursorX: pointer.hovered ? pointer.point.position.x : width / 2
+        property real hoverAmount: pointer.hovered && !Ui.reduced ? 1 : 0
+        Behavior on cursorX { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+        Behavior on hoverAmount { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         anchors.left: parent.left
+        anchors.leftMargin: 4
         y: (1 + root.stacked) * (root.height - height) / 2
         spacing: 1
-        Action { symbol: Player.liked ? "heart1" : "heart0"; label: Ui.like; enabled: Ui.hasTrack; selected: Player.liked; flatStyle: true; onClicked: Player.toggleLike() }
-        Action { symbol: "player/shuffle"; label: Ui.t("Перемешать", "Shuffle"); flatStyle: true; selected: Ui.prefs.shuffle; onClicked: Player.setOption("shuffle", !selected) }
-        Action {
+        TabMode { symbol: Player.liked ? "heart1" : "heart0"; label: Ui.like; enabled: Ui.hasTrack; selected: Player.liked; onClicked: Player.toggleLike() }
+        TabMode { symbol: "player/shuffle"; label: Ui.t("Перемешать", "Shuffle"); selected: Ui.prefs.shuffle; onClicked: Player.setOption("shuffle", !selected) }
+        TabMode {
             symbol: Ui.prefs.repeat === 2 ? "player/repeat-one" : "player/repeat"
             label: Ui.t("Повтор", "Repeat")
-            flatStyle: true
             selected: Ui.prefs.repeat !== 0
             onClicked: Player.setOption("repeat", (Ui.prefs.repeat + 1) % 3)
         }
-        Action { objectName: "toggleLyrics"; symbol: "player/lyrics"; label: Ui.lyrics; flatStyle: true; selected: Ui.showLyrics; onClicked: Ui.togglePanel("lyrics") }
+        TabMode { objectName: "toggleLyrics"; symbol: "player/lyrics"; label: Ui.lyrics; selected: Ui.showLyrics; onClicked: Ui.togglePanel("lyrics") }
+    }
+    component TabMode: Mode {
+        id: tab
+        scale: 1
+        readonly property real dx: modes.cursorX - x - width / 2
+        readonly property real proximity: modes.hoverAmount * Math.exp(-dx * dx / 1250)
+        property real emphasis: selected ? 1 : 0
+        Behavior on emphasis { NumberAnimation { duration: Ui.reduced ? 0 : 340; easing.type: Easing.OutCubic } }
+        readonly property real pulse: 4 * emphasis * (1 - emphasis)
+        background: Rectangle {
+            radius: tab.rounding
+            color: Ui.alpha(Ui.accent, tab.visualFocus ? 0.36 : 0.19 * tab.emphasis)
+        }
+        contentItem: Item {
+            Glyph {
+                width: tab.iconSize; height: width
+                name: tab.symbol
+                ink: tab.paint
+                progress: tab.motion
+                x: (parent.width - width) / 2 + tab.dx * tab.proximity * 0.17
+                y: (parent.height - height) / 2 - 3 * tab.pulse - 3.5 * tab.proximity
+                rotation: tab.dx * tab.proximity * 0.24
+                scale: tab.down && !Ui.reduced ? 0.94 : 1 + 0.12 * tab.pulse + 0.18 * tab.proximity
+            }
+        }
+    }
+    component Mode: Action {
+        flatStyle: true
+        rounding: Math.min(19, Ui.radius)
+        paint: selected ? Ui.bright : Ui.ink
+        scale: Ui.reduced ? 1 : down ? 0.94 : hovered ? 1.04 : 1
+        Behavior on scale { NumberAnimation { duration: Ui.reduced ? 0 : 160; easing.type: Easing.OutCubic } }
     }
     RowLayout {
+        id: sound
         anchors.right: parent.right
+        anchors.rightMargin: 4
         y: (1 + root.stacked) * (root.height - height) / 2
-        spacing: 6
-        Action { objectName: "toggleEffects"; symbol: "player/equalizer"; label: Ui.eq; flatStyle: true; selected: Ui.panelName === "effects" || Ui.externalOpen("effects"); onClicked: Ui.togglePanel("effects") }
+        spacing: 4
+        Mode { objectName: "toggleEffects"; symbol: "player/equalizer"; label: Ui.eq; selected: Ui.panelName === "effects" || Ui.externalOpen("effects"); onClicked: Ui.togglePanel("effects") }
         Rail {
             visible: root.width > 331
             orientation: Ui.classic && !root.narrow ? Qt.Vertical : Qt.Horizontal
-            Layout.preferredWidth: horizontal ? Math.min(112, root.width * 0.17) : 24
+            Layout.preferredWidth: horizontal ? Math.min(100, root.width * 0.15) : 24
             Layout.preferredHeight: horizontal ? 24 : 72
-            accent: Ui.accent
+            accent: Ui.bright
             reduced: Ui.reduced
             label: Ui.t("Громкость", "Volume")
             value: Ui.prefs.muted ? 0 : Math.pow(Ui.prefs.volume, 1 / 2.2)
@@ -86,13 +222,12 @@ Item {
                 Player.setOption("volume", gain)
             }
         }
-        Action {
+        Mode {
             extent: 36
             Layout.preferredWidth: 40
             text: Ui.prefs.muted ? "0%" : qsTr("%1%").arg(Math.round(Math.pow(Ui.prefs.volume, 1 / 2.2) * 100))
             label: Ui.t("Выключить или вернуть звук", "Toggle mute")
-            flatStyle: true
-            paint: Ui.muted
+            paint: Ui.settingsHint
             onClicked: Player.setOption("muted", !Ui.prefs.muted)
         }
     }

@@ -33,6 +33,7 @@ class Player : public QObject {
     Q_PROPERTY(qint64 duration READ duration NOTIFY progress)
     Q_PROPERTY(QVariantList levels READ levels NOTIFY progress)
     Q_PROPERTY(QVariantList waveform READ waveform NOTIFY waveformChanged)
+    Q_PROPERTY(bool waveformLoading READ waveformLoading NOTIFY waveformChanged)
     Q_PROPERTY(QString customFont READ customFont NOTIFY customFontChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playbackChanged)
     Q_PROPERTY(bool resolving READ resolving NOTIFY playbackChanged)
@@ -93,6 +94,7 @@ public:
     qint64 duration() const { return audio.duration()>0 ? audio.duration() : state.current.duration; }
     QVariantList levels() const { return audio.levels(); }
     QVariantList waveform() const { return peaks; }
+    bool waveformLoading() const { return loadingPeaks; }
     QString customFont() const { return fontFamily; }
     bool playing() const { return audio.playing(); }
     bool resolving() const { return loading; }
@@ -202,7 +204,9 @@ public:
     Q_INVOKABLE void suggest(int index);
     Q_INVOKABLE void reveal(int index);
     Q_INVOKABLE int locate() const;
+    Q_INVOKABLE void monitorBass(bool enabled) { audio.monitorBass(enabled); }
 signals:
+    void bassHit(double strength);
     void pinChanged();
     void stationOpened();
     void downloadReady(QString extension,QString error);
@@ -247,6 +251,7 @@ private:
     void updateWaveform();
     void readPeaks(QUrl url,int generation,bool fallback);
     void refreshPeakUrl(int generation);
+    void finishPeaks(QVariantList result = {});
     void reindex(QString request={});
     void applyFilter();
     void refreshView(bool play);
@@ -300,6 +305,7 @@ private:
     QCache<QString,QVariantList> waveforms{24};
     QPointer<QNetworkReply> peakRequest;
     QVariantList peaks;
+    bool loadingPeaks=false;
     QString peakKey,fontFamily;
     int peakSerial=0,fontId=-1;
     QThreadPool scanner;

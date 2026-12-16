@@ -86,8 +86,13 @@ ApplicationWindow {
         shell: window
         material: window.materialId
     }
-    PanelWindow { shell: window; left: true }
-    PanelWindow { shell: window; left: false }
+    DiscoMotion { id: beat; shell: window }
+    DiscoWindow {
+        shell: window; motion: beat
+        leftPanel: leftWing; rightPanel: rightWing
+    }
+    PanelWindow { id: leftWing; shell: window; left: true }
+    PanelWindow { id: rightWing; shell: window; left: false }
     onXChanged: moving.restart()
     onYChanged: moving.restart()
     Timer {

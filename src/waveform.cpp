@@ -91,16 +91,26 @@ void Player::updateWaveform() {
     peakKey=key;
     peaks.clear();
     if (auto *cached=waveforms.object(key)) peaks=*cached;
+    loadingPeaks=!key.isEmpty() && peaks.isEmpty();
     emit waveformChanged();
-    if (key.isEmpty() || !peaks.isEmpty()) return;
+    if (!loadingPeaks) return;
     readPeaks(QUrl(track.waveform),generation,true);
+}
+
+void Player::finishPeaks(QVariantList result) {
+    loadingPeaks=false;
+    peaks=std::move(result);
+    if (!peaks.isEmpty()) waveforms.insert(peakKey,new QVariantList(peaks));
+    emit waveformChanged();
 }
 
 void Player::refreshPeakUrl(int generation) {
     if (generation!=peakSerial) return;
     cloud.waveform(state.current,[this,generation](QUrl url,QString error) {
-        if (generation==peakSerial && error.isEmpty() && url.toString()!=state.current.waveform)
+        if (generation!=peakSerial) return;
+        if (error.isEmpty() && url.toString()!=state.current.waveform)
             readPeaks(url,generation,false);
+        else finishPeaks();
     });
 }
 
@@ -108,6 +118,7 @@ void Player::readPeaks(QUrl url,int generation,bool fallback) {
     if (generation!=peakSerial) return;
     if (!Waveform::validUrl(url)) {
         if (fallback) refreshPeakUrl(generation);
+        else finishPeaks();
         return;
     }
     QNetworkRequest req(url);
@@ -124,16 +135,16 @@ void Player::readPeaks(QUrl url,int generation,bool fallback) {
         if (reply->error()!=QNetworkReply::NoError || reply->bytesAvailable()>maxBytes ||
             reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()!=200) {
             if (fallback) refreshPeakUrl(generation);
+            else finishPeaks();
             return;
         }
         auto *job=new QFutureWatcher<QVariantList>(this);
         connect(job,&QFutureWatcher<QVariantList>::finished,this,[this,job,generation,fallback] {
             job->deleteLater();
-            if (generation!=peakSerial || job->isCanceled()) return;
-            peaks=job->result();
-            if (peaks.isEmpty()) { if (fallback) refreshPeakUrl(generation); return; }
-            waveforms.insert(peakKey,new QVariantList(peaks));
-            emit waveformChanged();
+            if (generation!=peakSerial) return;
+            const auto result=job->isCanceled() ? QVariantList{} : job->result();
+            if (result.isEmpty() && fallback) refreshPeakUrl(generation);
+            else finishPeaks(result);
         });
         job->setFuture(QtConcurrent::run(Waveform::decode,reply->readAll(),url.path().endsWith(".png")));
     });

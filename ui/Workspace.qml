@@ -84,6 +84,7 @@ Rectangle {
         }
         TopBar {
             id: top
+            transform: Translate { y: -3 * Ui.discoKick }
             objectName: "topBar"
             anchors.horizontalCenter: parent.horizontalCenter
             width: parent.width - 24
@@ -151,6 +152,18 @@ Rectangle {
         readonly property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
         readonly property real ease: 1 - Math.pow(1 - arrival, 3)
         readonly property bool shaderActive: entry.running && !root.returning && gpu
+        // Move only the painted workspace. Keep the desktop window and dock geometry fixed.
+        readonly property real jump: entry.running || root.returning || swipe.moving ||
+            root.shell.resizingPreset || Ui.transfer ? 0 : Ui.discoKick
+        transform: [
+            Scale {
+                origin.x: workspace.width / 2
+                origin.y: workspace.height / 2
+                xScale: 1 + 0.012 * workspace.jump
+                yScale: 1 - 0.022 * workspace.jump
+            },
+            Translate { y: -Math.min(14, workspace.height * 0.018) * workspace.jump }
+        ]
         visible: root.inStudio
         enabled: !root.returning
         opacity: root.returning ? Math.max(0, 1 - root.returnProgress * 2) : gpu ? 1 : ease
@@ -235,6 +248,7 @@ Rectangle {
     }
     Loader {
         id: strip
+        transform: Translate { y: -6 * workspace.jump }
         active: root.inStudio && Ui.stripVisible
         opacity: root.returning ? 1 - root.returnProgress : workspace.ease
         anchors.left: parent.left

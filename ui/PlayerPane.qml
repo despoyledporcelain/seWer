@@ -10,13 +10,84 @@ Rectangle {
     readonly property Item coverTarget: full ? backgroundArt : cover
     property real arrival: 1
     property bool sharedFlight: false
+    // Both layouts keep their current texture until the next one has decoded.
+    property string shownUrl: ""
+    property string shownKey: ""
+    property var recentKeys: []
+    property int direction: 1
+    property bool initialized: false
+    readonly property string trackKey: Player.currentKey
+    readonly property string requestedUrl: Player.track.coverUrl || ""
+    readonly property bool canSwap: initialized && visible && Ui.page === "player" &&
+        !Ui.reduced && !Ui.inlineText && !Ui.transfer && arrival === 1 && departure === 0
+    property real mix: 1
+    readonly property real swell: Math.sin(Math.PI * mix)
+    readonly property real pull: (1 - mix) * (1 - mix)
+    readonly property real outgoing: incoming.active ? mix : 0
+
+    function settleArt() {
+        slide.stop()
+        deadline.stop()
+        shownUrl = requestedUrl
+        shownKey = trackKey
+        incoming.active = false
+        mix = 1
+    }
+    function changeArt() {
+        if (!initialized) return
+        if (!canSwap || !shownKey || !trackKey) {
+            settleArt()
+            return
+        }
+        if (shownKey === trackKey && (incoming.active ? incoming.nextUrl : shownUrl) === requestedUrl) return
+        if (incoming.active && mix >= 0.5) shownUrl = incoming.nextUrl
+        slide.stop()
+        deadline.stop()
+        incoming.active = false
+        if (trackKey !== shownKey) {
+            direction = trackKey === recentKeys[recentKeys.length - 1] ? -1 : 1
+            if (direction === -1) recentKeys.pop()
+            else {
+                recentKeys.push(shownKey)
+                if (recentKeys.length > 32) recentKeys.shift()
+            }
+            shownKey = trackKey
+        }
+        mix = 0
+        if (shownUrl === requestedUrl) {
+            slide.start()
+            return
+        }
+        incoming.nextUrl = requestedUrl
+        deadline.start()
+        incoming.active = true
+    }
+    Component.onCompleted: {
+        settleArt()
+        initialized = true
+    }
+    onTrackKeyChanged: if (initialized) Qt.callLater(changeArt)
+    onRequestedUrlChanged: if (initialized) Qt.callLater(changeArt)
+    onCanSwapChanged: if (initialized && !canSwap) settleArt()
+    onFullChanged: if (initialized) settleArt()
+    Timer { id: deadline; interval: 4000; onTriggered: root.settleArt() }
+    NumberAnimation {
+        id: slide
+        target: root; property: "mix"
+        from: 0; to: 1; duration: 390
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [0.26, 0.06, 0.19, 1, 1, 1]
+        onFinished: root.settleArt()
+    }
     // Keep the entire entry reserved for Hero Clone, including its handoff.
     readonly property real artPhase: Ui.reduced || sharedFlight || departure > 0 ? 1 :
         Math.max(0, Math.min(1, (arrival - 0.06) / 0.86))
     readonly property real artPull: Math.pow(1 - artPhase, 3)
     readonly property real artLift: artPhase === 1 ? 0 : Math.pow(Math.sin(Math.PI * artPhase), 2)
     readonly property real artBounce: Math.pow(artLift, 2) * Math.sin(2 * Math.PI * artPhase)
-    readonly property real artScale: 1 - 0.21 * artPull + 0.058 * artLift
+    readonly property real artScale: 1 - 0.105 * artPull + 0.018 * artLift
+    readonly property real kick: arrival === 1 && departure === 0 && !Ui.transfer &&
+        !cover.folding ? Ui.discoKick : 0
     property real departure: 0
     // Move painted elements only. The flight target stays at its final geometry.
     function phase(start: real, end: real, exit: real): real {
@@ -27,9 +98,9 @@ Rectangle {
     function rise(t: real): real {
         return 18 * Math.pow(1 - t, 3) - 4 * Math.pow(Math.sin(Math.PI * t), 2)
     }
-    readonly property real captionPhase: phase(0.36, 0.86, 0.19)
-    readonly property real timelinePhase: phase(0.42, 0.92, 0.28)
-    readonly property real transportPhase: phase(0.49, 1, 0.35)
+    readonly property real captionPhase: phase(0.18, 0.66, 0.19)
+    readonly property real timelinePhase: phase(0.30, 0.78, 0.28)
+    readonly property real transportPhase: phase(0.39, 0.92, 0.35)
     property real dockReveal: 1
     property real expandedWidth: width
     property real foldedWidth: width
@@ -51,7 +122,8 @@ Rectangle {
                 y: center.y + center.height / 2 - height / 2 + root.inset
                 width: 192
                 height: 192
-                scale: cover.side * root.artScale / 96
+                scale: cover.side * (root.artScale + 0.22 * root.kick) / 104
+                opacity: (0.75 + 0.23 * root.kick) * (1 - root.artPull)
                 mode: "halo"
                 startColor: "transparent"
                 accent: Ui.accent
@@ -62,13 +134,40 @@ Rectangle {
         id: backgroundArt
         anchors.fill: parent
         visible: root.full
-        opacity: (Ui.clearGlass ? 0.22 : 1) * (1 - root.artPull)
+        opacity: (Ui.clearGlass ? 0.22 : 1) * (1 - root.artPull) * (1 - root.outgoing)
         scale: 1 - 0.08 * root.artPull
         pixels: 900
-        url: visible ? Player.track.coverUrl : ""
+        url: visible ? root.shownUrl : ""
         radius: root.radius
     }
+    Loader {
+        id: incoming
+        property string nextUrl: ""
+        active: false
+        parent: root.full ? root : cover
+        anchors.fill: parent
+        opacity: root.mix * (root.full && Ui.clearGlass ? 0.22 : 1)
+        scale: root.full ? 1 : 1 - 0.12 * root.pull + 0.015 * root.swell
+        rotation: root.full ? 0 : root.direction * 3 * root.pull
+        transform: Translate {
+            x: root.full ? 0 : root.direction * Math.min(42, cover.side * 0.08) * root.pull
+            y: root.full ? 0 : -5 * root.swell
+        }
+        function reveal() {
+            if (!active || !item || (nextUrl && !item.ready) || slide.running) return
+            deadline.stop()
+            slide.start()
+        }
+        onLoaded: reveal()
+        sourceComponent: Art {
+            pixels: 900
+            url: incoming.nextUrl
+            radius: root.full ? root.radius : cover.artRadius
+            onReadyChanged: if (ready) incoming.reveal()
+        }
+    }
     Rectangle {
+        z: 1
         anchors.fill: parent
         visible: root.full && !Ui.clearGlass
         radius: root.radius
@@ -80,6 +179,7 @@ Rectangle {
     }
     Item {
         id: stage
+        z: 1
         anchors.fill: parent
         anchors.margins: root.inset
 
@@ -108,6 +208,14 @@ Rectangle {
             y: (above.height + 10) * root.upper
             height: Math.max(0, stage.available - y - (below.height + 10) * (1 - root.upper))
             visible: !root.full || Ui.inlineText
+            PlayerOrnaments {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: root.width - 2
+                height: parent.height
+                side: cover.side
+                arrival: root.arrival
+                visible: Ui.ornaments && cover.visible && side > 120
+            }
             Loader {
                 anchors.fill: parent
                 active: Ui.inlineText
@@ -116,11 +224,15 @@ Rectangle {
             Item {
                 id: cover
                 property Item image
-                readonly property real artRadius: folding ? Ui.radius * width / Math.max(1, takeoffSide) : Ui.radius
+                readonly property real corner: Ui.radius
+                readonly property real artRadius: folding ? foldRadius : corner
                 property string arrivingKey: ""
                 property string arrivingUrl: ""
                 readonly property string artUrl: !visible ? "" :
-                    arrivingKey && Player.pendingTrackKey === arrivingKey ? arrivingUrl : Player.track.coverUrl
+                    arrivingKey && Player.pendingTrackKey === arrivingKey ? arrivingUrl : root.shownUrl
+                readonly property real exitAmount: root.outgoing
+                readonly property real exitDirection: root.direction
+                readonly property real beat: root.swell
                 Component.onCompleted: {
                     Ui.playerSlot = cover
                     Ui.mount(cover, Player.pendingTrackKey || Player.currentKey, 900)
@@ -129,23 +241,40 @@ Rectangle {
                 objectName: "squareCover"
                 visible: !root.full && !Ui.inlineText
                 x: (parent.width - width) / 2
-                y: (parent.height - height) / 2 + 38 * root.artPull - 10 * root.artLift
-                rotation: -3 * root.artPull + 1.4 * root.artBounce
+                y: (parent.height - height) / 2 + 22 * root.artPull - 4 * root.artLift
+                rotation: -1.6 * root.artPull + 0.7 * root.artBounce + 0.65 * root.kick
                 opacity: 1 - root.artPull
                 transform: Scale {
                     origin.x: cover.width / 2
                     origin.y: cover.height / 2
-                    xScale: root.artScale + 0.042 * root.artBounce
-                    yScale: root.artScale - 0.042 * root.artBounce
+                    xScale: root.artScale + 0.024 * root.artBounce + 0.027 * root.kick
+                    yScale: root.artScale - 0.024 * root.artBounce + 0.043 * root.kick
                 }
                 // Keep the painted texture stable during a fold, even at fractional DPI.
-                readonly property real side: Math.min(parent.width, parent.height)
+                readonly property real side: Ui.ornaments
+                    ? Math.max(0, Math.min(root.width * 0.805, parent.height * 0.96, parent.width))
+                    : Math.min(parent.width, parent.height)
                 readonly property bool folding: root.panelReveal > 0 && root.panelReveal < 1
-                property real takeoffSide: 1
-                onFoldingChanged: if (folding) takeoffSide = side
+                property real foldRadius: 0
+                onFoldingChanged: if (folding) foldRadius = corner * Math.min(stage.height,
+                    root.foldedWidth - 2 * root.inset) / Math.max(1, side)
                 width: folding ? Math.min(stage.height, root.foldedWidth - 2 * root.inset) : side
                 height: width
                 scale: width > 0 ? side / width : 1
+                Rectangle {
+                    anchors.fill: parent
+                    visible: !Ui.hasTrack
+                    color: "black"
+                    radius: cover.artRadius
+                }
+                Image {
+                    anchors.fill: parent
+                    visible: !Ui.hasTrack
+                    source: visible ? "qrc:/sewer/assets/icon.png" : ""
+                    sourceSize: Qt.size(900, 900)
+                    mipmap: true
+                    Accessible.ignored: true
+                }
                 TapHandler {
                     enabled: Ui.hasTrack
                     onDoubleTapped: Ui.collapse()
@@ -168,18 +297,32 @@ Rectangle {
             scale: Math.max(0, Math.min(1, (space - 4) / Math.max(1, height), stage.width / width))
             id: caption
             spacing: 2
-            LabelText {
+            Item {
                 Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                text: Ui.title
-                color: Ui.bright
-                size: Math.max(22, Math.min(42, caption.referenceWidth * 0.044))
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: mouse => {
-                        if (mouse.modifiers & Qt.ShiftModifier) Ui.editRequested("track", -1, Ui.title)
-                        else { Ui.panelName = "tracks"; Qt.callLater(Ui.locateRequested) }
+                implicitHeight: Math.max(titleText.implicitHeight, discoButton.height)
+                LabelText {
+                    id: titleText
+                    anchors.centerIn: parent
+                    width: Math.max(1, parent.width - 2 * (discoButton.width + 8))
+                    horizontalAlignment: Text.AlignHCenter
+                    text: Ui.title
+                    color: Ui.tint(Ui.ink, Ui.bright, 0.35)
+                    font.weight: Font.ExtraBold
+                    size: Math.max(22, Math.min(38, caption.referenceWidth * 0.053))
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.round(19 * Ui.scale)
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: mouse => {
+                            if (mouse.modifiers & Qt.ShiftModifier) Ui.editRequested("track", -1, Ui.title)
+                            else { Ui.panelName = "tracks"; Qt.callLater(Ui.locateRequested) }
+                        }
                     }
+                }
+                DiscoButton {
+                    id: discoButton
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: Math.min(parent.width - width, (parent.width + titleText.paintedWidth) / 2 + 8)
                 }
             }
             LabelText {
@@ -187,7 +330,8 @@ Rectangle {
                 horizontalAlignment: Text.AlignHCenter
                 visible: !!text
                 text: Ui.artist
-                color: artistLink.containsMouse ? Ui.accent : Ui.alpha(Ui.bright, 0.74)
+                color: artistLink.containsMouse ? Ui.bright : Ui.alpha(Ui.ink, 0.72)
+                font.weight: Font.DemiBold
                 size: Math.max(14, Math.min(20, caption.referenceWidth * 0.029))
                 MouseArea {
                     id: artistLink
