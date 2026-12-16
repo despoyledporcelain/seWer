@@ -1,0 +1,67 @@
+[
+  {
+    "hash": "A2CD09053E907B161D84696EC5F1C316CFC089482C5B04DE9141B949FA19ACD1",
+    "url": "https://mirrors.dotsrc.org/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_mingw/6.8.3-0-202503201308qtbase-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+    "file": "qtbase.7z"
+  },
+  {
+    "hash": "0DD973A4E6441F93C943103676555F8E8F96114949D22E3B3D2F3571BF5B0115",
+    "url": "https://mirrors.dotsrc.org/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_mingw/6.8.3-0-202503201308qtsvg-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+    "file": "qtsvg.7z"
+  },
+  {
+    "hash": "D69F20DDE15FADE6A6A535CD181D64DA33347E5E853EBF3D6FF7DD4A149DC029",
+    "url": "https://mirrors.dotsrc.org/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_mingw/6.8.3-0-202503201308qtdeclarative-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+    "file": "qtdeclarative.7z"
+  },
+  {
+    "hash": "FE14B579D8AE4ED91CBCC4FD8F9476CF12D2690FDAB07B56F2924743066026C2",
+    "url": "https://mirrors.dotsrc.org/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_mingw/6.8.3-0-202503201308qttools-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+    "file": "qttools.7z"
+  },
+  {
+    "hash": "9ED0E5C77D00A33AACF1DFFBFCA4E31F2DD1A06A56E909810ECE57F39D9411FA",
+    "url": "https://mirrors.dotsrc.org/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_mingw/6.8.3-0-202503201308qttranslations-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+    "file": "qttranslations.7z"
+  },
+  {
+    "hash": "043704CB7D5C6584637B45710D035D09A247DD1FAFAC9429A3BD668EA55C8ED6",
+    "url": "https://mirrors.dotsrc.org/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.addons.qtmultimedia.win64_mingw/6.8.3-0-202503201308qtmultimedia-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+    "file": "qtmultimedia.7z"
+  },
+  {
+    "hash": "C77F049FDADBCBBFC5C8146D27177D34A1BC08496A5B834B9E11D86EF72C4D9E",
+    "url": "https://mirrors.dotsrc.org/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.addons.qtwebsockets.win64_mingw/6.8.3-0-202503201308qtwebsockets-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+    "file": "qtwebsockets.7z"
+  },
+  {
+    "hash": "11512B70FA8587D426D8A966828646EE481319A1853A6AF57354AE35FDF012EE",
+    "url": "https://mirrors.dotsrc.org/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.addons.qtshadertools.win64_mingw/6.8.3-0-202503201308qtshadertools-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+    "file": "qtshadertools.7z"
+  },
+  {
+    "hash": "8CA361259B8C9A72AD9117E064AC6FBEF58342002B4EED1EA27678DBE560F0C8",
+    "url": "https://mirrors.dotsrc.org/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.addons.qtimageformats.win64_mingw/6.8.3-0-202503201308qtimageformats-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+    "file": "qtimageformats.7z"
+  },
+  {
+    "hash": "A7B502294A903B64FCCD4A41BA39F48D3F6C9A5ECE167F0CFAEAC920D15B344F",
+    "url": "https://mirrors.dotsrc.org/qtproject/online/qtsdkrepository/windows_x86/desktop/tools_mingw1310/qt.tools.win64_mingw1310/13.1.0-202407240918mingw1310.7z",
+    "file": "compiler.7z"
+  },
+  {
+    "hash": "40973D44970DBC83EF302B0609F2E74982BE2D85916DD2EE7472D30678A7ABE6",
+    "url": "https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz",
+    "file": "ffmpeg-7.1.tar.xz"
+  },
+  {
+    "hash": "43B23DFAC2F64A3AFF55D64BE096FFC7B73842C3F5665CAFF44975633A975A99",
+    "url": "https://www.surina.net/soundtouch/soundtouch-2.3.3.tar.gz",
+    "file": "soundtouch-2.3.3.tar.gz"
+  },
+  {
+    "hash": "5EA526BBD728ADDA0DA4D31219267E96460494A427E4894C4E09D9F320F4B9AA",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3537.50/microsoft.web.webview2.1.0.3537.50.nupkg",
+    "file": "webview2-1.0.3537.50.zip"
+  }
+]

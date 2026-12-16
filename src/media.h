@@ -1,0 +1,39 @@
+#pragma once
+#include "track.h"
+#include <QImage>
+#include <atomic>
+#include <memory>
+#include <functional>
+#include <vector>
+
+struct ScanResult {
+    Tracks tracks;
+    int skipped = 0;
+    bool readable = true;
+};
+
+class Media {
+public:
+    using Cancel = std::shared_ptr<std::atomic_bool>;
+    static constexpr int rate = 48000;
+    static constexpr int channels = 2;
+    static void setCloudProxyPort(quint16 port);
+    static bool supported(const QString &path);
+    static bool validPlaybackUrl(const QUrl &url);
+    static Track probe(const QString &path, const QString &cache);
+    static ScanResult scan(const QString &folder, const QString &cache, int minimum,
+                           const Cancel &cancel, const QStringList &extra = {},
+                           std::function<void(Tracks)> preview = {});
+    static QColor accent(const QImage &image);
+
+    explicit Media(Cancel cancel);
+    ~Media();
+    bool open(const QUrl &source, qint64 startMs = 0);
+    bool seek(qint64 startMs);
+    qint64 duration() const;
+    QString error() const;
+    bool next(std::vector<float> &samples);
+private:
+    struct Private;
+    std::unique_ptr<Private> d;
+};

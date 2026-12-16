@@ -1,0 +1,13 @@
+.tools/
+build*/
+out/
+portable/
+*.user
+.qt/
+.cache/
+*.log
+
+portable-*/
+MIGRATION.md
+assets/fonts/ProximaSoft-Bold.ttf
+.env*

@@ -1,0 +1,72 @@
+#pragma once
+#include "track.h"
+#include <QNetworkAccessManager>
+#include <QSet>
+#include <functional>
+
+class Cloud : public QObject {
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    using Result = std::function<void(Tracks,QString)>;
+    using Json = std::function<void(QVariant,QString)>;
+    using Url = std::function<void(QUrl,QString)>;
+    using Probe = std::function<void(QUrl,bool,std::function<void(bool)>)>;
+    using SearchResult = std::function<void(Tracks,int,QString)>;
+    void setProxy(const QNetworkProxy &proxy) { recent.clear(); net->setProxy(proxy); }
+    bool connected() const { return !user.isEmpty(); }
+    QString accountId() const { return user; }
+    QString username() const { return displayName; }
+    void verifySession(const QString &token,const QString &client,Json done);
+    void setSession(QString token={},QString client={},QString user={},QString name={});
+    void likes(Result done);
+    void search(const QString &query,int offset,SearchResult done);
+    static QVariantList mapArtists(const QVariantList &items);
+    void artists(const QString &query,Json done);
+    void artist(const QString &id,Json done);
+    using ArtistResult = std::function<void(Tracks,QUrl,QString)>;
+    void artistTracks(const QString &id,bool popular,QUrl next,ArtistResult done);
+    void checkFollowing(const QString &id,Json done);
+    void follow(const QString &id,bool enabled,Json done);
+    static int nextOffset(const QVariantMap &response,int offset);
+    void related(const Track &track, Result done);
+    void resolve(const Track &track, Url done, Probe probe={}, std::function<bool()> current={});
+    void waveform(const Track &track,Url done);
+    void setLike(const Track &track, bool liked, Json done);
+    void playlists(Json done);
+    static QString validateList(const QVariantMap &data,const QString &account,const QString &id,
+                                const QString &title,const Tracks &expected);
+    static QVariantList trackIds(const Tracks &tracks);
+    using ListResult=std::function<void(QVariantMap,Tracks,QString)>;
+    void editList(const QString &id,ListResult done);
+    void updateList(const QString &id,const QString &title,const Tracks &tracks,
+                    const QString &prior,const Tracks &original,bool remove,Json done);
+    void artwork(const QString &id,const QByteArray &image,Json done);
+    void recommendations(const QString &id,Result done);
+    void playlistTracks(const QString &id, Result done);
+    void savePlaylist(const QString &id, const QString &name, const Tracks &tracks, Json done);
+    void downloadFormat(const QString &id,Json done);
+    void download(const QString &id,const QString &target,Json done,
+                  std::function<void(qint64,qint64)> progress);
+    static bool validEndpoint(const QUrl &url);
+    static QList<QUrl> streams(const QVariantMap &data);
+    static Tracks mapTracks(const QVariantList &items);
+signals:
+    void sessionExpired();
+private:
+    void followPage(const QString &id,int request,QUrl url,QSet<QUrl> visited,Json done);
+    void fetch(QUrl url, Json done, const QByteArray &method="GET", const QVariantMap &body={},int timeout=15000);
+    void request(QUrl url,const QString &token,const QString &client,Json done,
+                 const QByteArray &method="GET",const QVariantMap &body={},int timeout=15000);
+    void pages(const QUrl &url, int count, QVariantList accumulated, Json done);
+    void hydrate(QVariantList rows, int start, Result done);
+    void tryStream(QList<QUrl> urls, Url done, Probe probe, std::function<bool()> current);
+    friend class FixtureNetwork;
+    std::unique_ptr<QNetworkAccessManager> net=std::make_unique<QNetworkAccessManager>();
+    struct Recent { QUrl url; qint64 expires=0; };
+    QHash<QString,Recent> recent;
+    QString token,client,user,displayName;
+    int serial=0;
+    int followSerial=0;
+    qint64 writeAfter=0;
+};

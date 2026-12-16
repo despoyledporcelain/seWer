@@ -1,0 +1,388 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Dialogs as Native
+import SeWer
+
+ColumnLayout {
+    id: root
+    readonly property var fonts: ["Nunito","Rubik","Comfortaa","Inter","IBM Plex Sans"]
+    readonly property var accents: ["#b2b2b2","#9b7dff","#82dcc3","#ff91af","#ffb264"]
+    Native.FileDialog {
+        id: chooseFont
+        title: Ui.t("Импорт шрифта", "Import font")
+        nameFilters: ["TrueType (*.ttf)"]
+        onAccepted: Player.importFont(selectedFile)
+    }
+    spacing: 14
+    SettingChoice {
+        id: tabs
+        objectName: "appearanceTabs"
+        property real scrollOffset: 0
+        transform: Translate { y: tabs.scrollOffset }
+        Layout.fillWidth: true
+        Layout.bottomMargin: -4
+        labels: [Ui.t("Темы","Themes"), Ui.t("Интерфейс","Interface"), Ui.t("Обложки","Artwork")]
+        selected: Ui.appearanceTab
+        onChosen: i => Ui.appearanceTab = i
+    }
+    ThemePresets { visible: Ui.appearanceTab === 0 }
+    SettingGroup {
+        visible: Ui.appearanceTab === 0
+        objectName: "accent"
+        SettingChoice {
+            Layout.fillWidth: true
+            labels: [Ui.t("Свой цвет","Custom"),Ui.t("Из обложки","Cover"),"Windows"]
+            selected: Ui.fromCover ? 1 : Ui.prefs.accentMode === "windows" ? 2 : 0
+            onChosen: i => Player.setOption("accentMode", ["color","cover","windows"][i])
+        }
+        RowLayout {
+            visible: ["color","off"].includes(Ui.prefs.accentMode)
+            Repeater {
+                model: root.accents
+                delegate: SettingButton {
+                    required property string modelData
+                    extent: 30
+                    rounding: 15
+                    surface: modelData
+                    label: modelData
+                    symbol: Ui.prefs.theme.accent === modelData ? "party/check" : ""
+                    paint: "#111116"
+                    onClicked: { Player.setOption("accentMode","color"); Player.setThemeField("accent",modelData) }
+                }
+            }
+        }
+        ColorField {
+            visible: ["color","off"].includes(Ui.prefs.accentMode)
+            label: Ui.t("Акцент","Accent")
+            value: Ui.prefs.theme.accent
+            onPicked: hex => { Player.setOption("accentMode","color"); Player.setThemeField("accent",hex) }
+        }
+        SwitchRow {
+            label: Ui.t("Второй акцент","Second accent")
+            checked: Ui.prefs.theme.accentGrad
+            onToggle: Player.setThemeField("accentGrad",!checked)
+        }
+        ColorField {
+            visible: Ui.prefs.theme.accentGrad
+            label: Ui.t("Конец градиента","Gradient end")
+            value: Ui.prefs.theme.accent2
+            onPicked: hex => Player.setThemeField("accent2",hex)
+        }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 0
+        objectName: "material"
+        SettingChoice {
+            Layout.fillWidth: true
+            labels: [Ui.t("Выкл.","Off"),"Mica","Acrylic","HyperGlass"]
+            selected: Math.max(0,["off","mica","acrylic","hyperglass"].indexOf(Ui.prefs.windowEffect))
+            onChosen: i => Player.setOption("windowEffect",["off","mica","acrylic","hyperglass"][i])
+        }
+        SettingRail {
+            visible: Ui.prefs.windowEffect === "hyperglass"
+            label: Ui.t("Матовость стекла", "Glass frost")
+            number: Ui.prefs.hyperglassFrost
+            unit: "%"
+            onChange: v => Player.setOption("hyperglassFrost", v)
+        }
+        SettingRail {
+            visible: Ui.prefs.windowEffect === "hyperglass"
+            label: Ui.t("Затемнение стекла", "Glass tint")
+            number: Ui.prefs.hyperglassTint
+            unit: "%"
+            onChange: v => Player.setOption("hyperglassTint", v)
+        }
+        SettingRail {
+            visible: Ui.prefs.windowEffect === "acrylic"
+            label: Ui.t("Прозрачность окна","Window transparency")
+            end: 60; number: Ui.prefs.acrylicTransparency; unit: "%"
+            onChange: v => Player.setOption("acrylicTransparency", v)
+        }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 0
+        objectName: "background"
+        SettingChoice {
+            Layout.fillWidth: true
+            labels: [Ui.t("Стандарт","Default"),Ui.t("Цвет","Color"),Ui.t("Градиент","Gradient"),Ui.t("Обложка","Cover")]
+            selected: ["default","color","gradient","cover"].indexOf(Ui.prefs.theme.bgMode)
+            onChosen: i => {
+                Player.setOption("windowEffect","off")
+                Player.setThemeField("bgMode",["default","color","gradient","cover"][i])
+            }
+        }
+        ColorField {
+            visible: Ui.prefs.theme.bgMode !== "default"
+            label: Ui.t("Цвет фона","Background")
+            value: Ui.prefs.theme.bgColor
+            onPicked: hex => Player.setThemeField("bgColor",hex)
+        }
+        ColorField {
+            visible: Ui.prefs.theme.bgMode === "gradient"
+            label: Ui.t("Второй цвет","Second color")
+            value: Ui.prefs.theme.bgColor2
+            onPicked: hex => Player.setThemeField("bgColor2",hex)
+        }
+        SettingRail {
+            visible: Ui.prefs.theme.bgMode === "gradient"
+            label: Ui.t("Угол градиента","Gradient angle")
+            number: Ui.prefs.theme.bgAngle; end: 360; unit: "°"
+            onChange: v => Player.setThemeField("bgAngle",v)
+        }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 0
+        objectName: "saved"
+        RowLayout {
+            Layout.fillWidth: true
+            Field {
+                id: themeName
+                Layout.fillWidth: true
+                placeholderText: Ui.t("Название темы","Theme name")
+                maximumLength: 24
+                onAccepted: saveTheme.clicked()
+            }
+            SettingButton {
+                id: saveTheme
+                objectName: "saveTheme"
+                text: Ui.t("Сохранить","Save")
+                primary: true
+                onClicked: { Player.saveTheme(themeName.text); themeName.clear() }
+            }
+        }
+        Repeater {
+            model: Ui.prefs.userThemes
+            delegate: RowLayout {
+                id: saved
+                required property var modelData
+                Layout.fillWidth: true
+                Rectangle { width: 21; height: 21; radius: 11; color: saved.modelData.v.accent }
+                SettingButton {
+                    id: savedOption
+                    Layout.fillWidth: true
+                    label: saved.modelData.name || saved.modelData.v.accent
+                    contentItem: LabelText { text: savedOption.label; leftPadding: 12; rightPadding: 12 }
+                    selected: Ui.prefs.theme.preset === saved.modelData.id
+                    onClicked: Player.applyTheme(saved.modelData.id)
+                }
+                SettingButton {
+                    symbol: "settings/theme-delete"
+                    label: Ui.t("Удалить тему","Delete theme")
+                    onClicked: Ui.editRequested("deleteTheme",-1,saved.modelData.id)
+                }
+            }
+        }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 2
+        objectName: "artwork"
+        SwitchRow {
+            label: Ui.t("Мягкое свечение за обложкой","Soft glow behind artwork")
+            checked: Ui.prefs.ambientGlow
+            onToggle: Player.setOption("ambientGlow", !checked)
+        }
+        SettingChoice {
+            Layout.fillWidth: true
+            labels: [Ui.t("Квадрат","Square"),Ui.t("На весь блок","Full panel")]
+            selected: Ui.prefs.playerCoverMode === "full" ? 1 : 0
+            onChosen: i => Player.setOption("playerCoverMode", i ? "full" : "square")
+        }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 2
+        objectName: "tint"
+        SettingChoice {
+            Layout.fillWidth: true
+            labels: [Ui.t("Без окраски","No tint"),Ui.t("Обложка","Cover"),Ui.t("Цвет","Color"),"Windows"]
+            selected: ["off","cover","color","accent"].indexOf(Ui.prefs.coverTintMode)
+            onChosen: i => Player.setOption("coverTintMode",["off","cover","color","accent"][i])
+        }
+        ColorField {
+            visible: Ui.prefs.coverTintMode === "color"
+            label: Ui.t("Цвет тонировки","Tint color")
+            value: Ui.prefs.coverTintColor
+            onPicked: hex => Player.setOption("coverTintColor",hex)
+        }
+        SettingRail {
+            visible: Ui.prefs.coverTintMode !== "off"
+            label: Ui.t("Тонировка","Tint")
+            number: Math.round(Ui.prefs.coverTint * 100); unit: "%"
+            onChange: v => Player.setOption("coverTint", v / 100)
+        }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 2
+        objectName: "transparency"
+        SwitchRow { label: Ui.t("Прозрачные обложки","Translucent artwork"); checked: Ui.prefs.coverEffect === "acrylic"; onToggle: Player.setOption("coverEffect", checked ? "off" : "acrylic") }
+        SettingRail {
+            visible: Ui.prefs.coverEffect === "acrylic"
+            label: Ui.t("Прозрачность обложек","Artwork transparency")
+            number: Ui.prefs.coverTransparency; end: 60; unit: "%"
+            onChange: v => Player.setOption("coverTransparency", v)
+        }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 1
+        objectName: "layout"
+        SettingChoice {
+            Layout.fillWidth: true
+            labels: [Ui.t("Классика","Classic"),Ui.t("Студия V2","Studio V2")]
+            selected: Ui.classic ? 0 : 1
+            onChosen: i => Player.setOption("playerLayout", i ? "v2" : "v1")
+        }
+        SettingChoice {
+            Layout.fillWidth: true
+            visible: !Ui.classic
+            labels: [Ui.t("Список слева","Library on left"),Ui.t("Список справа","Library on right")]
+            selected: Ui.prefs.playerLibrarySide === "left" ? 0 : 1
+            onChosen: i => Ui.dock(i ? "right" : "left")
+        }
+        SettingChoice {
+            label: Ui.t("Шкала воспроизведения","Progress bar")
+            Layout.fillWidth: true
+            labels: [Ui.t("Классика","Classic"),Ui.t("Волна SoundCloud","SoundCloud wave"),Ui.t("Живая волна","Live wave")]
+            selected: ["classic","waveform","live"].indexOf(Ui.prefs.progressBarStyle)
+            onChosen: i => Player.setOption("progressBarStyle",["classic","waveform","live"][i])
+        }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 1
+        objectName: "scroll"
+        SwitchRow {
+            label: Ui.t("Анимация при прокрутке","Animate while scrolling")
+            checked: Ui.liquidScroll
+            onToggle: Ui.setScrollOption("liquidScroll", !checked)
+        }
+        LabelText {
+            visible: Ui.reduced && Ui.liquidScroll
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: Ui.t("Эффект приостановлен, пока включено «Уменьшить движение».",
+                       "The effect is paused while Reduce motion is on.")
+        }
+        SettingRail {
+            enabled: Ui.liquidActive
+            label: Ui.t("Сила расхождения","Spread strength")
+            start: 10; end: 200; step: 5; unit: "%"
+            number: Ui.liquidStrength
+            onChange: v => Ui.setScrollOption("liquidStrength", v)
+        }
+        SettingRail {
+            enabled: Ui.liquidActive
+            label: Ui.t("Скорость схождения","Return speed")
+            start: 50; end: 200; step: 5; unit: "%"
+            number: Ui.liquidReturnSpeed
+            onChange: v => Ui.setScrollOption("liquidReturnSpeed", v)
+        }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 1
+        objectName: "type"
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 3
+            rowSpacing: 7; columnSpacing: 7
+            Repeater {
+                model: root.fonts
+                delegate: SettingButton {
+                    id: fontOption
+                    required property string modelData
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    extent: 36
+                    label: modelData
+                    contentItem: LabelText {
+                        text: fontOption.modelData
+                        font.family: fontOption.modelData
+                        horizontalAlignment: Text.AlignHCenter
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 10
+                    }
+                    selected: Ui.family === modelData
+                    onClicked: Player.setOption("interfaceFont",modelData)
+                }
+            }
+            SettingButton {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                extent: 36
+                label: Ui.t("Импорт TTF","Import TTF")
+                contentItem: LabelText {
+                    text: Ui.t("+ Импорт TTF","+ Import TTF")
+                    horizontalAlignment: Text.AlignHCenter
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 10
+                }
+                onClicked: chooseFont.open()
+            }
+        }
+        SettingButton {
+            visible: !!Player.customFont && !root.fonts.includes(Player.customFont)
+            Layout.fillWidth: true
+            label: Player.customFont
+            contentItem: LabelText { text: Player.customFont; horizontalAlignment: Text.AlignHCenter; leftPadding: 8; rightPadding: 8 }
+            selected: Ui.family === Player.customFont
+            onClicked: Player.setOption("interfaceFont",Player.customFont)
+        }
+        SettingRail {
+            label: Ui.t("Размер текста","Font size")
+            number: Ui.prefs.interfaceFontSize; start: 90; end: 110; unit: "%"
+            onChange: v => Player.setOption("interfaceFontSize", v)
+        }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 1
+        objectName: "panels"
+        Repeater {
+            model: [["effects",Ui.eq],["lyrics",Ui.lyrics],["party",Ui.room]]
+            delegate: ColumnLayout {
+                id: placement
+                required property var modelData
+                readonly property string kind: modelData[0]
+                readonly property var options: kind === "lyrics" ? ["sidebar","player","window"] : ["sidebar","window"]
+                Layout.fillWidth: true
+                SettingChoice {
+                    label: placement.modelData[1]
+                    Layout.fillWidth: true
+                    labels: placement.options.map(item => item === "window" ? Ui.t("В окне","Window") :
+                        item === "player" ? Ui.t("В плеере","In player") : Ui.t("Встроенная","Sidebar"))
+                    selected: placement.options.indexOf(Ui.placement(placement.kind))
+                    onChosen: i => Ui.setPlacement(placement.kind,placement.options[i])
+                }
+            }
+        }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 1
+        objectName: "controls"
+        SettingRail {
+            label: Ui.t("Скругление","Corner radius")
+            number: Ui.radius; end: 28; unit: " px"
+            onChange: v => Player.setThemeField("radius",v)
+        }
+        SwitchRow {
+            label: Ui.t("Автоматически скрывать верхнюю панель","Auto-hide top bar")
+            checked: Ui.prefs.autoHideTopbar
+            onToggle: Player.setOption("autoHideTopbar", !checked)
+        }
+        Repeater {
+            model: [["miniPlayer",Ui.t("Мини-плеер","Mini player")],["history",Ui.history],["playlists",Ui.playlists],["party",Ui.room]]
+            delegate: SwitchRow {
+                required property var modelData
+                label: modelData[1]
+                checked: !Ui.prefs.uiHidden[modelData[0]]
+                onToggle: {
+                    const hidden = Object.assign({},Ui.prefs.uiHidden)
+                    hidden[modelData[0]] = checked
+                    Player.setOption("uiHidden",hidden)
+                }
+            }
+        }
+        SettingButton {
+            visible: ["miniPlayer", "history", "playlists", "party"].some(key => Ui.prefs.uiHidden[key])
+            text: Ui.t("Вернуть всё", "Show everything")
+            extent: 32
+            onClicked: Player.setOption("uiHidden", {})
+        }
+    }
+}

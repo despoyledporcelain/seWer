@@ -1,0 +1,638 @@
+#include "player.h"
+#include "searchtext.h"
+#include <QCollator>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QtConcurrentRun>
+
+void Player::setFolder(const QUrl &path) {
+    if (!path.isEmpty() && (!path.isLocalFile() || !QFileInfo(path.toLocalFile()).isDir())) return;
+    setOption("musicFolder",path.toLocalFile());
+    selectSource("local");
+    scan();
+}
+void Player::setDownloads(const QUrl &path) {
+    if (path.isLocalFile()) setOption("downloadsFolder",path.toLocalFile());
+}
+void Player::addFiles(const QList<QUrl> &paths) {
+    QStringList files;
+    for (const auto &url : paths) if (url.isLocalFile()) files << url.toLocalFile();
+    addPaths(files,true);
+}
+void Player::addPaths(const QStringList &paths,bool playFirst) {
+    QString first;
+    for (const auto &path : paths) {
+        auto info=QFileInfo(path);
+        if (!info.isFile() || !Media::supported(path)) continue;
+        auto file=info.absoluteFilePath();
+        if (first.isEmpty()) first=file;
+        if (!state.files.contains(file,Qt::CaseInsensitive)) state.files.append(file);
+    }
+    if (first.isEmpty()) { emit notice("format"); return; }
+    selectSource("local");
+    reindex(playFirst ? first : QString());
+    scheduleSave();
+}
+
+void Player::scan() { reindex(); }
+void Player::reindex(QString request) {
+    if (cancellation) cancellation->store(true);
+    cancellation=std::make_shared<std::atomic_bool>(false);
+    auto cancel=cancellation;
+    auto *w=new QFutureWatcher<ScanResult>(this);
+    indexing=true;
+    emit libraryChanged();
+    auto folder=state.prefs["musicFolder"].toString();
+    auto min=state.prefs["minDuration"].toInt();
+    auto cache=state.base+"/covers";
+    connect(w,&QFutureWatcher<ScanResult>::finished,this,[this,w,cancel,request] {
+        w->deleteLater();
+        if (cancel->load() || w->isCanceled()) return;
+        auto result=w->result();
+        indexing=false;
+        if (!result.readable) { emit notice("folder"); emit libraryChanged(); return; }
+        local=std::move(result.tracks);
+        QHash<QString,int> localIndex;
+        localIndex.reserve(local.size());
+        int row=0;
+        for (auto &t : local) {
+            state.applyTitle(t);
+            localIndex.insert(t.key(),row++);
+            if (t.key()==currentKey()) {
+                state.current=t;
+                emit trackChanged();
+                updateArt();
+            }
+        }
+        // The Tauri history intentionally omits local artwork. Rejoin it by
+        // path, without turning a missing file into a different recording.
+        auto refreshLocal=[&](Tracks &tracks) {
+            for (auto &track : tracks) {
+                if (!track.local()) continue;
+                const int i=localIndex.value(track.key(),-1);
+                if (i>=0) track=local.at(i);
+            }
+        };
+        refreshLocal(state.history);
+        for (auto &list : state.lists) refreshLocal(list);
+        emit listsChanged();
+        if (view=="local" || view=="history" || view=="favorites" || view=="list") applyFilter();
+        else emit libraryChanged();
+        if (!request.isEmpty()) {
+            for (int i=0;i<local.size();++i) if (local.at(i).path.compare(request,Qt::CaseInsensitive)==0) {
+                playFrom(local,i);
+                return;
+            }
+            emit notice("decode");
+        } else if (local.isEmpty() && result.skipped>0) emit notice("filtered");
+    });
+    std::function<void(Tracks)> preview;
+    if (local.isEmpty() && request.isEmpty()) {
+        preview=[this,cancel](Tracks cached) {
+            QMetaObject::invokeMethod(this,[this,cancel,cached=std::move(cached)]() mutable {
+                if (cancel->load() || !indexing || !local.isEmpty()) return;
+                local=std::move(cached);
+                for (auto &t : local) state.applyTitle(t);
+                if (view=="local") applyFilter();
+            },Qt::QueuedConnection);
+        };
+    }
+    w->setFuture(QtConcurrent::run(&scanner,[folder,cache,min,cancel,files=state.files,preview] {
+        return Media::scan(folder,cache,min,cancel,files,preview);
+    }));
+}
+
+void Player::selectSource(const QString &name,const QString &list,bool play) {
+    static const QStringList sources{"local","sc","history","list","cloudList","search","station","favorites"};
+    if (!sources.contains(name) || (name=="list" && (list==favorites || !state.lists.contains(list)))) return;
+    if (view=="artist") leaveArtist();
+    artistsPending=pageFailed=false;
+    matches.clear();
+    ++viewSerial;
+    nextOffset=prefetchedOffset=-1;
+    busy=false;
+    searchDelay.stop();
+    filter.clear(); selected=list; view=name;
+    if (name=="local" || name=="sc") setOption("sourceMode",name);
+    if (name=="search" || name=="cloudList") results.clear();
+    if (name=="cloudList" || name=="list" || name=="search" || name=="station" || name=="sc") sorting=0;
+    applyFilter();
+    if (name=="cloudList") refreshView(play);
+    else if (name=="list" && play) playFirst();
+    else if (name=="sc" && online() && !likesSynced) refresh();
+}
+
+static bool matchesTerm(const Track &t,const QString &term) {
+    return t.title.contains(term,Qt::CaseInsensitive) || t.artist.contains(term,Qt::CaseInsensitive)
+        || t.genre.contains(term,Qt::CaseInsensitive);
+}
+
+static Tracks orderedRows(Tracks rows,const QString &term,int sorting) {
+    if (!term.isEmpty()) rows.removeIf([&](const Track &t){return !matchesTerm(t,term);});
+    if (sorting>0) {
+        QCollator collator;
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        collator.setNumericMode(true);
+        std::stable_sort(rows.begin(),rows.end(),[&](const Track &a,const Track &b) {
+            if (sorting==3) return a.duration>b.duration;
+            return collator.compare(sorting==1 ? a.title : a.artist,sorting==1 ? b.title : b.artist)<0;
+        });
+    }
+    return rows;
+}
+
+void Player::applyFilter() {
+    Tracks rows;
+    if (view=="local") rows=local;
+    else if (view=="history") rows=state.history;
+    else if (view=="sc") rows=likes;
+    else if (view=="list") rows=state.lists.value(selected);
+    else if (view=="favorites") rows=state.lists.value(favorites);
+    else rows=results;
+    const auto term=filter.trimmed();
+    QList<qint64> times;
+    if (view=="history") {
+        rows.clear();
+        for (int i=0;i<state.history.size();++i) {
+            if (!term.isEmpty() && !matchesTerm(state.history.at(i),term)) continue;
+            rows.append(state.history.at(i));
+            times.append(state.times.at(i));
+        }
+    } else rows=orderedRows(std::move(rows),view=="search" ? QString{} : term,sorting);
+    visible.replace(std::move(rows),std::move(times),view=="local" || view=="sc");
+    emit libraryChanged();
+}
+
+void Player::prepareSearch(Tracks &tracks) const {
+    const auto custom=state.prefs.value("scTitles").toMap();
+    for (auto &t : tracks) {
+        const auto title=custom.value(t.id).toString().trimmed();
+        if (title.isEmpty()) SearchText::clean(t);
+        else t.title=title;
+    }
+}
+
+void Player::search(const QString &term) {
+    if (filter==term) return;
+    filter=term;
+    if (view=="search") {
+        matches.clear();
+        ++viewSerial;
+        nextOffset=prefetchedOffset=-1;
+        busy=false;
+        searchDelay.stop();
+        artistsPending=pageFailed=false;
+        results.clear();
+        if (!term.trimmed().isEmpty() && online()) searchDelay.start();
+        applyFilter();
+    } else applyFilter();
+}
+void Player::sortBy(int mode) { sorting=qBound(0,mode,3); applyFilter(); }
+
+void Player::refresh() { refreshView(false); }
+
+void Player::refreshView(bool play) {
+    searchDelay.stop();
+    if (view=="local") { scan(); return; }
+    if (view=="artist") { fetchArtistTracks(false); return; }
+    if (view!="sc" && view!="search" && view!="cloudList") { applyFilter(); return; }
+    if (!online()) { applyFilter(); emit notice("login"); return; }
+    auto generation=++viewSerial;
+    pageFailed=false;
+    artistsPending=view=="search" && !filter.trimmed().isEmpty();
+    busy=true; emit libraryChanged();
+    auto finish=[this,generation,play,request=serial](Tracks tracks,QString err) {
+        if (generation!=viewSerial) return;
+        busy=false;
+        if (!err.isEmpty()) { pageFailed=true; emit libraryChanged(); emit notice(err); return; }
+        if (view=="search") prepareSearch(tracks);
+        else for (auto &t : tracks) state.applyTitle(t);
+        if (view=="sc") {
+            likesSynced=true;
+            likes=std::move(tracks);
+            cacheLikes();
+        } else {
+            results=std::move(tracks);
+            if (view=="search" && !results.isEmpty()) rememberSearch();
+        }
+        applyFilter();
+        if (view=="cloudList" && play && request==serial) playFirst();
+        if (view=="search" && state.origin.source=="search" && !party.active() && !filter.trimmed().isEmpty()) {
+            state.origin=currentOrigin();
+            state.cycle=visible.tracks();
+            auto updated=state.cycle;
+            auto base=std::find_if(updated.cbegin(),updated.cend(),
+                [key=currentKey()](const Track &t){return t.key()==key;});
+            if (state.prefs["shuffle"].toBool()) {
+                updated.removeIf([key=currentKey()](const Track &t){return t.key()==key;});
+                std::shuffle(updated.begin(),updated.end(),*QRandomGenerator::global());
+            } else if (base!=updated.cend()) updated=updated.mid(base-updated.cbegin()+1);
+            setTail(std::move(updated));
+        }
+    };
+    if (view=="sc") cloud.likes(finish);
+    else if (view=="cloudList") cloud.playlistTracks(selected,finish);
+    else if (!filter.trimmed().isEmpty()) {
+        const auto query=SearchText::query(filter);
+        cloud.artists(query,[this,generation](QVariant rows,QString err) {
+            if (generation!=viewSerial) return;
+            artistsPending=false;
+            if (err.isEmpty()) matches=rows.toList();
+            if (!matches.isEmpty()) rememberSearch();
+            emit libraryChanged();
+        });
+        cloud.search(query,0,[this,generation,finish](Tracks tracks,int offset,QString err) {
+            if (generation!=viewSerial) return;
+            nextOffset=offset;
+            prefetchedOffset=-1;
+            finish(unseenTracks({},tracks),err);
+        });
+    } else finish({},{});
+}
+
+void Player::loadMore() {
+    if (view=="artist") { fetchArtistTracks(true); return; }
+    if (!hasMore() || busy || !online() || filter.trimmed().isEmpty()) return;
+    const auto generation=viewSerial;
+    const int offset=nextOffset;
+    busy=true;
+    pageFailed=false;
+    prefetchedOffset=offset;
+    emit libraryChanged();
+    cloud.search(SearchText::query(filter),offset,[this,generation](Tracks tracks,int offset,QString err) {
+        if (generation!=viewSerial) return;
+        busy=false;
+        if (!err.isEmpty()) { pageFailed=true; emit libraryChanged(); emit notice(err); return; }
+        auto added=unseenTracks(results,tracks);
+        nextOffset=added.isEmpty() ? -1 : offset;
+        prepareSearch(added);
+        results.append(added);
+        if (sorting==0) { visible.extend(added); emit libraryChanged(); }
+        else applyFilter();
+        appendPlayingPage(sorting ? visible.tracks() : added);
+    });
+}
+
+void Player::appendPlayingPage(const Tracks &page) {
+    if (state.origin!=currentOrigin() || party.active()) return;
+    auto tail=unseenTracks(state.cycle,page);
+    if (tail.isEmpty()) return;
+    state.cycle.append(tail);
+    if (state.prefs["shuffle"].toBool()) std::shuffle(tail.begin(),tail.end(),*QRandomGenerator::global());
+    if (upcoming.count()==0 && !loopPreview.isEmpty()) resetPrime();
+    upcoming.extend(tail);
+    scheduleSave();
+}
+
+void Player::restoreLikes() {
+    likesSynced=false;
+    const auto data=Profile::read(state.base+"/sc_likes.json").toVariant().toMap();
+    if (data.value("account").toString()!=cloud.accountId()) return;
+    likes=readTracks(data.value("tracks").toList());
+    likes.removeIf([](const Track &t){return t.local();});
+    for (auto &t : likes) state.applyTitle(t);
+    cacheLikes(false);
+}
+
+void Player::cacheLikes(bool save) {
+    likedKeys.clear();
+    for (const auto &t : std::as_const(likes)) likedKeys.insert(t.key());
+    for (const auto &t : state.lists.value(favorites)) likedKeys.insert(t.key());
+    if (save && state.writable) {
+        const auto path=state.base+"/sc_likes.json";
+        if (!online()) QFile::remove(path);
+        else Profile::write(path,QJsonDocument::fromVariant(QVariantMap{
+            {"account",cloud.accountId()},{"tracks",snapshots(likes)}}));
+    }
+    emit likesChanged();
+}
+bool Player::liked() const { return likedKeys.contains(currentKey()); }
+
+void Player::toggleLike(int index) {
+    auto t=item(index);
+    if (!t.valid() || likeWrites.contains(t.key())) return;
+    bool add=!likedKeys.contains(t.key());
+    auto commit=[this,add,t](QVariant,QString err) {
+        likeWrites.remove(t.key());
+        if (!err.isEmpty()) { emit notice(err); return; }
+        auto &target=t.local() ? state.lists[favorites] : likes;
+        if (add) target.prepend(t);
+        else target.removeIf([&](auto &entry){return entry.key()==t.key();});
+        if (t.local()) {
+            if (add) likedKeys.insert(t.key());
+            else likedKeys.remove(t.key());
+            emit likesChanged();
+        } else cacheLikes();
+        if (view=="sc" || view=="favorites") applyFilter();
+        if (t.local()) scheduleSave();
+    };
+    if (t.local()) commit({},{});
+    else {
+        likeWrites.insert(t.key());
+        cloud.setLike(t,add,commit);
+    }
+}
+
+void Player::loadPlaylists() {
+    if (!online()) return;
+    listStatus="loading";
+    emit listsStatusChanged();
+    cloud.playlists([this,request=++listsSerial](QVariant rows,QString err) {
+        if (request!=listsSerial) return;
+        listStatus=err;
+        if (err.isEmpty()) {
+            remoteLists=rows.toList();
+            emit listsChanged();
+        }
+        emit listsStatusChanged();
+    });
+}
+
+QVariantMap Player::rowInfo(int index) const {
+    auto t=item(index);
+    if (!t.valid()) return {};
+    return {{"key",t.key()},{"id",t.id},{"title",t.title},{"artist",t.artist},{"cover",t.art},
+            {"local",t.local()},{"liked",likedKeys.contains(t.key())}};
+}
+
+bool Player::pinCurrent() const {
+    const auto &track=state.current;
+    if (!track.valid()) return false;
+    if (view!=(track.local() ? "local" : "sc")) return false;
+    // A search filter alone must never create a second current row.
+    const auto &all=track.local() ? local : likes;
+    return std::none_of(all.cbegin(),all.cend(),[key=track.key()](const Track &t){return t.key()==key;});
+}
+
+QVariantMap Player::collection() const {
+    if (view=="station") return {{"title",stationSeed.title},{"cover",stationSeed.art}};
+    if (view!="list" && view!="cloudList") return {};
+    const auto tracks=view=="list" ? state.lists.value(selected) : results;
+    qint64 ms=0;
+    QString cover;
+    for (const auto &t : tracks) {
+        ms+=t.duration;
+        if (cover.isEmpty()) cover=t.art;
+    }
+    const auto duration=QString("%1:%2:%3").arg(ms/3600000).arg(ms/60000%60,2,10,QChar('0'))
+        .arg(ms/1000%60,2,10,QChar('0'));
+    return {{"count",int(tracks.size())},{"duration",ms>0 ? duration : QString{}},{"cover",cover}};
+}
+
+QVariantList Player::localLists() const {
+    QVariantList result;
+    for (auto it=state.lists.cbegin();it!=state.lists.cend();++it) {
+        if (it.key()==favorites) continue;
+        const auto &tracks=it.value();
+        qint64 duration=0;
+        QString cover;
+        bool cloudOnly=!tracks.isEmpty();
+        for (const auto &t : tracks) {
+            duration+=t.duration;
+            if (cover.isEmpty()) cover=t.art;
+            if (t.local()) cloudOnly=false;
+        }
+        result.append(QVariantMap{{"title",it.key()},{"count",int(tracks.size())},
+            {"duration",timeLabel(duration)},{"cover",cover},{"cloudOnly",cloudOnly}});
+    }
+    return result;
+}
+
+void Player::detachPlaylist() {
+    state.origin={};
+    state.playlistCursor.clear();
+    state.cycle.clear();
+    resetPrime();
+    setTail({});
+}
+
+void Player::exitPlaylist() {
+    if (view!="list" && view!="cloudList" && view!="station") return;
+    const bool remote=view!="list";
+    if (loading && pendingOrigin.source==view && pendingOrigin.key==selected) cancelChange();
+    if (state.origin.source==view && state.origin.key==selected) {
+        state.allowStation=false;
+        detachPlaylist();
+    }
+    selectSource(remote ? "sc" : "local");
+}
+
+void Player::playlistChanged(const QString &source,const QString &key,const QString &newKey,const Tracks &rows) {
+    if (key.isEmpty()) return;
+    if (artistBack.view==source && artistBack.selected==key) {
+        if (newKey.isEmpty()) {
+            artistBack={};
+            artistBack.view=source=="cloudList" ? "sc" : "local";
+        } else {
+            artistBack.selected=newKey;
+            artistBack.rows=rows;
+            artistBack.pending=false;
+        }
+    }
+    if (loading && pendingOrigin.source==source && pendingOrigin.key==key) cancelChange();
+    auto &origin=state.origin;
+    if (origin.source!=source || origin.key!=key) return;
+    if (newKey.isEmpty()) {
+        state.allowStation=false;
+        detachPlaylist();
+        return;
+    }
+    const bool renamed=origin.key!=newKey;
+    origin.key=newKey;
+    auto cycle=orderedRows(rows,origin.query,origin.order);
+    if (cycle==state.cycle) {
+        if (renamed) { emit queueChanged(); scheduleSave(); }
+        return;
+    }
+
+    // A manually requested track can be playing between two playlist entries.
+    // Keep the last playlist position independent of the current audio.
+    const auto cursor=std::find_if(cycle.cbegin(),cycle.cend(),
+        [this](const Track &t){return t.key()==state.playlistCursor;});
+    const bool shuffle=state.prefs.value("shuffle").toBool();
+    Tracks tail;
+    if (!shuffle && cursor!=cycle.cend()) {
+        tail=cycle.mid(cursor-cycle.cbegin()+1);
+    } else {
+        const auto remaining=upcoming.tracks().mid(state.manualCount);
+        auto added=unseenTracks(state.cycle,cycle);
+        if (shuffle) {
+            QHash<QString,Track> kept;
+            for (const auto &t : std::as_const(cycle)) kept.insert(t.key(),t);
+            for (const auto &t : remaining) if (kept.contains(t.key())) tail.append(kept.value(t.key()));
+            std::shuffle(added.begin(),added.end(),*QRandomGenerator::global());
+            tail.append(added);
+        } else {
+            QSet<QString> pending;
+            for (const auto &t : remaining) pending.insert(t.key());
+            for (const auto &t : std::as_const(added)) pending.insert(t.key());
+            for (const auto &t : std::as_const(cycle)) if (pending.contains(t.key())) tail.append(t);
+        }
+    }
+    state.cycle=std::move(cycle);
+    if (!loopPreview.isEmpty()) resetPrime();
+    setTail(std::move(tail));
+}
+
+void Player::moveInList(int from,int to) {
+    if (view!="list" || sorting || !filter.trimmed().isEmpty() || selected==favorites ||
+        !state.lists.contains(selected) || from==to || from<0 || to<0) return;
+    auto &list=state.lists[selected];
+    if (from>=list.size() || to>=list.size()) return;
+    list.move(from,to);
+    visible.move(from,to);
+    playlistChanged("list",selected,selected,list);
+    emit listsChanged();
+    scheduleSave();
+}
+
+void Player::saveList(const QString &name,const QString &oldName) {
+    auto clean=name.trimmed().left(96);
+    if (clean.isEmpty() || clean==favorites || state.lists.contains(clean)) { emit notice("list_name"); return; }
+    if (oldName==favorites || (!oldName.isEmpty() && !state.lists.contains(oldName))) return;
+    state.lists[clean]=oldName.isEmpty() ? Tracks{} : state.lists.take(oldName);
+    playlistChanged("list",oldName,clean,state.lists.value(clean));
+    if (view=="list" && selected==oldName) selectSource("list",clean);
+    emit listsChanged(); scheduleSave();
+}
+void Player::deleteList(const QString &name) {
+    if (name==favorites || !state.lists.remove(name)) return;
+    playlistChanged("list",name,{},{});
+    if (view=="list" && selected==name) selectSource("local");
+    emit listsChanged(); scheduleSave();
+}
+void Player::addToList(const QString &name,int index) {
+    if (!state.lists.contains(name) || name==favorites) return;
+    auto track=item(index);
+    if (!track.valid()) return;
+    auto &list=state.lists[name];
+    for (const auto &entry : std::as_const(list)) if (entry.key()==track.key()) {emit notice("duplicate"); return;}
+    list << track;
+    playlistChanged("list",name,name,list);
+    if (view=="list" && selected==name) applyFilter();
+    emit listsChanged();
+    scheduleSave();
+    emit notice("added");
+}
+void Player::removeFromList(int index) {
+    if (view!="list") return;
+    auto t=item(index);
+    state.lists[selected].removeIf([&](auto &entry){return entry.key()==t.key();});
+    playlistChanged("list",selected,selected,state.lists.value(selected));
+    emit listsChanged();
+    applyFilter(); scheduleSave();
+}
+void Player::publishList(const QString &name) {
+    if (name==favorites || !state.lists.contains(name)) return;
+    cloud.savePlaylist({},name,state.lists.value(name),[this](QVariant,QString err) {
+        if (!err.isEmpty()) { emit notice(err); return; }
+        loadPlaylists(); emit notice("added");
+    });
+}
+
+void Player::renameTrack(int index,const QString &title) {
+    const auto t=item(index);
+    auto label=title.trimmed().left(240);
+    if (!t.valid() || label.isEmpty()) return;
+    auto kind=t.local() ? "customTitles" : "scTitles";
+    auto map=state.prefs[kind].toMap();
+    map[t.local()?QDir::toNativeSeparators(t.path):t.id]=label;
+    state.prefs[kind]=map;
+    auto rename=[&](Tracks &list) {
+        for (auto &entry : list) if (entry.key()==t.key()) entry.title=label;
+    };
+    for (Tracks *rows : {&local,&likes,&results,&state.cycle,&state.past,&state.parked,&state.history}) rename(*rows);
+    for (auto &list : state.lists) rename(list);
+    if (stationSeed.valid() && stationSeed.key()==t.key()) stationSeed.title=label;
+    upcoming.rename(t.key(),label);
+    if (currentKey()==t.key()) {
+        state.current.title=label;
+        emit trackChanged();
+        if (wantsLyrics) requestLyrics(true);
+        updateDiscord();
+    }
+    emit listsChanged();
+    applyFilter(); scheduleSave();
+}
+QString Player::downloadFolder() const {
+    auto dir=state.prefs["downloadsFolder"].toString();
+    if (dir.isEmpty()) dir=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    return QDir::toNativeSeparators(dir);
+}
+
+QString Player::fileStem(QString name) const {
+    static const QRegularExpression illegal(R"([\\/:*?"<>|\x00-\x1f])");
+    static const QRegularExpression trailing(R"([. ]+$)");
+    static const QRegularExpression reserved(R"(^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\.|$))",
+                                             QRegularExpression::CaseInsensitiveOption);
+    name=name.replace(illegal,"_").simplified().left(160);
+    if (!name.isEmpty() && name.back().isHighSurrogate()) name.chop(1);
+    name.remove(trailing);
+    if (reserved.match(name).hasMatch()) name.prepend('_');
+    return name;
+}
+
+void Player::prepareDownload(const QString &id) {
+    if (downloading) return;
+    downloadId=id;
+    downloadExtension.clear();
+    cloud.downloadFormat(id,[this,request=++downloadSerial](QVariant ext,QString err) {
+        if (request!=downloadSerial) return;
+        downloadExtension=ext.toString();
+        emit downloadReady(downloadExtension,err);
+    });
+}
+
+void Player::download(const QString &id,const QString &name) {
+    if (downloading) return;
+    if (id!=downloadId || downloadExtension.isEmpty()) { emit downloadFinished("no_download"); return; }
+    const auto stem=fileStem(name);
+    if (stem.isEmpty()) { emit downloadFinished("file_name"); return; }
+    const auto suffix="."+downloadExtension;
+    const auto target=QDir(QDir::fromNativeSeparators(downloadFolder())).filePath(stem.endsWith(suffix,Qt::CaseInsensitive) ? stem : stem+suffix);
+    downloading=true;
+    cloud.download(id,target,[this,request=downloadSerial](QVariant,QString err) {
+        if (request!=downloadSerial) return;
+        downloading=false;
+        emit downloadFinished(err);
+        if (err.isEmpty()) emit notice("downloaded");
+    },[this,request=downloadSerial](qint64 received,qint64 total) {
+        if (request==downloadSerial) emit downloadProgress(received,total);
+    });
+}
+void Player::station(int index) {
+    auto t=item(index);
+    if (!t.valid() || t.local() || party.active()) return;
+    const auto id=++viewSerial;
+    busy=true;
+    emit libraryChanged();
+    cloud.related(t,[this,t,id,request=serial,previous=currentKey()](Tracks tracks,QString err) {
+        if (id!=viewSerial) return;
+        busy=false;
+        if (request!=serial || previous!=currentKey() || party.active()) { emit libraryChanged(); return; }
+        if (!err.isEmpty() || tracks.isEmpty()) {
+            emit notice(err.isEmpty() ? QStringLiteral("station_empty") : err);
+            emit libraryChanged();
+            return;
+        }
+        prepareSearch(tracks);
+        stationSeed=t;
+        results=unseenTracks({},tracks);
+        if (currentKey()==t.key()) {
+            results.removeIf([&](const Track &row){return row.key()==t.key();});
+            results.prepend(t);
+        }
+        selectSource("station",t.id);
+        if (currentKey()==t.key()) {
+            if (loading) cancelChange();
+            adoptSource(results,0,currentOrigin());
+        } else playFirst();
+        emit stationOpened();
+    });
+}
+
+

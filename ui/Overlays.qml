@@ -1,0 +1,259 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import QtQuick.Dialogs as Native
+import SeWer
+
+Item {
+    id: root
+    property int rowIndex: -1
+    readonly property bool downloadOpen: download.active
+    property var trackInfo: ({})
+    property string mode: ""
+    property string initial: ""
+    readonly property var messages: ({
+        "login": Ui.t("Сначала войди в SoundCloud", "Sign in to SoundCloud first"),
+        "webview_failed": Ui.t("Не удалось открыть окно входа. Проверь Microsoft Edge WebView2 Runtime", "Couldn't open sign-in. Check Microsoft Edge WebView2 Runtime"),
+        "login_timeout": Ui.t("Время ожидания входа истекло", "SoundCloud sign-in timed out"),
+        "session_save_failed": Ui.t("Вход выполнен. Не удалось сохранить сеанс на этом компьютере", "Signed in. The session couldn't be saved on this computer"),
+        "network": Ui.t("Ошибка сети. Попробуй ещё раз", "Network error. Try again"),
+        "folder": Ui.t("Папка недоступна", "Folder unavailable"),
+        "profile": Ui.t("Не удалось записать настройки", "Couldn't save settings"),
+        "font_error": Ui.t("Выбери исправный TTF до 8 МБ", "Choose a valid TTF up to 8 MB"),
+        "theme_limit": Ui.t("Сохранено 24 темы. Удали одну, чтобы добавить новую.", "24 themes saved. Remove one to add another."),
+        "expired": Ui.t("Сеанс SoundCloud истёк. Войди снова", "SoundCloud session expired. Sign in again"),
+        "denied": Ui.t("SoundCloud отклонил запрос", "SoundCloud denied the request"),
+        "limited": Ui.t("Слишком много запросов", "Too many requests"),
+        "no_track": Ui.t("Выбери трек", "Choose a track"),
+        "queued": Ui.t("Добавлено в очередь", "Added to queue"),
+        "queued_next": Ui.t("Трек будет следующим", "Playing next"),
+        "added": Ui.t("Добавлено в плейлист", "Added to playlist"),
+        "end": Ui.t("Конец очереди", "End of queue"),
+        "duplicate": Ui.t("Трек уже в плейлисте", "Already in this playlist"),
+        "list_name": Ui.t("Выбери другое название", "Choose a different name"),
+        "no_download": Ui.t("Автор не открыл скачивание", "Download unavailable"),
+        "stream_unavailable": Ui.t("Не удалось получить аудиопоток SoundCloud для этого трека", "Couldn't get a SoundCloud stream for this track"),
+        "stream_proxy_failed": Ui.t("Поток получен, но аудио не открылось через прокси", "Stream found, but audio failed to open through the proxy"),
+        "stream_timeout": Ui.t("SoundCloud не начал воспроизведение за 18 секунд", "SoundCloud playback timed out after 18 seconds"),
+        "station_empty": Ui.t("Для станции нет похожих треков", "No related tracks for this station"),
+        "file_exists": Ui.t("Файл уже существует. Выбери другое имя", "File already exists. Choose another name"),
+        "file_name": Ui.t("Укажи имя файла", "Enter a file name"),
+        "not_audio": Ui.t("Сервер вернул не аудио. Файл не сохранён", "The response wasn't audio. No file was saved"),
+        "downloaded": Ui.t("Трек скачан", "Track downloaded"),
+        "invalid_code": Ui.t("Неверный код комнаты", "Invalid room code"),
+        "join_failed": Ui.t("Не удалось войти в комнату", "Couldn't connect to the room"),
+        "closed": Ui.t("Комната закрыта", "Room closed"),
+        "cloud_only": Ui.t("Нужен трек SoundCloud", "Select a SoundCloud track"),
+        "format": Ui.t("Формат не поддерживается", "Unsupported file format"),
+        "filtered": Ui.t("Проверь минимальную длительность в настройках", "Check the minimum duration in settings"),
+        "list_saved": Ui.t("Плейлист сохранён", "Playlist saved"),
+        "list_deleted": Ui.t("Плейлист удалён", "Playlist deleted"),
+        "list_incomplete": Ui.t("Получена только часть треков. Редактирование недоступно", "Some tracks are missing. Editing disabled"),
+        "list_changed": Ui.t("Плейлист изменился. Открой его заново", "Playlist changed. Reopen it before saving"),
+        "list_unverified": Ui.t("Сохранение не удалось проверить. Открой плейлист заново", "Could not verify the save. Reopen the playlist"),
+        "art_error": Ui.t("Выбери другое изображение до 24 МБ", "Choose another image up to 24 MB"),
+        "art_failed": Ui.t("Треки сохранены. Повтори загрузку обложки", "Tracks saved. Retry the artwork upload"),
+        "decode": Ui.t("Не удалось воспроизвести трек", "Unable to play this track"),
+        "audio_device": Ui.t("Аудиоустройство недоступно", "Audio output unavailable")
+    })
+    Connections {
+        target: Ui
+        function onFolderRequested() { folder.open() }
+        function onDownloadsRequested() { downloads.open() }
+        function onFilesRequested() { files.open() }
+        function onRowMenu(index, x, y) {
+            root.rowIndex = index
+            root.trackInfo = Player.rowInfo(index)
+            if (!root.trackInfo.key) return
+            menu.x = Math.min(x, root.width - menu.width - 10)
+            menu.y = Math.max(6, Math.min(y, root.height - menu.height - 8))
+            menu.open()
+        }
+        function onEditRequested(kind, index, initial) {
+            root.mode = kind
+            root.initial = initial
+            root.rowIndex = index
+            input.text = initial
+            edit.open()
+            if (input.visible) { input.forceActiveFocus(); input.selectAll() }
+        }
+    }
+    ListEditor { messages: root.messages }
+    Loader {
+        id: download
+        anchors.fill: parent
+        active: false
+        property var selection: ({})
+        sourceComponent: DownloadDialog {
+            track: download.selection
+            messages: root.messages
+            onClosed: download.active = false
+        }
+        onLoaded: item.open()
+    }
+    Native.FolderDialog { id: folder; title: Ui.addFolder; onAccepted: Player.setFolder(selectedFolder) }
+    Native.FolderDialog { id: downloads; title: Ui.t("Папка загрузок","Downloads"); onAccepted: Player.setDownloads(selectedFolder) }
+    Native.FileDialog {
+        id: files
+        fileMode: Native.FileDialog.OpenFiles
+        nameFilters: [qsTr("Audio (*.mp3 *.flac *.ogg *.wav *.m4a *.aac *.opus *.wma)")]
+        onAccepted: Player.addFiles(selectedFiles)
+    }
+    Popup {
+        id: menu
+        Connections {
+            target: Player.library
+            function onModelAboutToBeReset() {
+                menu.close()
+                if (root.mode === "track") edit.close()
+            }
+        }
+        width: 235
+        padding: 8
+        height: Math.min(root.height - 32, entries.implicitHeight + 16)
+        background: Rectangle { radius: 13; color: Ui.popup }
+        component MenuEntry: Action {
+            id: entry
+            transform: Translate { y: menuScroll.displacement(entry.y + entry.height / 2) }
+        }
+        contentItem: Flickable {
+            id: menuList
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: LiquidScrollBar { id: menuScroll; view: menuList; wheelStep: 76; width: 7 }
+            clip: true
+            contentHeight: entries.implicitHeight
+            ColumnLayout {
+                id: entries
+                width: parent.width
+                spacing: 3
+                MenuEntry { Layout.fillWidth: true; text: Ui.t("Играть следующим","Play next"); onClicked: { Player.enqueue(root.rowIndex,true); menu.close() } }
+                MenuEntry { Layout.fillWidth: true; text: Ui.t("В очередь","Add to queue"); onClicked: { Player.enqueue(root.rowIndex); menu.close() } }
+                MenuEntry { Layout.fillWidth: true; text: root.trackInfo.liked ? Ui.t("Убрать лайк","Unlike") : Ui.t("Нравится","Like"); onClicked: { Player.toggleLike(root.rowIndex); menu.close() } }
+                MenuEntry { Layout.fillWidth: true; text: Ui.t("Переименовать","Rename"); onClicked: { menu.close(); Ui.editRequested("track",root.rowIndex,root.trackInfo.title) } }
+                MenuEntry { Layout.fillWidth: true; visible: !!root.trackInfo.local; text: Ui.t("Открыть папку","Open folder"); onClicked: { Player.reveal(root.rowIndex); menu.close() } }
+                MenuEntry { Layout.fillWidth: true; visible: Player.source === "list"; text: Ui.t("Убрать из плейлиста","Remove from playlist"); onClicked: { Player.removeFromList(root.rowIndex); menu.close() } }
+                MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local && !Player.room.active; text: Ui.t("Станция","Station"); onClicked: { Player.station(root.rowIndex); menu.close() } }
+                MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local; text: Ui.t("К артисту","View artist"); onClicked: { menu.close(); Ui.openArtist(root.rowIndex) } }
+                MenuEntry {
+                    objectName: "downloadOriginal"
+                    Layout.fillWidth: true
+                    visible: Player.online && !root.trackInfo.local
+                    text: Ui.t("Скачать оригинал","Download original")
+                    onClicked: {
+                        download.selection = root.trackInfo
+                        menu.close()
+                        download.active = true
+                    }
+                }
+                MenuEntry {
+                    Layout.fillWidth: true
+                    text: Ui.t("Новый плейлист", "New playlist")
+                    onClicked: { menu.close(); Player.editor.begin(false, "", root.rowIndex) }
+                }
+                MenuEntry {
+                    Layout.fillWidth: true
+                    visible: Player.online && !root.trackInfo.local
+                    text: Ui.t("Новый в SoundCloud", "New on SoundCloud")
+                    onClicked: { menu.close(); Player.editor.begin(true, "", root.rowIndex) }
+                }
+                Repeater {
+                    model: Player.online && !root.trackInfo.local ? Player.cloudLists.filter(entry => entry.own) : []
+                    delegate: MenuEntry {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        text: "SC + " + modelData.title.substring(0, 20)
+                        onClicked: { menu.close(); Player.editor.begin(true, modelData.id, root.rowIndex) }
+                    }
+                }
+                Repeater {
+                    model: Player.playlists
+                    delegate: MenuEntry {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        text: "+ " + modelData.substring(0, 25)
+                        onClicked: { Player.addToList(modelData,root.rowIndex); menu.close() }
+                    }
+                }
+            }
+        }
+    }
+    Popup {
+        id: edit
+        anchors.centerIn: parent
+        width: 360
+        padding: 20
+        modal: true
+        background: Rectangle { radius: 16; color: Ui.popup }
+        contentItem: ColumnLayout {
+            spacing: 14
+            LabelText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                size: 16
+                text: root.mode === "clearHistory" ? Ui.t("Очистить историю?","Clear history?") :
+                      root.mode === "publish" ? Ui.t("Создать приватную копию в SoundCloud?","Create a private copy on SoundCloud?") :
+                      root.mode === "leave" ? Ui.t("Выйти из комнаты?","Leave the room?") :
+                      root.mode === "deleteTheme" ? Ui.t("Удалить тему?","Delete theme?") :
+                      root.mode === "delete" ? Ui.t("Удалить плейлист?","Delete playlist?") :
+                      root.mode === "list" ? Ui.t("Название плейлиста","Playlist name") : Ui.t("Название трека","Track title")
+            }
+            Field {
+                id: input
+                Layout.fillWidth: true
+                visible: ["track","list"].includes(root.mode)
+                placeholderText: Ui.t("Название","Name")
+                onAccepted: if (confirm.enabled) confirm.clicked()
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Action { text: Ui.t("Отмена","Cancel"); onClicked: edit.close() }
+                Action {
+                    id: confirm
+                    primary: true
+                    enabled: !input.visible || !!input.text.trim()
+                    text: Ui.t("Подтвердить","Confirm")
+                    onClicked: {
+                        if (root.mode === "list") Player.saveList(input.text, root.initial)
+                        if (root.mode === "track") Player.renameTrack(root.rowIndex, input.text)
+                        if (root.mode === "delete") Player.deleteList(root.initial)
+                        if (root.mode === "deleteTheme") Player.deleteTheme(root.initial)
+                        if (root.mode === "publish") Player.publishList(root.initial)
+                        if (root.mode === "clearHistory") Player.clearHistory()
+                        if (root.mode === "leave") Player.room.leave()
+                        edit.close()
+                    }
+                }
+            }
+        }
+    }
+    Connections {
+        target: Player
+        function onStationOpened() {
+            Ui.collapsed = null
+            Ui.panelName = "tracks"
+            Ui.navigate("player")
+        }
+        function onTrackChanged() {
+            if (root.rowIndex === -1 && Player.currentKey !== root.trackInfo.key) {
+                menu.close()
+                if (root.mode === "track") edit.close()
+            }
+        }
+        function onNotice(key) {
+            toastLabel.text = root.messages[key] || Ui.t("Действие недоступно","Action unavailable")
+            timer.restart()
+        }
+    }
+    Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 24
+        radius: 12
+        color: Ui.popup
+        width: toastLabel.implicitWidth + 32
+        height: 42
+        visible: timer.running
+        LabelText { id: toastLabel; anchors.centerIn: parent }
+        Timer { id: timer; interval: 3000 }
+    }
+}

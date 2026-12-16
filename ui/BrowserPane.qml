@@ -1,0 +1,644 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import SeWer
+
+Rectangle {
+    id: root
+    required property bool wide
+    objectName: "browserPane"
+    property real arrival: 1
+    property real departure: 0
+    property bool dockLeft: false
+    property DockMotion dockMotion
+    property bool showGrip: false
+    PanelGrip {
+        id: handle
+        visible: root.showGrip
+        width: parent.width
+        motion: root.dockMotion
+        z: 1
+    }
+    property real pageEntry: 1
+    readonly property real rowArrival: wide && (history || searching) ? pageEntry : arrival
+    NumberAnimation {
+        id: showPage
+        target: root; property: "pageEntry"
+        from: 0.29; to: 1; duration: 560
+    }
+    onHistoryChanged: if (wide && history && !Ui.reduced) showPage.restart()
+    onSearchingChanged: if (wide && searching && !Ui.reduced) showPage.restart()
+    Component.onCompleted: if (wide && (history || searching) && !Ui.reduced) showPage.restart()
+    readonly property real searchPhase: wide && searching && !Ui.reduced ? Math.max(0, (pageEntry - 0.29) / 0.71) : 1
+    opacity: wide ? Ui.waveFade(searchPhase) : Math.min(1, panelPhase * 2)
+    readonly property bool transitioning: !Ui.reduced && (rowArrival < 1 || departure > 0)
+    readonly property real direction: dockLeft ? -1 : 1
+    readonly property real panelPhase: transitioning && !wide ? Math.max(0, Math.min(1,
+        departure > 0 ? 1 - departure / 0.52 : (arrival - 0.22) / 0.54)) : 1
+    transform: Translate {
+        y: Ui.waveLift(root.searchPhase)
+        x: root.direction * ((root.departure > 0 ? -24 : 30) * Math.pow(1 - root.panelPhase, 3)
+                            - 4 * Math.pow(Math.sin(Math.PI * root.panelPhase), 2))
+    }
+    readonly property bool queued: !wide && (Ui.panelName || Ui.collapsed?.panel) === "queue"
+    readonly property bool shared: queued && Player.room.active
+    readonly property bool history: !queued && Player.source === "history"
+    readonly property bool cloud: ["sc", "search", "artist", "cloudList", "station"].includes(Player.source)
+    readonly property bool profile: !queued && Player.source === "artist"
+    readonly property bool playlist: !queued && (Player.source === "list" || Player.source === "cloudList")
+    readonly property var remoteList: playlist && Player.source === "cloudList" ?
+        Player.cloudLists.find(entry => entry.id === Player.listName) : null
+    readonly property bool currentPlaylist: playlist && Player.playingSource === Player.source && Player.playingList === Player.listName
+    readonly property bool searching: !queued && Player.source === "search"
+    readonly property bool sidebar: !wide && !queued
+    readonly property bool collectionBar: sidebar && Ui.collectionOpen
+    readonly property bool resultsPage: wide && (searching || profile)
+    readonly property bool idle: wide && searching && !Player.query.trim()
+    readonly property bool hasArtists: searching && Player.artists.length > 0
+    readonly property bool recents: searching && !Player.query.trim() && Player.recentSearches.length > 0
+    readonly property bool loading: !queued && (Player.fetching || (Player.source === "local" && Player.scanning))
+    readonly property string heading: Player.source === "history" ? Ui.history :
+        Player.source === "favorites" ? Ui.t("Избранное", "Favorites") :
+        Player.source === "search" ? Ui.search + " · SoundCloud" :
+        Player.source === "artist" ? Player.artist.name || Ui.search :
+        Player.source === "sc" ? qsTr("SoundCloud") : Player.source === "local" ? Ui.local :
+        Player.source === "station" ? Ui.t("Станция", "Station") + " · " + (Player.collection.title || "") :
+        Player.source === "cloudList" ? (root.remoteList?.title || Ui.playlists) : Player.listName
+    radius: Ui.radius
+    color: resultsPage || (!wide && Ui.classic && !queued) ? "transparent" : wide ? Ui.panel : Ui.playerSurface
+    Action {
+        visible: root.profile && root.wide
+        objectName: "artistBack"
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.margins: 12
+        z: 2
+        flatStyle: true
+        symbol: "party/back"
+        label: Ui.t("Назад", "Back")
+        onClicked: Player.backFromArtist()
+    }
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: root.wide ? 18 : root.sidebar ? 12 : 10
+        anchors.topMargin: root.sidebar ? 4 + (root.showGrip ? handle.height : 0) : anchors.margins
+        anchors.bottomMargin: root.sidebar ? 8 : anchors.margins
+        anchors.leftMargin: root.resultsPage ? Math.max(root.profile ? 52 : 34, (root.width - 760) / 2) : anchors.margins
+        anchors.rightMargin: anchors.leftMargin
+        spacing: root.sidebar ? 10 : 8
+        Loader {
+            Layout.fillWidth: true
+            active: root.wide && root.profile
+            visible: active
+            sourceComponent: ArtistHeader { }
+        }
+        Loader {
+            active: root.collectionBar
+            visible: active
+            Layout.fillWidth: true
+            sourceComponent: CollectionBar { inStrip: false }
+        }
+        RowLayout {
+            visible: !root.resultsPage && (root.wide || root.queued || root.profile)
+            Layout.fillWidth: true
+            spacing: 6
+            Action {
+                visible: root.queued || root.profile || root.playlist
+                flatStyle: true
+                extent: 26
+                symbol: "party/back"
+                label: Ui.t("Назад", "Back")
+                onClicked: {
+                    if (root.profile) Player.backFromArtist()
+                    else if (root.playlist) {
+                        Ui.playlistCloud = Player.source === "cloudList"
+                        Ui.page = "playlists"
+                    }
+                    else Ui.panelName = "tracks"
+                }
+            }
+            Art {
+                visible: root.profile
+                Layout.preferredWidth: 36
+                Layout.preferredHeight: 36
+                radius: 18
+                url: Player.artist.avatar || ""
+                tint: false
+            }
+            LabelText {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: root.shared ? Ui.room : root.queued ? Ui.queue : root.heading
+                color: root.currentPlaylist ? Ui.accent : Ui.ink
+                size: root.wide ? 22 : 15
+            }
+            Action {
+                objectName: "playCollection"
+                visible: (root.playlist || root.profile) && (root.wide || root.width >= 228)
+                enabled: !root.loading && list.count > 0 && !Player.room.guest
+                extent: root.wide ? 32 : 26
+                iconSize: 15
+                symbol: "play"
+                primary: true
+                label: Ui.t("Слушать с начала", "Play from start")
+                onClicked: {
+                    Player.playFirst()
+                    Ui.panelName = "tracks"
+                    Ui.navigate("player")
+                }
+            }
+            Action {
+                objectName: "editCurrentList"
+                visible: root.playlist && (!root.cloud || !!root.remoteList?.own)
+                extent: root.wide ? 32 : 26
+                iconSize: 16
+                symbol: "edit"
+                label: Ui.t("Редактировать плейлист", "Edit playlist")
+                onClicked: Player.editor.begin(root.cloud, Player.listName)
+            }
+            Action {
+                visible: !root.queued && Ui.collectionOpen
+                extent: root.wide ? 32 : 26
+                iconSize: 15
+                symbol: "topbar/window-close"
+                label: root.playlist ? Ui.t("Выйти из плейлиста", "Exit playlist") : Ui.t("Выйти из станции", "Exit station")
+                onClicked: Player.exitPlaylist()
+            }
+            Action {
+                visible: root.shared ? !Player.room.guest && roomQueue.count > 0 : root.queued ? Player.canClearQueue : root.history
+                text: Ui.t("Очистить", "Clear")
+                extent: 29
+                textSize: root.queued ? 11 : 12
+                flatStyle: root.queued
+                enabled: root.shared ? roomQueue.count > 0 : root.queued ? Player.canClearQueue : list.count > 0
+                onClicked: root.queued ? Player.clearQueue() : Ui.editRequested("clearHistory", -1, "")
+            }
+            Action {
+                visible: !root.queued && Player.source === "local"
+                text: Ui.addFolder
+                extent: 32
+                symbol: "topbar/source-folder"
+                onClicked: Ui.folderRequested()
+            }
+            Action {
+                visible: !root.queued && Player.source === "local"
+                text: Ui.t("Добавить файлы", "Add files")
+                symbol: "party/plus"
+                extent: 32
+                onClicked: Ui.filesRequested()
+            }
+        }
+        RowLayout {
+            visible: !root.queued && !((root.profile || root.history) && root.wide) && !root.collectionBar
+            Layout.fillWidth: true
+            id: searchBar
+            property real expansion: root.idle ? 1 : 0
+            Behavior on expansion {
+                enabled: root.resultsPage && !Ui.reduced
+                NumberAnimation {
+                    duration: 420
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+                }
+            }
+            Layout.maximumWidth: root.resultsPage ? 560 - 140 * expansion : Infinity
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: root.resultsPage ? expansion * Math.max(0, root.height * 0.25 - 50) : 0
+            scale: 1 - 0.055 * Math.pow(1 - root.searchPhase, 2)
+            readonly property real squeeze: root.searching && !Ui.reduced ? 4 * expansion * (1 - expansion) : 0
+            transform: Scale {
+                origin.x: searchBar.width / 2
+                origin.y: searchBar.height / 2
+                xScale: 1 + 0.026 * searchBar.squeeze
+                yScale: 1 - 0.075 * searchBar.squeeze
+            }
+            spacing: 6
+            Field {
+                id: query
+                visible: !root.history
+                objectName: "query"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 30
+                text: Player.query
+                implicitHeight: root.resultsPage ? 46 + 8 * searchBar.expansion : root.sidebar ? 34 : 38
+                font.pixelSize: Math.round((root.resultsPage ? 15 + 2 * searchBar.expansion : root.sidebar ? 12 : 13) * Ui.scale)
+                horizontalAlignment: root.resultsPage ? Text.AlignHCenter : Text.AlignLeft
+                background: Rectangle {
+                    radius: root.resultsPage ? 14 + 4 * searchBar.expansion : 11
+                    color: root.resultsPage ? Ui.alpha("white", query.activeFocus ? 0.075 : 0.05 - 0.015 * searchBar.expansion)
+                                            : query.activeFocus ? Ui.hover : Ui.fill
+                    border.width: !root.resultsPage && query.activeFocus ? 1 : 0
+                    border.color: Ui.alpha(Ui.accent, 0.56)
+                    Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 200 } }
+                }
+                leftPadding: root.resultsPage ? 46 + 6 * searchBar.expansion : root.sidebar ? 27 : 13
+                Glyph {
+                    visible: root.resultsPage || root.sidebar
+                    name: "search"
+                    ink: Ui.muted
+                    anchors.left: parent.left
+                    anchors.leftMargin: root.sidebar ? 8 : 18 + 4 * searchBar.expansion
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: root.sidebar ? 12 : 16 + 2 * searchBar.expansion
+                    height: width
+                }
+                placeholderText: root.sidebar ? Ui.t("поиск  (Ctrl+F)", "search  (Ctrl+F)") : root.searching ? Ui.t("Трек или артист", "Track or artist") : Ui.search
+                rightPadding: root.resultsPage ? query.leftPadding : clearButton.visible ? 32 : 10
+                onTextEdited: Player.search(text)
+                onAccepted: if (root.searching && Player.online) Player.refresh()
+                Keys.onEscapePressed: { Player.search(""); if (!root.searching) focus = false }
+                Action {
+                    id: clearButton
+                    visible: !!query.text
+                    anchors.right: parent.right
+                    anchors.rightMargin: 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    extent: 24
+                    iconSize: 15
+                    symbol: "player/search-clear"
+                    flatStyle: true
+                    label: Ui.t("Очистить поиск", "Clear search")
+                    onClicked: { Player.search(""); query.forceActiveFocus() }
+                }
+            }
+            Action {
+                visible: !root.wide
+                extent: 34
+                iconSize: 18
+                rounding: 9
+                selected: Ui.queueHasEntries
+                symbol: "queue/toggle"
+                label: Ui.queue
+                onClicked: Ui.panelName = "queue"
+            }
+            Action {
+                visible: root.sidebar && Ui.classic
+                extent: 34
+                iconSize: 17
+                symbol: "player/shuffle"
+                selected: Ui.prefs.shuffle
+                label: Ui.t("Перемешать", "Shuffle")
+                onClicked: Player.setOption("shuffle", !selected)
+            }
+            Action {
+                visible: root.wide && !root.history && !root.resultsPage
+                extent: 38
+                text: [Ui.t("По порядку", "Original order"), Ui.t("По названию", "By title"),
+                       Ui.t("По артисту", "By artist"), Ui.t("По длине", "By length")][Player.order]
+                onClicked: Player.sortBy((Player.order + 1) % 4)
+            }
+        }
+        RowLayout {
+            visible: root.profile && !root.wide
+            spacing: 5
+            Action {
+                Layout.fillWidth: true
+                text: root.width < 300 ? Ui.t("Топ", "Top") : Ui.t("Популярное", "Popular")
+                selected: !!Player.artist.popular
+                extent: 29
+                onClicked: Player.artistTab(true)
+            }
+            Action {
+                Layout.fillWidth: true
+                text: Ui.t("Треки", "Tracks")
+                selected: !Player.artist.popular
+                extent: 29
+                onClicked: Player.artistTab(false)
+            }
+            Action {
+                extent: 29
+                symbol: "lyrics/refresh"
+                label: Ui.t("Обновить", "Refresh")
+                enabled: !root.loading
+                onClicked: Player.refresh()
+            }
+        }
+        RowLayout {
+            visible: !root.wide && root.hasArtists
+            Layout.fillWidth: true
+            spacing: 6
+            Repeater {
+                model: root.searching ? Player.artists : []
+                delegate: Action {
+                    id: artistButton
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 32
+                    extent: 48
+                    label: modelData.name
+                    onClicked: Player.openArtist(index)
+                    contentItem: RowLayout {
+                        spacing: 6
+                        Item { Layout.preferredWidth: root.wide ? 2 : 0 }
+                        Art {
+                            Layout.preferredWidth: root.wide ? 34 : 24
+                            Layout.preferredHeight: root.wide ? 34 : 24
+                            radius: width / 2
+                            tint: false
+                            url: artistButton.modelData.avatar || ""
+                        }
+                        LabelText {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            visible: root.wide
+                            text: artistButton.label
+                            size: 12
+                        }
+                    }
+                }
+            }
+        }
+        Loader {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 42
+            active: root.queued && Ui.hasTrack
+            visible: active
+            sourceComponent: QueueCurrent { }
+        }
+        LabelText {
+            Layout.fillWidth: true
+            visible: root.queued && !root.shared && Ui.hasTrack && Ui.prefs.repeat === 2
+            text: Ui.t("Включён повтор трека", "Repeat track is on")
+            color: Ui.muted
+            size: 12
+            wrapMode: Text.Wrap
+        }
+        RoomQueue {
+            id: roomQueue
+            visible: root.shared
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+        }
+        ListView {
+            id: recentQueries
+            objectName: "recentQueries"
+            ScrollBar.vertical: LiquidScrollBar { id: recentScroll; view: recentQueries; wheelStep: 82 }
+            visible: root.recents
+            Layout.maximumWidth: root.resultsPage ? 420 : Infinity
+            Layout.alignment: Qt.AlignHCenter
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            spacing: 4
+            boundsBehavior: Flickable.StopAtBounds
+            model: root.recents ? Player.recentSearches : []
+            header: RowLayout {
+                id: recentTitle
+                transform: Translate { y: recentScroll.displacement(recentTitle.y + recentTitle.height / 2) }
+                width: ListView.view.width
+                height: 40
+                LabelText { text: Ui.t("Недавние", "Recent"); color: Ui.muted; Layout.fillWidth: true }
+                Action { text: Ui.t("Очистить", "Clear"); extent: 28; flatStyle: true; onClicked: Player.forgetSearch() }
+            }
+            delegate: RowLayout {
+                id: recent
+                required property int index
+                readonly property real phase: !root.wide || Ui.reduced ? 1 :
+                    Math.max(0, Math.min(1, (Math.min(root.searchPhase, searchBar.expansion) -
+                        Math.min(0.35, 0.09 + index * 0.045)) / 0.65))
+                opacity: Ui.waveFade(phase)
+                transform: Translate { y: Ui.waveLift(recent.phase) + recentScroll.displacement(recent.y + recent.height / 2) }
+                required property string modelData
+                width: ListView.view.width
+                Action {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 32
+                    flatStyle: true
+                    label: recent.modelData
+                    contentItem: LabelText { text: recent.modelData; leftPadding: 8 }
+                    onClicked: {
+                        const term = recent.modelData
+                        Player.search(term)
+                        if (Player.online) Player.refresh()
+                        query.forceActiveFocus()
+                    }
+                }
+                Action {
+                    extent: 28
+                    iconSize: 14
+                    symbol: "player/search-clear"
+                    label: Ui.t("Удалить", "Remove")
+                    flatStyle: true
+                    onClicked: Player.forgetSearch(recent.modelData)
+                }
+            }
+        }
+        Loader {
+            id: pinned
+            active: root.sidebar && Player.pinCurrent
+            visible: active
+            Layout.fillWidth: true
+            Layout.preferredHeight: 50
+            Layout.bottomMargin: -5
+            sourceComponent: PinnedTrack { }
+        }
+        ListView {
+            id: list
+            visible: !root.shared && !root.recents
+            objectName: "trackList"
+            readonly property bool showingResults: root.wide && root.searching && !root.idle && (count > 0 || root.hasArtists)
+            property real resultPhase: 1
+            onShowingResultsChanged: if (showingResults && !Ui.reduced) showResults.restart()
+            NumberAnimation {
+                id: showResults
+                target: list; property: "resultPhase"
+                from: 0; to: 1; duration: 560
+            }
+            opacity: showingResults && !Ui.reduced ? Ui.waveFade(resultPhase) : 1
+
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            reuseItems: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: root.shared ? null : root.queued ? Player.queue : Player.library
+            header: root.history && root.wide && list.count > 0 ? recentHeader :
+                    root.searching && root.wide && (list.count || root.hasArtists) ? searchHeader : null
+            function fillShortPage() {
+                if (visible && root.profile && Player.hasMore && !Player.fetching && !Player.fetchFailed &&
+                    !Player.query.trim() && contentHeight > 0 && contentHeight <= height) Player.loadMore()
+            }
+            onContentHeightChanged: Qt.callLater(fillShortPage)
+            onHeightChanged: Qt.callLater(fillShortPage)
+            function revealHeader() {
+                if (!headerItem || moving || !(root.history || root.searching)) return
+                forceLayout()
+                positionViewAtBeginning()
+            }
+            onHeaderItemChanged: if (headerItem && (root.history || root.searching))
+                Qt.callLater(revealHeader)
+            footer: !root.queued && Player.hasMore ? moreButton : null
+            onMovementEnded: {
+                if (!root.queued && Player.hasMore && !Player.fetchFailed && contentY + height >= originY + contentHeight - 160)
+                    Player.loadMore()
+            }
+            section.property: root.history ? "day" : ""
+            section.delegate: dayHeading
+            spacing: root.queued || root.history || root.resultsPage ? 2 : 0
+            delegate: root.resultsPage ? searchRow : standardRow
+            Component {
+                id: standardRow
+                TrackRow {
+                    queued: root.queued
+                    wide: root.wide
+                    scrollOffset: trackScroll.displacement(y + height / 2)
+                    // Stagger by visible position, including after scrolling and delegate reuse.
+                    readonly property real depth: root.transitioning ?
+                        Math.max(0, Math.min(1, (y - list.contentY) / Math.max(1, list.height))) : 0
+                    wavePhase: !root.transitioning ? 1 : Math.max(0, Math.min(1,
+                        root.departure > 0 ? 1 - (root.departure - (1 - depth) * 0.15) / 0.28
+                                           : (root.rowArrival - 0.29 - depth * 0.20) / 0.51))
+                }
+            }
+            Component {
+                id: searchRow
+                ResultRow {
+                    id: hit
+                    readonly property real phase: !list.showingResults || Ui.reduced ? 1 :
+                        Math.max(0, Math.min(1, (list.resultPhase - Math.min(0.4, 0.2 + index * 0.04)) / 0.6))
+                    opacity: Ui.waveFade(phase)
+                    transform: Translate { y: Ui.waveLift(hit.phase) + trackScroll.displacement(hit.y + hit.height / 2) }
+                    visible: !root.searching || index > 0
+                    height: visible ? implicitHeight : 0
+                    width: list.width
+                }
+            }
+            moveDisplaced: Transition {
+                enabled: !Ui.reduced
+                NumberAnimation { property: "y"; duration: 260; easing.type: Easing.InOutCubic }
+            }
+            ScrollBar.vertical: LiquidScrollBar {
+                id: trackScroll
+                view: list
+                parent: root
+                x: list.parent.x + list.x + list.width - width + 9
+                y: list.parent.y + list.y
+                height: list.height
+                elastic: !root.transitioning
+                wheelStep: (root.sidebar ? 98 : 126) * Ui.scale
+            }
+            Loader {
+                anchors.fill: parent
+                active: root.resultsPage && !list.count && root.loading && !root.hasArtists
+                sourceComponent: LoadingRows { }
+            }
+            ColumnLayout {
+                visible: !list.count && !pinned.active && !root.hasArtists && !(root.resultsPage && root.loading)
+                anchors.centerIn: parent
+                width: parent.width - 12
+                spacing: 12
+                LabelText {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    color: Ui.muted
+                    wrapMode: Text.Wrap
+                    text: root.loading ? Ui.t("Загрузка…", "Loading…") :
+                          root.queued ? Ui.hasTrack ? Ui.t("В очереди больше нет треков", "No more tracks in the queue") :
+                          Ui.t("Нажми правой кнопкой на трек и выбери «В очередь».", "Right-click a track and choose “Add to queue”.") :
+                          root.cloud && !Player.online ? Ui.t("Войди, чтобы открыть библиотеку SoundCloud", "Sign in to browse SoundCloud") :
+                          Player.fetchFailed ? Ui.t("Ошибка загрузки", "Could not load results") :
+                          root.searching && !Player.query.trim() ? Ui.t("Найди трек или исполнителя в SoundCloud", "Find a track or artist on SoundCloud") :
+                          root.profile ? Ui.t("Ничего не найдено", "No matches") :
+                          Player.query ? Ui.t("Ничего не найдено", "No matches") : Ui.t("Здесь пока нет треков", "No tracks yet")
+                }
+                Action {
+                    visible: !root.loading && !root.queued && Player.online && (Player.fetchFailed || (root.searching && !!Player.query.trim()))
+                    Layout.alignment: Qt.AlignHCenter
+                    text: Player.fetchFailed ? Ui.t("Повторить", "Retry") : Ui.t("Новый поиск", "New search")
+                    onClicked: {
+                        if (Player.fetchFailed) Player.refresh()
+                        else { Player.search(""); query.forceActiveFocus() }
+                    }
+                }
+                Action {
+                    visible: !root.loading && !root.queued && root.cloud && !Player.online
+                    enabled: !Player.signingIn
+                    Layout.alignment: Qt.AlignHCenter
+                    text: Ui.t("Войти в SoundCloud", "Sign in to SoundCloud")
+                    surface: Ui.orange
+                    paint: "#2b1d12"
+                    onClicked: Player.signInSoundCloud()
+                }
+                Action {
+                    visible: !root.loading && !root.queued && !Player.query && Player.source === "local"
+                    Layout.alignment: Qt.AlignHCenter
+                    text: Ui.addFolder
+                    surface: root.cloud ? Ui.orange : Ui.fill
+                    paint: root.cloud ? "#23150b" : Ui.ink
+                    onClicked: Ui.folderRequested()
+                }
+            }
+        }
+        SwitchRow {
+            objectName: "queueAutoplay"
+            visible: root.queued && !root.shared && (Ui.hasTrack ? Player.currentKey.startsWith("sc:") : Ui.prefs.sourceMode === "sc")
+            label: Ui.t("Автоплей станций", "Station autoplay")
+            checked: Ui.prefs.stationAutoplay
+            onToggle: Player.setOption("stationAutoplay", !checked)
+        }
+    }
+    Component {
+        id: searchHeader
+        SearchHeader {
+            id: searchTop
+            width: list.width
+            arrival: Ui.reduced ? 1 : list.resultPhase
+            transform: Translate { y: trackScroll.displacement(searchTop.y + searchTop.height / 2) }
+        }
+    }
+    Component {
+        id: moreButton
+        Item {
+            id: footer
+            transform: Translate { y: trackScroll.displacement(footer.y + footer.height / 2) }
+            width: list.width
+            height: 48
+            Action {
+                anchors.centerIn: parent
+                enabled: !Player.fetching
+                text: Player.fetching ? Ui.t("Загрузка…", "Loading…") : Player.fetchFailed ? Ui.t("Повторить", "Retry") : Ui.t("Загрузить ещё", "Load more")
+                onClicked: Player.loadMore()
+            }
+        }
+    }
+    Component {
+        id: recentHeader
+        HistoryStrip {
+            id: historyTop
+            transform: Translate { y: trackScroll.displacement(historyTop.y + historyTop.height / 2) }
+            width: list.width
+            arrival: Ui.reduced ? 1 : Math.max(0, (root.pageEntry - 0.29) / 0.71)
+        }
+    }
+    Component {
+        id: dayHeading
+        LabelText {
+            id: day
+            transform: Translate { y: trackScroll.displacement(day.y + day.height / 2) }
+            required property string section
+            objectName: "historyDay"
+            width: list.width
+            height: root.wide ? 38 : 28
+            color: Ui.bright
+            size: root.wide ? 16 : 13
+            text: {
+                if (!section) return ""
+                const now = new Date()
+                if (section === Qt.formatDate(now, "yyyy-MM-dd")) return Ui.t("Сегодня", "Today")
+                now.setDate(now.getDate() - 1)
+                if (section === Qt.formatDate(now, "yyyy-MM-dd")) return Ui.t("Вчера", "Yesterday")
+                const date = new Date(section + "T12:00:00")
+                return date.toLocaleDateString(Qt.locale(Ui.ru ? "ru_RU" : "en_US"), Ui.ru ? "d MMMM yyyy" : "MMMM d, yyyy")
+            }
+        }
+    }
+    Connections {
+        target: Ui
+        function onSearchRequested() { if (!root.queued && query.visible) { query.forceActiveFocus(); query.selectAll() } }
+        function onLocateRequested() {
+            const row = Player.locate()
+            if (row >= 0) list.positionViewAtIndex(row, ListView.Center)
+        }
+    }
+}

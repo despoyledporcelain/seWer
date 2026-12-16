@@ -1,0 +1,105 @@
+#pragma once
+#include <QQuickPaintedItem>
+#include <QImage>
+#include <QQmlEngine>
+#include <QPointer>
+
+class Glyph : public QQuickPaintedItem {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QString name MEMBER name NOTIFY nameChanged)
+    Q_PROPERTY(QColor ink MEMBER ink NOTIFY inkChanged)
+    Q_PROPERTY(qreal progress MEMBER progress NOTIFY progressChanged)
+public:
+    explicit Glyph(QQuickItem *parent=nullptr);
+    void paint(QPainter *p) override;
+signals:
+    void nameChanged();
+    void inkChanged();
+    void progressChanged();
+private:
+    struct Layer {
+        QImage mask;
+        QPointF shift,origin;
+        double angle=0,scaleX=1,scaleY=1,from=1,to=1,delay=0,duration=390;
+    };
+    void load();
+    QList<Layer> layers;
+    QString name;
+    QColor ink=Qt::white;
+    qreal progress=0;
+};
+
+class Cover : public QQuickPaintedItem {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QUrl source READ source WRITE setSource NOTIFY sourceChanged)
+    Q_PROPERTY(QColor tint MEMBER tint NOTIFY appearanceChanged)
+    Q_PROPERTY(qreal radius MEMBER radius NOTIFY appearanceChanged)
+    Q_PROPERTY(int pixels MEMBER pixels NOTIFY pixelsChanged)
+    Q_PROPERTY(QColor glowColor READ glowColor NOTIFY readyChanged)
+    Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
+public:
+    explicit Cover(QQuickItem *parent=nullptr);
+    void paint(QPainter *p) override;
+    QUrl source() const { return url; }
+    QColor glowColor() const;
+    bool ready() const { return !art.isNull(); }
+    void setSource(QUrl next);
+signals:
+    void sourceChanged();
+    void appearanceChanged();
+    void pixelsChanged();
+    void readyChanged();
+private:
+    void load();
+    void decode(int generation,QString key,QByteArray bytes,QString path);
+    QUrl url;
+    QImage art;
+    QColor tint=Qt::transparent;
+    qreal radius=12;
+    int serial=0,pixels=96;
+};
+
+class SignalBar : public QQuickPaintedItem {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(qreal progress MEMBER progress NOTIFY changed)
+    Q_PROPERTY(QColor ink MEMBER ink NOTIFY changed)
+    Q_PROPERTY(QColor endInk MEMBER endInk NOTIFY changed)
+    Q_PROPERTY(QVariantList samples MEMBER samples NOTIFY changed)
+    Q_PROPERTY(bool live MEMBER live NOTIFY changed)
+    Q_PROPERTY(bool precise MEMBER precise NOTIFY changed)
+public:
+    explicit SignalBar(QQuickItem *parent=nullptr);
+    void paint(QPainter *p) override;
+signals:
+    void changed();
+private:
+    qreal progress=0;
+    QColor ink=Qt::white,endInk=Qt::white;
+    QVariantList samples;
+    bool live=false,precise=false;
+};
+
+class ThemeBackdrop : public QQuickPaintedItem {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QString mode MEMBER mode NOTIFY changed)
+    Q_PROPERTY(QColor startColor MEMBER startColor NOTIFY changed)
+    Q_PROPERTY(QColor endColor MEMBER endColor NOTIFY changed)
+    Q_PROPERTY(QColor accent MEMBER accent NOTIFY changed)
+    Q_PROPERTY(qreal angle MEMBER angle NOTIFY changed)
+    Q_PROPERTY(qreal radius MEMBER radius NOTIFY changed)
+public:
+    explicit ThemeBackdrop(QQuickItem *parent=nullptr);
+    void paint(QPainter *p) override;
+signals:
+    void changed();
+private:
+    QString mode;
+    QColor startColor,endColor,accent;
+    qreal angle=145,radius=12;
+};
+
+

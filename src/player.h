@@ -1,0 +1,345 @@
+#pragma once
+#include "audio.h"
+#include "cloud.h"
+#include "discord.h"
+#include "lyrics.h"
+#include "media.h"
+#include "party.h"
+#include "profile.h"
+#include "playlisteditor.h"
+#include <QFutureWatcher>
+#include <QElapsedTimer>
+#include <QCache>
+#include <QNetworkAccessManager>
+#include <QSet>
+
+class SoundCloudLogin;
+
+class Player : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(TrackModel *library READ library CONSTANT)
+    Q_PROPERTY(TrackModel *queue READ queue CONSTANT)
+    Q_PROPERTY(int manualCount READ manualCount NOTIFY queueChanged)
+    Q_PROPERTY(bool canClearQueue READ canClearQueue NOTIFY queueChanged)
+    Q_PROPERTY(Party *room READ room CONSTANT)
+    Q_PROPERTY(PlaylistEditor *editor READ editor CONSTANT)
+    Q_PROPERTY(QVariantMap options READ options NOTIFY optionsChanged)
+    Q_PROPERTY(QVariantMap track READ track NOTIFY trackChanged)
+    Q_PROPERTY(QString currentKey READ currentKey NOTIFY trackChanged)
+    Q_PROPERTY(bool pinCurrent READ pinCurrent NOTIFY pinChanged)
+    Q_PROPERTY(QVariantMap collection READ collection NOTIFY libraryChanged)
+    Q_PROPERTY(QString downloadFolder READ downloadFolder NOTIFY optionsChanged)
+    Q_PROPERTY(qint64 position READ position NOTIFY progress)
+    Q_PROPERTY(qint64 duration READ duration NOTIFY progress)
+    Q_PROPERTY(QVariantList levels READ levels NOTIFY progress)
+    Q_PROPERTY(QVariantList waveform READ waveform NOTIFY waveformChanged)
+    Q_PROPERTY(QString customFont READ customFont NOTIFY customFontChanged)
+    Q_PROPERTY(bool playing READ playing NOTIFY playbackChanged)
+    Q_PROPERTY(bool resolving READ resolving NOTIFY playbackChanged)
+    Q_PROPERTY(QString pendingTrackKey READ pendingTrackKey NOTIFY playbackChanged)
+    Q_PROPERTY(bool scanning READ scanning NOTIFY libraryChanged)
+    Q_PROPERTY(bool fetching READ fetching NOTIFY libraryChanged)
+    Q_PROPERTY(bool fetchFailed READ fetchFailed NOTIFY libraryChanged)
+    Q_PROPERTY(QString failedTrackKey READ failedTrackKey NOTIFY playbackChanged)
+    Q_PROPERTY(bool hasMore READ hasMore NOTIFY libraryChanged)
+    Q_PROPERTY(QVariantList localLists READ localLists NOTIFY listsChanged)
+    Q_PROPERTY(QString source READ source NOTIFY libraryChanged)
+    Q_PROPERTY(int libraryTotal READ libraryTotal NOTIFY libraryChanged)
+    Q_PROPERTY(QString query READ query NOTIFY libraryChanged)
+    Q_PROPERTY(QVariantList artists READ artists NOTIFY libraryChanged)
+    Q_PROPERTY(QVariantMap artist READ artist NOTIFY libraryChanged)
+    Q_PROPERTY(QStringList recentSearches READ recentSearches NOTIFY recentSearchesChanged)
+    Q_PROPERTY(QString listName READ listName NOTIFY libraryChanged)
+    Q_PROPERTY(int order READ order NOTIFY libraryChanged)
+    Q_PROPERTY(bool liked READ liked NOTIFY likesChanged)
+    Q_PROPERTY(QString happStatus READ happStatus NOTIFY proxyStatusChanged)
+    Q_PROPERTY(bool online READ online NOTIFY accountChanged)
+    Q_PROPERTY(QString username READ username NOTIFY accountChanged)
+    Q_PROPERTY(bool signingIn READ signingIn NOTIFY signingInChanged)
+    Q_PROPERTY(QStringList playlists READ playlists NOTIFY listsChanged)
+    Q_PROPERTY(QVariantList cloudLists READ cloudLists NOTIFY listsChanged)
+    Q_PROPERTY(QString listsStatus READ listsStatus NOTIFY listsStatusChanged)
+    Q_PROPERTY(QString playingList READ playingList NOTIFY queueChanged)
+    Q_PROPERTY(QString playingSource READ playingSource NOTIFY queueChanged)
+    Q_PROPERTY(QColor coverColor READ coverColor NOTIFY colorChanged)
+    Q_PROPERTY(bool hasColor READ hasColor NOTIFY colorChanged)
+    Q_PROPERTY(QVariantList lines READ lines NOTIFY lyricsChanged)
+    Q_PROPERTY(QVariantMap lyricsQuery READ lyricsQuery NOTIFY lyricQueryChanged)
+    Q_PROPERTY(QVariantList lyricSources READ lyricSources NOTIFY lyricSourcesChanged)
+    Q_PROPERTY(QString lyricsState READ lyricsState NOTIFY lyricsChanged)
+    Q_PROPERTY(int currentLine READ currentLine NOTIFY lineChanged)
+    Q_PROPERTY(int wordEnd READ wordEnd NOTIFY wordChanged)
+    Q_PROPERTY(bool discordConnected READ discordConnected NOTIFY discordChanged)
+    Q_PROPERTY(QVariantList releases READ releases CONSTANT)
+    Q_PROPERTY(QString version READ version CONSTANT)
+public:
+    explicit Player(const QString &dir,const QString &legacy,QObject *parent=nullptr,QIODevice *pcmOut=nullptr);
+    ~Player() override;
+    using ArtworkCallback=std::function<void(QByteArray)>;
+    void loadArtwork(const QUrl &url,QObject *owner,ArtworkCallback callback);
+    TrackModel *library() { return &visible; }
+    TrackModel *queue() { return &upcoming; }
+    int manualCount() const { return state.manualCount; }
+    bool canClearQueue() const { return upcoming.count() || !state.cycle.isEmpty() || state.allowStation; }
+    Party *room() { return &party; }
+    PlaylistEditor *editor() { return &playlistEditor; }
+    QVariantMap options() const { return state.prefs; }
+    QVariantMap track() const { return state.current.snapshot(); }
+    QString currentKey() const { return state.current.valid() ? state.current.key() : QString(); }
+    bool pinCurrent() const;
+    QVariantMap collection() const;
+    QString downloadFolder() const;
+    qint64 position() const { return audio.loaded() ? audio.position() : state.position; }
+    qint64 duration() const { return audio.duration()>0 ? audio.duration() : state.current.duration; }
+    QVariantList levels() const { return audio.levels(); }
+    QVariantList waveform() const { return peaks; }
+    QString customFont() const { return fontFamily; }
+    bool playing() const { return audio.playing(); }
+    bool resolving() const { return loading; }
+    QString pendingTrackKey() const { return pendingKey; }
+    bool scanning() const { return indexing; }
+    bool fetching() const { return busy || searchDelay.isActive() || artistsPending; }
+    bool fetchFailed() const { return pageFailed; }
+    QString failedTrackKey() const { return failedKey; }
+    Q_INVOKABLE bool isLiked(const QString &key) const { return likedKeys.contains(key); }
+    bool hasMore() const { return (view=="search" && nextOffset>=0) || (view=="artist" && !artistNext.isEmpty()); }
+    QString source() const { return view; }
+    QString query() const { return filter; }
+    int libraryTotal() const {
+        if (view=="local") return int(local.size());
+        if (view=="sc") return int(likes.size());
+        return int(state.lists.value(favorites).size());
+    }
+    QVariantList artists() const { return view=="search" ? matches : QVariantList{}; }
+    QVariantMap artist() const { return artistInfo; }
+    QStringList recentSearches() const { return searches; }
+    QString listName() const { return selected; }
+    int order() const { return sorting; }
+    Q_INVOKABLE void findHapp();
+    QString happStatus() const { return proxyStatus; }
+    bool online() const { return cloud.connected(); }
+    QString username() const { return cloud.username(); }
+    bool signingIn() const { return loginWindow || restoringAccount; }
+    QStringList playlists() const { auto names=state.lists.keys(); names.removeAll(favorites); return names; }
+    QVariantList cloudLists() const { return remoteLists; }
+    QString listsStatus() const { return online() ? listStatus : QString{}; }
+    QString playingList() const { return state.origin.playlist() ? state.origin.key : QString{}; }
+    QString playingSource() const { return state.origin.source; }
+    QVariantList localLists() const;
+    QColor coverColor() const { return accent; }
+    bool hasColor() const { return accent.isValid(); }
+    QVariantList lines() const { return text; }
+    QVariantMap lyricsQuery() const;
+    QVariantList lyricSources() const { return lyrics.sources(); }
+    Q_INVOKABLE void pickLyrics(const QString &source) { lyrics.select(source); }
+    QString lyricsState() const { return lyricState; }
+    int currentLine() const { return line; }
+    int wordEnd() const { return litCharacters; }
+    bool liked() const;
+    bool discordConnected() const { return discord.connected(); }
+    QVariantList releases() const;
+    QString version() const;
+    void start();
+    void save();
+    void addPaths(const QStringList &paths, bool playFirst);
+    Q_INVOKABLE void setOption(const QString &name,const QVariant &value);
+    Q_INVOKABLE void setThemeField(const QString &field,const QVariant &value);
+    Q_INVOKABLE void applyTheme(const QString &id);
+    Q_INVOKABLE void saveTheme(const QString &name);
+    Q_INVOKABLE void deleteTheme(const QString &id);
+    Q_INVOKABLE void importFont(const QUrl &file);
+    Q_INVOKABLE void setSpatial(const QString &name,const QVariant &value);
+    Q_INVOKABLE void preset(const QString &name);
+    Q_INVOKABLE void setBand(int band,double gain);
+    Q_INVOKABLE void fadePreset(int index);
+    Q_INVOKABLE void setFolder(const QUrl &path);
+    Q_INVOKABLE void setDownloads(const QUrl &path);
+    Q_INVOKABLE void addFiles(const QList<QUrl> &paths);
+    Q_INVOKABLE void scan();
+    Q_INVOKABLE void signInSoundCloud();
+    Q_INVOKABLE void signOutSoundCloud();
+    Q_INVOKABLE void selectSource(const QString &name,const QString &list={},bool play=false);
+    Q_INVOKABLE void exitPlaylist();
+    Q_INVOKABLE void search(const QString &term);
+    Q_INVOKABLE void forgetSearch(const QString &term={});
+    Q_INVOKABLE void openArtist(int index);
+    Q_INVOKABLE void trackArtist(int index=-1);
+    Q_INVOKABLE void artistTab(bool popular);
+    Q_INVOKABLE void backFromArtist();
+    Q_INVOKABLE void toggleFollow();
+    Q_INVOKABLE void sortBy(int mode);
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void loadMore();
+    Q_INVOKABLE QVariantMap rowInfo(int index) const;
+    Q_INVOKABLE void moveInList(int from,int to);
+    Q_INVOKABLE void loadPlaylists();
+    Q_INVOKABLE void saveList(const QString &name,const QString &oldName={});
+    Q_INVOKABLE void deleteList(const QString &name);
+    Q_INVOKABLE void addToList(const QString &name,int index);
+    Q_INVOKABLE void removeFromList(int index);
+    Q_INVOKABLE void publishList(const QString &name);
+    Q_INVOKABLE void renameTrack(int index,const QString &title);
+    Q_INVOKABLE void station(int index);
+    Q_INVOKABLE void prepareDownload(const QString &id);
+    Q_INVOKABLE QString fileStem(QString name) const;
+    Q_INVOKABLE void download(const QString &id,const QString &name);
+    Q_INVOKABLE void playRow(int index);
+    Q_INVOKABLE void playFirst();
+    Q_INVOKABLE void enqueue(int index,bool next=false);
+    Q_INVOKABLE void moveQueued(int from,int to);
+    Q_INVOKABLE void removeQueued(int index);
+    Q_INVOKABLE void playQueued(int index);
+    Q_INVOKABLE void clearQueue();
+    Q_INVOKABLE void clearHistory();
+    Q_INVOKABLE void toggle();
+    Q_INVOKABLE void previous();
+    Q_INVOKABLE void next();
+    Q_INVOKABLE void seek(qint64 at);
+    Q_INVOKABLE void toggleLike(int index=-1);
+    Q_INVOKABLE void requestLyrics(bool enabled,bool refresh=false);
+    Q_INVOKABLE void setLyricsQuery(const QString &artist,const QString &title);
+    Q_INVOKABLE void joinRoom(const QString &name,const QString &code);
+    Q_INVOKABLE void suggest(int index);
+    Q_INVOKABLE void reveal(int index);
+    Q_INVOKABLE int locate() const;
+signals:
+    void pinChanged();
+    void stationOpened();
+    void downloadReady(QString extension,QString error);
+    void downloadProgress(qint64 received,qint64 total);
+    void downloadFinished(QString error);
+    void recentSearchesChanged();
+    void waveformChanged();
+    void customFontChanged();
+    void queueChanged();
+    void optionsChanged();
+    void trackChanged();
+    void progress();
+    void playbackChanged();
+    void proxyStatusChanged();
+    void libraryChanged();
+    void listsChanged();
+    void listsStatusChanged();
+    void accountChanged();
+    void signingInChanged();
+    void likesChanged();
+    void colorChanged();
+    void lyricSourcesChanged();
+    void lyricsChanged();
+    void lyricQueryChanged();
+    void lineChanged();
+    void wordChanged();
+    void discordChanged();
+    void notice(QString key);
+    void showPlayer();
+private:
+    void restoreSoundCloud();
+    void finishSoundCloudLogin(const QString &error={});
+    void clearSoundCloud();
+    void prepareSearch(Tracks &tracks) const;
+    void rememberSearch();
+    void saveSearches();
+    void showArtist(QVariantMap profile);
+    void fetchArtistTracks(bool append);
+    void checkFollow();
+    void leaveArtist();
+    void restoreFont();
+    void updateWaveform();
+    void readPeaks(QUrl url,int generation,bool fallback);
+    void refreshPeakUrl(int generation);
+    void reindex(QString request={});
+    void applyFilter();
+    void refreshView(bool play);
+    PlaybackOrigin currentOrigin() const;
+    void appendPlayingPage(const Tracks &page);
+    void playlistChanged(const QString &source,const QString &key,const QString &newKey,const Tracks &rows);
+    void detachPlaylist();
+    void scheduleSave();
+    void effects();
+    void change(Track t,qint64 at=0,bool paused=false,bool remember=true,
+                std::function<void()> commit={},std::function<void()> failed={});
+    void cancelChange();
+    void playFrom(const Tracks &tracks,int index,PlaybackOrigin origin={});
+    void adoptSource(const Tracks &tracks,int index,const PlaybackOrigin &origin);
+    void requestQueued(int index,bool automatic);
+    void consumeQueued(int index);
+    void setTail(Tracks tracks);
+    void previewLoop();
+    void accept(const Track &track,bool remember);
+    void resetPrime();
+    void advance(bool automatic);
+    void prime();
+    void sync();
+    void updateLine(bool newText=false);
+    void updateArt();
+    void updateDiscord();
+    bool likesSynced=false;
+    void restoreLikes();
+    void cacheLikes(bool save=true);
+    Track item(int index) const;
+    Track nextTrack() const;
+    friend class PlaylistEditor;
+    friend class FixtureNetwork;
+    Profile state;
+    int listsSerial=0;
+    PlaylistEditor playlistEditor{this};
+    const QString favorites=QStringLiteral("@favorites");
+    QString listStatus,proxyStatus;
+    PlaybackOrigin pendingOrigin;
+    TrackModel visible,upcoming;
+    Audio audio;
+    Cloud cloud;
+    SoundCloudLogin *loginWindow=nullptr;
+    int loginAttempt=0;
+    bool verifyingAccount=false,restoringAccount=false;
+    Lyrics lyrics;
+    Party party;
+    Discord discord;
+    QNetworkAccessManager artwork;
+    QHash<QUrl,QList<std::pair<QPointer<QObject>,ArtworkCallback>>> artRequests;
+    QCache<QString,QVariantList> waveforms{24};
+    QPointer<QNetworkReply> peakRequest;
+    QVariantList peaks;
+    QString peakKey,fontFamily;
+    int peakSerial=0,fontId=-1;
+    QThreadPool scanner;
+    QTimer saveTimer,checkpoint,searchDelay;
+    Media::Cancel cancellation;
+    Tracks local,likes,results,loopPreview;
+    Track stationSeed;
+    QString downloadId,downloadExtension;
+    int downloadSerial=0;
+    bool downloading=false;
+    QPersistentModelIndex pendingRow;
+    QVariantList remoteLists,text;
+    QVariantList matches;
+    QStringList searches;
+    QVariantMap artistInfo;
+    QUrl artistNext;
+    QUrl prefetchedArtist;
+    int artistSerial=0;
+    bool artistsPending=false,pageFailed=false;
+    QString failedKey;
+    struct ArtistPage { Tracks rows; QUrl next; };
+    QMap<bool,ArtistPage> artistPages;
+    struct {
+        QString view,selected,filter;
+        Tracks rows;
+        int nextOffset=-1,sorting=0;
+        bool pending=false,failed=false;
+    } artistBack;
+    QString view="local",selected,filter,lyricState,primed,pendingKey;
+    QSet<QString> likeWrites,likedKeys;
+    QColor accent;
+    int serial=0,primeSerial=0,viewSerial=0,likeSerial=0;
+    int line=-1,sorting=0;
+    int nextOffset=-1,prefetchedOffset=-1;
+    bool loading=false,indexing=false,busy=false,
+         wantsLyrics=false,logged=false,started=false,wasInRoom=false;
+    double listened=0;
+    qint64 previousPosition=0;
+    QElapsedTimer listenClock;
+    QVector<QPair<qint64,int>> stamps;
+    QList<QPair<qint64,int>> wordTimes;
+    int litCharacters=0;
+};

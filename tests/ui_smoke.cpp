@@ -1,0 +1,588 @@
+#include "qmltypes.h"
+#include "fixture_network.h"
+#include <QApplication>
+#include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQuickWindow>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QFile>
+#include <QImage>
+#include <QFontDatabase>
+#include <QtQml/QQmlExtensionPlugin>
+Q_IMPORT_QML_PLUGIN(SeWerPlugin)
+
+int main(int argc,char **argv) {
+    qputenv("QT_QPA_PLATFORM","offscreen");
+    qputenv("QT_QUICK_BACKEND","software");
+    QApplication app(argc,argv);
+    QQuickStyle::setStyle("Basic");
+    const QDir fonts(":/sewer/assets/fonts");
+    for (const auto &file:fonts.entryList({"*.ttf"})) QFontDatabase::addApplicationFont(fonts.filePath(file));
+    QTemporaryDir tmp;
+    if (!tmp.isValid()) return 2;
+    Profile fixture(tmp.path());
+    // The layout and artwork assertions below use the original 900 x 700 viewport.
+    fixture.prefs["windowPreset"]="legacy";
+    fixture.current.path=tmp.filePath("Song.wav");
+    QImage coverImage(96,96,QImage::Format_RGB32);
+    coverImage.fill(Qt::darkCyan);
+    const auto coverPath=tmp.filePath("cover.png");
+    if (!coverImage.save(coverPath)) return 85;
+    fixture.current.art=QUrl::fromLocalFile(coverPath).toString();
+    fixture.current.title="Song";
+    fixture.current.artist="Test";
+    fixture.current.duration=120000;
+    fixture.prefs["lyricsOnline"]=false;
+    QFile sidecar(tmp.filePath("Song.lrc"));
+    if (!sidecar.open(QIODevice::WriteOnly)) return 11;
+    sidecar.write("[00:00.01]First\n[00:02.30]<00:02.30>Second <00:04.20>word\n[01:32.50]Third");
+    sidecar.close();
+    const auto now=QDateTime::currentMSecsSinceEpoch();
+    for (int i=1;i<=7;++i) {
+        Track entry;
+        entry.title=QString("History %1").arg(i);
+        entry.artist="Artist";
+        entry.id=QString::number(i);
+        fixture.remember(entry,now-(7-i)*86400000LL);
+    }
+    if (!fixture.save()) return 7;
+    if (!Profile::write(tmp.filePath("recent-searches.json"),QJsonDocument::fromVariant(QStringList{"Echo","Waves"}))) return 40;
+    Player player(tmp.path(),{});
+    StudioPlayer::instance=&player;
+    QQmlApplicationEngine engine;
+    int warnings=0;
+    QObject::connect(&engine,&QQmlEngine::warnings,&app,[&](const QList<QQmlError> &errors){
+        warnings+=int(errors.size());
+    });
+    engine.loadFromModule("SeWer","Main");
+    if (engine.rootObjects().isEmpty()) return 3;
+    auto *root=engine.rootObjects().first();
+    player.start();
+    Track t;
+    t.id="45"; t.title="Song"; t.artist="Test"; t.duration=123000;
+    player.library()->append(t);
+    player.queue()->append(t);
+    auto *ui=engine.singletonInstance<QObject *>("SeWer","Ui");
+    if (!ui || !root->findChild<QObject *>("center")) return 4;
+    QTest::qWait(100);
+    auto *shell=qobject_cast<QQuickWindow *>(root);
+    auto bounds=[&](const char *id) {
+        auto *item=root->findChild<QQuickItem *>(id);
+        if (!item || !item->isVisible()) return QRectF{};
+        return item->mapRectToScene(item->boundingRect());
+    };
+    auto frame=[&](const QString &name) {
+        const auto dir=qEnvironmentVariable("SEWER_FRAME_DIR");
+        if (!dir.isEmpty()) shell->grabWindow().save(dir+"/"+name+".png");
+    };
+    auto arrival=[&] { return root->findChild<QObject *>("workspace")->property("arrival").toReal(); };
+    auto separate=[&](bool withRoom=false) {
+        QTest::qWait(60);
+        const auto center=bounds("center"), pane=bounds("playerPane"), side=bounds("sidePanel");
+        const auto room=bounds("roomColumn");
+        const auto controls=bounds("playPause"), cover=bounds("squareCover");
+        const bool ok=center.width()>=340 && center==pane && pane.contains(controls) &&
+            pane.contains(cover) && !cover.intersects(controls) &&
+            side.width()>=180 && side.width()<=420 && !pane.intersects(side) &&
+            (withRoom ? room.width()>=180 && !room.intersects(pane) && !room.intersects(side) : room.isEmpty());
+        if (!ok) qWarning()<<"Window"<<shell->size()<<"center"<<center<<"player"<<pane
+                           <<"controls"<<controls<<"cover"<<cover<<"side"<<side<<"room"<<room;
+        return ok;
+    };
+    player.selectSource("sc");
+    for (int i=0;i<80;++i) {
+        auto row=t;
+        row.id=QString::number(1200+i);
+        row.title=QString(96,'X');
+        if (i==47) row=fixture.current;
+        player.library()->append(row);
+    }
+    if (!separate()) return 45;
+    if (bounds("sidePanel").width()!=252 || bounds("center").width()!=612 ||
+        !bounds("sidePanel").contains(bounds("trackList"))) return 50;
+    shell->resize(740,540);
+    player.setOption("sideWidth",420);
+    if (!separate()) return 46;
+    shell->resize(1260,820);
+    if (!separate()) return 47;
+    player.setOption("sideWidth",252);
+    shell->resize(900,700);
+    auto navigate=[&](QString page) {
+        return QMetaObject::invokeMethod(ui,"navigate",Q_ARG(QString,page));
+    };
+    if (!navigate("library")) return 100;
+    QTest::qWait(100);
+    if (bounds("flyingArtwork").isEmpty()) return 101;
+    auto *landing=root->findChild<QQuickItem *>("coverFlight");
+    auto *workspace=root->findChild<QQuickItem *>("workspace");
+    QTest::qWait(100);
+    if (!workspace->isVisible() || workspace->property("shaderActive").toBool() ||
+        workspace->opacity()>=1) return 104;
+    const auto dest=landing->mapRectToScene(landing->property("end").toRectF());
+    const auto viewport=bounds("libraryGrid");
+    if (!viewport.contains(dest) || qAbs(viewport.center().y()-dest.center().y())>55) {
+        qWarning()<<"Landing outside centre"<<dest<<viewport;
+        return 102;
+    }
+    frame("landing");
+    QTest::qWait(500);
+    auto *libraryGrid=root->findChild<QQuickItem *>("libraryGrid");
+    if (!libraryGrid || !libraryGrid->property("currentItem").value<QQuickItem *>() ||
+        libraryGrid->property("count").toInt()!=80 || libraryGrid->property("cellWidth").toReal()<146) return 82;
+    auto clickCover=[&] {
+        auto *grid=root->findChild<QQuickItem *>("libraryGrid");
+        auto *tile=grid ? grid->property("currentItem").value<QQuickItem *>() : nullptr;
+        auto *button=tile ? tile->findChild<QObject *>("openLibraryTrack") : nullptr;
+        return button && QMetaObject::invokeMethod(button,"clicked") && ui->property("page")=="player";
+    };
+    QPointer<QQuickItem> shared=libraryGrid->property("currentItem").value<QQuickItem *>()->property("artSlot").value<QQuickItem *>()->property("image").value<QQuickItem *>();
+    if (workspace->isVisible()) return 105;
+    frame("landed");
+    if (!shared || qAbs(shared->mapRectToScene(shared->boundingRect()).center().y()-viewport.center().y())>55) {
+        if (shared) qWarning()<<"Final slot"<<shared->mapRectToScene(shared->boundingRect());
+        return 103;
+    }
+    if (!navigate("player")) return 86;
+    QTest::qWait(130);
+    if (!QFile::exists(":/sewer/assets/arrival.frag.qsb") || !(arrival()>0 && arrival()<1)) return 95;
+    frame("hero");
+    const auto airborne=bounds("flyingArtwork");
+    if (airborne.isEmpty() || airborne==bounds("squareCover")) return 87;
+    auto *flight=root->findChild<QQuickItem *>("coverFlight");
+    if (!flight || flight->mapRectToScene(flight->property("end").toRectF())!=bounds("squareCover")) return 91;
+    for (int i=0;i<6;++i) {
+        const auto before=bounds("flyingArtwork");
+        if (!navigate(i%2 ? "player" : "library")) return 111;
+        const auto after=bounds("flyingArtwork");
+        if (after.isEmpty() || (before.center()-after.center()).manhattanLength()>1 ||
+            qAbs(before.width()-after.width())>1) return 112;
+        QTest::qWait(95);
+        if (!shared || shared->parentItem()!=root->findChild<QQuickItem *>("flyingArtwork") ||
+            flight->property("progress").toReal()<=0) return 113;
+    }
+    QTest::qWait(820);
+    if (arrival()!=1 || !bounds("coverFlight").isEmpty() || bounds("squareCover").isEmpty()) return 88;
+    if (!shared || shared->parentItem()!=root->findChild<QQuickItem *>("squareCover")) return 92;
+    ui->setProperty("page",QString("tracks"));
+    QTest::qWait(100);
+    if (!shared || shared->parentItem()!=root->findChild<QQuickItem *>("flyingArtwork")) return 93;
+    QTest::qWait(520);
+    if (!shared || !shared->parentItem() || shared->parentItem()->property("image").value<QQuickItem *>()!=shared) return 94;
+    if (!clickCover() || bounds("coverFlight").isEmpty()) return 89;
+    ui->setProperty("page",QString("tracks"));
+    player.setOption("reduceMotion",true);
+    QTest::qWait(100);
+    if (!bounds("coverFlight").isEmpty() || !clickCover() || !bounds("coverFlight").isEmpty()) return 90;
+    player.setOption("reduceMotion",false);
+    player.selectSource("local");
+    if (!QFile::copy(":/sewer/assets/fonts/inter.ttf",tmp.filePath("custom.ttf"))) return 20;
+    player.importFont(QUrl::fromLocalFile(tmp.filePath("custom.ttf")));
+    if (player.customFont().isEmpty() || player.options()["interfaceFont"]!=player.customFont()) return 21;
+    player.setOption("interfaceFont","Nunito");
+    player.selectSource("search");
+    ui->setProperty("page",QString("tracks"));
+    QTest::qWait(70);
+    auto *recents=root->findChild<QObject *>("recentQueries");
+    if (!recents || recents->property("count").toInt()!=2) return 41;
+    QTest::qWait(550);
+    frame("search-idle");
+    const auto idleField=bounds("query");
+    player.forgetSearch("echo");
+    QTest::qWait(35);
+    if (recents->property("count").toInt()!=1) return 42;
+    player.forgetSearch();
+    FixtureNetwork::attach(player);
+    auto findVisible=[&](auto &self,QQuickItem *parent,const QString &name)->QQuickItem * {
+        if (!parent->isVisible()) return nullptr;
+        if (parent->objectName()==name) return parent;
+        for (auto *child : parent->childItems())
+            if (auto *found=self(self,child,name)) return found;
+        return nullptr;
+    };
+    auto locateItem=[&](const QString &name) {return findVisible(findVisible,shell->contentItem(),name);};
+    auto clickItem=[&](const QString &name) {
+        auto *item=locateItem(name);
+        if (!item) { qWarning()<<"Not visible"<<name; return false; }
+        const auto point=item->mapToScene(item->boundingRect().center()).toPoint();
+        if (!shell->contentItem()->boundingRect().contains(point)) { qWarning()<<name<<point; return false; }
+        QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,point);
+        QTest::qWait(100);
+        return true;
+    };
+    player.search("Band");
+    player.refresh();
+    QTest::qWait(150);
+    if (!locateItem("bestResult") || !locateItem("artistCard0") || !locateItem("resultRow")) return 71;
+    QTest::qWait(420);
+    frame("search-results");
+    const auto resultField=bounds("query");
+    if (resultField.width()<=idleField.width() || resultField.y()>=idleField.y()) return 114;
+    player.setDownloads(QUrl::fromLocalFile(tmp.path()));
+    if (!QMetaObject::invokeMethod(ui,"rowMenu",Q_ARG(int,0),Q_ARG(double,120.),Q_ARG(double,100.))) return 78;
+    QTest::qWait(50);
+    if (!clickItem("downloadOriginal")) return 79;
+    auto *name=locateItem("downloadName");
+    if (!name || !name->property("text").toString().contains("Hello")) return 80;
+    name->setProperty("text","Test: file");
+    if (!clickItem("saveDownload") || locateItem("downloadName") || !QFile::exists(tmp.filePath("Test_ file.flac"))) return 81;
+    if (!clickItem("bestLike") || !player.isLiked("sc:7") || player.resolving()) return 72;
+    if (!clickItem("artistCard0") || player.source()!="artist" || !locateItem("artistPlay")) return 73;
+    if (!clickItem("tracksTab") || player.artist().value("popular").toBool()) return 74;
+    if (!clickItem("popularTab") || !player.artist().value("popular").toBool()) return 75;
+    if (!clickItem("artistBack") || player.source()!="search" || !locateItem("bestResult")) return 76;
+    player.search("nobody");
+    player.refresh();
+    QTest::qWait(100);
+    if (locateItem("bestResult") || !locateItem("artistCard0")) return 77;
+    FixtureNetwork::detach(player);
+    player.selectSource("history");
+    ui->setProperty("page",QString("tracks"));
+    QTest::qWait(150);
+    auto *strip=root->findChild<QObject *>("historyStrip");
+    if (!strip || !bounds("query").isEmpty()) return 8;
+    const auto historyTop=bounds("historyStrip").top();
+    const auto progress=strip->property("arrival").toReal();
+    if (qAbs(historyTop-bounds("trackList").top())>1 || !(progress>0 && progress<1)) {
+        qWarning()<<"History header"<<historyTop<<bounds("trackList")<<progress;
+        return 109;
+    }
+    frame("recent-entry");
+    QTest::qWait(500);
+    if (qAbs(bounds("historyStrip").top()-bounds("trackList").top())>1) return 110;
+    frame("recent-open");
+    strip->setProperty("selectedKey","sc:4");
+    if (strip->property("selected").toInt()!=3) return 9;
+    player.search("History 6");
+    QTest::qWait(60);
+    if (player.library()->count()!=1) return 10;
+    player.search("");
+    player.enqueue(1);
+    player.enqueue(3,true);
+    player.setOption("language","EN");
+    QTest::qWait(70);
+    player.setOption("language","RU");
+    player.selectSource("local");
+    player.library()->append(t);
+    player.saveList("Smoke");
+    player.addToList("Smoke",0);
+    player.addToList("Smoke",-1);
+    player.selectSource("list","Smoke");
+    player.moveInList(0,1);
+    QTest::qWait(65);
+    if (player.library()->tracks().first().title!="Song" || !player.rowInfo(0).value("local").toBool()) return 19;
+    player.enqueue(-1);
+    player.enqueue(-1,true);
+    ui->setProperty("page",QString("playlists"));
+    QTest::qWait(100);
+    auto *grid=root->findChild<QQuickItem *>("playlistGrid");
+    auto *filter=root->findChild<QQuickItem *>("filterPlaylists");
+    if (!grid || filter || grid->property("count").toInt()!=1) return 54;
+    const auto cell=grid->property("cellWidth").toInt();
+    if (cell!=int(grid->width())/qMax(1,int(grid->width()/146))) return 55;
+    QTest::qWait(450);
+    auto *tile=grid->property("currentItem").value<QQuickItem *>();
+    if (!tile) return 57;
+    auto *browse=tile->findChild<QQuickItem *>("browsePlaylist0");
+    auto *cover=tile->findChild<QQuickItem *>("playPlaylist0");
+    if (!browse || !cover || cover->width()<130 || cover->height()!=cover->width() ||
+        browse->mapRectToScene(browse->boundingRect()).intersects(cover->mapRectToScene(cover->boundingRect()))) return 58;
+    const auto queueBefore=player.queue()->tracks();
+    player.selectSource("local");
+    if (!QMetaObject::invokeMethod(browse,"clicked")) return 59;
+    QTest::qWait(80);
+    if (ui->property("page")!="tracks" || player.listName()!="Smoke" || player.source()!="list" ||
+        player.queue()->tracks()!=queueBefore || player.resolving() || bounds("editCurrentList").isEmpty() ||
+        bounds("playCollection").isEmpty()) return 60;
+    for (auto page : {"tracks","playlists","settings","player"}) {
+        ui->setProperty("page",QString(page));
+        if (QString(page)=="settings" && !qEnvironmentVariableIsEmpty("SEWER_FRAME_DIR"))
+            QTest::qWait(3100); // Let the queue notification clear before rendering the settings pages.
+        if (QString(page)=="settings") for (auto sec : {"system","playback","library","lyrics","appearance","discord","about"}) {
+            ui->setProperty("section",QString(sec));
+            QTest::qWait(45);
+            if (!qEnvironmentVariableIsEmpty("SEWER_FRAME_DIR")) {
+                QTest::qWait(410);
+                frame("settings-"+QString(sec));
+            }
+            if (QString(sec)=="library") {
+                auto *button=root->findChild<QObject *>("soundCloudSignIn");
+                const int windows=app.allWindows().size();
+                QSignalSpy notices(&player,&Player::notice);
+                if (!button || !QMetaObject::invokeMethod(button,"clicked")) return 69;
+                QTest::qWait(35);
+                if (player.online() || player.signingIn() || app.allWindows().size()!=windows ||
+                    notices.size()!=1 || notices.first().value(0)!="webview_failed") return 70;
+                if (!qEnvironmentVariableIsEmpty("SEWER_FRAME_DIR")) QTest::qWait(3100);
+            }
+            if (QString(sec)=="lyrics") {
+                player.setOption("lyricsOnline",true);
+                auto *sources=root->findChild<QObject *>("lyricsSources");
+                if (!sources || !QMetaObject::invokeMethod(sources,"chosen",Q_ARG(int,1)) ||
+                    player.options().value("lyricsSources").toStringList()!=QStringList({"genius","lrclib"})) return 78;
+                player.setOption("lyricsOnline",false);
+                auto *follow=root->findChild<QObject *>("lyricsFollow");
+                if (!follow || !QMetaObject::invokeMethod(follow,"clicked") ||
+                    player.options().value("lyricsFollow").toBool()) return 12;
+                QMetaObject::invokeMethod(follow,"clicked");
+                if (!player.options().value("lyricsFollow").toBool()) return 13;
+            }
+            if (QString(sec)=="appearance") {
+                auto *tabs=root->findChild<QObject *>("appearanceTabs");
+                auto *marker=locateItem("settingsHighlight");
+                auto *caption=locateItem("settingsTitle");
+                auto *choice=tabs ? tabs->findChild<QQuickItem *>("choiceHighlight") : nullptr;
+                if (!marker || !caption || !choice || choice->width()<=0) return 123;
+                if (!QTest::qWaitFor([&]{return marker->property("progress").toReal()==1 &&
+                        caption->opacity()==1;},800)) return 124;
+                const auto initialY=marker->y(),initialHeight=marker->height();
+                ui->setProperty("section","library");
+                if (!QTest::qWaitFor([&]{return marker->height()>initialHeight+2 &&
+                        marker->y()<initialY && caption->opacity()<1;},300)) return 125;
+                frame("settings-slide");
+                ui->setProperty("section","appearance");
+                if (!QTest::qWaitFor([&]{return marker->y()==initialY && marker->height()==initialHeight &&
+                        caption->opacity()==1 && caption->property("title")==QString::fromUtf8("Оформление");},800)) return 126;
+                tabs=root->findChild<QObject *>("appearanceTabs");
+                choice=tabs ? tabs->findChild<QQuickItem *>("choiceHighlight") : nullptr;
+                if (!choice) return 127;
+                const auto startX=choice->x(),startWidth=choice->width();
+                for (int tab : {1,2,0}) {
+                    if (!tabs || !QMetaObject::invokeMethod(tabs,"chosen",Q_ARG(int,tab))) return 83;
+                    QTest::qWait(30);
+                    if (tab==1 && !QTest::qWaitFor([&]{return choice->x()>startX && choice->width()>startWidth;},250)) return 128;
+                    if (ui->property("appearanceTab").toInt()!=tab || !!locateItem("saveTheme")!=(tab==0)) return 84;
+                }
+                // Simulate the color behind the window. Native DWM blur is unavailable offscreen.
+                const auto originalColor=shell->color();
+                shell->setColor(QColor("#47415f"));
+                player.applyTheme("hyperglass");
+                QTest::qWait(400);
+                auto *material=locateItem("material");
+                if (!material || material->property("color").value<QColor>().alphaF()>=0.4) return 119;
+                frame("settings-hyperglass");
+                player.setOption("hyperglassFrost",60);
+                player.setOption("hyperglassTint",70);
+                QTest::qWait(60);
+                if (material->property("color").value<QColor>().alphaF()>=0.2) return 120;
+                frame("settings-frost");
+                player.applyTheme("acrylic");
+                shell->setProperty("materialId",3);
+                player.setOption("acrylicTransparency",60);
+                QTest::qWait(80);
+                if (material->property("color").value<QColor>().alphaF()>=0.2) return 121;
+                frame("settings-acrylic");
+                shell->setColor(originalColor);
+                shell->setProperty("materialId",1);
+                player.applyTheme("default");
+                if (material->property("color").value<QColor>().alphaF()<0.6) return 122;
+                player.setThemeField("bgMode","gradient");
+                player.setThemeField("accentGrad",true);
+                player.setOption("coverTintMode","color");
+                QTest::qWait(40);
+                auto *save=root->findChild<QObject *>("saveTheme");
+                if (!save || !QMetaObject::invokeMethod(save,"clicked") ||
+                    player.options().value("userThemes").toList().size()!=1) return 22;
+                player.applyTheme("cover");
+                QTest::qWait(40);
+            }
+            if (QString(sec)=="about") {
+                shell->resize(740,540);
+                player.setOption("interfaceFontSize",110);
+                player.setOption("reduceMotion",true);
+                QTest::qWait(80);
+                if (!clickItem("settings-playback") || ui->property("section")!="playback") return 114;
+                if (bounds("settingsHighlight")!=bounds("settings-playback") ||
+                    !bounds("settingsOldTitle").isEmpty()) return 129;
+                frame("settings-small");
+                auto *search=locateItem("settingsSearch");
+                if (!search || !QMetaObject::invokeMethod(ui,"showSearch") || !search->hasActiveFocus()) return 115;
+                search->setProperty("text","TTF");
+                QTest::qWait(60);
+                if (!clickItem("result-type") || ui->property("section")!="appearance" ||
+                    ui->property("appearanceTab")!=1 || !search->property("text").toString().isEmpty()) return 116;
+                auto *scroll=locateItem("settingsScroll");
+                if (!scroll || scroll->property("contentY").toReal()<=0 ||
+                    !bounds("settingsScroll").intersects(bounds("type"))) return 117;
+                frame("settings-fonts");
+                player.setOption("language","EN");
+                search->setProperty("text",QString::fromUtf8("прокси"));
+                QTest::qWait(50);
+                if (!clickItem("result-connection") || !bounds("settingsScroll").intersects(bounds("connection"))) return 118;
+                frame("settings-connection");
+                player.setOption("language","RU");
+                player.setOption("interfaceFontSize",100);
+                player.setOption("reduceMotion",false);
+                shell->resize(900,700);
+                QTest::qWait(120);
+            }
+        }
+        QTest::qWait(60);
+    }
+    if (!QTest::qWaitFor([&]{ return arrival()>0 && arrival()<1; }, 400)) {
+        qWarning() << "Missing player transition" << arrival() << ui->property("reduced") << ui->property("page");
+        return 96;
+    }
+    frame("settings");
+    QTest::qWait(700);
+    frame("open");
+    auto action=[&](const char *id) {
+        auto *button=root->findChild<QObject *>(id);
+        if (!button || !QMetaObject::invokeMethod(button,"clicked")) { qWarning()<<"missing"<<id; return false; }
+        QTest::qWait(40);
+        return true;
+    };
+    auto *dockItem=root->findChild<QQuickItem *>("foldSidebar");
+    if (!dockItem || !action("togglePanels")) return 55;
+    QTest::qWait(125);
+    frame("fold");
+    const auto mid=dockItem->property("reveal").toReal();
+    auto *star=dockItem->findChild<QQuickItem *>("foldStar");
+    if (!star || !star->isVisible() || star->opacity()<=0) return 54;
+    if (!(mid>0 && mid<1 && bounds("center").width()>612 && bounds("center").width()<876)) {
+        qWarning()<<"Missing dock animation"<<mid<<bounds("center"); return 56;
+    }
+    if (!action("togglePanels")) return 57;
+    QTest::qWait(650);
+    if (!separate()) return 58;
+    const auto openCover=bounds("squareCover");
+    if (bounds("upperCaption").isEmpty() || !bounds("lowerCaption").isEmpty()) return 97;
+    if (!action("togglePanels")) return 59;
+    QTest::qWait(530);
+    frame("closed");
+    if (!bounds("upperCaption").isEmpty() || bounds("lowerCaption").isEmpty() ||
+        bounds("squareCover").center().y()>=openCover.center().y()) return 98;
+    if (!bounds("sidePanel").isEmpty() || bounds("center").width()!=876) return 60;
+    player.setOption("reduceMotion",true);
+    if (!action("togglePanels") || !separate() || !action("togglePanels") || dockItem->isVisible()) return 61;
+    if (!action("togglePanels") || !separate()) return 62;
+    player.setOption("reduceMotion",false);
+    auto *ed=player.editor();
+    ed->begin(false,"Smoke");
+    QTest::qWait(90);
+    auto *popup=root->findChild<QObject *>("listEditor");
+    if (!popup || !popup->property("visible").toBool() || ed->rows()->count()!=2) return 63;
+    ed->move(0,1);
+    if (!QMetaObject::invokeMethod(popup,"exitEditor") || popup->property("guard")!="discard") return 64;
+    ed->discard();
+    QTest::qWait(50);
+    if (popup->property("visible").toBool()) return 65;
+    if (!action("toggleParty") || !ui->property("roomOpen").toBool()) return 23;
+    if (!separate(true)) return 48;
+    shell->resize(740,540);
+    if (!separate(true)) return 51;
+    shell->resize(900,700);
+    if (!action("togglePanels") || ui->property("hasPanels").toBool()) return 24;
+    if (!action("togglePanels") || !ui->property("roomOpen").toBool() ||
+        ui->property("panelName").toString()!="tracks") return 25;
+    QTest::qWait(640);
+    if (!action("toggleParty") || ui->property("roomOpen").toBool()) return 26;
+    auto dock=[&](QString side) {
+        const auto ok=QMetaObject::invokeMethod(ui,"dock",Q_ARG(QString,side));
+        QTest::qWait(45);
+        return ok;
+    };
+    if (!dock("bottom") || !root->findChild<QObject *>("bottomStrip")) return 27;
+    if (bounds("bottomStrip").intersects(bounds("playerPane")) || !bounds("sidePanel").isEmpty()) return 52;
+    if (!action("toggleEffects") || ui->property("stripVisible").toBool()) return 28;
+    if (!action("toggleEffects") || !ui->property("stripVisible").toBool()) return 29;
+    if (!dock("left") || player.options()["playerLibrarySide"]!="left") return 30;
+    if (!separate() || bounds("sidePanel").right()>bounds("playerPane").left()) return 49;
+    auto pullDock=[&](int dx, const QString &expected) {
+        const auto start=bounds("libraryGrip").center().toPoint();
+        const auto end=start+QPoint(dx,0);
+        QTest::mousePress(shell,Qt::LeftButton,Qt::NoModifier,start);
+        QTest::mouseMove(shell,start+QPoint(dx/5,0),20);
+        QTest::mouseMove(shell,end,20);
+        QTest::qWait(90);
+        const auto x=bounds("sidePanel").center().x();
+        frame("drag"+QString::number(dx));
+        QTest::mouseRelease(shell,Qt::LeftButton,Qt::NoModifier,end);
+        QTest::qWait(410);
+        if (x<=138 || x>=762 || player.options()["playerLibrarySide"]!=expected || !separate()) {
+            qWarning()<<"Drag failed"<<dx<<start<<x<<player.options()["playerLibrarySide"];
+            return false;
+        }
+        return true;
+    };
+    if (!pullDock(110,"left") || !pullDock(330,"right") || !pullDock(-330,"left")) return 99;
+    player.setOption("fxPlacement","window");
+    player.setOption("lyricsPlacement","window");
+    player.setOption("partyPlacement","window");
+    if (!action("toggleEffects") || !action("toggleLyrics")) return 31;
+    auto *left=root->findChild<QQuickWindow *>("attachedPanel-left");
+    auto *right=root->findChild<QQuickWindow *>("attachedPanel-right");
+    if (!left || !right || !left->isVisible() || !right->isVisible() || player.lines().size()!=3) return 32;
+    if (!action("toggleParty") || ui->property("leftWindow")!="party" || ui->property("rightWindow")!="lyrics") return 33;
+    if (!action("togglePanels") || left->isVisible() || right->isVisible()) return 34;
+    if (!action("togglePanels") || !left->isVisible() || !right->isVisible()) return 35;
+    if (!action("toggleLyrics") || !action("toggleParty")) return 36;
+    if (left->isVisible() || right->isVisible()) return 37;
+    for (auto key : {"fxPlacement","lyricsPlacement","partyPlacement"}) player.setOption(key,"sidebar");
+    player.setOption("progressBarStyle","live");
+    QTest::qWait(50);
+    auto *signalBar=root->findChild<QObject *>("waveProgress");
+    if (!signalBar || !signalBar->property("visible").toBool()) return 38;
+    player.setOption("progressBarStyle","waveform");
+    if (signalBar->property("visible").toBool()) return 39;
+    player.setOption("progressBarStyle","classic");
+    for (auto panel : {"queue","effects","lyrics","tracks",""}) {
+        ui->setProperty("panelName",QString(panel));
+        QTest::qWait(50);
+        if (QString(panel)=="queue") {
+            player.moveQueued(0,1);
+            player.removeQueued(0);
+            QTest::qWait(60);
+        }
+        if (QString(panel)=="lyrics") {
+            if (player.lines().size()!=3) return 14;
+            player.setOption("lyricsEffect","lift");
+            player.seek(3100);
+            QTest::qWait(55);
+            if (player.currentLine()!=1) return 15;
+            if (player.wordEnd()!=7) return 43;
+            player.seek(4200);
+            QTest::qWait(40);
+            if (player.wordEnd()!=11) return 44;
+            const auto bar=bounds("lyricsGrip").center().toPoint();
+            const auto before=bounds("lyricLines");
+            if (before.isEmpty() || !bounds("lyricsMenu").isEmpty()) return 106;
+            QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,bar);
+            QTest::qWait(320);
+            if (bounds("lyricsMenu").isEmpty() || bounds("lyricLines")!=before) return 107;
+            frame("lyrics-menu");
+            QTest::mousePress(shell,Qt::LeftButton,Qt::NoModifier,bar);
+            QTest::mouseMove(shell,bar+QPoint(40,0),20);
+            QTest::mouseMove(shell,bar+QPoint(340,0),20);
+            QTest::mouseRelease(shell,Qt::LeftButton,Qt::NoModifier,bar+QPoint(340,0));
+            QTest::qWait(550);
+            if (!bounds("lyricsMenu").isEmpty() || player.options()["playerLibrarySide"]!="right") return 108;
+            frame("lyrics-hidden");
+            QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,bounds("lyricsGrip").center().toPoint());
+            QTest::qWait(300);
+            auto *edit=root->findChild<QObject *>("editLyrics");
+            if (!edit || !QMetaObject::invokeMethod(edit,"clicked")) return 16;
+            QTest::qWait(60);
+            player.setLyricsQuery("artist","new title");
+            if (player.lyricsQuery().value("title")!="new title") return 17;
+            player.setLyricsQuery({},{});
+            if (player.lines().size()!=3) return 18;
+            ui->setProperty("fullText",true);
+            QTest::qWait(45);
+            ui->setProperty("fullText",false);
+            QTest::qWait(45);
+        }
+    }
+    player.setOption("language","EN");
+    player.setOption("playerLayout","v1");
+    ui->setProperty("panelName",QString("tracks"));
+    QTest::qWait(80);
+    if (!root->findChild<QObject *>("playerPane")) return 5;
+    if (!separate()) return 53;
+    qInfo() << "UI paths completed. QML warnings" << warnings;
+    return warnings ? 6 : 0;
+}
+

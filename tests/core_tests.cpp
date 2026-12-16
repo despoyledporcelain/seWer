@@ -1,0 +1,1149 @@
+#include <QTest>
+#include <QSignalSpy>
+#include <QBuffer>
+#include <QNetworkDiskCache>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QScopeGuard>
+#include <QTemporaryDir>
+#include <QDataStream>
+#include <QDir>
+#include <cmath>
+#include "media.h"
+#include "effects.h"
+#include "audio.h"
+#include "profile.h"
+#include "lyrics.h"
+#include "party.h"
+#include "cloud.h"
+#include "player.h"
+#include "waveform.h"
+#include "fixture_network.h"
+#include "searchtext.h"
+
+static QString createWave(const QString &dir, int seconds = 2, int rate = 44100) {
+    auto path = dir + "/Исполнитель - Музыка.wav";
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return {};
+    QDataStream out(&file);
+    out.setByteOrder(QDataStream::LittleEndian);
+    quint32 length = seconds * rate * 2;
+    out.writeRawData("RIFF",4);
+    out << quint32(length+36);
+    out.writeRawData("WAVEfmt ",8);
+    out << quint32(16) << quint16(1) << quint16(1) << quint32(rate) << quint32(rate*2)
+        << quint16(2) << quint16(16);
+    out.writeRawData("data",4);
+    out << length;
+    for (int i=0; i<seconds*rate; ++i) out << qint16(16800*std::sin(i*440*6.283185307/rate));
+    return path;
+}
+
+class CoreTests : public QObject {
+    Q_OBJECT
+private slots:
+    void themeMigration() {
+        QTemporaryDir tmp;
+        const auto original=tmp.filePath("legacy"),dir=tmp.filePath("qt");
+        QVariantMap theme{{"bgMode","gradient"},{"bgAngle",800},{"accent","#abc"},
+            {"radius",45},{"bgColor2","bad color"}};
+        QVariantMap user{{"id","first"},{"name","My theme"},{"v",theme}};
+        QVariantMap data{{"theme",theme},{"fxPlacement","window"},{"lyricsPlacement","player"},
+            {"partyPlacement","window"},{"progressBarStyle","live"},{"userThemes",QVariantList{user,user}}};
+        QVERIFY(Profile::write(original+"/settings.json",QJsonDocument::fromVariant(data)));
+        Player player(dir,original);
+        auto prefs=player.options();
+        QCOMPARE(prefs["fxPlacement"],"window");
+        QCOMPARE(prefs["partyPlacement"],"window");
+        QCOMPARE(prefs["lyricsPlacement"],"player");
+        QCOMPARE(prefs["theme"].toMap()["bgAngle"],360);
+        QCOMPARE(prefs["theme"].toMap()["radius"],28);
+        QCOMPARE(prefs["theme"].toMap()["accent"],"#aabbcc");
+        QCOMPARE(prefs["theme"].toMap()["bgColor2"],"#1b1030");
+        auto users=prefs["userThemes"].toList();
+        QCOMPARE(users.size(),2);
+        QVERIFY(users.first().toMap()["id"]!=users.last().toMap()["id"]);
+        player.applyTheme("mica");
+        QCOMPARE(player.options()["windowEffect"],"mica");
+        player.applyTheme("first");
+        QCOMPARE(player.options()["theme"].toMap()["bgMode"],"gradient");
+        player.setThemeField("accent2","#bbff99");
+        player.saveTheme("Mint");
+        player.deleteTheme("first");
+        player.save();
+        Profile saved(dir);
+        QCOMPARE(saved.prefs["userThemes"].toList().size(),2);
+        QCOMPARE(saved.prefs["theme"].toMap()["accent2"],"#bbff99");
+        QCOMPARE(saved.prefs["progressBarStyle"],"live");
+    }
+
+    void soundCloudWaveform() {
+        QVERIFY(Waveform::validUrl(QUrl("https://wave.sndcdn.com/f.json")));
+        QVERIFY(!Waveform::validUrl(QUrl("https://evil.invalid/f.png")));
+        QVERIFY(!Waveform::validUrl(QUrl("file:///C:/test.png")));
+        auto waveform=Waveform::decode(R"({"height":100,"samples":[0,25,50,100]})",false);
+        QCOMPARE(waveform.size(),4);
+        QCOMPARE(waveform.first().toDouble(),0.);
+        QCOMPARE(waveform.last().toDouble(),1.);
+        QVERIFY(waveform.at(1).toDouble()<waveform.at(2).toDouble());
+        QVERIFY(Waveform::decode(R"({"height":0,"samples":[20,50]})",false).isEmpty());
+        QVERIFY(Waveform::decode(QByteArray(1024*1024+1,'X'),true).isEmpty());
+        QImage mask(512,32,QImage::Format_ARGB32);
+        mask.fill(Qt::transparent);
+        for (int i=0;i<512;++i)
+            for (int y=0;y<1+i/17;++y) mask.setPixelColor(i,y,Qt::white);
+        QBuffer png;
+        QVERIFY(png.open(QIODevice::WriteOnly));
+        QVERIFY(mask.save(&png,"PNG"));
+        auto imageWave=Waveform::decode(png.data(),true);
+        QCOMPARE(imageWave.size(),144);
+        QVERIFY(imageWave.first().toDouble()<imageWave.last().toDouble());
+        Processor processor;
+        processor.configure(Effects{});
+        std::array<float,1920> data{};
+        for (int i=0;i<960;++i) data[2*i]=data[2*i+1]=std::sin(i*.1);
+        processor.process(data);
+        auto levels=processor.levels();
+        QCOMPARE(levels.size(),5);
+        for (float v : levels) QVERIFY(v>0 && v<=1);
+    }
+
+    void repeatPreview() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Track a,b;
+        a.path=createWave(tmp.path(),2);
+        b.path=tmp.filePath("last.wav");
+        QVERIFY(QFile::copy(a.path,b.path));
+        a.duration=b.duration=2000;
+        Player player(tmp.path(),{},nullptr,&output);
+        player.setOption("repeat",1);
+        player.setOption("crossfade",.5);
+        player.library()->replace({a,b});
+        player.playRow(1);
+        QTRY_COMPARE(player.currentKey(),b.key());
+        QTRY_VERIFY(player.position()>100);
+        QCOMPARE(player.queue()->count(),0);
+        player.setOption("repeat",0);
+        player.save();
+        QVERIFY(Profile(tmp.path()).queue.isEmpty());
+        player.next();
+        QVERIFY(!player.resolving());
+        player.setOption("repeat",1);
+        QTRY_COMPARE_WITH_TIMEOUT(player.currentKey(),a.key(),3500);
+        QCOMPARE(player.queue()->count(),1);
+        QCOMPARE(player.queue()->tracks().first(),b);
+    }
+
+    void playlistsAndFavorites() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        Track a,b;
+        a.path=tmp.filePath("first.wav");
+        b.path=tmp.filePath("second.wav");
+        a.title="One"; b.title="Two";
+        a.duration=45000; b.duration=65000;
+        a.art=QUrl::fromLocalFile(tmp.filePath("cover.jpg")).toString();
+        player.library()->replace({a,b});
+        player.toggleLike(0);
+        QVERIFY(!QFile::exists(tmp.filePath("sc_likes.json")));
+        QVERIFY(player.rowInfo(0).value("liked").toBool());
+        player.saveList("Songs");
+        player.addToList("Songs",0);
+        player.addToList("Songs",1);
+        player.addToList("Songs",1);
+        auto summary=player.localLists().first().toMap();
+        QCOMPARE(summary.value("duration").toString(),"1:50");
+        QCOMPARE(summary.value("count").toInt(),2);
+        QCOMPARE(summary.value("cover").toString(),a.art);
+        QVERIFY(!summary.value("cloudOnly").toBool());
+        player.selectSource("list","Songs");
+        player.moveInList(1,0);
+        QCOMPARE(player.library()->tracks().first(),b);
+        player.search("Two");
+        player.moveInList(0,1);
+        QCOMPARE(player.library()->count(),1);
+        player.search("");
+        QCOMPARE(player.library()->tracks().first(),b);
+        player.saveList("Renamed","Songs");
+        player.save();
+        Player reopened(tmp.path(),{});
+        reopened.selectSource("list","Renamed");
+        QCOMPARE(reopened.library()->tracks().first(),b);
+        reopened.selectSource("favorites");
+        QCOMPARE(reopened.library()->tracks().first(),a);
+    }
+
+    void soundCloudProxyTunnel() {
+        QTcpServer proxy;
+        QVERIFY(proxy.listen(QHostAddress::LocalHost,0));
+        Media::setCloudProxyPort(proxy.serverPort());
+        const auto restore=qScopeGuard([] { Media::setCloudProxyPort(0); });
+        Mixer mixer;
+        mixer.stage(QUrl("https://playback.media-streaming.soundcloud.cloud/test/playlist.m3u8"),0,10000);
+        QTRY_VERIFY_WITH_TIMEOUT(proxy.hasPendingConnections() || mixer.stageFailed(),3000);
+        auto *socket=proxy.nextPendingConnection();
+        QVERIFY2(socket,"FFmpeg did not reach the local HTTP proxy");
+        QTRY_VERIFY(socket->canReadLine());
+        const auto request=socket->readLine();
+        socket->write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n");
+        socket->disconnectFromHost();
+        QVERIFY(request.startsWith("CONNECT playback.media-streaming.soundcloud.cloud:443 "));
+        QTRY_VERIFY(mixer.stageFailed());
+    }
+
+    void libraryCache() {
+        QTemporaryDir tmp;
+        {
+            Player player(tmp.path(),{});
+            FixtureNetwork::attach(player);
+            player.selectSource("sc");
+            QTRY_VERIFY(!player.fetching());
+            QCOMPARE(player.library()->count(),1);
+        }
+        {
+            Player player(tmp.path(),{});
+            auto *net=FixtureNetwork::attach(player);
+            net->delay=true;
+            player.selectSource("sc");
+            QVERIFY(player.fetching());
+            QCOMPARE(player.library()->count(),1);
+            QCOMPARE(player.library()->tracks().first().id,"987");
+            QCOMPARE(player.library()->tracks().first().art,"https://i1.sndcdn.com/test-t500x500.jpg");
+        }
+        auto path=tmp.filePath("sc_likes.json");
+        auto data=Profile::read(path).toVariant().toMap();
+        data["account"]="92";
+        QVERIFY(Profile::write(path,QJsonDocument::fromVariant(data)));
+        Player other(tmp.path(),{});
+        FixtureNetwork::attach(other)->delay=true;
+        other.selectSource("sc");
+        QCOMPARE(other.library()->count(),0);
+    }
+
+    void artworkCache() {
+        QTemporaryDir tmp;
+        QUrl url("https://i1.sndcdn.com/test-t500x500.jpg");
+        {
+            QNetworkDiskCache disk;
+            disk.setCacheDirectory(tmp.filePath("artwork"));
+            QNetworkCacheMetaData meta;
+            meta.setUrl(url);
+            meta.setExpirationDate(QDateTime::currentDateTimeUtc().addDays(1));
+            meta.setRawHeaders({{"Content-Type","image/jpeg"},{"Content-Length","5"}});
+            auto *device=disk.prepare(meta);
+            QVERIFY(device);
+            device->write("bytes");
+            disk.insert(device);
+        }
+        Player player(tmp.path(),{});
+        int hits=0;
+        auto check=[&](QByteArray data){ QCOMPARE(data,"bytes"); ++hits; };
+        player.loadArtwork(url,this,check);
+        player.loadArtwork(url,this,check);
+        QTRY_COMPARE_WITH_TIMEOUT(hits,2,1000);
+    }
+
+    void streamFallback() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        auto track=Track::fromCloud({{"id",4},{"title","Echo"}});
+        track.streamEndpoints={QUrl("https://api-v2.soundcloud.com/stream/a"),QUrl("https://api-v2.soundcloud.com/stream/b")};
+        QList<bool> fallback;
+        QUrl played;
+        cloud.resolve(track,[&](QUrl url,QString error) {
+            QVERIFY(error.isEmpty());
+            played=url;
+        },[&](QUrl url,bool more,std::function<void(bool)> ready) {
+            fallback.append(more);
+            ready(url.path()=="/b");
+        });
+        QTRY_COMPARE(played.path(),"/b");
+        QCOMPARE(fallback,QList<bool>({true,false}));
+        QCOMPARE(net->requests.size(),2);
+        played.clear();
+        cloud.resolve(track,[&](QUrl url,QString error) {
+            QVERIFY(error.isEmpty());
+            played=url;
+        },[](QUrl,bool,std::function<void(bool)> ready){ready(true);});
+        QCOMPARE(played.path(),"/b");
+        QCOMPARE(net->requests.size(),2);
+        net->stallFirst=true;
+        played.clear();
+        cloud.resolve(track,[&](QUrl url,QString error) {
+            QVERIFY(error.isEmpty());
+            played=url;
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(played.path(),"/b",6500);
+        QCOMPARE(net->requests.size(),4);
+        net->stallFirst=false;
+        track.streamEndpoints.last()=QUrl("https://api-v2.soundcloud.com/stream/missing");
+        QString reason;
+        cloud.resolve(track,[&](QUrl,QString error){reason=error;},
+            [](QUrl,bool,std::function<void(bool)> ready){ready(false);});
+        QTRY_COMPARE(reason,"decode");
+    }
+    void lyricsSources() {
+        QTemporaryDir tmp;
+        Lyrics lyrics;
+        auto *net=FixtureNetwork::attach(lyrics);
+        auto track=Track::fromCloud({{"id",4},{"title","Echo"}});
+        track.artist="Band";
+        QSignalSpy spy(&lyrics,&Lyrics::result);
+        const auto sources=Lyrics::cleanSources({"lrclib","unknown","genius","lrclib"});
+        QCOMPARE(sources,QStringList({"lrclib","genius"}));
+        lyrics.fetch(track,tmp.path(),true,false,{},false,sources);
+        QTRY_COMPARE(spy.size(),2);
+        QTRY_COMPARE(lyrics.sources().last().toMap().value("available").toBool(),true);
+        QCOMPARE(spy.last().first().toList().first().toMap().value("text"),"Alternate");
+        const auto count=net->requests.size();
+        lyrics.select("genius");
+        const auto lines=spy.last().first().toList();
+        QCOMPARE(lines.size(),3);
+        QCOMPARE(lines[1].toMap().value("text"),"One & two");
+        QCOMPARE(lines[2].toMap().value("text"),"Three!");
+        lyrics.fetch(track,tmp.path(),false,false,{},false,{"genius","lrclib"});
+        QCOMPARE(spy.last().first().toList(),lines);
+        QCOMPARE(net->requests.size(),count);
+        lyrics.select("lrclib");
+        QCOMPARE(spy.last().first().toList().first().toMap().value("text"),"Alternate");
+        lyrics.fetch(track,tmp.path(),true,true,{},false,{"genius"});
+        QTRY_COMPARE(spy.size(),7);
+        QCOMPARE(net->requests.size(),count+2);
+        net->delay=true;
+        lyrics.fetch(track,tmp.path(),true,true,{},false,sources);
+        lyrics.cancel();
+        QCOMPARE(spy.size(),8);
+        track.artist="Холод (archive)";
+        track.title="Снег (Remix)";
+        LyricsQuery query(track,false);
+        bool timed=true;
+        QVERIFY(query.match("Sneg","Kholod",&timed)>0);
+        QVERIFY(!timed);
+        QVERIFY(query.match("Sneg (Remix)","Holod",&timed)>0);
+        QVERIFY(timed);
+        QCOMPARE(query.match("Sneg","Other"),0);
+    }
+    void searchText() {
+        QCOMPARE(SearchText::query(" ✞трек✞ (archive) #333 🎶"),"трек");
+        QCOMPARE(SearchText::query("song w/ @name"),"song");
+        QCOMPARE(SearchText::query("@user"),"user");
+        QCOMPARE(SearchText::query("🔥"),"🔥");
+        QCOMPARE(SearchText::artist("東京"),"東京");
+        QCOMPARE(SearchText::artist("𓇢𓆸𝘭𝘶𝘹 𝘢𝘦𝘵𝘦𝘳𝘯𝘢 (archive)"),"𝘭𝘶𝘹 𝘢𝘦𝘵𝘦𝘳𝘯𝘢");
+        auto track=Track::fromCloud({{"id",7},{"title","Artist — Track (feat. X)"},{"playback_count",7896543210LL},
+            {"published_at","2024-02-29T15:00:00Z"},{"likes_count",87}});
+        SearchText::clean(track);
+        QCOMPARE(track.artist,"Artist");
+        QCOMPARE(track.title,"Track");
+        QCOMPARE(track.releaseYear,2024);
+        QCOMPARE(Track::fromMap(track.snapshot()),track);
+        track.publisherArtist=true;
+        track.title="Other - Song";
+        SearchText::clean(track);
+        QCOMPARE(track.artist,"Artist");
+        QCOMPARE(track.title,"Other - Song");
+    }
+    void searchAndArtistPages() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        player.setOption("scTitles",QVariantMap{{"8","My title #1"}});
+        player.selectSource("search");
+        player.search("✞Echo✞ (archive)");
+        player.refresh();
+        QTRY_VERIFY(!player.fetching());
+        QCOMPARE(player.library()->count(),2);
+        QCOMPARE(player.recentSearches().first(),"✞Echo✞ (archive)");
+        QCOMPARE(player.library()->tracks()[1].title,"My title #1");
+        QCOMPARE(player.library()->first().value("trackTitle"),"Hello");
+        for (auto url : net->requests) if (url.path().startsWith("/search/"))
+            QCOMPARE(QUrlQuery(url).queryItemValue("q"),"Echo");
+        player.loadMore();
+        QTRY_COMPARE(player.library()->count(),3);
+        player.openArtist(0);
+        QTRY_VERIFY(!player.fetching());
+        QCOMPARE(player.source(),"artist");
+        QVERIFY(player.hasMore());
+        player.loadMore();
+        QTRY_COMPARE(player.library()->count(),2);
+        net->failTracks=true;
+        player.artistTab(false);
+        QTRY_VERIFY(player.fetchFailed());
+        net->failTracks=false;
+        player.refresh();
+        QTRY_COMPARE(player.library()->count(),1);
+        QVERIFY(!player.fetchFailed());
+        player.artistTab(true);
+        QCOMPARE(player.library()->count(),2);
+        QCOMPARE(net->hits("/users/42/toptracks"),2);
+        QVERIFY(!player.hasMore());
+        player.backFromArtist();
+        QCOMPARE(player.source(),"search");
+        QCOMPARE(player.artists().size(),1);
+        QCOMPARE(player.library()->count(),3);
+        QCOMPARE(player.query(),"✞Echo✞ (archive)");
+        player.search("changed");
+        QCOMPARE(player.library()->count(),0);
+        net->delay=true;
+        player.refresh();
+        QCOMPARE(net->delayed.size(),2);
+        player.search("");
+        for (auto reply : net->delayed) reply->complete(net->response(reply->url()));
+        QVERIFY(!player.fetching());
+        QVERIFY(player.artists().isEmpty());
+        QCOMPARE(player.library()->count(),0);
+        QCOMPARE(player.recentSearches().size(),1);
+    }
+    void artistSearch() {
+        QVariantMap profile{{"id",42},{"username","  Listener "},{"avatar_url","file:///local.jpg"},{"followers_count",32}};
+        const auto users=Cloud::mapArtists({profile,profile,QVariantMap{{"id","1/2"},{"username","bad"}},
+            QVariantMap{{"urn","soundcloud:users:77"},{"username","Second"}}});
+        QCOMPARE(users.size(),2);
+        QCOMPARE(users.first().toMap().value("name").toString(),"Listener");
+        QVERIFY(users.first().toMap().value("avatar").toString().isEmpty());
+        QCOMPARE(users.last().toMap().value("id").toString(),"77");
+        auto track=Track::fromCloud({{"id",142},{"user",profile},{"title","Echo"},{"tag_list","house"}});
+        QCOMPARE(track.artistId,"42");
+        QCOMPARE(track.uploader,"  Listener ");
+        QCOMPARE(Track::fromMap(track.snapshot()),track);
+        QTemporaryDir tmp;
+        const auto file=tmp.filePath("recent-searches.json");
+        QVERIFY(Profile::write(file,QJsonDocument::fromVariant(QStringList{" a ","A","b","c","d","e","f","g"})));
+        Player player(tmp.path(),{});
+        QCOMPARE(player.recentSearches().size(),6);
+        player.forgetSearch("A");
+        QCOMPARE(player.recentSearches().first(),"b");
+        QCOMPARE(Profile::read(file).toVariant().toList().size(),5);
+        player.forgetSearch();
+        QVERIFY(player.recentSearches().isEmpty());
+    }
+
+    void playlistIntegrity() {
+        Track a,b;
+        a.id="730"; b.id="804";
+        QVariantMap data{{"user_id",45},{"id",423},{"track_count",2},{"title","Set"},
+            {"tracks",QVariantList{QVariantMap{{"id",730}},QVariantMap{{"id",804}}}}};
+        QCOMPARE(Cloud::trackIds({a,b}),QVariantList({730LL,804LL}));
+        QCOMPARE(Cloud::validateList(data,"45","423","Set",{a,b}),QString{});
+        QCOMPARE(Cloud::validateList(data,"55","423","Set",{a,b}),"denied");
+        QCOMPARE(Cloud::validateList(data,"45","423","Set",{b,a}),"list_changed");
+        QCOMPARE(Cloud::validateList(data,"45","423","Draft",{a,b}),"list_changed");
+        data["track_count"]=3;
+        QCOMPARE(Cloud::validateList(data,"45","423","Set",{a,b}),"list_incomplete");
+        data["track_count"]=0;
+        data.remove("tracks");
+        QCOMPARE(Cloud::validateList(data,"45","423","Set",{}),"list_incomplete");
+        b.path="C:/Music/t.wav";
+        QVERIFY(Cloud::trackIds({a,b}).isEmpty());
+    }
+
+    void playlistDraft() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        Track a,b;
+        a.id="3"; a.title="Song"; b.id="4"; b.title="Track";
+        player.library()->replace({a,b});
+        player.saveList("Before");
+        player.addToList("Before",0);
+        player.enqueue(1);
+        auto *ed=player.editor();
+        ed->begin(false,"Before",1);
+        QVERIFY(ed->dirty());
+        QCOMPARE(ed->rows()->count(),2);
+        ed->move(1,0);
+        ed->rename("After");
+        ed->discard();
+        QVERIFY(!player.playlists().contains("After"));
+        ed->begin(false,"Before",1);
+        ed->move(1,0);
+        ed->rename("After");
+        ed->save();
+        QVERIFY(!ed->active());
+        QCOMPARE(player.playlists(),QStringList{"After"});
+        Profile saved(tmp.path());
+        QCOMPARE(saved.lists.value("After"),Tracks({b,a}));
+        QCOMPARE(saved.queue,Tracks({b}));
+        ed->begin(false,"After");
+        ed->remove(0);
+        ed->discard();
+        player.selectSource("list","After");
+        QCOMPARE(player.library()->count(),2);
+        ed->begin(true,"123");
+        QVERIFY(!ed->active());
+    }
+
+    void playlistPlayback() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        const auto wav=createWave(tmp.path(),10);
+        Tracks rows;
+        for (auto title : {"one","two","three","four","manual"}) {
+            Track t;
+            t.path=tmp.filePath(QString(title)+".wav");
+            t.title=title;
+            t.duration=10000;
+            QVERIFY(QFile::copy(wav,t.path));
+            rows.append(t);
+        }
+        Profile fixture(tmp.path());
+        fixture.lists["A"]=rows.mid(0,3);
+        fixture.lists["B"]={rows[3],rows[4]};
+        QVERIFY(fixture.save());
+        {
+            Player player(tmp.path(),{},nullptr,&output);
+            player.start();
+            player.selectSource("list","B");
+            player.enqueue(1);
+            player.selectSource("list","A",true);
+            QTRY_COMPARE(player.currentKey(),rows[0].key());
+            QCOMPARE(player.playingList(),"A");
+            QCOMPARE(player.queue()->tracks(),Tracks({rows[4],rows[1],rows[2]}));
+            player.moveInList(2,1);
+            QCOMPARE(player.queue()->tracks(),Tracks({rows[4],rows[2],rows[1]}));
+            player.selectSource("list","B");
+            QCOMPARE(player.playingList(),"A");
+            player.addToList("A",0);
+            QCOMPARE(player.queue()->tracks(),Tracks({rows[4],rows[2],rows[1],rows[3]}));
+            player.next();
+            QTRY_COMPARE(player.currentKey(),rows[4].key());
+            auto *ed=player.editor();
+            ed->begin(false,"A");
+            ed->rename("Renamed");
+            ed->remove(1);
+            ed->move(2,1);
+            ed->save();
+            QVERIFY(!ed->active());
+            QCOMPARE(player.playingList(),"Renamed");
+            QCOMPARE(player.listName(),"B");
+            QCOMPARE(player.queue()->tracks(),Tracks({rows[3],rows[1]}));
+            QCOMPARE(player.currentKey(),rows[4].key());
+            QCOMPARE(Profile(tmp.path()).origin.key,"Renamed");
+            player.next();
+            QTRY_COMPARE(player.currentKey(),rows[3].key());
+            player.selectSource("list","Renamed");
+            player.removeFromList(1);
+            QCOMPARE(player.currentKey(),rows[3].key());
+            QCOMPARE(player.queue()->tracks(),Tracks({rows[1]}));
+            player.enqueue(0);
+        }
+        Player restored(tmp.path(),{},nullptr,&output);
+        QCOMPARE(restored.playingList(),"Renamed");
+        QCOMPARE(restored.queue()->tracks(),Tracks({rows[0],rows[1]}));
+        restored.deleteList("Renamed");
+        QVERIFY(restored.playingList().isEmpty());
+        QCOMPARE(restored.manualCount(),1);
+        QCOMPARE(restored.queue()->tracks(),Tracks({rows[0]}));
+    }
+
+    void playlistPlaybackGuards() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Track a,b,c;
+        a.path=createWave(tmp.path(),8);
+        a.title="red 1";
+        b.path=tmp.filePath("red.wav"); b.title="red 2";
+        c.path=tmp.filePath("blue.wav"); c.title="blue";
+        QVERIFY(QFile::copy(a.path,b.path));
+        QVERIFY(QFile::copy(a.path,c.path));
+        Track missing;
+        missing.path=tmp.filePath("missing.wav");
+        Profile fixture(tmp.path());
+        fixture.lists["All"]={a,c,b};
+        fixture.lists["Missing"]={missing};
+        fixture.lists["Empty"]={};
+        QVERIFY(fixture.save());
+        Player player(tmp.path(),{},nullptr,&output);
+        player.start();
+        player.selectSource("list","All");
+        player.search("red");
+        player.playRow(0);
+        QTRY_COMPARE(player.currentKey(),a.key());
+        QCOMPARE(player.queue()->tracks(),Tracks({b}));
+        player.search("");
+        player.moveInList(1,2);
+        QCOMPARE(player.queue()->tracks(),Tracks({b}));
+        player.selectSource("list","Missing",true);
+        QTRY_VERIFY(!player.resolving());
+        QCOMPARE(player.playingList(),"All");
+        QCOMPARE(player.currentKey(),a.key());
+        player.selectSource("list","Empty",true);
+        QCOMPARE(player.queue()->tracks(),Tracks({b}));
+        player.setOption("shuffle",true);
+        player.selectSource("list","All",true);
+        QTRY_VERIFY(!player.resolving());
+        QCOMPARE(player.queue()->count(),2);
+        player.removeFromList(1);
+        QCOMPARE(player.queue()->tracks(),Tracks({c}));
+        player.enqueue(0);
+        player.exitPlaylist();
+        QCOMPARE(player.source(),"local");
+        QVERIFY(player.playingList().isEmpty());
+        QCOMPARE(player.currentKey(),a.key());
+        QCOMPARE(player.queue()->tracks(),Tracks({a}));
+        player.selectSource("list","All",true);
+        player.clearQueue();
+        QTest::qWait(70);
+        QVERIFY(player.playingList().isEmpty());
+        QCOMPARE(player.queue()->count(),0);
+    }
+
+    void searchPage() {
+        Track a,b,c;
+        a.id="10"; b.id="11"; c.id="12";
+        const auto page=unseenTracks({a},{a,b,b,c,Track{}});
+        QCOMPARE(page,Tracks({b,c}));
+        TrackModel m;
+        m.append(a);
+        auto first=QPersistentModelIndex(m.index(0));
+        m.extend(page);
+        QCOMPARE(m.count(),3);
+        QVERIFY(first.isValid());
+        QCOMPARE(m.tracks().at(2),c);
+        QVariantMap data{{"collection",QVariantList{1,2}},{"total_results",6}};
+        QCOMPARE(Cloud::nextOffset(data,2),4);
+        QCOMPARE(Cloud::nextOffset(data,4),-1);
+        data["next_href"]="";
+        QCOMPARE(Cloud::nextOffset(data,2),-1);
+        QCOMPARE(Cloud::nextOffset({},0),-1);
+    }
+
+    void stationOnCurrent() {
+        QTemporaryDir tmp;
+        Profile saved(tmp.path());
+        saved.current.id="71";
+        saved.current.title="Seed";
+        saved.current.duration=60000;
+        saved.position=17000;
+        saved.queueLocal=false;
+        QVERIFY(saved.save());
+        Player player(tmp.path(),{});
+        FixtureNetwork::attach(player);
+        player.selectSource("sc");
+        QTRY_VERIFY(!player.fetching());
+        QVERIFY(player.pinCurrent());
+        player.toggleLike(-1);
+        QTRY_VERIFY(!player.pinCurrent());
+        player.search("absent");
+        QCOMPARE(player.library()->count(),0);
+        QVERIFY(!player.pinCurrent());
+        player.enqueue(-1);
+        player.station(-1);
+        QTRY_COMPARE(player.source(),"station");
+        QCOMPARE(player.position(),17000);
+        QCOMPARE(player.library()->count(),2);
+        QCOMPARE(player.manualCount(),1);
+        QCOMPARE(player.queue()->count(),2);
+        QCOMPARE(player.queue()->tracks().last().id,"72");
+        player.exitPlaylist();
+        QCOMPARE(player.source(),"sc");
+        QCOMPARE(player.queue()->count(),1);
+        QCOMPARE(player.position(),17000);
+    }
+
+    void queueSources() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Track a,b;
+        a.path=createWave(tmp.path(),5);
+        b.id="16"; b.title="cloud";
+        Player player(tmp.path(),{},nullptr,&output);
+        player.library()->replace({b,a});
+        player.enqueue(0);
+        player.enqueue(1);
+        QCOMPARE(player.manualCount(),1);
+        QCOMPARE(player.queue()->tracks().first(),b);
+        player.playRow(1);
+        QTRY_COMPARE(player.currentKey(),a.key());
+        QCOMPARE(player.manualCount(),1);
+        QCOMPARE(player.queue()->tracks().first(),a);
+        player.save();
+        Profile restored(tmp.path());
+        QCOMPARE(restored.parked,Tracks({b}));
+        QCOMPARE(restored.queue,Tracks({a}));
+        player.playRow(0);
+        QTRY_VERIFY(!player.resolving());
+        QCOMPARE(player.currentKey(),a.key());
+        QCOMPARE(player.queue()->tracks().first(),a);
+    }
+
+    void queueTransactions() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        auto path=createWave(tmp.path(),10);
+        Tracks tracks;
+        for (auto name : {"one","two","three","four","broken"}) {
+            Track t;
+            t.path=tmp.path()+"/"+name+".wav";
+            t.title=name;
+            t.duration=10000;
+            if (t.title!="broken") QVERIFY(QFile::copy(path,t.path));
+            tracks.append(t);
+        }
+        Player player(tmp.path(),{},nullptr,&output);
+        player.start();
+        player.library()->replace(tracks);
+        player.playRow(0);
+        QCOMPARE(player.queue()->count(),0);
+        QTRY_COMPARE(player.currentKey(),tracks[0].key());
+        QTRY_VERIFY(output.size()>0);
+        QCOMPARE(player.queue()->count(),4);
+        player.enqueue(3);
+        player.enqueue(2,true);
+        QCOMPARE(player.manualCount(),2);
+        QCOMPARE(player.queue()->tracks().first().title,"three");
+        player.moveQueued(0,1);
+        player.moveQueued(1,2);
+        QCOMPARE(player.queue()->tracks().first().title,"four");
+        QCOMPARE(player.queue()->tracks().at(1).title,"three");
+        player.setOption("shuffle",true);
+        player.setOption("shuffle",false);
+        QCOMPARE(player.queue()->tracks().first().title,"four");
+        player.playRow(1);
+        QTRY_COMPARE(player.currentKey(),tracks[1].key());
+        QCOMPARE(player.manualCount(),2);
+        QCOMPARE(player.queue()->count(),5);
+        auto before=player.queue()->tracks();
+        auto bytes=output.size();
+        player.playQueued(4);
+        QTRY_VERIFY(!player.resolving());
+        QCOMPARE(player.currentKey(),tracks[1].key());
+        QCOMPARE(player.queue()->tracks(),before);
+        QTRY_VERIFY(output.size()>bytes);
+        player.playQueued(0);
+        player.moveQueued(0,1);
+        QTRY_COMPARE(player.currentKey(),tracks[3].key());
+        QCOMPARE(player.manualCount(),1);
+        QCOMPARE(player.queue()->tracks().first().title,"three");
+        player.previous();
+        QTRY_COMPARE(player.currentKey(),tracks[1].key());
+        QCOMPARE(player.queue()->tracks().first().title,"four");
+        player.next();
+        player.clearQueue();
+        QTest::qWait(100);
+        QVERIFY(!player.resolving());
+        QVERIFY(player.playing());
+        QCOMPARE(player.currentKey(),tracks[1].key());
+        QCOMPARE(player.queue()->count(),0);
+        QVERIFY(!player.canClearQueue());
+    }
+
+    void restorePlayback() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Track a,b;
+        a.path=createWave(tmp.path(),8);
+        a.title="a"; a.duration=8000;
+        b.path=tmp.path()+"/second.wav";
+        b.title="b"; b.duration=8000;
+        QVERIFY(QFile::copy(a.path,b.path));
+        {
+            Player player(tmp.path(),{},nullptr,&output);
+            player.start();
+            player.library()->replace({a,b});
+            player.playRow(0);
+            QTRY_COMPARE(player.currentKey(),a.key());
+            player.next();
+            QTRY_COMPARE(player.currentKey(),b.key());
+            player.toggle();
+            player.seek(2300);
+            player.fadePreset(0);
+            player.setOption("crossfadeIntro",.25);
+            player.enqueue(0);
+            player.setOption("repeat",1);
+        }
+        Player restored(tmp.path(),{},nullptr,&output);
+        restored.start();
+        QCOMPARE(restored.options()["crossfade"].toDouble(),.5);
+        QCOMPARE(restored.options()["crossfadeIntro"].toDouble(),.25);
+        QCOMPARE(restored.currentKey(),b.key());
+        QCOMPARE(restored.position(),2300);
+        QVERIFY(!restored.playing());
+        QCOMPARE(restored.manualCount(),1);
+        restored.removeQueued(0);
+        restored.next();
+        QTRY_COMPARE(restored.currentKey(),a.key());
+        QCOMPARE(restored.queue()->tracks().first().title,"b");
+        restored.previous();
+        QTRY_COMPARE(restored.currentKey(),b.key());
+    }
+
+    void historyTimeline() {
+        QTemporaryDir tmp;
+        Profile prefs(tmp.path());
+        const qint64 now=QDateTime(QDate(2026,1,2),QTime(17,42)).toMSecsSinceEpoch();
+        auto first=Track::fromCloud({{"id","42"},{"title","Song"}});
+        auto second=Track::fromCloud({{"id","43"},{"title","Other"}});
+        prefs.remember(first,now);
+        prefs.remember(first,now);
+        prefs.remember(second,now-90000);
+        prefs.remember(first,now-86400000);
+        QVERIFY(prefs.save());
+        Player player(tmp.path(),{});
+        player.selectSource("history");
+        auto *rows=player.library();
+        QCOMPARE(rows->count(),3);
+        QCOMPARE(rows->recent().size(),2);
+        QCOMPARE(rows->data(rows->index(0),TrackModel::PlayedTime).toString(),"17:42");
+        QCOMPARE(rows->data(rows->index(2),TrackModel::Day).toString(),"2026-01-01");
+        player.search("other");
+        QCOMPARE(rows->count(),1);
+        QCOMPARE(rows->recent().first().toMap().value("row").toInt(),0);
+        QCOMPARE(rows->data(rows->index(0),TrackModel::PlayedTime).toString(),"17:40");
+        player.clearHistory();
+        QCOMPARE(rows->count(),0);
+        QVERIFY(rows->recent().isEmpty());
+    }
+
+    void listensAndTransitions() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Player player(tmp.path(),{},nullptr,&output);
+        Track a,b,missing;
+        a.path=createWave(tmp.path(),2);
+        a.title="a"; a.duration=2000;
+        b.path=tmp.path()+"/b.wav";
+        b.title="b"; b.duration=2000;
+        missing.path=tmp.path()+"/missing.wav";
+        QVERIFY(QFile::copy(a.path,b.path));
+        player.start();
+        player.library()->replace({a,missing,b});
+        player.playRow(0);
+        QTRY_VERIFY(player.playing());
+        player.toggle();
+        player.seek(1500);
+        player.selectSource("history");
+        QCOMPARE(player.library()->count(),0);
+        player.seek(0);
+        player.toggle();
+        QTRY_COMPARE_WITH_TIMEOUT(player.library()->count(),1,3000);
+        QTRY_COMPARE_WITH_TIMEOUT(player.currentKey(),b.key(),4000);
+        QCOMPARE(player.queue()->count(),0);
+        QCOMPARE(player.library()->tracks().first().title,"a");
+    }
+
+    void protocol() {
+        Track t=Track::fromCloud({{"id","42"},{"title","Song"},{"duration",20000}});
+        auto shared=Party::shared(t);
+        QCOMPARE(Party::fromShared(shared).duration,20000);
+        QVERIFY(!shared.contains("path"));
+        QVERIFY(!Party::fromShared(t.snapshot()).valid());
+        QVariantMap data={{"track",shared},{"playback",QVariantMap{{"position",3.5},{"playing",true},{"updatedAt",1000}}}};
+        QCOMPARE(Party::position(data,2000),4500);
+        QCOMPARE(Party::position(data,99999),20000);
+        t.path="C:/Private/my.mp3";
+        QVERIFY(Party::shared(t).isEmpty());
+        shared["path"]=t.path;
+        QVERIFY(!Party::fromShared(shared).valid());
+    }
+    void endpoints() {
+        QVERIFY(Cloud::validEndpoint(QUrl("https://api-v2.soundcloud.com/me")));
+        QVERIFY(!Cloud::validEndpoint(QUrl("https://api-v2.soundcloud.com.example.org")));
+        QVERIFY(!Cloud::validEndpoint(QUrl("https://user@api-v2.soundcloud.com/tracks")));
+        QVERIFY(!Cloud::validEndpoint(QUrl("http://api-v2.soundcloud.com/tracks")));
+        auto transcoding=[](QString url,QString type) {
+            return QVariantMap{{"url",url},{"format",QVariantMap{{"protocol",type}}}};
+        };
+        QVariantList variants{transcoding("https://api-v2.soundcloud.com/hls","hls"),
+                              transcoding("https://example.org","progressive"),
+                              transcoding("https://api-v2.soundcloud.com/mp3","progressive"),
+                              transcoding("https://api-v2.soundcloud.com/hls-fallback","hls")};
+        auto streams=Cloud::streams({{"media",QVariantMap{{"transcodings",variants}}}});
+        QCOMPARE(streams.size(),3);
+        QCOMPARE(streams.first().path(),"/mp3");
+        QCOMPARE(streams.last().path(),"/hls-fallback");
+        auto aac=transcoding("https://api-v2.soundcloud.com/aac","hls");
+        aac["preset"]="aac_160k";
+        const auto ordered=Cloud::streams({{"media",QVariantMap{{"transcodings",variants+QVariantList{aac,aac}}}}});
+        QCOMPARE(ordered.size(),4);
+        QCOMPARE(ordered.first().path(),"/aac");
+        const auto tracks=Cloud::mapTracks({QVariantMap{{"id",42},{"title","Song"},
+                                           {"media",QVariantMap{{"transcodings",variants}}}}});
+        QCOMPARE(tracks.size(),1);
+        QCOMPARE(tracks.first().streamEndpoints,streams);
+        QVERIFY(Track::fromMap(tracks.first().snapshot()).streamEndpoints.isEmpty());
+        QVERIFY(Media::validPlaybackUrl(QUrl("https://playback.media-streaming.soundcloud.cloud/track/aac_160k/playlist.m3u8?token=test")));
+        QVERIFY(Media::validPlaybackUrl(QUrl("https://cf-media.sndcdn.com/track.mp3")));
+        QVERIFY(!Media::validPlaybackUrl(QUrl("https://playback.media-streaming.soundcloud.cloud.example.org/playlist.m3u8")));
+        QVERIFY(!Media::validPlaybackUrl(QUrl("https://playback.media-streaming.soundcloud.cloud:8443/playlist.m3u8")));
+        QVERIFY(!Media::validPlaybackUrl(QUrl("https://user@playback.media-streaming.soundcloud.cloud/playlist.m3u8")));
+    }
+    void crossfade() {
+        Effects f;
+        f.fade=12; f.speed=1.25; f.intro=10;
+        QCOMPARE(f.introSeconds(8),2.);
+        QCOMPARE(f.fadeSeconds(240,8),1.2);
+        for (auto curve : {"smooth","power","linear"}) {
+            f.curve=curve;
+            auto [l,r]=f.envelope(.5);
+            QVERIFY(std::abs(l-r)<.00001);
+            QVERIFY(std::abs((f.curve=="linear" ? l+r : l*l+r*r)-1)<.00001);
+            QCOMPARE(f.envelope(0).first,1.f);
+            QCOMPARE(f.envelope(1).second,1.f);
+        }
+    }
+    void retryStagedAudio() {
+        QTemporaryDir tmp;
+        const auto valid=QUrl::fromLocalFile(createWave(tmp.path()));
+        const auto missing=QUrl::fromLocalFile(tmp.filePath("missing.wav"));
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Audio audio(nullptr,&output);
+        audio.play(valid,0,2000);
+        QTRY_VERIFY(output.size()>0);
+        int attempts=0;
+        bool preserved=false,started=false;
+        audio.stage(missing,0,2000,false,[&](bool ok) {
+            ++attempts;
+            preserved=!ok && audio.playing() && audio.loaded();
+            audio.stage(valid,0,2000,false,[&](bool retry) {
+                ++attempts;
+                started=retry;
+            });
+        });
+        QTRY_COMPARE(attempts,2);
+        QVERIFY(preserved && started && audio.playing());
+        audio.stage(valid,0,2000,false,[&](bool){ ++attempts; });
+        audio.cancelStage();
+        QTest::qWait(50);
+        QCOMPARE(attempts,2);
+    }
+    void repeatedSeek() {
+        QTemporaryDir tmp;
+        const auto url=QUrl::fromLocalFile(createWave(tmp.path(),4,48000));
+        Mixer mixer;
+        mixer.start(url,0,4000);
+        QTRY_VERIFY(mixer.ready());
+        QVERIFY(mixer.seek(200));
+        QVERIFY(mixer.ready());
+        QVERIFY(mixer.seek(25));
+        QVERIFY(mixer.ready());
+        QCOMPARE(mixer.position(),25);
+        for (auto at : {2700,900,3100,750,3900}) QVERIFY(mixer.seek(at));
+        QTRY_VERIFY(mixer.ready());
+        QCOMPARE(mixer.position(),3900);
+        std::array<float,1920> data{};
+        QElapsedTimer timer;
+        timer.start();
+        while (!mixer.ended() && timer.elapsed()<2000) {
+            if (!mixer.render(data)) QTest::qWait(1);
+        }
+        QVERIFY(mixer.ended());
+        QVERIFY(std::abs(mixer.position()-4000)<2);
+        QVERIFY(mixer.seek(1200));
+        QTRY_VERIFY(mixer.ready());
+        QCOMPARE(mixer.render(data),960);
+        QCOMPARE(mixer.position(),1220);
+        QVERIFY(mixer.error().isEmpty());
+    }
+
+    void replayCompressedPackets() {
+        QTemporaryDir tmp;
+        Media media(std::make_shared<std::atomic_bool>(false));
+        QVERIFY(media.open(QUrl::fromLocalFile(createWave(tmp.path(),3,48000))));
+        std::vector<float> samples;
+        while (media.next(samples)) {}
+        for (auto at : {1250,250,2500,0}) {
+            QVERIFY(media.seek(at));
+            int frames=0;
+            while (media.next(samples)) frames+=int(samples.size()/2);
+            QCOMPARE(frames,(3000-at)*48);
+            QVERIFY(media.error().isEmpty());
+        }
+    }
+
+    void mixer() {
+        QTemporaryDir tmp;
+        auto url=QUrl::fromLocalFile(createWave(tmp.path()));
+        Mixer mixer;
+        Effects f;
+        f.fade=.5;
+        mixer.configure(f);
+        mixer.start(url,0,2000);
+        mixer.prepare(url,2000);
+        QTRY_VERIFY_WITH_TIMEOUT(mixer.ready() && mixer.prepared(),3000);
+        std::array<float,1920> data{};
+        int frames=0, changes=0;
+        QElapsedTimer clock;
+        clock.start();
+        while (!mixer.ended() && clock.elapsed()<5000) {
+            int n=mixer.render(data);
+            if (!n) QThread::msleep(1);
+            frames+=n;
+            if (mixer.takeTransition()) ++changes;
+        }
+        QCOMPARE(changes,1);
+        QVERIFY(frames>=168000 && frames<169000);
+        QVERIFY(mixer.error().isEmpty());
+    }
+    void profile() {
+        QTemporaryDir tmp;
+        auto path=tmp.path()+"/legacy/settings.json";
+        QVariantMap data={{"volume",.3},{"language","EN"},{"eqGains",QVariantList{1,2}},
+                          {"soundcloudAuth",QVariantMap{{"token","test-only"}}}};
+        QVERIFY(Profile::write(path,QJsonDocument::fromVariant(data)));
+        Profile p(tmp.path()+"/qt",tmp.path()+"/legacy");
+        QCOMPARE(p.prefs["volume"].toDouble(),.3);
+        QCOMPARE(p.prefs["eqGains"].toList().size(),7);
+        auto t=Track::fromCloud({{"id","42"},{"title","Song"}});
+        for (int i=1;i<=203;++i) p.remember(t,i);
+        p.queue<<t;
+        p.lists["Tracks"]<<t;
+        QVERIFY(p.save());
+        Profile saved(p.base);
+        QCOMPARE(saved.history.size(),200);
+        QCOMPARE(saved.times.first(),203);
+        QCOMPARE(saved.lists["Tracks"],p.queue);
+        QVERIFY(!Profile::read(p.base+"/settings.json").toJson().contains("test-only"));
+        QVERIFY(Profile::read(path).toJson().contains("test-only"));
+    }
+    void lyricWords() {
+        const auto row=Lyrics::parse("[00:02.30]<00:02.30>Second <00:04.20>word").first().toMap();
+        QCOMPARE(row.value("text").toString(),"Second word");
+        auto words=Lyrics::words(row,7000);
+        QCOMPARE(words.size(),2);
+        QCOMPARE(words.first().first,2300);
+        QCOMPARE(words.first().second,7);
+        QCOMPARE(words.last().first,4200);
+        QCOMPARE(words.last().second,11);
+        auto estimate=Lyrics::words(Lyrics::parse("[00:00.00]раз два").first().toMap(),2000);
+        QCOMPARE(estimate.size(),2);
+        QCOMPARE(estimate.last().first,1000);
+        QVERIFY(Lyrics::words({{"time",-1},{"text","unsynced"}},1000).isEmpty());
+    }
+    void lyrics() {
+        auto lines=Lyrics::parse("[ar:Artist]\n[Verse]\n[00:02.30][01:00]Chorus\n[00:06.010]Line");
+        QCOMPARE(lines.size(),4);
+        QCOMPARE(Lyrics::lineAt(lines,2299),-1);
+        QCOMPARE(Lyrics::lineAt(lines,2300),1);
+        QCOMPARE(Lyrics::lineAt(lines,6020),3);
+        QCOMPARE(Lyrics::lineAt(lines,62000),2);
+        auto timed=Lyrics::parse("[00:01.00][01:05.00]A\n[00:30.00]B");
+        QCOMPARE(timed.at(1).toMap().value("text"),"B");
+    }
+    void importLyrics() {
+        QTemporaryDir tmp;
+        const auto src=tmp.filePath("tauri");
+        const auto dst=tmp.filePath("native");
+        auto t=Track::fromCloud({{"id","42"},{"title","Song"},{"artist","band"},{"duration",120000}});
+        t.artist="Some  Artist";
+        const auto lookup=Lyrics::queryKey(t);
+        QCOMPARE(lookup,QString("some artist")+QChar(1)+"song");
+        auto pinned=t;
+        pinned.artist="A"; pinned.title="B";
+        const QString jsonKey=R"([2,"a\u0001b",120,false,false])";
+        QVariantList rows{QVariantMap{{"text","Intro"}},QVariantMap{{"t",1.25},{"text","Words"}}};
+        QVariantMap alt{{"lines",rows},{"source","lrclib"}};
+        auto entry=QVariantMap{{"alts",QVariantList{alt}}};
+        QVariantMap cache{{jsonKey,entry}};
+        QCOMPARE(Lyrics::fromLegacy(cache,pinned).size(),2);
+        auto wrongLength=pinned;
+        wrongLength.duration=180000;
+        QVERIFY(Lyrics::fromLegacy(cache,wrongLength).isEmpty());
+        QVariantMap query{{"artist","A"},{"title","B"},{"ignore","do-not-save"}};
+        QVariantMap data{{"lyricsCache",cache},{"lyricsQueries",QVariantMap{{lookup,query}}},
+                         {"lyricsSources",QVariantList{}},{"queueAutoplay",false},
+                         {"lyricsPresentation",QVariantMap{{"follow",false},{"align","center"}}}};
+        QVERIFY(Profile::write(src+"/settings.json",QJsonDocument::fromVariant(data)));
+        Profile imported(dst,src);
+        imported.current=t;
+        QVERIFY(!imported.prefs["lyricsOnline"].toBool());
+        QVERIFY(!imported.prefs["lyricsFollow"].toBool());
+        QVERIFY(imported.prefs["lyricsCentered"].toBool());
+        QVERIFY(!imported.prefs["stationAutoplay"].toBool());
+        QVERIFY(imported.save());
+        QVERIFY(!Profile::read(dst+"/settings.json").toJson().contains("do-not-save"));
+        Player player(dst,src);
+        player.requestLyrics(true);
+        QCOMPARE(player.lines().size(),2);
+        QCOMPARE(player.lines().at(1).toMap().value("time").toInt(),1250);
+        player.seek(1250);
+        QCOMPARE(player.currentLine(),1);
+        player.setLyricsQuery("C","D");
+        QVERIFY(player.lines().isEmpty());
+        player.setLyricsQuery("A","B");
+        player.save();
+        Player restored(dst,{});
+        restored.requestLyrics(true);
+        QCOMPARE(restored.lines().size(),2);
+        QCOMPARE(restored.currentLine(),1);
+    }
+    void model() {
+        TrackModel m;
+        Track a,b;
+        a.id="10"; b.id="20";
+        m.append(a); m.append(b);
+        m.move(0,1);
+        m.move(-1,0);
+        QCOMPARE(m.tracks().at(1).id, "10");
+        m.remove(1);
+        QCOMPARE(m.count(), 1);
+        QCOMPARE(m.tracks().at(0).key(), "sc:20");
+        QCOMPARE(timeLabel(3692000), "61:32");
+    }
+    void metadata() {
+        QTemporaryDir tmp;
+        auto path = createWave(tmp.path());
+        auto cancel = std::make_shared<std::atomic_bool>(false);
+        auto cache = tmp.path()+"/cache";
+        auto all = Media::scan(tmp.path(), cache, 0, cancel);
+        QCOMPARE(all.tracks.size(), 1);
+        QCOMPARE(all.tracks.front().path, path);
+        QCOMPARE(all.tracks.front().artist, "Исполнитель");
+        QCOMPARE(all.tracks.front().title, "Музыка");
+        QCOMPARE(all.tracks.front().duration, 2000);
+        Tracks cached;
+        auto preview=[&](Tracks items){cached=std::move(items);};
+        Media::scan(tmp.path(),cache,0,cancel,{},preview);
+        QVERIFY(cached==all.tracks);
+        cached.clear();
+        QCOMPARE(Media::scan(tmp.path(), cache, 30, cancel,{},preview).skipped,1);
+        QVERIFY(cached.isEmpty());
+        QCOMPARE(Media::scan(tmp.path(), cache, 30, cancel, {path}).tracks.size(),1);
+        cancel->store(true);
+        QVERIFY(Media::scan(tmp.path(),cache,0,cancel).tracks.isEmpty());
+    }
+    void decode() {
+        QTemporaryDir tmp;
+        auto wav=QUrl::fromLocalFile(createWave(tmp.path()));
+        for (auto ms : {0, 500, 1400}) {
+            Media input(std::make_shared<std::atomic_bool>(false));
+            QVERIFY2(input.open(wav,ms), qPrintable(input.error()));
+            std::vector<float> block;
+            int samples=0;
+            while (input.next(block)) {
+                QVERIFY(!block.empty());
+                for (size_t i=0; i<block.size(); i+=2) {
+                    if (!std::isfinite(block[i]) || block[i]!=block[i+1]) QFAIL("mono conversion");
+                }
+                samples+=int(block.size()/2);
+            }
+            QVERIFY2(input.error().isEmpty(), qPrintable(input.error()));
+            QCOMPARE(samples,(2000-ms)*48);
+        }
+    }
+    void cover() {
+        QImage img(100,100,QImage::Format_RGB32);
+        img.fill(QColor("#aa6633"));
+        QCOMPARE(Media::accent(img),QColor("#aa6633"));
+        QVERIFY(!Media::accent(QImage()).isValid());
+    }
+    void cloud() {
+        QCOMPARE(cloudAsset("https://i1.sndcdn.com/test.jpg?a=b"),"https://i1.sndcdn.com/test.jpg");
+        QVERIFY(cloudAsset("http://i1.sndcdn.com/a").isEmpty());
+        QVERIFY(cloudAsset("https://bad-sndcdn.com/a").isEmpty());
+        Track t=Track::fromCloud({{"id",12345678901LL},{"duration",75400},{"title","Alpha"}});
+        QVERIFY(t.valid());
+        QCOMPARE(t.key(),"sc:12345678901");
+        QCOMPARE(Track::fromMap(t.snapshot()),t);
+    }
+};
+QTEST_GUILESS_MAIN(CoreTests)
+#include "core_tests.moc"

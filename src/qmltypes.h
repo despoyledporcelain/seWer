@@ -1,0 +1,35 @@
+#pragma once
+#include "player.h"
+#include <QQmlEngine>
+
+struct StudioPlayer {
+    Q_GADGET
+    QML_FOREIGN(Player)
+    QML_NAMED_ELEMENT(Player)
+    QML_SINGLETON
+public:
+    static inline Player *instance=nullptr;
+    static Player *create(QQmlEngine *engine,QJSEngine *) {
+        Q_ASSERT(instance && instance->thread()==engine->thread());
+        engine->setObjectOwnership(instance,QJSEngine::CppOwnership);
+        return instance;
+    }
+};
+struct StudioTracks {
+    Q_GADGET
+    QML_FOREIGN(TrackModel)
+    QML_NAMED_ELEMENT(TrackModel)
+    QML_UNCREATABLE("Owned by Player")
+};
+struct StudioEditor {
+    Q_GADGET
+    QML_FOREIGN(PlaylistEditor)
+    QML_NAMED_ELEMENT(PlaylistEditor)
+    QML_UNCREATABLE("Owned by Player")
+};
+struct StudioParty {
+    Q_GADGET
+    QML_FOREIGN(Party)
+    QML_NAMED_ELEMENT(Party)
+    QML_UNCREATABLE("Owned by Player")
+};

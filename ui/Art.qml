@@ -1,0 +1,40 @@
+import QtQuick
+import SeWer
+
+Rectangle {
+    id: root
+    readonly property bool ready: cover.ready
+    property bool glow: false
+    ThemeBackdrop {
+        visible: root.glow && cover.ready && Ui.prefs.ambientGlow && Ui.prefs.accentMode !== "off"
+        anchors.centerIn: parent
+        width: root.width * 2.8
+        height: width
+        mode: "glow"
+        startColor: "transparent"
+        accent: visible ? cover.glowColor : "transparent"
+        z: -1
+    }
+    property string url: ""
+    property int pixels: 96
+    property bool tint: true
+    radius: 8
+    color: Ui.tint("#111116", Ui.accent, 0.06)
+    Glyph {
+        visible: !cover.ready
+        anchors.centerIn: parent
+        name: "examples/note-placeholder"
+        width: Math.min(parent.width, parent.height) * 0.4
+        height: width
+        ink: Ui.alpha(Ui.ink, 0.28)
+    }
+    Cover {
+        id: cover
+        anchors.fill: parent
+        source: root.url
+        radius: root.radius
+        pixels: root.pixels
+        tint: root.tint ? Ui.coverTint : "transparent"
+        opacity: Ui.prefs.coverEffect === "acrylic" ? 1 - Ui.prefs.coverTransparency / 100 : 1
+    }
+}
