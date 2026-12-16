@@ -209,9 +209,8 @@ void Player::seek(qint64 at) {
     if (logged && at<1000 && position()>at+50) { listened=0; logged=false; }
     previousPosition=at;
     listenClock.invalidate();
-    resetPrime();
     if (audio.loaded()) audio.seek(at);
-    else { state.position=at; if (wantsLyrics) updateLine(); emit progress(); }
+    else { resetPrime(); state.position=at; if (wantsLyrics) updateLine(); emit progress(); }
     updateDiscord();
     if (party.active()) party.update(state.current,at,playing());
     scheduleSave();
@@ -231,7 +230,7 @@ void Player::change(Track t,qint64 at,bool paused,bool remember,
     if (!t.valid()) return;
     cancelChange();
     const auto request=++serial;
-    resetPrime();
+    const bool match=primed==t.key() && !party.active();
     failedKey.clear();
     pendingKey=t.key();
     loading=true;
@@ -252,30 +251,36 @@ void Player::change(Track t,qint64 at,bool paused,bool remember,
     }
     QElapsedTimer startup;
     if (qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) startup.start();
-    cloud.resolve(t,[this,t,request,at,paused,remember,commit,failed,startup](QUrl url,QString error) {
+    auto complete=[this,t,request,at,remember,commit,failed,startup](bool ok,const QString &error) {
+        if (startup.isValid()) qInfo()<<"track ready ms"<<startup.elapsed()<<"success"<<ok;
         if (request!=serial) return;
-        auto finish=[this,t,request,at,remember,commit,failed,error,startup](bool ok) {
-            if (startup.isValid()) qInfo()<<"track ready ms"<<startup.elapsed()<<"success"<<ok;
-            if (request!=serial) return;
-            loading=false;
-            pendingKey.clear();
-            if (ok) {
-                if (commit) commit();
-                accept(t,remember);
-                previousPosition=at;
-                state.position=at;
-                if (party.active() && !party.guest()) party.update(t,at,playing());
-            } else {
-                failedKey=t.key();
-                if (failed) failed();
-                if (error=="unavailable" && !t.local()) emit notice("stream_unavailable");
-                else if (error=="decode" && !t.local() && state.prefs.value("scLocalProxy").toBool())
-                    emit notice("stream_proxy_failed");
-                else emit notice(error.isEmpty() ? QStringLiteral("decode") : error);
-            }
-            pendingRow=QPersistentModelIndex();
-            emit playbackChanged();
-        };
+        loading=false;
+        pendingKey.clear();
+        if (ok) {
+            if (commit) commit();
+            accept(t,remember);
+            previousPosition=at;
+            state.position=at;
+            if (party.active() && !party.guest()) party.update(t,at,playing());
+        } else {
+            failedKey=t.key();
+            if (failed) failed();
+            if (error=="unavailable" && !t.local()) emit notice("stream_unavailable");
+            else if (error=="decode" && !t.local() && state.prefs.value("scLocalProxy").toBool())
+                emit notice("stream_proxy_failed");
+            else emit notice(error.isEmpty() ? QStringLiteral("decode") : error);
+        }
+        pendingRow=QPersistentModelIndex();
+        emit playbackChanged();
+    };
+    if (match && audio.stagePrepared(at,paused,[complete](bool ok){complete(ok,{});})) {
+        resetPrime();
+        return;
+    }
+    resetPrime();
+    cloud.resolve(t,[this,t,request,at,paused,complete](QUrl url,QString error) {
+        if (request!=serial) return;
+        auto finish=[complete,error](bool ok){complete(ok,error);};
         if (!error.isEmpty()) {
             QTimer::singleShot(0,this,[finish]{finish(false);});
         } else if (t.local()) audio.stage(url,at,t.duration,paused,finish);
@@ -316,7 +321,8 @@ void Player::prime() {
     if (hasMore() && !busy && upcoming.count()<=3 && state.origin==currentOrigin() &&
         ((view=="search" && prefetchedOffset!=nextOffset) ||
          (view=="artist" && prefetchedArtist!=artistNext))) loadMore();
-    if (duration()-position()>std::max(12000.,state.prefs.value("crossfade").toDouble()*1250+6500)) return;
+    if (duration()-position()>std::max(12000.,state.prefs.value("crossfade").toDouble()*1250+6500)
+        && (state.current.local() || position()<5000 || upcoming.count()==0)) return;
     previewLoop();
     const auto t=nextTrack();
     if (!t.valid()) return;

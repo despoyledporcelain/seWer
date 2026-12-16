@@ -43,6 +43,7 @@ qt_add_library(sewer_core STATIC
     src/track.cpp
     src/searchtext.cpp
     src/media.cpp
+    src/hls.cpp
     src/effects.cpp
     src/audio.cpp
     src/profile.cpp
@@ -196,6 +197,17 @@ if(BUILD_TESTING)
     add_test(NAME ui_smoke COMMAND ui_smoke)
     qt_add_executable(audio_soak EXCLUDE_FROM_ALL tests/soak.cpp)
     target_link_libraries(audio_soak PRIVATE sewer_core)
+    add_executable(hls_check EXCLUDE_FROM_ALL tests/hls_check.cpp src/media.cpp src/hls.cpp)
+    target_compile_definitions(hls_check PRIVATE SEWER_LOOPBACK_BENCH)
+    target_include_directories(hls_check PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(hls_check PRIVATE sewer_core)
+    set(bench_sdk "${CMAKE_CURRENT_SOURCE_DIR}/out/audio-bench")
+    if(EXISTS "${bench_sdk}/x64/bass.dll")
+        add_executable(audio_bench EXCLUDE_FROM_ALL tests/audio_bench.cpp src/media.cpp src/hls.cpp)
+        target_compile_definitions(audio_bench PRIVATE SEWER_LOOPBACK_BENCH)
+        target_include_directories(audio_bench PRIVATE "${bench_sdk}/c" "${CMAKE_CURRENT_BINARY_DIR}")
+        target_link_libraries(audio_bench PRIVATE sewer_core "${bench_sdk}/x64/bass.dll")
+    endif()
 endif()
 
 # Local preview only. Never included in portable builds.

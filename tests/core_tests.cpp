@@ -184,7 +184,7 @@ private slots:
         mixer.stage(QUrl("https://playback.media-streaming.soundcloud.cloud/test/playlist.m3u8"),0,10000);
         QTRY_VERIFY_WITH_TIMEOUT(proxy.hasPendingConnections() || mixer.stageFailed(),3000);
         auto *socket=proxy.nextPendingConnection();
-        QVERIFY2(socket,"FFmpeg did not reach the local HTTP proxy");
+        QVERIFY2(socket,"HLS did not reach the local HTTP proxy");
         QTRY_VERIFY(socket->canReadLine());
         const auto request=socket->readLine();
         socket->write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n");
@@ -915,6 +915,26 @@ private slots:
         QTest::qWait(50);
         QCOMPARE(attempts,2);
     }
+    void manualPreparedTransition() {
+        QTemporaryDir tmp;
+        const auto url=QUrl::fromLocalFile(createWave(tmp.path(),4,48000));
+        Mixer mixer;
+        mixer.start(url,0,4000);
+        mixer.prepare(url,4000);
+        QTRY_VERIFY(mixer.prepared());
+        QVERIFY(mixer.seek(2500));
+        QVERIFY(mixer.prepared());
+        QVERIFY(!mixer.takePrepared(1500));
+        QVERIFY(mixer.takePrepared(0));
+        QVERIFY(!mixer.prepared());
+        QVERIFY(mixer.stageReady());
+        mixer.activate();
+        std::array<float,1920> data{};
+        QCOMPARE(mixer.render(data),960);
+        QCOMPARE(mixer.position(),20);
+        QVERIFY(!mixer.takeTransition());
+    }
+
     void repeatedSeek() {
         QTemporaryDir tmp;
         const auto url=QUrl::fromLocalFile(createWave(tmp.path(),4,48000));

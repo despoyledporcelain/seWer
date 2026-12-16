@@ -242,7 +242,9 @@ void Player::setOption(const QString &name,const QVariant &value) {
         }
         setTail(std::move(tracks));
     }
-    if (name=="shuffle" || name=="repeat" || name.startsWith("crossfade")) resetPrime();
+    if (name=="shuffle" || name=="repeat" || name.startsWith("crossfade") ||
+        name=="speed" || name=="pitch" || name=="shiftPitch" ||
+        name=="scLocalProxy" || name=="scLocalProxyPort") resetPrime();
     if (name=="lyricOffset") updateLine();
     if ((name=="lyricsOnline" || name=="lyricsSources") && wantsLyrics) requestLyrics(true,true);
     if (name=="progressBarStyle") updateWaveform();

@@ -1,0 +1,63 @@
+#include "media.h"
+#include "audio.h"
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QThread>
+#include <cstdio>
+
+// Synthetic 45 s AAC fixture from scripts/audio-bench.py. Each second has
+// its own frequency, so a successful seek cannot be faked by moving a clock.
+int main(int argc,char **argv) {
+    QCoreApplication app(argc,argv);
+    if (argc!=2) return 1;
+    const QUrl url(QString::fromLocal8Bit(argv[1]));
+    if (url.scheme()!="http" || url.host()!="127.0.0.1") return 2;
+    Media media(std::make_shared<std::atomic_bool>(false));
+    std::vector<float> pcm;
+    QElapsedTimer clock;
+    clock.start();
+    if (!media.open(url) || !media.next(pcm)) return 3;
+    std::printf("start %lld ms\n",static_cast<long long>(clock.elapsed()));
+    qint64 frames=pcm.size()/2;
+    while (media.next(pcm)) frames+=pcm.size()/2;
+    if (!media.error().isEmpty() || std::abs(frames-45*48000)>2048) {
+        std::fprintf(stderr,"decoded %lld frames, error %s\n",static_cast<long long>(frames),qPrintable(media.error()));
+        return 4;
+    }
+    for (int target : {36250,5250,22250,4250,44250}) {
+        clock.restart();
+        if (!media.seek(target)) return 5;
+        int n=0,crossings=0;
+        float last=0;
+        while (n<4800) {
+            if (!media.next(pcm)) return 6;
+            for (size_t i=0;i<pcm.size() && n<4800;i+=2,++n) {
+                if (last<=0 && pcm[i]>0) ++crossings;
+                last=pcm[i];
+            }
+        }
+        if (std::abs(crossings*10-(300+40*(target/1000)))>20) return 7;
+        std::printf("cached %d ms in %lld ms\n",target,static_cast<long long>(clock.elapsed()));
+    }
+    Mixer mixer;
+    mixer.start(url,0,45000);
+    clock.restart();
+    while (!mixer.ready() && clock.elapsed()<4000) QThread::msleep(2);
+    if (!mixer.ready() || !mixer.seek(36250)) return 8;
+    QThread::msleep(45);
+    if (!mixer.seek(5250) || !mixer.seek(22250)) return 9;
+    int total=0,crossings=0;
+    float last=0;
+    clock.restart();
+    while (total<4800 && clock.elapsed()<3000) {
+        std::array<float,1920> data{};
+        int n=mixer.render(data);
+        if (!n) QThread::msleep(2);
+        for (int i=0;i<n && total<4800;++i,++total) {
+            if (last<=0 && data[2*i]>0) ++crossings;
+            last=data[2*i];
+        }
+    }
+    if (total!=4800 || std::abs(crossings-118)>2) return 10;
+    std::puts("continuous decode, cached seeks and interrupted seek OK");
+}

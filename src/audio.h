@@ -9,6 +9,7 @@
 class QAudioSink;
 class QMediaDevices;
 class Stream;
+class HlsNetwork;
 
 // Both decks own a bounded buffer. Network reads and decoding never run on
 // the audio pump. A late incoming stream cannot fade the playing deck out.
@@ -24,6 +25,7 @@ public:
     bool stageFailed() const;
     void activate();
     void prepare(const QUrl &url, qint64 duration);
+    bool takePrepared(qint64 at);
     void cancelNext();
     void stop();
     void configure(Effects settings);
@@ -38,6 +40,8 @@ public:
     auto levels() const { return processor.levels(); }
 private:
     QThreadPool pool;
+    std::unique_ptr<HlsNetwork> network;
+    HlsNetwork *networkFor(const QUrl &url);
     Processor processor;
     Effects config;
     std::unique_ptr<Stream> active, standby, tail, candidate;
@@ -55,6 +59,7 @@ public:
     void stage(const QUrl &src,qint64 at,qint64 duration,bool paused,std::function<void(bool)> ready,int timeout=0);
     void cancelStage();
     void prime(const QUrl &src, qint64 duration);
+    bool stagePrepared(qint64 at,bool paused,std::function<void(bool)> ready);
     void discard();
     void pause(bool paused);
     void seek(qint64 at);

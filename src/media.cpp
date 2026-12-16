@@ -1,4 +1,5 @@
 #include "media.h"
+#include "hls.h"
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -8,6 +9,7 @@
 #include <QJsonDocument>
 #include <cmath>
 #include <deque>
+#include <cstring>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -19,7 +21,51 @@ namespace {
 std::atomic<quint16> cloudProxyPort{0};
 struct Container {
     AVFormatContext *fmt = avformat_alloc_context();
-    ~Container() { avformat_close_input(&fmt); }
+    AVIOContext *io=nullptr;
+    QByteArray bytes;
+    int offset=0;
+    ~Container() { close(); }
+    void close() {
+        avformat_close_input(&fmt);
+        if (io) {
+            av_freep(&io->buffer);
+            avio_context_free(&io);
+        }
+    }
+
+    int loadSegment(QByteArray data) {
+        if (data.isEmpty()) return AVERROR(EIO);
+        close();
+        fmt=avformat_alloc_context();
+        if (!fmt) return AVERROR(ENOMEM);
+        bytes=std::move(data);
+        offset=0;
+        constexpr int chunk=32768;
+        auto *buffer=static_cast<uint8_t *>(av_malloc(chunk));
+        if (!buffer) return AVERROR(ENOMEM);
+        io=avio_alloc_context(buffer,chunk,0,this,[](void *ctx,uint8_t *dst,int size) {
+            auto &self=*static_cast<Container *>(ctx);
+            const int n=std::min(size,int(self.bytes.size())-self.offset);
+            if (n<=0) return AVERROR_EOF;
+            std::memcpy(dst,self.bytes.constData()+self.offset,n);
+            self.offset+=n;
+            return n;
+        },nullptr,nullptr);
+        if (!io) { av_free(buffer); return AVERROR(ENOMEM); }
+        fmt->pb=io;
+        fmt->flags|=AVFMT_FLAG_CUSTOM_IO;
+        AVDictionary *opts=nullptr;
+        av_dict_set(&opts,"format_whitelist","mov,mp4,m4a,3gp,3g2,mj2,aac,mpegts,mp3",0);
+        av_dict_set(&opts,"protocol_whitelist","",0);
+        av_dict_set(&opts,"analyzeduration","200000",0);
+        av_dict_set(&opts,"probesize","65536",0);
+        int rc=avformat_open_input(&fmt,nullptr,nullptr,&opts);
+        av_dict_free(&opts);
+        if (rc<0) return rc;
+        rc=avformat_find_stream_info(fmt,nullptr);
+        if (rc<0) return rc;
+        return av_find_best_stream(fmt,AVMEDIA_TYPE_AUDIO,-1,-1,nullptr,0);
+    }
     int load(const QUrl &url, std::atomic_bool *cancel = nullptr) {
         if (!fmt) return AVERROR(ENOMEM);
         if (cancel) fmt->interrupt_callback = {[](void *flag) {
@@ -27,12 +73,18 @@ struct Container {
         }, cancel};
         AVDictionary *opts = nullptr;
         const bool local = url.isLocalFile();
+        const char *remoteProtocols = "https,tls,tcp,crypto";
+#ifdef SEWER_LOOPBACK_BENCH
+        if (url.scheme()=="http" && url.host()=="127.0.0.1")
+            remoteProtocols = "http,tcp";
+        else
+#endif
         if (!local && !Media::validPlaybackUrl(url)) return AVERROR(EACCES);
         const QByteArray src = local ? url.toLocalFile().toUtf8() : url.toEncoded();
         const auto port=local ? 0 : cloudProxyPort.load();
         // FFmpeg opens an HTTPS CONNECT tunnel through its separate httpproxy protocol.
         av_dict_set(&opts, "protocol_whitelist", local ? "file" :
-                    port ? "https,tls,tcp,crypto,httpproxy" : "https,tls,tcp,crypto", 0);
+                    port ? "https,tls,tcp,crypto,httpproxy" : remoteProtocols, 0);
         av_dict_set(&opts, "format_whitelist", local ? "mp3,flac,ogg,wav,mov,mp4,m4a,3gp,3g2,mj2,aac,asf" :
                                                     "hls,mp3,flac,ogg,wav,mov,mp4,m4a,3gp,3g2,mj2,aac,mpegts", 0);
         if (port) {
@@ -239,6 +291,12 @@ QColor Media::accent(const QImage &image) {
 struct Media::Private {
     Container file;
     Cancel cancel;
+    HlsNetwork *network=nullptr;
+    std::unique_ptr<HlsNetwork> standalone;
+    std::unique_ptr<HlsStream> hls;
+    const std::atomic_bool *seeking=nullptr;
+    int part=-1;
+    qint64 dropFrames=0;
     AVCodecContext *codec = nullptr;
     AVPacket *packet = av_packet_alloc();
     AVFrame *frame = av_frame_alloc();
@@ -254,7 +312,40 @@ struct Media::Private {
     size_t cursor=0;
     qint64 bytes=0;
     void clearHistory() { history.clear(); bytes=0; cursor=0; }
+    int loadPart(int number) {
+        const auto data=hls->segment(number);
+        if (data.isEmpty()) return AVERROR(EIO);
+        const int stream=file.loadSegment(data);
+        if (stream<0) return stream;
+        const auto *s=file.fmt->streams[stream];
+        if (codec && (codec->codec_id!=s->codecpar->codec_id ||
+                      codec->sample_rate!=s->codecpar->sample_rate ||
+                      codec->ch_layout.nb_channels!=s->codecpar->ch_layout.nb_channels))
+            return AVERROR_INVALIDDATA;
+        part=number;
+        index=stream;
+        return 0;
+    }
+    int positionHls(qint64 at) {
+        const int number=hls->locate(at);
+        const int ret=loadPart(number);
+        if (ret<0) return ret;
+        // Segment timestamps may restart, or include a nonzero transport offset.
+        // Discard only the samples preceding the requested time in this part.
+        dropFrames=av_rescale(std::max<qint64>(0,at*1000-hls->startUs(number)),rate,1000000);
+        return 0;
+    }
     int readPacket() {
+        if (hls) {
+            for (;;) {
+                if (hls->interrupted()) return AVERROR_EXIT;
+                const int code=av_read_frame(file.fmt,packet);
+                if (code!=AVERROR_EOF || part+1>=hls->count()) return code;
+                // Preserve decoder overlap and resampler state at contiguous boundaries.
+                const int ret=loadPart(part+1);
+                if (ret<0) return ret;
+            }
+        }
         if (cursor<history.size()) return av_packet_ref(packet,history[cursor++].data.get());
         const int ret=av_read_frame(file.fmt,packet);
         if (ret<0 || packet->stream_index!=index) return ret;
@@ -289,13 +380,33 @@ struct Media::Private {
     }
 };
 
-Media::Media(Cancel cancel) : d(std::make_unique<Private>()) { d->cancel=std::move(cancel); }
+Media::Media(Cancel cancel,HlsNetwork *network,const std::atomic_bool *seeking)
+    : d(std::make_unique<Private>()) {
+    d->cancel=std::move(cancel);
+    d->network=network;
+    d->seeking=seeking;
+}
 Media::~Media() = default;
-qint64 Media::duration() const { return d->file.length(); }
+qint64 Media::duration() const { return d->hls ? d->hls->duration() : d->file.length(); }
 QString Media::error() const { return d->error; }
 
 bool Media::open(const QUrl &source, qint64 startMs) {
-    d->index = d->file.load(source, d->cancel.get());
+    if (!source.isLocalFile() && source.path().endsWith(".m3u8",Qt::CaseInsensitive) &&
+        !qEnvironmentVariableIsSet("SEWER_LEGACY_HLS")) {
+        if (!d->network) {
+            d->standalone=std::make_unique<HlsNetwork>();
+            d->network=d->standalone.get();
+        }
+        d->hls=std::make_unique<HlsStream>(*d->network,cloudProxyPort.load(),*d->cancel,d->seeking);
+        const auto result=d->hls->open(source);
+        if (result==HlsStream::Result::Failed) return d->fail(AVERROR(EIO));
+        if (result==HlsStream::Result::Unsupported) d->hls.reset();
+        else {
+            const int ret=d->positionHls(startMs);
+            if (ret<0) return d->fail(ret);
+        }
+    }
+    if (!d->hls) d->index = d->file.load(source, d->cancel.get());
     if (d->index < 0) return d->fail(d->index);
     const auto *stream = d->file.fmt->streams[d->index];
     const auto *decoder = avcodec_find_decoder(stream->codecpar->codec_id);
@@ -311,32 +422,35 @@ bool Media::open(const QUrl &source, qint64 startMs) {
     ret = swr_alloc_set_opts2(&d->swr, &stereo, AV_SAMPLE_FMT_FLT, rate, &d->codec->ch_layout,
                               d->codec->sample_fmt, d->codec->sample_rate, 0, nullptr);
     if (ret < 0 || (ret = swr_init(d->swr)) < 0) return d->fail(ret);
-    return startMs<=0 || seek(startMs);
+    return d->hls || startMs<=0 || seek(startMs);
 }
 
 bool Media::seek(qint64 startMs) {
     if (!d->codec || d->cancel->load()) return false;
-    const auto *stream=d->file.fmt->streams[d->index];
     const auto &h=d->history;
     const bool cached=!h.empty() && startMs>=h.front().ms && startMs<=h.back().ms;
-    if (cached) {
+    if (d->hls) {
+        int rc=d->positionHls(startMs);
+        if (rc<0) return d->fail(rc);
+    } else if (cached) {
         // Preroll restores codec overlap and the resampling filter.
         d->cursor=0;
         while (d->cursor+1<h.size() && h[d->cursor+1].ms<=startMs-150) ++d->cursor;
     } else {
+        const auto *stream=d->file.fmt->streams[d->index];
         const auto base=stream->start_time==AV_NOPTS_VALUE ? 0 : stream->start_time;
         const auto pts=base+av_rescale_q(startMs,{1,1000},stream->time_base);
         const int ret=av_seek_frame(d->file.fmt,d->index,pts,AVSEEK_FLAG_BACKWARD);
         if (ret<0) return d->fail(ret);
         d->clearHistory();
     }
-    if (qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) qInfo()<<"seek packet cache"<<cached;
+    if (!d->hls && qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) qInfo()<<"seek packet cache"<<cached;
     avcodec_flush_buffers(d->codec);
     swr_close(d->swr);
     const int ret=swr_init(d->swr);
     if (ret<0) return d->fail(ret);
     d->draining=false;
-    d->skipUntil=startMs;
+    d->skipUntil=d->hls ? 0 : startMs;
     d->error.clear();
     return true;
 }
@@ -375,11 +489,15 @@ bool Media::next(std::vector<float> &samples) {
         if (count < 0) return d->fail(count);
         samples.resize(size_t(count)*channels);
         if (end) return count > 0;
-        if (d->skipUntil && f->best_effort_timestamp != AV_NOPTS_VALUE) {
+        if (d->dropFrames>0) {
+            const auto drop=std::min<qint64>(d->dropFrames,count);
+            d->dropFrames-=drop;
+            samples.erase(samples.begin(),samples.begin()+drop*channels);
+        } else if (d->skipUntil && f->best_effort_timestamp != AV_NOPTS_VALUE) {
             auto *s = d->file.fmt->streams[d->index];
             auto base = s->start_time == AV_NOPTS_VALUE ? 0 : s->start_time;
             qint64 at = av_rescale_q(f->best_effort_timestamp - base, s->time_base, {1,rate});
-            auto drop = std::clamp<qint64>(0, d->skipUntil * rate / 1000 - at, count);
+            auto drop = std::clamp<qint64>(d->skipUntil * rate / 1000 - at, 0, count);
             samples.erase(samples.begin(),samples.begin()+drop*channels);
         }
         av_frame_unref(f);

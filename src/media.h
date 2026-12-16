@@ -12,6 +12,7 @@ struct ScanResult {
     bool readable = true;
 };
 
+class HlsNetwork;
 class Media {
 public:
     using Cancel = std::shared_ptr<std::atomic_bool>;
@@ -26,7 +27,7 @@ public:
                            std::function<void(Tracks)> preview = {});
     static QColor accent(const QImage &image);
 
-    explicit Media(Cancel cancel);
+    explicit Media(Cancel cancel,HlsNetwork *network=nullptr,const std::atomic_bool *seeking=nullptr);
     ~Media();
     bool open(const QUrl &source, qint64 startMs = 0);
     bool seek(qint64 startMs);

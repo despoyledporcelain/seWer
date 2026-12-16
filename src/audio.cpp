@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "media.h"
+#include "hls.h"
 #include <QAudioSink>
 #include <QElapsedTimer>
 #include <QAudioDevice>
@@ -25,6 +26,7 @@ struct Pipe {
     int behind=0, limit=bufferFrames;
     size_t cursor=0;
     qint64 requested=-1;
+    std::atomic_bool seeking{false};
     QElapsedTimer latency;
     bool remote=false, active=false;
 
@@ -44,6 +46,7 @@ struct Pipe {
         frames=offset=behind=0;
         cursor=0;
         requested=at;
+        seeking=true;
         done=false;
         if (qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) latency.start();
         space.notify_one();
@@ -69,8 +72,8 @@ struct Pipe {
         return true;
     }
 
-    void decode(const QUrl &url, qint64 at) {
-        auto input=std::make_unique<Media>(cancelled);
+    void decode(const QUrl &url, qint64 at,HlsNetwork *network) {
+        auto input=std::make_unique<Media>(cancelled,network,&seeking);
         bool opened=input->open(url,at);
         while (!cancelled->load()) {
             if (opened) {
@@ -132,9 +135,11 @@ struct Pipe {
                 if (cancelled->load()) return;
             }
             at=std::exchange(requested,-1);
+            seeking=false;
             lock.unlock();
             if (!opened || !input->seek(at)) {
-                input=std::make_unique<Media>(cancelled);
+                if (seeking || cancelled->load()) continue;
+                input=std::make_unique<Media>(cancelled,network,&seeking);
                 opened=input->open(url,at);
             }
         }
@@ -144,15 +149,15 @@ struct Pipe {
 
 class Stream {
 public:
-    Stream(QThreadPool &pool, QUrl url, qint64 start, qint64 duration, const Effects &settings)
+    Stream(QThreadPool &pool, QUrl url, qint64 start, qint64 duration, const Effects &settings,HlsNetwork *network)
         : pipe(std::make_shared<Pipe>()), ms(start) {
         pipe->duration=duration;
         pipe->remote=!url.isLocalFile();
         if (qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) pipe->latency.start();
         set(settings);
-        pool.start([p=pipe,url=std::move(url),start] {
+        pool.start([p=pipe,url=std::move(url),start,network] {
             if (p->cancelled->load()) return;
-            try { p->decode(url,start); }
+            try { p->decode(url,start,network); }
             catch (const std::exception &ex) { std::lock_guard lock(p->mutex); p->cancelled->store(true); p->error=QString::fromUtf8(ex.what()); p->done=true; }
         });
     }
@@ -231,6 +236,11 @@ Mixer::Mixer() {
     processor.configure(config);
 }
 Mixer::~Mixer() { cancelStage(); stop(); pool.waitForDone(); }
+HlsNetwork *Mixer::networkFor(const QUrl &url) {
+    if (url.isLocalFile() || !url.path().endsWith(".m3u8",Qt::CaseInsensitive)) return nullptr;
+    if (!network) network=std::make_unique<HlsNetwork>();
+    return network.get();
+}
 
 void Mixer::configure(Effects next) {
     config=std::move(next);
@@ -249,7 +259,7 @@ void Mixer::stop() {
 bool Mixer::seek(qint64 at) {
     if (!active || !active->seek(at)) return false;
     cancelStage();
-    standby.reset();
+    // The next deck has its own decoder and is unaffected by this seek.
     tail.reset();
     switched=false;
     fadeSamples=fadeStep=0;
@@ -260,12 +270,12 @@ bool Mixer::seek(qint64 at) {
 void Mixer::start(const QUrl &url,qint64 at,qint64 length) {
     cancelStage();
     stop();
-    active=std::make_unique<Stream>(pool,url,at,length,config);
+    active=std::make_unique<Stream>(pool,url,at,length,config,networkFor(url));
 }
 
 // Keep the old stream usable while the first decoded frames are pending.
 void Mixer::stage(const QUrl &url,qint64 at,qint64 length) {
-    candidate=std::make_unique<Stream>(pool,url,at,length,config);
+    candidate=std::make_unique<Stream>(pool,url,at,length,config,networkFor(url));
 }
 void Mixer::cancelStage() { candidate.reset(); }
 bool Mixer::stageReady() const { return candidate && candidate->available()>0; }
@@ -279,7 +289,12 @@ void Mixer::activate() {
 void Mixer::prepare(const QUrl &url,qint64 length) {
     standby.reset();
     auto at=config.fade>0 ? qRound64(config.introSeconds(length/1000.)*1000) : 0;
-    standby=std::make_unique<Stream>(pool,url,at,length,config);
+    standby=std::make_unique<Stream>(pool,url,at,length,config,networkFor(url));
+}
+bool Mixer::takePrepared(qint64 at) {
+    if (candidate || !prepared() || qRound64(standby->ms)!=at) return false;
+    candidate=std::move(standby);
+    return true;
 }
 void Mixer::cancelNext() { standby.reset(); }
 bool Mixer::takeTransition() { return std::exchange(switched,false); }
@@ -295,7 +310,7 @@ int Mixer::render(std::span<float> out) {
     if (prepared() && !switched) {
         const double seconds=config.fadeSeconds(duration()/1000.,standby->pipe->duration.load()/1000.);
         const double remaining=std::max(0.,(duration()-active->ms)/(1000*config.speed));
-        if (active->ended() || (duration()>0 && seconds>0 && remaining<=seconds)) {
+        if (active->ended() || (duration()>0 && seconds>0 && remaining<=seconds && ready())) {
             fadeStep=0;
             fadeSamples=active->ended() ? 0 : qRound(std::min(seconds,remaining)*frameRate);
             tail=std::move(active);
@@ -393,6 +408,16 @@ void Audio::stage(const QUrl &src,qint64 at,qint64 length,bool paused,std::funct
     if (timeout>0) stageTimeout.start(timeout);
 }
 
+bool Audio::stagePrepared(qint64 at,bool paused,std::function<void(bool)> ready) {
+    if (nextSource.isEmpty() || !mixer.takePrepared(at)) return false;
+    staged=std::exchange(nextSource,{});
+    stagedPaused=paused;
+    onReady=std::move(ready);
+    // Let Player finish binding the queue row before invoking the commit.
+    QTimer::singleShot(0,this,&Audio::pollStage);
+    return true;
+}
+
 void Audio::cancelStage() {
     stageTimeout.stop();
     preparing.stop();
@@ -452,7 +477,6 @@ void Audio::seek(qint64 at) {
     at=std::clamp<qint64>(at,0,length>0 ? length-1 : std::max<qint64>(0,at));
     cancelStage();
     if (!mixer.seek(at)) { play(current,at,length,!running); return; }
-    nextSource.clear();
     pending.clear();
     if (sink) {
         sink->reset();

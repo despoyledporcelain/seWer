@@ -1,0 +1,82 @@
+"""Run from the repo after building audio_bench. Uses only synthetic loopback traffic."""
+import csv
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import threading
+import time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+root = Path(__file__).resolve().parents[1]
+work = root / 'out/audio-bench'
+fixtures = work / 'fixtures'
+fixtures.mkdir(exist_ok=True)
+verify = '--verify' in sys.argv
+runs = 1 if verify else int(sys.argv[1]) if len(sys.argv)>1 else 10
+env = os.environ.copy()
+env['PATH'] = os.pathsep.join(str(root / p) for p in
+    ['out/audio-bench/x64', '.tools/bin', '.tools/compiler/Tools/mingw1310_64/bin']) + os.pathsep + env['PATH']
+for name, args in [('tone.m4a', []), ('ts.m3u8', ['-f','hls','-hls_time','3','-hls_playlist_type','vod']),
+                   ('mp4.m3u8', ['-f','hls','-hls_time','3','-hls_playlist_type','vod','-hls_segment_type','fmp4'])]:
+    subprocess.run(['ffmpeg','-nostdin','-v','error','-y','-f','lavfi','-i',
+        'aevalsrc=0.25*sin(2*PI*(300+40*floor(t))*t):s=48000:d=45',
+        '-ac','2','-c:a','aac','-b:a','160k',*args,name],cwd=fixtures,check=True)
+
+class Handler(SimpleHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def __init__(self,*args):
+        super().__init__(*args,directory=str(fixtures))
+
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError:
+            pass
+
+    def guess_type(self,path):
+        return {".m3u8":"application/vnd.apple.mpegurl",".ts":"video/mp2t",".m4s":"audio/mp4"}.get(Path(path).suffix,super().guess_type(path))
+
+    def log_message(self,*args):
+        pass
+
+    def do_GET(self):
+        time.sleep(0.06)
+        try:
+            super().do_GET()
+        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+            pass
+
+server = ThreadingHTTPServer(('127.0.0.1',0),Handler)
+threading.Thread(target=server.serve_forever,daemon=True).start()
+if verify:
+    try:
+        for name in ['ts.m3u8','mp4.m3u8']:
+            print(name,flush=True)
+            subprocess.run([root/'out/build/hls_check.exe',f'http://127.0.0.1:{server.server_port}/{name}'],
+                           env=env,timeout=25,check=True)
+    finally:
+        server.shutdown()
+    sys.exit(0)
+results = {}
+with (work/'results.csv').open('w',newline='') as f:
+    writer = csv.writer(f)
+    writer.writerow(['run','fixture','engine','target_ms','first_pcm_ms','hz','valid','error'])
+    for run in range(runs):
+        for name in ['tone.m4a','ts.m3u8','mp4.m3u8']:
+            src = str(fixtures/name) if name.endswith('.m4a') else f'http://127.0.0.1:{server.server_port}/{name}'
+            for engine in (['ffmpeg','bass'] if run%2==0 else ['bass','ffmpeg']):
+                p = subprocess.run([root/'out/build/audio_bench.exe',engine,src],env=env,
+                    cwd=work/'x64',capture_output=True,text=True,timeout=25,check=True)
+                (work/f"{engine}-{name}.log").write_text(p.stderr)
+                for target,ms,hz,valid,error in csv.reader(p.stdout.splitlines()):
+                    writer.writerow([run,name,engine,target,ms,hz,valid,error])
+                    key = (name,engine,'start' if target=='-1' else 'seek')
+                    results.setdefault(key,[]).append(float(ms) if valid=='1' else None)
+                f.flush()
+server.shutdown()
+for key, data in results.items():
+    valid = [x for x in data if x is not None]
+    print(*key, f'{len(valid)}/{len(data)} valid, median ms:',statistics.median(valid) if valid else '-')
