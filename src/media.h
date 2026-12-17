@@ -19,6 +19,7 @@ public:
     static constexpr int rate = 48000;
     static constexpr int channels = 2;
     static void setCloudProxyPort(quint16 port);
+    static quint16 currentCloudProxyPort();
     static bool supported(const QString &path);
     static bool validPlaybackUrl(const QUrl &url);
     static Track probe(const QString &path, const QString &cache);

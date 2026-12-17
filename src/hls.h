@@ -14,7 +14,8 @@ public:
     using Request = std::shared_ptr<Transfer>;
     HlsNetwork();
     ~HlsNetwork();
-    Request get(const QUrl &url,quint16 port,int limit,bool background=false);
+    void reconnect();
+    Request get(const QUrl &url,int limit,bool background=false);
 private:
     QThread thread;
     QNetworkAccessManager *manager;
@@ -23,7 +24,7 @@ private:
 class HlsStream {
 public:
     enum class Result { Ready, Unsupported, Failed };
-    HlsStream(HlsNetwork &network,quint16 port,const std::atomic_bool &cancel,
+    HlsStream(HlsNetwork &network,const std::atomic_bool &cancel,
               const std::atomic_bool *seeking);
     ~HlsStream();
     Result open(QUrl url);
@@ -35,10 +36,9 @@ public:
     bool interrupted() const { return cancel.load() || (seeking && seeking->load()); }
 private:
     struct Part { QUrl url; qint64 start; };
-    QByteArray wait(const HlsNetwork::Request &request);
+    QByteArray fetch(const QUrl &url,int limit,HlsNetwork::Request request={},QUrl *finalUrl=nullptr);
     void discard();
     HlsNetwork &network;
-    const quint16 port;
     const std::atomic_bool &cancel;
     const std::atomic_bool *seeking;
     QList<Part> parts;

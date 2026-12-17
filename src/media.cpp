@@ -154,6 +154,7 @@ QString cover(AVFormatContext *format, const QFileInfo &info, const QString &cac
 }
 
 void Media::setCloudProxyPort(quint16 port) { cloudProxyPort.store(port); }
+quint16 Media::currentCloudProxyPort() { return cloudProxyPort.load(); }
 
 bool Media::validPlaybackUrl(const QUrl &url) {
     const auto host=url.host();
@@ -397,7 +398,7 @@ bool Media::open(const QUrl &source, qint64 startMs) {
             d->standalone=std::make_unique<HlsNetwork>();
             d->network=d->standalone.get();
         }
-        d->hls=std::make_unique<HlsStream>(*d->network,cloudProxyPort.load(),*d->cancel,d->seeking);
+        d->hls=std::make_unique<HlsStream>(*d->network,*d->cancel,d->seeking);
         const auto result=d->hls->open(source);
         if (result==HlsStream::Result::Failed) return d->fail(AVERROR(EIO));
         if (result==HlsStream::Result::Unsupported) d->hls.reset();

@@ -27,6 +27,8 @@ struct HlsNetwork::Transfer {
     QSemaphore finished;
     QByteArray data;
     QUrl finalUrl;
+    bool retryable=false;
+    quint16 port=0;
 };
 
 HlsNetwork::HlsNetwork() : manager(new QNetworkAccessManager) {
@@ -40,13 +42,24 @@ HlsNetwork::~HlsNetwork() {
     thread.wait();
 }
 
-HlsNetwork::Request HlsNetwork::get(const QUrl &url,quint16 port,int limit,bool background) {
+void HlsNetwork::reconnect() {
+    QMetaObject::invokeMethod(manager,[net=manager] { net->clearConnectionCache(); },Qt::QueuedConnection);
+}
+
+HlsNetwork::Request HlsNetwork::get(const QUrl &url,int limit,bool background) {
     auto task=std::make_shared<Transfer>();
-    QMetaObject::invokeMethod(manager,[net=manager,task,url,port,limit,background] {
+    QMetaObject::invokeMethod(manager,[net=manager,task,url,limit,background] {
         if (task->cancelled || !allowed(url)) { task->finished.release(); return; }
+        // All decks share this manager. An old deck must never restore a
+        // stale Happ port after discovery or a settings change.
+        const auto port=Media::currentCloudProxyPort();
+        task->port=port;
         const auto proxy=port ? QNetworkProxy(QNetworkProxy::HttpProxy,"127.0.0.1",port)
                               : QNetworkProxy(QNetworkProxy::NoProxy);
-        if (net->proxy()!=proxy) net->setProxy(proxy);
+        if (net->proxy()!=proxy) {
+            net->clearConnectionCache();
+            net->setProxy(proxy);
+        }
         QNetworkRequest req(url);
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::UserVerifiedRedirectPolicy);
         req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
@@ -65,7 +78,8 @@ HlsNetwork::Request HlsNetwork::get(const QUrl &url,quint16 port,int limit,bool 
         });
         auto *poll=new QTimer(reply);
         QObject::connect(poll,&QTimer::timeout,reply,[task,reply] {
-            if (task->cancelled && !reply->isFinished()) reply->abort();
+            if ((task->cancelled || task->port!=Media::currentCloudProxyPort()) && !reply->isFinished())
+                reply->abort();
         });
         poll->start(15);
         QTimer::singleShot(12000,reply,[reply] { if (!reply->isFinished()) reply->abort(); });
@@ -73,10 +87,17 @@ HlsNetwork::Request HlsNetwork::get(const QUrl &url,quint16 port,int limit,bool 
             const int status=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             if (!task->cancelled && reply->error()==QNetworkReply::NoError &&
                 status==200 && reply->bytesAvailable()<=limit) {
-                task->finalUrl=reply->url();
                 task->data=reply->readAll();
-            } else if (!task->cancelled && qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) {
-                qInfo()<<"hls request failed"<<status<<int(reply->error());
+                task->finalUrl=reply->url();
+                task->retryable=task->data.isEmpty();
+            } else if (!task->cancelled) {
+                const auto error=reply->error();
+                const bool transient=error==QNetworkReply::TemporaryNetworkFailureError ||
+                    error==QNetworkReply::TimeoutError || error==QNetworkReply::RemoteHostClosedError;
+                task->retryable=status==408 || status==500 || status==502 || status==503 || status==504 ||
+                    ((status==0 || status==200) && transient);
+                if (qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING"))
+                    qInfo()<<"hls request failed"<<status<<int(error);
             }
             task->finished.release();
             reply->deleteLater();
@@ -85,9 +106,9 @@ HlsNetwork::Request HlsNetwork::get(const QUrl &url,quint16 port,int limit,bool 
     return task;
 }
 
-HlsStream::HlsStream(HlsNetwork &net,quint16 proxy,const std::atomic_bool &stop,
+HlsStream::HlsStream(HlsNetwork &net,const std::atomic_bool &stop,
                      const std::atomic_bool *seek)
-    : network(net),port(proxy),cancel(stop),seeking(seek) {}
+    : network(net),cancel(stop),seeking(seek) {}
 
 HlsStream::~HlsStream() { discard(); }
 void HlsStream::discard() {
@@ -96,11 +117,25 @@ void HlsStream::discard() {
     pendingIndex=-1;
 }
 
-QByteArray HlsStream::wait(const HlsNetwork::Request &task) {
-    while (!interrupted()) {
-        if (task->finished.tryAcquire(1,10)) return task->data;
+QByteArray HlsStream::fetch(const QUrl &url,int limit,HlsNetwork::Request task,QUrl *finalUrl) {
+    for (int attempt=0;attempt<2 && !interrupted();++attempt) {
+        if (!task) task=network.get(url,limit);
+        while (!task->finished.tryAcquire(1,10)) {
+            if (interrupted()) { task->cancelled=true; return {}; }
+        }
+        if (interrupted()) return {};
+        if (!task->data.isEmpty()) {
+            if (finalUrl) *finalUrl=task->finalUrl;
+            return task->data;
+        }
+        const bool rerouted=task->port!=Media::currentCloudProxyPort();
+        if (attempt || (!rerouted && !task->retryable)) return {};
+        // Back off only the decoder worker. Stop and seek remain interruptible.
+        if (!rerouted)
+            for (int i=0;i<10 && !interrupted();++i) QThread::msleep(10);
+        task.reset();
     }
-    task->cancelled=true;
+    if (task) task->cancelled=true;
     return {};
 }
 
@@ -110,11 +145,10 @@ HlsStream::Result HlsStream::open(QUrl url) {
     // Audio VOD with one initialization section. Leave live, encrypted,
     // discontinuous and byte-range playlists to the standard demuxer.
     for (int depth=0;depth<2;++depth) {
-        auto request=network.get(url,port,manifestLimit);
-        const auto body=wait(request);
+        QUrl base;
+        const auto body=fetch(url,manifestLimit,{},&base);
         if (body.isEmpty()) return Result::Failed;
         if (!body.startsWith("#EXTM3U")) return Result::Unsupported;
-        const auto base=request->finalUrl;
         QUrl variant;
         qint64 best=-1,bandwidth=-1,durationUs=0;
         bool ended=false;
@@ -173,29 +207,27 @@ QByteArray HlsStream::segment(int index) {
     if (interrupted() || index<0 || index>=count()) return {};
     QElapsedTimer clock;
     clock.start();
-    if (pendingIndex!=index) discard();
     const auto *hit=cache.object(index);
+    if (pendingIndex!=(hit ? index+1 : index)) discard();
     QByteArray data;
     if (hit) data=*hit;
     else {
-        if (!pending) pending=network.get(parts.at(index).url,port,segmentLimit);
+        const auto &url=parts.at(index).url;
+        if (!pending) pending=network.get(url,segmentLimit);
         if (init.isEmpty() && !map.isEmpty()) {
-            init=wait(network.get(map,port,manifestLimit));
+            init=fetch(map,manifestLimit);
             if (init.isEmpty()) { discard(); return {}; }
         }
-        const bool prefetched=pendingIndex==index;
-        data=wait(pending);
-        discard();
-        if (data.isEmpty() && prefetched && !interrupted())
-            data=wait(network.get(parts.at(index).url,port,segmentLimit));
+        pendingIndex=-1;
+        data=fetch(url,segmentLimit,std::move(pending));
         if (data.isEmpty()) return {};
         cache.insert(index,new QByteArray(data),data.size());
     }
     if (qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING"))
         qInfo()<<"hls segment ms"<<clock.elapsed()<<"index"<<index<<"cached"<<bool(hit);
-    if (index+1<count() && !cache.contains(index+1) && !interrupted()) {
+    if (!pending && index+1<count() && !cache.contains(index+1) && !interrupted()) {
         pendingIndex=index+1;
-        pending=network.get(parts.at(pendingIndex).url,port,segmentLimit,true);
+        pending=network.get(parts.at(pendingIndex).url,segmentLimit,true);
     }
     return init.isEmpty() ? data : init+data;
 }
