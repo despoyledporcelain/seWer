@@ -180,7 +180,7 @@ qt_add_shaders(sewer_ui "glass_shader"
           assets/lyricink.frag assets/panelwave.frag
 )
 file(GLOB icons CONFIGURE_DEPENDS assets/*.png)
-list(APPEND icons assets/fonts/nunito-black.ttf assets/fonts/july-bubble.otf)
+list(APPEND icons assets/fonts/nunito-black.ttf)
 list(APPEND icons assets/fonts/nunito.ttf assets/fonts/inter.ttf assets/fonts/comfortaa.ttf assets/fonts/ibmplexsans.ttf assets/fonts/rubik.ttf)
 qt_add_resources(sewer_ui "sewer_art"
     PREFIX "/sewer"

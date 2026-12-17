@@ -34,7 +34,6 @@ QtObject {
             return "file:///" + encodeURI(exe.slice(0, exe.lastIndexOf("/") + 1)) + "../../assets/fonts/"
         return "qrc:/sewer/assets/fonts/"
     }
-    readonly property FontLoader julyBubble: FontLoader { source: root.fontPath + "july-bubble.otf" }
     readonly property FontLoader nunitoBlack: FontLoader { source: root.fontPath + "nunito-black.ttf" }
     readonly property string family: prefs.interfaceFont || "Nunito"
     readonly property color ink: "#ededf4"

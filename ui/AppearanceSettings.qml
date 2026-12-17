@@ -5,7 +5,7 @@ import SeWer
 
 ColumnLayout {
     id: root
-    readonly property var fonts: ["Nunito","Nunito Black","July Bubble","Rubik","Comfortaa","Inter","IBM Plex Sans"]
+    readonly property var fonts: ["Nunito","Nunito Black","Rubik","Comfortaa","Inter","IBM Plex Sans"]
     readonly property var accents: ["#b2b2b2","#9b7dff","#82dcc3","#ff91af","#ffb264"]
     Native.FileDialog {
         id: chooseFont

@@ -20,6 +20,7 @@ try {
     New-Item "$dest\licenses" -ItemType Directory -Force | Out-Null
     Copy-Item assets\fonts\*-OFL.txt -Destination "$dest\licenses"
     Copy-Item .tools\ffmpeg-7.1\COPYING.LGPLv2.1 -Destination "$dest\licenses\ffmpeg-LGPL.txt"
+    Copy-Item .tools\ffmpeg-7.1\COPYING.LGPLv3,.tools\ffmpeg-7.1\COPYING.GPLv3,docs\THIRD-PARTY.txt -Destination "$dest\licenses"
     Copy-Item .tools\soundtouch\COPYING.TXT -Destination "$dest\licenses\soundtouch-LGPL.txt"
     Copy-Item .tools\webview2\LICENSE.txt -Destination "$dest\licenses\WebView2-SDK.txt"
     if (Test-Path README.md) { Copy-Item README.md -Destination $dest }

@@ -1,0 +1,11 @@
+Qt 6.8.3 (The Qt Company and contributors), dynamically linked under LGPL v3.
+See COPYING.LGPLv3 and COPYING.GPLv3. You may replace the Qt DLLs with compatible
+modified versions and reverse engineer the application to debug those changes.
+Source: https://download.qt.io/archive/qt/6.8/6.8.3/single/
+
+FFmpeg 7.1: https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
+SoundTouch 2.3.3: https://www.surina.net/soundtouch/soundtouch-2.3.3.tar.gz
+Icons by Icons8: https://icons8.com/
+Font licenses and WebView2 SDK terms are included in this directory.
+Sources, dependency versions and build instructions:
+https://github.com/despoyledporcelain/seWer/tree/v0.5.0

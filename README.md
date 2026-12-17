@@ -5,7 +5,7 @@
 <h3 align="center">SoundCloud и музыка с компьютера в одном плеере для Windows</h3>
 
 <p align="center">
-  <a href="#сборка"><img src="media/build.svg" width="132" alt="Сборка"></a>&nbsp;
+  <a href="https://github.com/despoyledporcelain/seWer/releases/latest/download/seWer-Setup.exe"><img src="media/download.svg" width="132" alt="Скачать seWer для Windows x64"></a>&nbsp;
   <a href="#что-нового"><img src="media/changes.svg" width="146" alt="Что нового"></a>
 </p>
 
@@ -35,7 +35,7 @@
 
 ## Сборка
 
-**0.5.0 · Предварительная версия для Windows x64.** Здесь доступны исходники на C++20 и Qt Quick 6.8.3. Готовый установщик предыдущей версии доступен отдельно в [seWer Tauri](https://github.com/despoyledporcelain/seWer-Tauri/releases/latest).
+**0.5.0 · Стабильная версия для Windows x64.** [Скачать установщик](https://github.com/despoyledporcelain/seWer/releases/latest/download/seWer-Setup.exe) или собрать плеер из исходников на C++20 и Qt Quick 6.8.3.
 
 Установите CMake 4 и Ninja. В PowerShell 7 из корня проекта выполните команды по порядку.
 
