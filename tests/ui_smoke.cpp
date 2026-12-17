@@ -1,4 +1,5 @@
 #include "qmltypes.h"
+#include "graphics.h"
 #include "fixture_network.h"
 #include <QApplication>
 #include <QQmlApplicationEngine>
@@ -365,12 +366,15 @@ int main(int argc,char **argv) {
             }
             if (QString(sec)=="library") {
                 auto *button=root->findChild<QObject *>("soundCloudSignIn");
+                auto *forget=root->findChild<QObject *>("forgetSoundCloudSession");
                 const int windows=app.allWindows().size();
                 QSignalSpy notices(&player,&Player::notice);
                 if (!button || !QMetaObject::invokeMethod(button,"clicked")) return 69;
                 QTest::qWait(35);
                 if (player.online() || player.signingIn() || app.allWindows().size()!=windows ||
                     notices.size()!=1 || notices.first().value(0)!="webview_failed") return 70;
+                if (!forget || !QMetaObject::invokeMethod(forget,"clicked") ||
+                    notices.size()!=2 || notices.last().value(0)!="session_deleted") return 110;
                 if (!qEnvironmentVariableIsEmpty("SEWER_FRAME_DIR")) QTest::qWait(3100);
             }
             if (QString(sec)=="lyrics") {
@@ -410,10 +414,69 @@ int main(int argc,char **argv) {
                     QTest::qWait(30);
                     if (tab==1 && !QTest::qWaitFor([&]{return choice->x()>startX && choice->width()>startWidth;},250)) return 128;
                     if (ui->property("appearanceTab").toInt()!=tab || !!locateItem("saveTheme")!=(tab==0)) return 84;
+                    if (tab==2) {
+                        auto *preview=locateItem("coverPreview");
+                        auto *image=preview ? preview->findChild<Cover *>() : nullptr;
+                        if (!image || !QTest::qWaitFor([&]{return image->ready();},1500)) return 161;
+                        player.setOption("coverTintMode","color");
+                        player.setOption("coverTintColor","#ff2060");
+                        player.setOption("coverTint",1.);
+                        player.setOption("coverEffect","acrylic");
+                        player.setOption("coverTransparency",40);
+                        if (!qFuzzyCompare(image->opacity(),.6) || preview->property("color").value<QColor>().alpha()!=0) return 162;
+                        if (!QTest::qWaitFor([&]{return image->property("tint").value<QColor>()==QColor("#ff2060");},1200)) return 163;
+                        auto painted=[&] {
+                            QImage sample(112,112,QImage::Format_ARGB32_Premultiplied);
+                            sample.fill(Qt::transparent);
+                            QPainter painter(&sample);
+                            image->paint(&painter);
+                            painter.end();
+                            return sample;
+                        };
+                        const auto tinted=painted();
+                        auto *mono=locateItem("monochromeCover");
+                        if (!mono || !QMetaObject::invokeMethod(mono,"clicked")) return 168;
+                        if (!QTest::qWaitFor([&]{return image->property("tint").value<QColor>()==QColor(Qt::black);},1200)) return 169;
+                        const auto gray=painted();
+                        for (int y=0;y<112;++y) for (int x=0;x<112;++x) {
+                            const auto c=gray.pixel(x,y);
+                            if (qRed(c)!=qGreen(c) || qBlue(c)!=qGreen(c)) return 170;
+                        }
+                        QImage red(112,112,QImage::Format_RGB32);
+                        red.fill(Qt::red);
+                        const auto redPath=tmp.filePath("red.png");
+                        if (!red.save(redPath)) return 171;
+                        const auto previous=image->source();
+                        image->setSource(QUrl::fromLocalFile(redPath));
+                        if (!QTest::qWaitFor([&]{return image->ready();},1000)) return 172;
+                        if (painted().pixelColor(56,56)!=QColor(77,77,77)) return 173;
+                        player.setOption("coverTint",.5);
+                        if (!QTest::qWaitFor([&]{return image->property("tint").value<QColor>().alpha()==128;},900)) return 174;
+                        const auto half=painted().pixelColor(56,56);
+                        if (qAbs(half.red()-166)>1 || qAbs(half.green()-39)>1 || half.green()!=half.blue()) return 175;
+                        image->setSource(previous);
+                        if (!QTest::qWaitFor([&]{return image->ready();},1000)) return 176;
+                        player.applyTheme("cover");
+                        if (image->opacity()!=1 || !QTest::qWaitFor([&]{return !image->property("tint").value<QColor>().alpha();},900)) return 164;
+                        const auto original=painted();
+                        auto lum=[](QRgb c){return .30*qRed(c)+.59*qGreen(c)+.11*qBlue(c);};
+                        int colored=0;
+                        for (int y=8;y<104;++y) for (int x=8;x<104;++x) {
+                            const auto a=original.pixel(x,y), b=tinted.pixel(x,y);
+                            if (qAbs(lum(a)-lum(b))>2 || qAlpha(a)!=qAlpha(b)) return 166;
+                            if (qRed(b)>qGreen(b)+10 && b!=a) ++colored;
+                        }
+                        if (colored<100) return 167;
+                    }
                 }
                 // Simulate the color behind the window. Native DWM blur is unavailable offscreen.
                 const auto originalColor=shell->color();
                 shell->setColor(QColor("#47415f"));
+                player.applyTheme("mica");
+                shell->setProperty("materialId",2);
+                auto *micaCard=locateItem("material");
+                if (!micaCard || micaCard->property("color").value<QColor>().alphaF()>=0.4) return 165;
+                shell->setProperty("materialId",1);
                 player.applyTheme("hyperglass");
                 QTest::qWait(400);
                 auto *material=locateItem("material");
@@ -572,10 +635,17 @@ int main(int argc,char **argv) {
     auto *right=root->findChild<QQuickWindow *>("attachedPanel-right");
     if (!left || !right || !left->isVisible() || !right->isVisible() || player.lines().size()!=3) return 32;
     if (!action("toggleParty") || ui->property("leftWindow")!="party" || ui->property("rightWindow")!="lyrics") return 33;
-    if (!action("togglePanels") || left->isVisible() || right->isVisible()) return 34;
-    if (!action("togglePanels") || !left->isVisible() || !right->isVisible()) return 35;
+    // PanelSwitch keeps the outgoing window alive until its animation finishes.
+    auto windowsVisible=[&](bool visible) {
+        return QTest::qWaitFor([&] {
+            return left->isVisible()==visible && right->isVisible()==visible &&
+                (!visible || (left->opacity()>.99 && right->opacity()>.99));
+        },1200);
+    };
+    if (!action("togglePanels") || !windowsVisible(false)) return 34;
+    if (!action("togglePanels") || !windowsVisible(true)) return 35;
     if (!action("toggleLyrics") || !action("toggleParty")) return 36;
-    if (left->isVisible() || right->isVisible()) return 37;
+    if (!windowsVisible(false)) return 37;
     for (auto key : {"fxPlacement","lyricsPlacement","partyPlacement"}) player.setOption(key,"sidebar");
     player.setOption("progressBarStyle","live");
     QTest::qWait(50);
