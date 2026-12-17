@@ -1,5 +1,6 @@
 """Run from the repo after building audio_bench. Uses only synthetic loopback traffic."""
 import csv
+from collections import Counter
 import os
 from pathlib import Path
 import statistics
@@ -43,12 +44,21 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        hits[self.path] += 1
+        if mode=='retry' and self.path in {'/mp4.m3u8','/init.mp4','/mp40.m4s','/mp42.m4s'} and hits[self.path]==1:
+            self.send_error(503)
+            return
+        if mode=='denied' and self.path=='/mp41.m4s':
+            self.send_error(403)
+            return
         time.sleep(0.06)
         try:
             super().do_GET()
         except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             pass
 
+mode = ''
+hits = Counter()
 server = ThreadingHTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 if verify:
@@ -57,6 +67,15 @@ if verify:
             print(name,flush=True)
             subprocess.run([root/'out/build/hls_check.exe',f'http://127.0.0.1:{server.server_port}/{name}'],
                            env=env,timeout=25,check=True)
+        for mode in ['retry','denied']:
+            hits.clear()
+            subprocess.run([root/'out/build/hls_check.exe',f'http://127.0.0.1:{server.server_port}/mp4.m3u8',mode],
+                           env=env,timeout=25,check=True)
+            if hits['/mp41.m4s']!=1:
+                raise RuntimeError(f'{mode}: unexpected repeated prefetch {hits}')
+            if mode=='retry' and any(hits[path]!=2 for path in ['/mp4.m3u8','/init.mp4','/mp40.m4s','/mp42.m4s']):
+                raise RuntimeError(f'{mode}: unexpected retry count {hits}')
+            print(f'{mode}: request counts OK',flush=True)
     finally:
         server.shutdown()
     sys.exit(0)

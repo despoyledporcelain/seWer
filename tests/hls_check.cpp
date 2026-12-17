@@ -9,13 +9,32 @@
 // its own frequency, so a successful seek cannot be faked by moving a clock.
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    if (argc!=2) return 1;
+    if (argc<2 || argc>3) return 1;
     const QUrl url(QString::fromLocal8Bit(argv[1]));
     if (url.scheme()!="http" || url.host()!="127.0.0.1") return 2;
     Media media(std::make_shared<std::atomic_bool>(false));
     std::vector<float> pcm;
     QElapsedTimer clock;
     clock.start();
+    if (argc==3) {
+        const QByteArray mode(argv[2]);
+        if (mode=="denied") {
+            if (!media.open(url)) return 11;
+            while (media.next(pcm)) {}
+            return media.error().isEmpty() ? 12 : 0;
+        }
+        if (mode=="retry") {
+            if (!media.open(url) || !media.next(pcm)) return 13;
+            // Let the prefetch reach the server, then seek within the first part.
+            QThread::msleep(40);
+            if (!media.seek(500)) return 14;
+            qint64 frames=0;
+            while (media.next(pcm)) frames+=pcm.size()/2;
+            if (!media.error().isEmpty() || std::abs(frames-44500*48)>2048) return 15;
+            return 0;
+        }
+        return 16;
+    }
     if (!media.open(url) || !media.next(pcm)) return 3;
     std::printf("start %lld ms\n",static_cast<long long>(clock.elapsed()));
     qint64 frames=pcm.size()/2;
@@ -59,5 +78,20 @@ int main(int argc,char **argv) {
         }
     }
     if (total!=4800 || std::abs(crossings-118)>2) return 10;
-    std::puts("continuous decode, cached seeks and interrupted seek OK");
+    mixer.stop();
+    mixer.stage(url,0,45000);
+    clock.restart();
+    while (!mixer.stageReady() && clock.elapsed()<4000) QThread::msleep(2);
+    if (!mixer.stageReady()) return 17;
+    Effects settings;
+    settings.speed=1.25;
+    mixer.configure(settings);
+    clock.restart();
+    while (!mixer.stageReady() && clock.elapsed()<4000) QThread::msleep(2);
+    if (!mixer.stageReady()) return 18;
+    mixer.activate();
+    std::array<float,1920> data{};
+    const int rendered=mixer.render(data);
+    if (rendered<=0 || std::abs(mixer.position()-rendered*1.25/48)>1) return 19;
+    std::puts("continuous decode, cached seeks, interrupted seek and staged tempo OK");
 }
