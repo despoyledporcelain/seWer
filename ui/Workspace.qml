@@ -9,11 +9,67 @@ Rectangle {
     required property int material
     readonly property bool lyricsShown: Ui.externalOpen("lyrics") || (Ui.page === "player" && (Ui.showLyrics || Ui.fullText))
     readonly property bool returning: !!Ui.transfer?.back || retreat.running
-    readonly property bool inStudio: (Ui.displayedPage === "player" || returning || (Ui.page === "player" && !!Ui.transfer)) && !Ui.fullText
+    readonly property bool inStudio: Ui.displayedPage === "player" || returning || (Ui.page === "player" && !!Ui.transfer)
     readonly property real returnProgress: retreat.running ? retreat.phase :
         returning && flight.item ? flight.item.progress : 0
     readonly property string held: Ui.panelName || (Ui.collapsed?.panel ?? "")
-    readonly property bool hasSidebar: inStudio && !!held && !(Ui.bottomDock && !Ui.classic && held === "tracks")
+    readonly property string underlay: held === "lyrics" || held === "effects" ? Ui.returnPanel : held
+    readonly property bool tracksBeside: !!underlay && !(Ui.bottomDock && !Ui.classic && underlay === "tracks")
+    // Keep both panes mounted during the wave. Reversing midway scrubs the
+    // same boundary in reverse, without recreating the library or losing scroll.
+    Item {
+        id: curtain
+        readonly property string desired: root.held === "effects" || root.held === "lyrics" ? root.held : "tracks"
+        property string front: ""
+        property string back: "tracks"
+        property real progress: 0
+        property bool failed: false
+        property bool ready: false
+        readonly property real grip: Ui.classic ? 0 : (lyricLayer.item?.gripEdge ?? 22)
+        Component.onCompleted: {
+            ready = true
+            change()
+        }
+        onDesiredChanged: if (ready) change()
+        function change() {
+            sweep.stop()
+            if ((desired !== front && desired !== back) ||
+                    (progress === 1 && desired === back && desired !== "tracks")) {
+                const current = progress > 0.5 ? front : back
+                if (desired === "tracks") {
+                    front = current
+                    back = desired
+                    progress = 1
+                } else {
+                    back = current
+                    front = desired
+                    progress = 0
+                }
+            }
+            const goal = desired === front ? 1 : 0
+            if (Ui.reduced || progress === goal) {
+                progress = goal
+                return
+            }
+            sweep.to = goal
+            sweep.duration = Math.round((goal ? 630 : 460) * Math.abs(goal - progress))
+            sweep.start()
+        }
+        NumberAnimation {
+            id: sweep
+            target: curtain
+            property: "progress"
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.24, 0.08, 0.28, 1, 1, 1]
+        }
+        Connections {
+            target: Ui
+            function onReducedChanged() { if (Ui.reduced) curtain.change() }
+        }
+    }
+    readonly property real sideAmount: tracksBeside ? 1 :
+        curtain.back === "tracks" ? curtain.progress : curtain.front === "tracks" ? 1 - curtain.progress : 1
+    readonly property bool hasSidebar: inStudio && sideAmount > 0
     readonly property bool hasRoom: inStudio && (Ui.roomOpen || !!Ui.collapsed?.room)
     property real aperture: Ui.folded ? 0 : 1
     Behavior on aperture {
@@ -29,11 +85,13 @@ Rectangle {
     readonly property real dockLimit: Math.max(180, dual
         ? Math.floor((workspace.width - 340 - 2 * workspace.spacing) / 2)
         : workspace.width - 387 - workspace.spacing)
-    readonly property real sideWidth: Math.min(dockLimit, Math.max(held === "effects" ? 280 : 210, Ui.prefs.sideWidth))
+    readonly property real sideWidth: Math.min(dockLimit, Math.max(210, Ui.prefs.sideWidth))
     readonly property real roomWidth: Math.min(dockLimit, Math.max(210, Ui.prefs.sideWidth))
     readonly property bool leftSide: Ui.prefs.playerLibrarySide === "left" || Ui.classic
     property bool tucked: false
-    readonly property bool showBar: (!Ui.prefs.autoHideTopbar || !tucked || top.activeFocus) && !Ui.fullText
+    // The full-screen layer already fades the bar. Keep the underlying
+    // player geometry stable while it lends its artwork to that layer.
+    readonly property bool showBar: !Ui.prefs.autoHideTopbar || !tucked || top.activeFocus
     property real reveal: showBar ? 1 : 0
     Behavior on reveal { NumberAnimation { duration: Ui.reduced ? 0 : 360; easing.type: Easing.InOutCubic } }
     color: "transparent"
@@ -59,10 +117,13 @@ Rectangle {
     Timer {
         id: hideTimer
         interval: 800
-        onTriggered: if (!hover.hovered && !top.activeFocus) root.tucked = true
+        onTriggered: if (!lyricsStage.active && !hover.hovered && !top.activeFocus) root.tucked = true
     }
     Item {
         anchors.top: parent.top
+        opacity: Math.max(0, 1 - lyricsStage.progress * 3)
+        visible: opacity > 0
+        enabled: !lyricsStage.active
         width: parent.width
         height: root.showBar ? 64 : 10
         z: 2
@@ -105,7 +166,7 @@ Rectangle {
         opacity: root.returning ? Math.max(0, Math.min(1, (root.returnProgress - 0.19) * 2.6)) :
                  root.inStudio ? Math.max(0, 1 - workspace.arrival * 2.5) : 1
         scale: root.returning ? 1 : 0.96 + 0.04 * opacity
-        readonly property Component route: Ui.fullText ? fullLyrics : Ui.displayedPage === "settings" ? settings :
+        readonly property Component route: Ui.displayedPage === "settings" ? settings :
             Ui.displayedPage === "playlists" ? lists : Ui.displayedPage !== "tracks" ? null :
             ["local", "sc", "favorites"].includes(Player.source) ? libraryGrid : wideBrowser
         onRouteChanged: {
@@ -164,9 +225,10 @@ Rectangle {
             },
             Translate { y: -Math.min(14, workspace.height * 0.018) * workspace.jump }
         ]
-        visible: root.inStudio
-        enabled: !root.returning
-        opacity: root.returning ? Math.max(0, 1 - root.returnProgress * 2) : gpu ? 1 : ease
+        visible: root.inStudio && lyricsStage.progress < 1
+        enabled: !root.returning && !lyricsStage.active
+        opacity: (root.returning ? Math.max(0, 1 - root.returnProgress * 2) : gpu ? 1 : ease) *
+                 (1 - Math.min(1, lyricsStage.progress * 1.8))
         scale: gpu ? 1 : 0.94 + ease * 0.06
         layer.enabled: shaderActive
         layer.smooth: true
@@ -190,7 +252,8 @@ Rectangle {
         anchors.topMargin: 12 + root.reveal * 50
         anchors.bottomMargin: strip.active ? strip.height + 24 : 12
         readonly property real spacing: root.dual && width < 724 ? 8 : 12
-        readonly property real sideSpace: root.hasSidebar ? (root.sideWidth + spacing) * root.aperture : 0
+        readonly property real dockWidth: root.hasSidebar ? (root.sideWidth + spacing) * root.sideAmount : 0
+        readonly property real sideSpace: dockWidth * root.aperture
         readonly property real roomSpace: root.hasRoom ? (root.roomWidth + spacing) * root.aperture : 0
         Loader {
             id: center
@@ -233,15 +296,40 @@ Rectangle {
             x: swipe.position * (parent.width - width)
             width: root.sideWidth
             height: parent.height
-            ColumnLayout {
+            Item {
+                id: sidePanel
+                objectName: "sidePanel"
                 anchors.fill: parent
-                spacing: 0
-                Loader {
-                    objectName: "sidePanel"
-                    active: root.hasSidebar && sidebar.reveal > 0
-                    Layout.fillHeight: true
-                    Layout.fillWidth: true
-                    sourceComponent: root.held === "effects" ? fx : root.held === "lyrics" ? lyrics : browser
+                readonly property bool mounted: root.hasSidebar && sidebar.reveal > 0
+                PanelWave {
+                    kind: "tracks"
+                    motion: curtain
+                    Loader {
+                        anchors.fill: parent
+                        active: sidePanel.mounted && root.tracksBeside
+                        sourceComponent: browser
+                    }
+                }
+                PanelWave {
+                    id: lyricWave
+                    kind: "lyrics"
+                    motion: curtain
+                    Loader {
+                        id: lyricLayer
+                        anchors.fill: parent
+                        active: sidePanel.mounted && (lyricWave.shown || root.held === "lyrics")
+                        sourceComponent: lyrics
+                    }
+                }
+                PanelWave {
+                    id: fxWave
+                    kind: "effects"
+                    motion: curtain
+                    Loader {
+                        anchors.fill: parent
+                        active: sidePanel.mounted && (fxWave.shown || root.held === "effects")
+                        sourceComponent: fx
+                    }
                 }
             }
         }
@@ -250,7 +338,8 @@ Rectangle {
         id: strip
         transform: Translate { y: -6 * workspace.jump }
         active: root.inStudio && Ui.stripVisible
-        opacity: root.returning ? 1 - root.returnProgress : workspace.ease
+        enabled: !lyricsStage.active
+        opacity: (root.returning ? 1 - root.returnProgress : workspace.ease) * (1 - lyricsStage.progress)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -293,7 +382,7 @@ Rectangle {
             dockReveal: sidebar.reveal
             panelReveal: root.aperture
             foldedWidth: workspace.width
-            expandedWidth: workspace.width - (root.hasSidebar ? root.sideWidth + workspace.spacing : 0)
+            expandedWidth: workspace.width - workspace.dockWidth
                                           - (root.hasRoom ? root.roomWidth + workspace.spacing : 0)
         }
     }
@@ -310,7 +399,8 @@ Rectangle {
             departure: root.returnProgress
             dockLeft: root.leftSide
             dockMotion: swipe
-            showGrip: !Ui.classic && root.held === "tracks"
+            queued: root.underlay === "queue"
+            showGrip: !Ui.classic && root.underlay === "tracks"
         }
     }
     Component { id: wideBrowser; BrowserPane { wide: true } }
@@ -323,7 +413,20 @@ Rectangle {
             dockLeft: root.leftSide
         }
     }
-    Component { id: fullLyrics; LyricsPane { full: true } }
+    Loader {
+        id: lyricsStage
+        anchors.fill: parent
+        z: 2.5
+        property real progress: Ui.fullText ? 1 : 0
+        Behavior on progress {
+            NumberAnimation { duration: Ui.reduced ? 0 : Ui.fullText ? 650 : 460 }
+        }
+        active: Ui.fullText || progress > 0
+        onActiveChanged: if (!active && root.showBar) hideTimer.restart()
+        enabled: Ui.fullText
+        onItemChanged: Ui.lyricsStage = item
+        sourceComponent: Component { FullLyrics { opening: lyricsStage.progress; player: center.item } }
+    }
     Component { id: settings; SettingsPane {} }
     Component { id: lists; PlaylistsPane {} }
     Component { id: room; RoomPane { dockMotion: swipe } }

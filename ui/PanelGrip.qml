@@ -10,6 +10,7 @@ FocusScope {
     property bool allowBottom: !room
     property bool room: false
     property bool belowPlayer: false
+    property bool starAway: false
     implicitHeight: 22
     implicitWidth: 42
     activeFocusOnTab: true
@@ -26,7 +27,7 @@ FocusScope {
         height: Math.min(28, parent.height)
         HoverHandler {
             id: starHover
-            onHoveredChanged: if (hovered && !Ui.reduced && !drag.active) {
+            onHoveredChanged: if (hovered && !grip.starAway && !Ui.reduced && !drag.active) {
                 spin.stop()
                 spin.from = star.rotation % 360
                 spin.to = star.restAngle + 360
@@ -36,6 +37,7 @@ FocusScope {
     }
     BrandStar {
         id: star
+        visible: !grip.starAway
         readonly property real restAngle: grip.room || grip.belowPlayer ? 0 : 22.5
         rotation: restAngle
         anchors.centerIn: parent

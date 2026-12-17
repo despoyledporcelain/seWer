@@ -40,7 +40,7 @@ Rectangle {
         x: root.direction * ((root.departure > 0 ? -24 : 30) * Math.pow(1 - root.panelPhase, 3)
                             - 4 * Math.pow(Math.sin(Math.PI * root.panelPhase), 2))
     }
-    readonly property bool queued: !wide && (Ui.panelName || Ui.collapsed?.panel) === "queue"
+    property bool queued: !wide && (Ui.panelName || Ui.collapsed?.panel) === "queue"
     readonly property bool shared: queued && Player.room.active
     readonly property bool history: !queued && Player.source === "history"
     readonly property bool cloud: ["sc", "search", "artist", "cloudList", "station"].includes(Player.source)

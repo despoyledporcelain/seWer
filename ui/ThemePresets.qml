@@ -51,6 +51,7 @@ SettingGroup {
                             width: Math.min(34, preview.width * 0.5)
                             height: width
                             url: Player.track.coverUrl
+                            tint: false
                             radius: 7
                             opacity: theme.themeId === "acrylic" ? 0.65 : 1
                         }

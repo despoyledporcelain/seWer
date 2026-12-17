@@ -42,11 +42,12 @@ QtObject {
     readonly property color subtle: "#828592"
     readonly property bool clearGlass: prefs.windowEffect === "hyperglass"
     readonly property bool acrylic: prefs.windowEffect === "acrylic"
-    readonly property bool translucentSettings: clearGlass || acrylic
+    readonly property bool mica: prefs.windowEffect === "mica"
+    readonly property bool translucentSettings: clearGlass || acrylic || mica
     // Workspace already paints the material. Limit extra shading to the controls.
     readonly property real settingsFrost: clearGlass ? prefs.hyperglassFrost / 100 : 0
     readonly property real settingsShade: clearGlass ? 0.30 - 0.22 * prefs.hyperglassTint / 100 :
-                                           acrylic ? 0.32 - 0.18 * prefs.acrylicTransparency / 60 : 0
+                                           acrylic ? 0.32 - 0.18 * prefs.acrylicTransparency / 60 : mica ? 0.23 : 0
     readonly property color settingsPanel: alpha(tint("#101015", accent, acrylic ? 0.09 : 0.02), settingsShade)
     readonly property color settingsHint: clearGlass ? "#f0f0f5" : acrylic ? "#d6d6df" : muted
     readonly property color settingsWell: clearGlass ? "#6206090e" : acrylic ? "#3d08080b" : "#49000000"
@@ -76,9 +77,22 @@ QtObject {
     readonly property real radius: Math.max(0, Math.min(28, prefs.theme.radius ?? 12))
     readonly property color background: prefs.theme.bgMode === "cover" && Player.hasColor ?
                                         tint(base, Player.coverColor, 0.23) : base
-    readonly property color coverTint: prefs.coverTintMode === "off" ? "transparent" :
-        alpha(prefs.coverTintMode === "color" ? prefs.coverTintColor : prefs.coverTintMode === "accent" ? palette.highlight :
-              Player.hasColor ? Player.coverColor : "#b2b2b2", prefs.coverTint ?? 0)
+    readonly property real coverOpacity: prefs.coverEffect === "acrylic" ? 1 - prefs.coverTransparency / 100 : 1
+    property color artworkTone: {
+        if (prefs.coverTintMode === "color") return prefs.coverTintColor
+        if (prefs.coverTintMode === "accent") return palette.highlight
+        if (!Player.hasColor) return "#b2b2b2"
+        const c = Player.coverColor
+        return Qt.hsva(Math.max(0, c.hsvHue), c.hsvSaturation < 0.1 ? c.hsvSaturation : 0.82, 0.55, 1)
+    }
+    Behavior on artworkTone {
+        ColorAnimation { duration: root.reduced ? 0 : 500; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.25,0.1,0.25,1,1,1] }
+    }
+    property real artworkStrength: prefs.coverTintMode === "off" ? 0 : prefs.coverTint
+    Behavior on artworkStrength {
+        NumberAnimation { duration: root.reduced ? 0 : 300; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.25,0.1,0.25,1,1,1] }
+    }
+    readonly property color coverTint: artworkStrength > 0 ? alpha(artworkTone, artworkStrength) : "transparent"
     readonly property color popup: tint("#202025", accent, 0.08)
     readonly property bool hasTrack: Player.currentKey.length > 0
     readonly property string title: hasTrack ? Player.track.title : qsTr("seWer")
@@ -169,6 +183,8 @@ QtObject {
     readonly property bool showLyrics: panelName === "lyrics" || inlineText || externalOpen("lyrics")
     property bool inlineText: false
     property bool fullText: false
+    property Item lyricPane
+    property Item lyricsStage
     property string section: "library"
     property string displayedPage: "player"
     readonly property Item artOwner: Item {}
@@ -183,7 +199,8 @@ QtObject {
             readonly property real retreat: parent === root.playerSlot && parent ? parent.exitAmount : 0
             readonly property real tilt: parent === root.playerSlot && parent ? parent.exitDirection : 1
             readonly property real pulse: parent === root.playerSlot && parent ? parent.beat : 0
-            opacity: 1 - retreat * retreat
+            imageOpacity: parent === root.playerSlot ? 1 : root.coverOpacity
+            opacity: parent === root.playerSlot && root.coverOpacity < 1 ? 1 : 1 - retreat * retreat
             scale: 1 - 0.075 * retreat - 0.027 * pulse
             rotation: -tilt * (1.8 * retreat + 0.6 * pulse)
             transform: Translate {
@@ -247,7 +264,9 @@ QtObject {
     function t(r: string, e: string): string { return root.ru ? r : e }
     function alpha(c: color, value: real): color { return Qt.rgba(c.r, c.g, c.b, value) }
     function windowColor(material: int): color {
-        return material > 1 ? alpha(base, material === 3 ? 1 - prefs.acrylicTransparency / 100 : .51) : base
+        if (material === 3) return alpha(base, 1 - prefs.acrylicTransparency / 100)
+        if (material === 2) return alpha(base, 0.12)
+        return mica ? tint("#202024", palette.highlight, 0.12) : base
     }
     function tint(c: color, overlay: color, amount: real): color {
         return Qt.rgba(c.r + (overlay.r - c.r) * amount, c.g + (overlay.g - c.g) * amount,

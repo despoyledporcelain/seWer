@@ -53,7 +53,8 @@ signals:
     void readyChanged();
 private:
     void load(bool resizing=false);
-    void decode(int generation,QString key,QByteArray bytes,QString path);
+    bool deferred=false;
+    QColor glow;
     QUrl url;
     QImage art;
     QColor tint=Qt::transparent;

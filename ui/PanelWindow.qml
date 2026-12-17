@@ -7,7 +7,9 @@ Window {
     required property Window shell
     required property bool left
     property int materialId: 1
-    readonly property string kind: left ? Ui.leftWindow : Ui.rightWindow
+    PanelSwitch { id: motion; requested: panel.left ? Ui.leftWindow : Ui.rightWindow }
+    readonly property string kind: motion.presented
+    opacity: motion.amount
     readonly property bool editing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
     readonly property int screenLeft: shell.screen ? shell.screen.virtualX : 0
     readonly property int screenWidth: shell.screen ? shell.screen.width : 1920
@@ -16,11 +18,11 @@ Window {
     flags: Qt.Tool | Qt.FramelessWindowHint
     transientParent: shell
     color: "transparent"
-    width: kind === "effects" ? 328 : 302
+    width: 302
     height: shell.height
     y: shell.y
     x: Math.max(screenLeft, Math.min(screenLeft + screenWidth - width,
-        left ? shell.x - width - 8 : shell.x + shell.width + 8))
+        (left ? shell.x - width - 8 : shell.x + shell.width + 8) + (left ? 1 : -1) * 26 * (1 - motion.amount)))
     visible: !!kind && shell.visible && shell.visibility !== Window.Minimized && !Ui.fullText
     onClosing: event => {
         event.accepted = false
@@ -45,6 +47,8 @@ Window {
         anchors.fill: parent
         anchors.margins: 8
         active: !!panel.kind
+        enabled: motion.requested === panel.kind
+        scale: 0.95 + 0.05 * motion.amount
         sourceComponent: panel.kind === "lyrics" ? lyrics : panel.kind === "party" ? room : effects
     }
     Component { id: effects; EffectsPane {} }

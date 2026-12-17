@@ -99,6 +99,10 @@ set(qml_files
     ui/Choice.qml
     ui/ColorField.qml
     ui/EffectsPane.qml
+    ui/PanelSwitch.qml
+    ui/PanelWave.qml
+    ui/EqualizerGraph.qml
+    ui/SoundStage.qml
     ui/Field.qml
     ui/GlassSurface.qml
     ui/HistoryStrip.qml
@@ -109,6 +113,8 @@ set(qml_files
     ui/LiquidScrollBar.qml
     ui/LiquidSelection.qml
     ui/LyricsPane.qml
+    ui/FullLyrics.qml
+    ui/LyricInk.qml
     ui/LyricsSettings.qml
     ui/Main.qml
     ui/Overlays.qml
@@ -168,7 +174,8 @@ qt_add_qml_module(sewer_ui
 qt_add_shaders(sewer_ui "glass_shader"
     PREFIX "/sewer"
     BATCHABLE
-    FILES assets/glass.frag assets/arrival.frag assets/disco.frag assets/dock.vert
+    FILES assets/glass.frag assets/arrival.frag assets/disco.frag assets/dock.vert assets/artwork.frag
+          assets/lyricink.frag assets/panelwave.frag
 )
 file(GLOB icons CONFIGURE_DEPENDS assets/*.png)
 list(APPEND icons assets/fonts/nunito-black.ttf assets/fonts/july-bubble.otf)
@@ -218,4 +225,4 @@ endif()
 # Local preview only. Never included in portable builds.
 add_executable(sewer_dev EXCLUDE_FROM_ALL src/dev.cpp)
 set_target_properties(sewer_dev PROPERTIES OUTPUT_NAME sewer_dev_build)
-target_link_libraries(sewer_dev PRIVATE sewer_ui sewer_uiplugin Qt6::Widgets)
+target_link_libraries(sewer_dev PRIVATE sewer_ui sewer_uiplugin Qt6::Widgets dwmapi)

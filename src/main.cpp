@@ -20,10 +20,7 @@
 #include <QClipboard>
 #include <QtQml/QQmlExtensionPlugin>
 Q_IMPORT_QML_PLUGIN(SeWerPlugin)
-#ifdef Q_OS_WIN
-#include <windows.h>
-#include <dwmapi.h>
-#endif
+#include "windowmaterials.h"
 
 namespace {
 void bringToFront(QQuickWindow *window) {
@@ -78,6 +75,9 @@ int main(int argc,char **argv) {
     for (const auto &name:fonts.entryList({"*.ttf"})) QFontDatabase::addApplicationFont(fonts.filePath(name));
     Player player(dir,roaming+"/sewer-tauri");
     StudioPlayer::instance=&player;
+#ifdef Q_OS_WIN
+    WindowMaterials materials(player);
+#endif
     QQmlApplicationEngine engine;
     auto *net=engine.networkAccessManager();
     const auto originalArgs=qgetenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
@@ -87,7 +87,6 @@ int main(int argc,char **argv) {
         if (port==last) return;
         last=port;
         net->setProxy(port?QNetworkProxy(QNetworkProxy::HttpProxy,"127.0.0.1",port):QNetworkProxy());
-        Media::setCloudProxyPort(port);
         if (!originalArgs.contains("--proxy-"))
             qputenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",port
                 ? originalArgs+" --proxy-server=http://127.0.0.1:"+QByteArray::number(port)
@@ -99,6 +98,7 @@ int main(int argc,char **argv) {
     if (engine.rootObjects().isEmpty()) return 2;
     auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     if (!window) return 3;
+    manageWindowResources(window,player,engine);
 #ifdef Q_OS_WIN
     // Offscreen Qt has no real HWND and must never register global shortcuts.
     std::unique_ptr<QObject> mediaKeys;
@@ -141,22 +141,6 @@ int main(int argc,char **argv) {
         quit->setText(ru ? "Выйти" : "Quit");
         tray.setVisible(prefs.value("minimizeToTray").toBool() && QSystemTrayIcon::isSystemTrayAvailable());
         window->setProperty("trayEnabled",tray.isVisible());
-#ifdef Q_OS_WIN
-        auto material=prefs.value("windowEffect").toString();
-        int type=material=="mica" ? 2 : material=="acrylic" ? 3 : 1;
-        const auto windows=QGuiApplication::allWindows();
-        for (auto *surface : windows) {
-            if (surface!=window && !surface->objectName().startsWith("attachedPanel-")) continue;
-            if (surface->property("materialId").toInt()==type) continue;
-            HWND hwnd=reinterpret_cast<HWND>(surface->winId());
-            BOOL dark=TRUE;
-            DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
-            MARGINS margins={type==1 ? 0 : -1,0,0,0};
-            DwmExtendFrameIntoClientArea(hwnd,&margins);
-            const auto ok=SUCCEEDED(DwmSetWindowAttribute(hwnd,38,&type,sizeof(type)));
-            surface->setProperty("materialId",ok ? type : 1);
-        }
-#endif
     };
     QObject::connect(&player,&Player::optionsChanged,&app,refresh);
     QObject::connect(&player,&Player::trackChanged,&app,[&] {

@@ -15,6 +15,7 @@
 Q_IMPORT_QML_PLUGIN(SeWerPlugin)
 
 #include <QTemporaryDir>
+#include "windowmaterials.h"
 
 int main(int argc, char **argv) {
     QQuickWindow::setDefaultAlphaBuffer(true);
@@ -30,6 +31,9 @@ int main(int argc, char **argv) {
     if (!lock.tryLock()) return 2;
     Player player(profile,profile+"/legacy");
     StudioPlayer::instance=&player;
+#ifdef Q_OS_WIN
+    WindowMaterials materials(player);
+#endif
     QDir ui("ui");
     std::unique_ptr<QTemporaryDir> current;
     std::unique_ptr<QQmlApplicationEngine> engine;
@@ -61,7 +65,6 @@ int main(int argc, char **argv) {
             if (port==last) return;
             last=port;
             net->setProxy(port?QNetworkProxy(QNetworkProxy::HttpProxy,"127.0.0.1",port):QNetworkProxy());
-            Media::setCloudProxyPort(port);
         };
         applyProxy();
         QObject::connect(&player,&Player::optionsChanged,net,applyProxy);
@@ -78,6 +81,7 @@ int main(int argc, char **argv) {
             if (old->visibility()==QWindow::Maximized) window->showMaximized();
         }
         engine=std::move(next);
+        manageWindowResources(window,player,*engine);
         current=std::move(imports);
         qInfo()<<"[dev] UI loaded";
     };

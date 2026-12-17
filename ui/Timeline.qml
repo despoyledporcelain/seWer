@@ -9,7 +9,7 @@ Item {
     readonly property bool wave: soundCloud && Player.waveform.length > 0
     readonly property bool loading: soundCloud && Player.waveformLoading
     readonly property bool bars: live || wave || loading
-    readonly property bool animate: visible && Window.window?.visibility !== Window.Minimized
+    readonly property bool animate: visible && !Player.background && Window.window?.visibility !== Window.Minimized
                                     && !Ui.reduced && !Ui.windowMoving
     readonly property var levels: live && animate && Player.playing ? Player.levels : []
     // Interpolate the meter updates independently of the audio thread.

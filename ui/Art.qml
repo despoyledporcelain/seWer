@@ -18,8 +18,9 @@ Rectangle {
     property string url: ""
     property int pixels: 96
     property bool tint: true
+    property real imageOpacity: tint ? Ui.coverOpacity : 1
     radius: 8
-    color: Ui.tint("#111116", Ui.accent, 0.06)
+    color: ready ? "transparent" : Ui.tint("#111116", Ui.accent, 0.06)
     Glyph {
         visible: !cover.ready
         anchors.centerIn: parent
@@ -34,7 +35,17 @@ Rectangle {
         source: root.url
         radius: root.radius
         pixels: root.pixels
-        tint: root.tint ? Ui.coverTint : "transparent"
-        opacity: Ui.prefs.coverEffect === "acrylic" ? 1 - Ui.prefs.coverTransparency / 100 : 1
+        readonly property bool gpuTint: root.tint && ready && Ui.artworkStrength > 0 &&
+            GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
+        tint: root.tint && !gpuTint ? Ui.coverTint : "transparent"
+        layer.enabled: gpuTint
+        layer.smooth: true
+        layer.effect: ShaderEffect {
+            property var source
+            property color tone: Ui.artworkTone
+            property real strength: Ui.artworkStrength
+            fragmentShader: Ui.motionShader("artwork.frag.qsb")
+        }
+        opacity: root.imageOpacity
     }
 }

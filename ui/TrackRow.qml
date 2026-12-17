@@ -27,7 +27,7 @@ ItemDelegate {
     property bool waiting: false
     Timer {
         interval: 300
-        running: row.loading && row.libraryRow && !row.waiting
+        running: row.loading && !Player.background && row.libraryRow && !row.waiting
         onTriggered: row.waiting = true
     }
     onLoadingChanged: waiting = false

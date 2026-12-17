@@ -1,11 +1,6 @@
 #include "graphics.h"
-#include "media.h"
 #include "track.h"
-#include <QBuffer>
-#include <QCache>
 #include <QFile>
-#include <QFutureWatcher>
-#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -13,15 +8,10 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRegularExpression>
-#include <QtConcurrentRun>
 #include <cmath>
 #include <QtMath>
 
 namespace {
-QCache<QString,QImage> &pictures() {
-    static QCache<QString,QImage> cache(48*1024);
-    return cache;
-}
 QJsonObject readLayers() {
     QFile f(":/sewer/assets/motion-icons.json");
     if (!f.open(QIODevice::ReadOnly)) return {};
@@ -256,8 +246,28 @@ Cover::Cover(QQuickItem *parent):QQuickPaintedItem(parent) {
     setAntialiasing(true);
     connect(this,&Cover::appearanceChanged,this,[this]{ update(); });
     connect(this,&Cover::pixelsChanged,this,[this]{ load(true); });
+    if (auto *player=StudioPlayer::instance) {
+        connect(player,&Player::releaseCovers,this,[this,player] {
+            // Keep the one shared sleeve for an immediate first frame after
+            // restore. Drop thumbnails, unmounted artwork and oversized images.
+            if (pixels==900 && isVisible() && ready() && art.sizeInBytes()<=4*1024*1024 &&
+                url==player->currentArtwork()) return;
+            ++serial;
+            deferred=!url.isEmpty();
+            if (!art.isNull()) {
+                art={};
+                emit readyChanged();
+                update();
+            }
+        });
+        auto resume=[this,player] {
+            if (deferred && isVisible() && !player->background()) load(true);
+        };
+        connect(player,&Player::backgroundChanged,this,resume);
+        connect(this,&QQuickItem::visibleChanged,this,resume);
+    }
 }
-QColor Cover::glowColor() const { return ready() ? Media::accent(art) : QColor(Qt::transparent); }
+QColor Cover::glowColor() const { return ready() ? glow : QColor(Qt::transparent); }
 void Cover::setSource(QUrl next) {
     if (url==next) return;
     url=std::move(next);
@@ -272,43 +282,48 @@ void Cover::load(bool resizing) {
         emit readyChanged();
         update();
     }
-    if (url.isEmpty()) return;
-    const QString key=url.toString()+"#"+QString::number(pixels);
-    if (auto *cached=pictures().object(key)) {
-        art=*cached;
+    auto *player=StudioPlayer::instance;
+    deferred=player && player->background() && !url.isEmpty();
+    if (!player || url.isEmpty() || deferred) return;
+    player->requestCover(url,pixels,this,[this,id=serial](const QImage &image,QColor color) {
+        if (serial!=id) return;
+        art=image;
+        glow=color;
         emit readyChanged();
         update();
-        return;
-    }
-    if (url.isLocalFile()) { decode(serial,key,{},url.toLocalFile()); return; }
-    if (!StudioPlayer::instance) return;
-    StudioPlayer::instance->loadArtwork(url,this,[this,key,id=serial](QByteArray bytes) {
-        if (id==serial) decode(id,key,std::move(bytes),{});
     });
 }
 
-void Cover::decode(int generation,QString key,QByteArray bytes,QString path) {
-    auto *watch=new QFutureWatcher<QImage>(this);
-    connect(watch,&QFutureWatcher<QImage>::finished,this,[this,watch,key,generation] {
-        watch->deleteLater();
-        if (generation!=serial || watch->isCanceled()) return;
-        if (watch->result().isNull()) return;
-        art=watch->result();
-        if (!art.isNull()) pictures().insert(key,new QImage(art),int(art.sizeInBytes()/1024)+1);
-        emit readyChanged();
-        update();
-    });
-    watch->setFuture(QtConcurrent::run([bytes=std::move(bytes),path=std::move(path),size=pixels] {
-        QImageReader reader;
-        QBuffer buffer;
-        if (path.isEmpty()) { buffer.setData(bytes); buffer.open(QIODevice::ReadOnly); reader.setDevice(&buffer); }
-        else reader.setFileName(path);
-        reader.setAutoTransform(true);
-        auto s=reader.size();
-        if (s.isValid() && s.width()>size && s.height()>size)
-            reader.setScaledSize(s.scaled(size,size,Qt::KeepAspectRatioByExpanding));
-        return reader.read();
-    }));
+namespace {
+// CSS mix-blend-mode: color. SetLum shifts the tint to the source luminance,
+// then ClipColor reduces chroma just enough to stay inside the RGB gamut.
+QImage colorBlend(const QImage &source,const QColor &tint) {
+    const double r=tint.red(),g=tint.green(),b=tint.blue();
+    const double lum=.30*r+.59*g+.11*b;
+    const double low=lum-std::min({r,g,b}),high=std::max({r,g,b})-lum;
+    QRgb ramp[256];
+    for (int l=0;l<256;++l) {
+        double scale=1;
+        if (low>l) scale=l/low;
+        if (high>255-l) scale=(255-l)/high;
+        auto channel=[&](double value){ return qRound(l+(value-lum)*scale); };
+        ramp[l]=qRgb(channel(r),channel(g),channel(b));
+    }
+    const int strength=tint.alpha();
+    QImage result=source.convertToFormat(QImage::Format_ARGB32);
+    auto *data=result.bits();
+    for (int y=0;y<result.height();++y) {
+        auto *line=reinterpret_cast<QRgb *>(data+y*result.bytesPerLine());
+        for (int x=0;x<result.width();++x) {
+            const QRgb pixel=line[x];
+            const auto mapped=ramp[(30*qRed(pixel)+59*qGreen(pixel)+11*qBlue(pixel)+50)/100];
+            auto mix=[strength](int a,int b){return (a*(255-strength)+b*strength+127)/255;};
+            line[x]=qRgba(mix(qRed(pixel),qRed(mapped)),mix(qGreen(pixel),qGreen(mapped)),
+                          mix(qBlue(pixel),qBlue(mapped)),qAlpha(pixel));
+        }
+    }
+    return result;
+}
 }
 
 void Cover::paint(QPainter *p) {
@@ -321,11 +336,7 @@ void Cover::paint(QPainter *p) {
     QPainterPath shape;
     shape.addRoundedRect(boundingRect(),radius,radius);
     p->setClipPath(shape);
-    p->drawImage(rect,art);
-    if (tint.alpha()>0) {
-        p->setCompositionMode(QPainter::CompositionMode_SoftLight);
-        p->fillRect(rect,tint);
-    }
+    p->drawImage(rect,tint.alpha()>0 ? colorBlend(art,tint) : art);
 }
 
 

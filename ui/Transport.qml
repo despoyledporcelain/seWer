@@ -116,7 +116,7 @@ Item {
                     spacing: 4
                     property real phase: 0
                     NumberAnimation on phase {
-                        running: dots.visible && !Ui.reduced
+                        running: dots.visible && !Player.background && !Ui.reduced
                         loops: Animation.Infinite
                         from: 0; to: 2 * Math.PI; duration: 1100
                     }

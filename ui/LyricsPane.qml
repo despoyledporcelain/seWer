@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
@@ -6,24 +7,34 @@ import SeWer
 Rectangle {
     id: root
     objectName: "lyricsPane"
-    property bool full: false
+    Component.onCompleted: Ui.lyricPane = root
+    readonly property Item port: Ui.lyricsStage?.pane === root ? Ui.lyricsStage.wordTarget : null
+    readonly property bool full: !!port
+    onFullChanged: {
+        if (full) {
+            menuOpen = false
+            returnWave.stop()
+        } else if (!Ui.reduced && !Player.background) {
+            returnWave.restart()
+        }
+    }
+    property real homeReveal: 1
+    NumberAnimation {
+        id: returnWave
+        target: root; property: "homeReveal"
+        from: 0; to: 1; duration: 340
+        easing.type: Easing.OutQuad
+    }
     property bool inlineMode: false
-    color: inlineMode ? "transparent" : Ui.playerSurface
+    color: full || inlineMode ? "transparent" : Ui.playerSurface
     radius: Ui.radius
     property DockMotion dockMotion
     property bool dockLeft: false
     property real arrival: 1
     property real departure: 0
-    property real localArrival: 1
-    readonly property real wave: Math.min(arrival, localArrival)
-    Component.onCompleted: if (dockMotion && !Ui.reduced && arrival === 1) unfold.start()
-    NumberAnimation {
-        id: unfold
-        target: root
-        property: "localArrival"
-        from: 0.29; to: 1; duration: 460
-    }
+    readonly property real wave: port?.reveal ?? (returnWave.running ? homeReveal : arrival)
     readonly property bool floating: !!dockMotion && !Ui.classic
+    readonly property real gripEdge: floating ? handle.y + handle.height : 0
     property bool menuOpen: false
     property real reveal: !floating || menuOpen ? 1 : 0
     Behavior on reveal {
@@ -33,6 +44,7 @@ Rectangle {
         menuOpen = !menuOpen
         if (menuOpen) dismiss.restart()
     }
+    function editSearch() { query.open() }
     Timer {
         id: dismiss
         interval: 3200
@@ -42,6 +54,7 @@ Rectangle {
         id: handle
         objectName: "lyricsGrip"
         visible: root.floating
+        starAway: spark.away
         width: parent.width
         z: 3
         motion: root.dockMotion
@@ -73,8 +86,8 @@ Rectangle {
         x: 13
         width: parent.width - 26
         y: root.floating ? handle.height - 14 * (1 - root.reveal) : 13
-        visible: root.reveal > 0
-        enabled: !root.floating || root.menuOpen
+        visible: !root.full && root.reveal > 0
+        enabled: !root.full && (!root.floating || root.menuOpen)
         opacity: root.reveal * root.reveal
         scale: 0.94 + 0.06 * root.reveal
         transformOrigin: Item.Top
@@ -154,84 +167,411 @@ Rectangle {
             }
         }
     }
-    ColumnLayout {
+    Item {
+        id: home
         anchors.fill: parent
-        anchors.margins: 13
+        anchors.margins: root.floating ? 5 : 13
         anchors.topMargin: root.floating ? handle.height + 2 : header.height + 18
+    }
+    Item {
+        id: body
+        parent: root.port ?? home
+        anchors.fill: parent
         ListView {
             id: lines
             objectName: "lyricLines"
             ScrollBar.vertical: LiquidScrollBar {
                 id: lyricScroll
                 view: lines
+                policy: ScrollBar.AlwaysOff
                 intensity: 0.7
                 wheelStep: 3 * Ui.prefs.lyricsSize + lines.spacing * 2
                 smoothWheel: !Ui.prefs.lyricsFollow
             }
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            anchors.fill: parent
             boundsBehavior: Flickable.StopAtBounds
             clip: true
-            spacing: root.full ? 20 : 12
+            readonly property bool centered: Ui.prefs.lyricsCentered || (root.inlineMode && !root.full)
+            readonly property int firstTimed: model ? model.findIndex(row => row.time >= 0) : -1
+            readonly property bool timed: firstTimed >= 0
+            readonly property bool follow: Ui.prefs.lyricsFollow && timed
+            readonly property bool expressive: timed && !Ui.reduced && Ui.prefs.lyricsEffect !== "plain"
+            readonly property bool markers: expressive && !centered && (root.floating || width >= 196)
+            // The marker can wait for the vocal without lighting any words.
+            readonly property int guideIndex: root.floating && Player.currentLine < 0 ? firstTimed : Player.currentLine
+            // Timestamps already use source time. Only animation durations
+            // need scaling, and listening rooms play at normal speed.
+            readonly property real tempo: Player.room.active ? 1 : Math.max(0.75, Math.min(1.25, Ui.prefs.speed ?? 1))
+            function beat(ms: real): int { return Math.round(ms / tempo) }
+            property bool shaderFailed: false
+            readonly property bool gpu: expressive && !shaderFailed &&
+                GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
+            readonly property int homePixels: Math.round(Ui.prefs.lyricsSize * Ui.scale)
+            readonly property real typeScale: root.port ? Math.max(1.13, Math.min(1.85, root.port.width / 338)) : 1
+            readonly property int pixels: Math.round(Ui.prefs.lyricsSize * Ui.scale * typeScale)
+            readonly property bool stageFollow: root.full && follow && followedIndex >= 0
+            bottomMargin: stageFollow ? Math.max(0, height - focalY - pixels) : 0
+            readonly property real focalY: root.port ? root.port.cueY :
+                Math.max(0, Math.min(height * 0.41, height - homePixels * 2))
+            readonly property int targetRow: Math.max(0, Player.currentLine)
+            // Leave room for the next cue in fast verses.
+            readonly property int transitionMs: {
+                const here = model?.[targetRow]
+                const next = model?.[targetRow + 1]
+                const gap = next && here ? next.time - here.time : 0
+                return beat(gap > 0 ? Math.max(180, Math.min(640, gap * 0.82)) : 640)
+            }
+            property real focusRow: targetRow
+            Behavior on focusRow {
+                enabled: lines.expressive && Math.abs(lines.focusRow - lines.targetRow) < 3
+                NumberAnimation { duration: lines.transitionMs; easing.type: Easing.InOutSine }
+            }
+            readonly property real homeSpacing: root.floating ? Math.round(homePixels * 0.5) :
+                expressive ? Math.round(homePixels * 0.74) : 12
+            spacing: root.full ? Math.round(pixels * 0.78) : homeSpacing
             model: Player.lines
-            onModelChanged: Qt.callLater(function() {
-                if (!lines.count) return
-                if (Ui.prefs.lyricsFollow && Player.currentLine >= 0)
-                    lines.positionViewAtIndex(Player.currentLine, ListView.Center)
-                else lines.positionViewAtBeginning()
-            })
             reuseItems: true
-            currentIndex: Ui.prefs.lyricsFollow ? Player.currentLine : -1
-            highlightRangeMode: Ui.prefs.lyricsFollow ? ListView.ApplyRange : ListView.NoHighlightRange
-            preferredHighlightBegin: height * 0.35
-            preferredHighlightEnd: height * 0.57
-            highlightMoveDuration: Ui.reduced ? 0 : 260
-            highlightMoveVelocity: -1
-            delegate: LabelText {
+            // One owner for contentY. A changing highlight range would snap
+            // the viewport when the next lyric wraps onto a different row count.
+            currentIndex: -1
+            cacheBuffer: Player.background ? 0 : Math.round(Math.max(0, height) * (root.full ? 0.25 : 0.5))
+            readonly property int followedIndex: follow ? Player.currentLine : -1
+            property bool resetPending: true
+            onModelChanged: {
+                resetPending = true
+                Qt.callLater(alignLyrics)
+            }
+            onFollowedIndexChanged: Qt.callLater(alignLyrics)
+            property bool relayout: false
+            function scheduleLayout() {
+                relayout = true
+                Qt.callLater(alignLyrics)
+            }
+            onPixelsChanged: scheduleLayout()
+            onHeightChanged: scheduleLayout()
+            onWidthChanged: scheduleLayout()
+            onStageFollowChanged: scheduleLayout()
+            onFocalYChanged: if (stageFollow) scheduleLayout()
+            onMovementStarted: scroll.stop()
+            function alignLyrics() {
+                scroll.stop()
+                const resized = relayout
+                relayout = false
+                const reset = resetPending
+                resetPending = false
+                if (reset) {
+                    spark.resetLaunch()
+                    Qt.callLater(spark.launchIfReady)
+                }
+                if (!count || (!reset && (!follow || moving))) return
+                if (resized) forceLayout()
+                if (followedIndex < 0) {
+                    positionViewAtBeginning()
+                    return
+                }
+                let row = itemAtIndex(followedIndex)
+                let jumpToCue = false
+                if (!row || Math.abs(row.y - contentY - focalY) > height) {
+                    positionViewAtIndex(followedIndex, stageFollow ? ListView.Beginning : ListView.Center)
+                    row = itemAtIndex(followedIndex)
+                    if (!row) return
+                    jumpToCue = true
+                }
+                const last = itemAtIndex(count - 1)
+                const bottom = last ? last.y + last.height : originY + contentHeight
+                // Keep the first cue flush with the top and leave room below
+                // the last one so it can reach the same reading position.
+                const goal = Math.max(originY, Math.min(row.y - focalY, bottom + bottomMargin - height))
+                if (resized || reset || jumpToCue || Ui.reduced || Math.abs(goal - contentY) < 1) {
+                    contentY = goal
+                    return
+                }
+                scroll.to = goal
+                scroll.start()
+            }
+            NumberAnimation {
+                id: scroll
+                target: lines
+                property: "contentY"
+                duration: lines.expressive ? lines.transitionMs : lines.beat(320)
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.32, 0, 0.24, 1, 1, 1]
+            }
+
+            // Travel in content coordinates so scrolling moves the star and
+            // the lyrics together, even during a flight between wrapped rows.
+            Item {
+                id: spark
+                parent: lines.contentItem
+                z: 2
+                property Item row: null
+                property real originY: 0
+                property real travel: 1
+                property real breath: 0
+                property real drift: 0
+                property real turn: 0
+                property bool away: false
+                readonly property bool linked: root.floating && lines.markers && lines.guideIndex >= 0
+                onLinkedChanged: Qt.callLater(launchIfReady)
+                function resetLaunch() {
+                    jump.stop()
+                    away = false
+                }
+                function launchIfReady() {
+                    if (!linked) {
+                        resetLaunch()
+                        return
+                    }
+                    if (away || !row || !row.guideLine || row.pooled || !row.marker) return
+                    away = true
+                    if (destination >= lines.contentY && destination <= lines.contentY + lines.height)
+                        jump.restart()
+                }
+                readonly property real arc: Math.sin(Math.PI * travel)
+                readonly property real destination: row ? row.y + row.markerY : 0
+                visible: (!root.floating || away) && !!row && row.marker && row.guideLine && !row.pooled &&
+                         y >= lines.contentY - 12 && y <= lines.contentY + lines.height + 12
+                opacity: row ? row.edge * row.reveal : 0
+                x: (root.full ? 10 : 9) + (row ? row.slideX : 0) - 3.2 * arc
+                y: originY * (1 - travel) + destination * travel
+
+                function moveTo(next) {
+                    Qt.callLater(launchIfReady)
+                    if (next === row) return
+                    const adjacent = row && !row.pooled && Math.abs(next.index - row.index) === 1
+                    const start = y
+                    flight.stop()
+                    const direction = row && next.index < row.index ? -1 : 1
+                    row = next
+                    if (adjacent && next.marker && !jump.running && (!root.floating || away) &&
+                            Math.abs(destination - start) < lines.height) {
+                        originY = start
+                        travel = 0
+                        flight.start()
+                        // Keep the current angle if a fast vocal interrupts a turn.
+                        spin.stop()
+                        turn %= 360
+                        spin.to = turn + direction * 360
+                        spin.start()
+                    } else {
+                        travel = 1
+                    }
+                }
+                FrameAnimation {
+                    running: spark.visible && !Player.background && Player.playing && !Ui.reduced
+                    onTriggered: spark.drift = (spark.drift + Math.min(frameTime, 0.05) * 22.5 * lines.tempo) % 360
+                }
+                NumberAnimation {
+                    id: spin
+                    target: spark
+                    property: "turn"
+                    duration: lines.transitionMs
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [0.34, 0, 0.28, 1, 1, 1]
+                }
+                NumberAnimation {
+                    id: flight
+                    target: spark
+                    property: "travel"
+                    to: 1
+                    duration: Math.round(lines.transitionMs * 0.85)
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [0.32, 0, 0.26, 1, 1, 1]
+                }
+                SequentialAnimation on breath {
+                    running: spark.visible && !Player.background && Player.playing && !Ui.reduced
+                    loops: Animation.Infinite
+                    NumberAnimation { to: 1; duration: lines.beat(1050); easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 0; duration: lines.beat(1050); easing.type: Easing.InOutSine }
+                }
+                NumberAnimation {
+                    id: jump
+                    target: courier
+                    property: "progress"
+                    from: 0
+                    to: 1
+                    duration: lines.beat(670)
+                }
+                // Leave the clipped list only for the opening hop. The landing
+                // point follows the actual first baseline through auto-scroll.
+                Item {
+                    id: courier
+                    parent: jump.running ? root : spark
+                    z: jump.running ? 4 : 0
+                    property real progress: 1
+                    readonly property real t: Math.min(1, progress / 0.78)
+                    readonly property real ease: t * t * (3 - 2 * t)
+                    readonly property real arc: Math.sin(Math.PI * t)
+                    readonly property real bounce: Math.sin(Math.PI * Math.max(0, progress - 0.78) / 0.22)
+                    readonly property real startY: handle.y + handle.height / 2
+                    readonly property real endY: home.y + lines.y + spark.y - lines.contentY
+                    x: jump.running ? (1 - ease) * handle.width / 2 +
+                        ease * (home.x + lines.x + spark.x) + 7 * arc * (1 - t) : 0
+                    y: jump.running ? startY + (endY - startY) * t * t -
+                        Math.min(36, 7 + Math.max(0, endY - startY) * 0.12) * arc - 4 * bounce : 0
+                    visible: !jump.running || spark.away
+                    opacity: jump.running ? 0.68 + 0.32 * Math.min(1, t * 5) : 1
+                    ThemeBackdrop {
+                        visible: jump.running
+                        anchors.centerIn: parent
+                        width: 56
+                        height: width
+                        mode: "halo"
+                        startColor: "transparent"
+                        accent: Ui.tint(Ui.accent, "#ffffff", 0.55)
+                        opacity: 0.6 * courier.arc + 0.36 * courier.bounce
+                    }
+                    BrandStar {
+                        anchors.centerIn: parent
+                        rotation: jump.running ? (22.5 - 360) * (1 - courier.ease) +
+                            (spark.drift + spark.turn) * courier.ease : spark.drift + spark.turn
+                        scale: 0.32 + 0.035 * spark.breath + 0.09 * spark.arc +
+                            (jump.running ? 0.07 * (1 - courier.t) + 0.17 * courier.arc + 0.055 * courier.bounce : 0)
+                    }
+                }
+            }
+            delegate: Item {
                 id: lyricLine
                 required property var modelData
                 required property int index
-                readonly property bool activeLine: index === Player.currentLine
-                readonly property bool byWord: activeLine && Ui.prefs.lyricsSync === "word" && !Ui.reduced && !modelData.section
+                readonly property bool activeLine: index >= 0 && index === Player.currentLine
+                readonly property bool guideLine: index >= 0 && index === lines.guideIndex
+                readonly property bool synced: modelData.time >= 0
+                readonly property bool styled: synced && lines.expressive
+                readonly property bool byWord: activeLine && Ui.prefs.lyricsSync === "word" && !Ui.reduced && synced
+                readonly property bool marker: synced && lines.markers
+                readonly property int inset: root.full ? (marker ? 26 : 4) : root.floating ? (marker ? 18 : 4) : marker ? 21 : styled ? 9 : 0
+                readonly property int pixels: modelData.section ? Math.round(14 * Ui.scale * lines.typeScale) : lines.pixels
                 width: lines.width
-                function escapedLine(value: string): string {
-                    return value.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+                height: content.height
+                readonly property real paddingEnd: root.floating ? 4 : styled ? 9 : 0
+                property bool ready: false
+                property bool pooled: false
+                ListView.onPooled: pooled = true
+                ListView.onReused: {
+                    pooled = false
+                    if (guideLine) spark.moveTo(lyricLine)
                 }
-                textFormat: byWord ? Text.StyledText : Text.PlainText
-                text: {
-                    if (!byWord) return modelData.text
-                    const n = Player.wordEnd
-                    return escapedLine(modelData.text.substring(0,n)) + "<font color='" + Ui.muted.toString() +
-                           "'>" + escapedLine(modelData.text.substring(n)) + "</font>"
+                Component.onCompleted: {
+                    ready = true
+                    if (guideLine) spark.moveTo(lyricLine)
                 }
-                size: (root.full ? 1.65 : 1) * (modelData.section ? 14 : Ui.prefs.lyricsSize)
-                wrapMode: Text.Wrap
-                horizontalAlignment: Ui.prefs.lyricsCentered || root.full || root.inlineMode ? Text.AlignHCenter : Text.AlignLeft
-                color: activeLine ? Ui.bright : modelData.time < 0 ? Ui.ink : Ui.muted
+                onGuideLineChanged: if (ready && guideLine && !pooled) spark.moveTo(lyricLine)
+                readonly property bool running: !pooled && styled && visible
+                readonly property real distance: Math.abs(index - lines.focusRow)
+                property real browsing: lines.dragging || lines.flicking || lyricScroll.held || !lines.follow ? 1 : 0
+                Behavior on browsing {
+                    enabled: lyricLine.running
+                    NumberAnimation { duration: 230; easing.type: Easing.OutCubic }
+                }
+                readonly property real softness: !styled || root.full ? 0 : (1 - Math.max(hoverAmount, browsing)) *
+                    Math.min(1.65, Math.max(0, distance - 1.15) * 0.46) * (root.full ? 0.42 : Math.min(1.5, pixels / 22))
+                property real emphasis: activeLine ? 1 : 0
+                Behavior on emphasis {
+                    enabled: lyricLine.running
+                    NumberAnimation {
+                        duration: Math.round(lines.transitionMs * (lyricLine.activeLine ? 0.72 : 1.06))
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: [0.26, 0, 0.32, 1, 1, 1]
+                    }
+                }
+                readonly property real pulse: activeLine ? Math.sin(Math.PI * emphasis) : 0
+                property real hoverAmount: hover.hovered && synced ? 1 : 0
+                Behavior on hoverAmount {
+                    enabled: lyricLine.running
+                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                }
+                readonly property real idle: browsing * 0.74 + (1 - browsing) *
+                    (root.full ? Math.max(0.4, 0.66 - distance * 0.045) :
+                     Math.max(0.35, 0.7 + 0.07 * Math.max(-1, Math.min(1, index - lines.focusRow)) - distance * 0.08))
+                readonly property real clarity: !synced ? 1 : !styled ? (activeLine ? 1 : 0.72) :
+                    Math.max(hoverAmount * 0.94, idle + (1 - idle) * emphasis)
+                readonly property real edge: lines.stageFollow && lines.height > height * 2 ?
+                    Math.max(0, Math.min(1,
+                        activeLine || index === 0 ? 1 : (y + height - lines.contentY) / (height + lines.pixels),
+                        (lines.contentY + lines.height - y) / (height + lines.height * 0.085))) :
+                    !styled || !lines.follow || lines.height < height * 2 ? 1 :
+                    Math.max(0.18, Math.min(1,
+                        index === 0 ? 1 : (y + height - lines.contentY) / (height + lines.height * 0.065),
+                        index === lines.count - 1 ? 1 : (lines.contentY + lines.height - y) / (height + lines.height * 0.065)))
                 readonly property real depth: root.wave < 1 || root.departure > 0 ?
                     Math.max(0, Math.min(1, (y - lines.contentY) / Math.max(1, lines.height))) : 0
-                readonly property real phase: Ui.reduced ? 1 : Math.max(0, Math.min(1,
+                readonly property real phase: Ui.reduced ? 1 : root.full || returnWave.running ?
+                    Math.max(0, Math.min(1, (root.wave - depth * 0.6) / 0.4)) :
+                    Math.max(0, Math.min(1,
                     root.departure > 0 ? 1 - (root.departure - (1 - depth) * 0.15) / 0.28
                                         : (root.wave - 0.29 - depth * 0.28) / 0.43))
-                property real emphasis: activeLine || modelData.time < 0 ? 1 : 0.7
-                Behavior on emphasis { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
-                opacity: emphasis * Math.min(1, phase * 2.4)
-                style: activeLine && Ui.prefs.lyricsEffect === "glow" ? Text.Outline : Text.Normal
-                styleColor: Ui.alpha(Ui.accent, 0.28)
-                transform: [
-                    Translate { y: lyricScroll.displacement(lyricLine.y + lyricLine.height / 2) },
-                    Translate {
-                        x: (root.dockLeft ? -1 : 1) * (root.departure > 0 ? -16 : 16) * Math.pow(1 - lyricLine.phase, 3)
-                        y: 21 * Math.pow(1 - lyricLine.phase, 3) - 5 * Math.pow(Math.sin(Math.PI * lyricLine.phase), 2)
-                    },
-                    Translate {
-                    y: lyricLine.activeLine && Ui.prefs.lyricsEffect === "lift" && !Ui.reduced ? -3 : 0
-                    Behavior on y { NumberAnimation { duration: Ui.reduced ? 0 : 170; easing.type: Easing.OutCubic } }
+                readonly property real reveal: root.full || returnWave.running ? phase * phase * (3 - 2 * phase) : Math.min(1, phase * 2.4)
+                opacity: clarity * edge * reveal
+                readonly property real lag: styled && lines.follow && Math.abs(lines.targetRow - lines.focusRow) <= 1 ?
+                    Math.sin(Math.PI * (lines.targetRow - lines.focusRow)) * Math.min(1, distance / 4) * pixels * 0.24 : 0
+                readonly property real slideX: root.full || returnWave.running ? 0 :
+                    (root.dockLeft ? -1 : 1) * (root.departure > 0 ? -16 : 16) * Math.pow(1 - phase, 3)
+                readonly property real slideY: lyricScroll.displacement(y + height / 2) + lag +
+                    (root.full || returnWave.running ? -9 * (1 - reveal) :
+                     21 * Math.pow(1 - phase, 3) - 5 * Math.pow(Math.sin(Math.PI * phase), 2))
+                readonly property real markerY: slideY + content.y + pixels * 0.63
+                transform: Translate { x: lyricLine.slideX; y: lyricLine.slideY }
+                Loader {
+                    id: content
+                    x: lyricLine.inset
+                    width: Math.max(1, lyricLine.width - x - lyricLine.paddingEnd)
+                    transform: Scale {
+                        origin.x: lines.centered ? (lyricLine.width - content.x - lyricLine.paddingEnd) / 2 : 0
+                        origin.y: lyricLine.height / 2
+                        xScale: !lyricLine.styled ? 1 : 1 - (1 - lyricLine.emphasis) *
+                            ((root.floating ? 0.035 : 0.066) - 0.022 * lyricLine.hoverAmount)
+                        yScale: xScale
                     }
-                ]
+                    y: !lyricLine.styled ? 0 : -lyricLine.pixels * (0.08 * lyricLine.pulse +
+                        (Ui.prefs.lyricsEffect === "lift" ? 0.17 * lyricLine.emphasis : 0))
+                    sourceComponent: lines.gpu && lyricLine.synced ? luminous : simple
+                }
+                Component {
+                    id: luminous
+                    LyricInk {
+                        lyric: lyricLine.modelData.text
+                        tempo: lines.tempo
+                        pixels: lyricLine.pixels
+                        centered: lines.centered
+                        current: lyricLine.activeLine && !lyricLine.pooled
+                        wordMode: lyricLine.byWord
+                        intensity: lyricLine.emphasis
+                        softness: lyricLine.softness
+                        arrival: lyricLine.pulse
+                        onUnavailable: Qt.callLater(function() { lines.shaderFailed = true })
+                    }
+                }
+                Component {
+                    id: simple
+                    LabelText {
+                        function escapeText(value: string): string {
+                            return value.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+                        }
+                        textFormat: lyricLine.byWord ? Text.StyledText : Text.PlainText
+                        text: {
+                            const value = lyricLine.modelData.text
+                            if (!lyricLine.byWord) return value
+                            const n = Player.wordEnd
+                            return escapeText(value.substring(0,n)) + "<font color='" + Ui.muted.toString() +
+                                   "'>" + escapeText(value.substring(n)) + "</font>"
+                        }
+                        font.pixelSize: lyricLine.pixels
+                        font.weight: lyricLine.synced ? Font.Bold : Font.Normal
+                        elide: Text.ElideNone
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: lines.centered ? Text.AlignHCenter : Text.AlignLeft
+                        color: lyricLine.activeLine ? Ui.bright : lyricLine.synced ? Ui.muted : Ui.ink
+                    }
+                }
+                HoverHandler {
+                    id: hover
+                    enabled: lyricLine.synced && !Player.room.guest
+                    cursorShape: Qt.PointingHandCursor
+                }
                 TapHandler {
-                    enabled: modelData.time >= 0 && !Player.room.guest
-                    onTapped: Player.seek(Math.max(0, modelData.time - Ui.prefs.lyricOffset))
+                    enabled: lyricLine.synced && !Player.room.guest
+                    onTapped: Player.seek(Math.max(0, lyricLine.modelData.time - Ui.prefs.lyricOffset))
                 }
             }
             LabelText {
@@ -246,7 +586,6 @@ Rectangle {
                 color: Ui.muted
             }
         }
-        Timeline { Layout.fillWidth: true; visible: root.full }
     }
     Popup {
         id: query

@@ -18,7 +18,7 @@ Item {
     Accessible.ignored: true
 
     // Sample the five mixer bands independently of the timeline style.
-    readonly property bool motion: visible && !Ui.reduced && !Ui.windowMoving &&
+    readonly property bool motion: visible && !Player.background && !Ui.reduced && !Ui.windowMoving &&
         Window.window?.visibility !== Window.Minimized
     readonly property bool listening: motion && Player.playing
     readonly property var levels: listening ? Player.levels : []
@@ -37,7 +37,7 @@ Item {
         from: 0; to: Math.PI * 2; duration: 7200
         loops: Animation.Infinite
         running: root.motion
-        paused: !root.listening
+        paused: running && !root.listening
     }
     readonly property real sway: Math.sin(phase) * voice
     readonly property real kick: bass * bass

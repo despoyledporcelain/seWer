@@ -236,17 +236,53 @@ ColumnLayout {
             selected: ["off","cover","color","accent"].indexOf(Ui.prefs.coverTintMode)
             onChosen: i => Player.setOption("coverTintMode",["off","cover","color","accent"][i])
         }
-        ColorField {
+        RowLayout {
             visible: Ui.prefs.coverTintMode === "color"
-            label: Ui.t("Цвет тонировки","Tint color")
-            value: Ui.prefs.coverTintColor
-            onPicked: hex => Player.setOption("coverTintColor",hex)
+            Layout.fillWidth: true
+            ColorField {
+                label: Ui.t("Цвет","Color")
+                value: Ui.prefs.coverTintColor
+                onPicked: hex => Player.setOption("coverTintColor",hex)
+            }
+            SettingButton {
+                objectName: "monochromeCover"
+                text: Ui.t("Ч/Б","B&W")
+                extent: 32
+                selected: Ui.prefs.coverTintColor === "#000000" && Ui.prefs.coverTint === 1
+                onClicked: {
+                    Player.setOption("coverTintColor","#000000")
+                    Player.setOption("coverTint",1)
+                }
+            }
         }
         SettingRail {
             visible: Ui.prefs.coverTintMode !== "off"
-            label: Ui.t("Тонировка","Tint")
-            number: Math.round(Ui.prefs.coverTint * 100); unit: "%"
+            label: Ui.prefs.coverTintMode === "color" && Ui.prefs.coverTintColor === "#000000"
+                ? Ui.t("Обесцвечивание","Desaturation") : Ui.t("Тонировка","Tint")
+            number: Math.round(Ui.prefs.coverTint * 100); step: 2; unit: "%"
             onChange: v => Player.setOption("coverTint", v / 100)
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 14
+            Art {
+                objectName: "coverPreview"
+                Layout.preferredWidth: 112
+                Layout.preferredHeight: 112
+                radius: 12
+                pixels: 224
+                url: visible ? Player.track.coverUrl || "qrc:/sewer/assets/icon.png" : ""
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                LabelText { text: Ui.t("Предпросмотр","Preview") }
+                LabelText {
+                    Layout.fillWidth: true
+                    text: Player.track.coverUrl ? Player.track.title : Ui.t("Нет обложки","No artwork")
+                    color: Ui.settingsHint
+                    elide: Text.ElideRight
+                }
+            }
         }
     }
     SettingGroup {

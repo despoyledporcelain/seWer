@@ -7,7 +7,13 @@ Rectangle {
     id: root
     objectName: "playerPane"
     readonly property bool full: Ui.prefs.playerCoverMode === "full" && Ui.hasTrack
+    property real lyricMix: Ui.inlineText ? 1 : 0
+    Behavior on lyricMix {
+        NumberAnimation { duration: Ui.reduced ? 0 : 440; easing.type: Easing.InOutCubic }
+    }
     readonly property Item coverTarget: full ? backgroundArt : cover
+    readonly property Item sleeve: Ui.lyricsStage?.artTarget ?? null
+    readonly property Item coverHome: full ? fullArtStack : squareHome
     property real arrival: 1
     property bool sharedFlight: false
     // Both layouts keep their current texture until the next one has decoded.
@@ -18,7 +24,7 @@ Rectangle {
     property bool initialized: false
     readonly property string trackKey: Player.currentKey
     readonly property string requestedUrl: Player.track.coverUrl || ""
-    readonly property bool canSwap: initialized && visible && Ui.page === "player" &&
+    readonly property bool canSwap: initialized && visible && !Player.background && !sleeve && Ui.page === "player" &&
         !Ui.reduced && !Ui.inlineText && !Ui.transfer && arrival === 1 && departure === 0
     property real mix: 1
     readonly property real swell: Math.sin(Math.PI * mix)
@@ -130,23 +136,31 @@ Rectangle {
             }
         }
     }
-    Art {
-        id: backgroundArt
+    Item {
+        id: fullArtStack
         anchors.fill: parent
         visible: root.full
-        opacity: (Ui.clearGlass ? 0.22 : 1) * (1 - root.artPull) * (1 - root.outgoing)
-        scale: 1 - 0.08 * root.artPull
-        pixels: 900
-        url: visible ? root.shownUrl : ""
-        radius: root.radius
+        opacity: Ui.coverOpacity * (Ui.clearGlass ? 0.22 : 1)
+        layer.enabled: visible && incoming.active && opacity < 1
+        Art {
+            id: backgroundArt
+            parent: root.full && root.sleeve ? root.sleeve : fullArtStack
+            anchors.fill: parent
+            imageOpacity: 1
+            opacity: (1 - root.artPull) * (fullArtStack.layer.enabled ? 1 : 1 - root.outgoing)
+            scale: 1 - 0.08 * root.artPull
+            pixels: 900
+            url: visible ? root.shownUrl : ""
+            radius: root.full && root.sleeve ? root.sleeve.corner : root.radius
+        }
     }
     Loader {
         id: incoming
         property string nextUrl: ""
         active: false
-        parent: root.full ? root : cover
+        parent: root.full ? fullArtStack : cover
         anchors.fill: parent
-        opacity: root.mix * (root.full && Ui.clearGlass ? 0.22 : 1)
+        opacity: root.mix
         scale: root.full ? 1 : 1 - 0.12 * root.pull + 0.015 * root.swell
         rotation: root.full ? 0 : root.direction * 3 * root.pull
         transform: Translate {
@@ -160,6 +174,7 @@ Rectangle {
         }
         onLoaded: reveal()
         sourceComponent: Art {
+            imageOpacity: 1
             pixels: 900
             url: incoming.nextUrl
             radius: root.full ? root.radius : cover.artRadius
@@ -172,10 +187,19 @@ Rectangle {
         visible: root.full && !Ui.clearGlass
         radius: root.radius
         gradient: Gradient {
-            GradientStop { position: 0; color: Ui.inlineText ? "#99000000" : "transparent" }
-            GradientStop { position: 0.5; color: Ui.inlineText ? "#aa000000" : "#1a000000" }
+            GradientStop { position: 0; color: Qt.rgba(0,0,0,0.6 * root.lyricMix) }
+            GradientStop { position: 0.5; color: Qt.rgba(0,0,0,0.1 + 0.57 * root.lyricMix) }
             GradientStop { position: 1; color: "#ec08080d" }
         }
+    }
+    DiscoButton {
+        id: discoButton
+        z: 2
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.margins: 10
+        opacity: root.captionPhase
+        enabled: opacity > 0.8
     }
     Item {
         id: stage
@@ -207,7 +231,7 @@ Rectangle {
             width: parent.width
             y: (above.height + 10) * root.upper
             height: Math.max(0, stage.available - y - (below.height + 10) * (1 - root.upper))
-            visible: !root.full || Ui.inlineText
+            visible: !root.full || root.lyricMix > 0
             PlayerOrnaments {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: root.width - 2
@@ -215,17 +239,33 @@ Rectangle {
                 side: cover.side
                 arrival: root.arrival
                 visible: Ui.ornaments && cover.visible && side > 120
+                opacity: 1 - root.lyricMix
             }
             Loader {
                 anchors.fill: parent
-                active: Ui.inlineText
+                active: Ui.inlineText || root.lyricMix > 0
+                enabled: Ui.inlineText
+                z: 1
+                opacity: root.lyricMix
+                scale: 0.94 + 0.06 * root.lyricMix
+                transform: Translate { y: 22 * (1 - root.lyricMix) }
                 sourceComponent: Component { LyricsPane { inlineMode: true } }
             }
             Item {
+                id: squareHome
+                anchors.centerIn: parent
+                width: Ui.ornaments ? Math.min(root.width * 0.805, parent.height * 0.96, parent.width) :
+                                      Math.min(parent.width, parent.height)
+                height: width
+            }
+            Item {
                 id: cover
+                readonly property bool flying: !!root.sleeve && !root.full
+                parent: flying ? root.sleeve : center
+                layer.enabled: visible && incoming.active && Ui.coverOpacity < 1
                 property Item image
                 readonly property real corner: Ui.radius
-                readonly property real artRadius: folding ? foldRadius : corner
+                readonly property real artRadius: flying ? root.sleeve.corner : folding ? foldRadius : corner
                 property string arrivingKey: ""
                 property string arrivingUrl: ""
                 readonly property string artUrl: !visible ? "" :
@@ -239,11 +279,12 @@ Rectangle {
                 }
                 Component.onDestruction: if (image) image.destroy()
                 objectName: "squareCover"
-                visible: !root.full && !Ui.inlineText
+                visible: !root.full && (flying || root.lyricMix < 1)
                 x: (parent.width - width) / 2
                 y: (parent.height - height) / 2 + 22 * root.artPull - 4 * root.artLift
                 rotation: -1.6 * root.artPull + 0.7 * root.artBounce + 0.65 * root.kick
-                opacity: 1 - root.artPull
+                opacity: flying ? Ui.coverOpacity + (1 - Ui.coverOpacity) * root.sleeve.travel :
+                    (1 - root.lyricMix) * (1 - root.artPull) * (Ui.hasTrack ? Ui.coverOpacity : 1)
                 transform: Scale {
                     origin.x: cover.width / 2
                     origin.y: cover.height / 2
@@ -251,16 +292,14 @@ Rectangle {
                     yScale: root.artScale - 0.024 * root.artBounce + 0.043 * root.kick
                 }
                 // Keep the painted texture stable during a fold, even at fractional DPI.
-                readonly property real side: Ui.ornaments
-                    ? Math.max(0, Math.min(root.width * 0.805, parent.height * 0.96, parent.width))
-                    : Math.min(parent.width, parent.height)
-                readonly property bool folding: root.panelReveal > 0 && root.panelReveal < 1
+                readonly property real side: flying ? parent.width : Math.max(0, squareHome.width)
+                readonly property bool folding: !flying && root.panelReveal > 0 && root.panelReveal < 1
                 property real foldRadius: 0
                 onFoldingChanged: if (folding) foldRadius = corner * Math.min(stage.height,
                     root.foldedWidth - 2 * root.inset) / Math.max(1, side)
                 width: folding ? Math.min(stage.height, root.foldedWidth - 2 * root.inset) : side
                 height: width
-                scale: width > 0 ? side / width : 1
+                scale: flying ? 1 : (width > 0 ? side / width : 1) * (1 - 0.09 * root.lyricMix)
                 Rectangle {
                     anchors.fill: parent
                     visible: !Ui.hasTrack
@@ -299,11 +338,13 @@ Rectangle {
             spacing: 2
             Item {
                 Layout.fillWidth: true
-                implicitHeight: Math.max(titleText.implicitHeight, discoButton.height)
+                implicitHeight: titleText.implicitHeight
                 LabelText {
                     id: titleText
                     anchors.centerIn: parent
-                    width: Math.max(1, parent.width - 2 * (discoButton.width + 8))
+                    readonly property real clearance: caption === above
+                        ? Math.max(0, discoButton.x + discoButton.width + 6 - root.inset) : 0
+                    width: Math.max(1, parent.width - 2 * clearance)
                     horizontalAlignment: Text.AlignHCenter
                     text: Ui.title
                     color: Ui.tint(Ui.ink, Ui.bright, 0.35)
@@ -318,11 +359,6 @@ Rectangle {
                             else { Ui.panelName = "tracks"; Qt.callLater(Ui.locateRequested) }
                         }
                     }
-                }
-                DiscoButton {
-                    id: discoButton
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: Math.min(parent.width - width, (parent.width + titleText.paintedWidth) / 2 + 8)
                 }
             }
             LabelText {

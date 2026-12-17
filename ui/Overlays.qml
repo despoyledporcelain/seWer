@@ -16,6 +16,8 @@ Item {
         "webview_failed": Ui.t("Не удалось открыть окно входа. Проверь Microsoft Edge WebView2 Runtime", "Couldn't open sign-in. Check Microsoft Edge WebView2 Runtime"),
         "login_timeout": Ui.t("Время ожидания входа истекло", "SoundCloud sign-in timed out"),
         "session_save_failed": Ui.t("Вход выполнен. Не удалось сохранить сеанс на этом компьютере", "Signed in. The session couldn't be saved on this computer"),
+        "session_delete_failed": Ui.t("Не удалось удалить сессию SoundCloud", "Couldn't clear the SoundCloud session"),
+        "session_deleted": Ui.t("Сохранённая сессия SoundCloud удалена", "Saved SoundCloud session cleared"),
         "network": Ui.t("Ошибка сети. Попробуй ещё раз", "Network error. Try again"),
         "folder": Ui.t("Папка недоступна", "Folder unavailable"),
         "profile": Ui.t("Не удалось записать настройки", "Couldn't save settings"),
@@ -31,10 +33,11 @@ Item {
         "end": Ui.t("Конец очереди", "End of queue"),
         "duplicate": Ui.t("Трек уже в плейлисте", "Already in this playlist"),
         "list_name": Ui.t("Выбери другое название", "Choose a different name"),
+        "link_copied": Ui.t("Ссылка скопирована", "Link copied"),
         "no_download": Ui.t("Автор не открыл скачивание", "Download unavailable"),
         "stream_unavailable": Ui.t("Не удалось получить аудиопоток SoundCloud для этого трека", "Couldn't get a SoundCloud stream for this track"),
         "stream_proxy_failed": Ui.t("Поток получен, но аудио не открылось через прокси", "Stream found, but audio failed to open through the proxy"),
-        "stream_timeout": Ui.t("SoundCloud не начал воспроизведение за 18 секунд", "SoundCloud playback timed out after 18 seconds"),
+        "stream_timeout": Ui.t("Истекло время ожидания аудиопотока SoundCloud", "SoundCloud playback timed out"),
         "station_empty": Ui.t("Для станции нет похожих треков", "No related tracks for this station"),
         "file_exists": Ui.t("Файл уже существует. Выбери другое имя", "File already exists. Choose another name"),
         "file_name": Ui.t("Укажи имя файла", "Enter a file name"),
@@ -65,8 +68,8 @@ Item {
             root.rowIndex = index
             root.trackInfo = Player.rowInfo(index)
             if (!root.trackInfo.key) return
-            menu.x = Math.min(x, root.width - menu.width - 10)
-            menu.y = Math.max(6, Math.min(y, root.height - menu.height - 8))
+            menu.anchorX = x
+            menu.anchorY = y
             menu.open()
         }
         function onEditRequested(kind, index, initial) {
@@ -108,23 +111,60 @@ Item {
                 if (root.mode === "track") edit.close()
             }
         }
-        width: 235
+        property real anchorX: 0
+        property real anchorY: 0
+        x: Math.max(6, Math.min(anchorX, root.width - width - 10))
+        y: Math.max(6, Math.min(anchorY, root.height - height - 8))
+        width: 245
         padding: 8
-        height: Math.min(root.height - 32, entries.implicitHeight + 16)
+        height: Math.min(root.height - 32, (menuList.headerItem?.implicitHeight ?? 0) + menuList.count * 41 + 16)
+        onOpened: menuList.positionViewAtBeginning()
         background: Rectangle { radius: 13; color: Ui.popup }
         component MenuEntry: Action {
             id: entry
+            implicitWidth: 180
+            contentItem: LabelText {
+                text: entry.text
+                size: entry.textSize
+                color: entry.paint
+                horizontalAlignment: Text.AlignHCenter
+                leftPadding: 10
+                rightPadding: 10
+            }
             transform: Translate { y: menuScroll.displacement(entry.y + entry.height / 2) }
         }
-        contentItem: Flickable {
+        contentItem: ListView {
             id: menuList
+            currentIndex: -1
+            reuseItems: true
+            spacing: 3
+            // Instantiate only entries near the viewport. Never build a
+            // button for every playlist while the context menu is closed.
+            model: {
+                if (!menu.visible) return []
+                const rows = []
+                if (Player.online && !root.trackInfo.local)
+                    for (const list of Player.cloudLists)
+                        if (list.own) rows.push({ id: list.id, title: list.title, online: true })
+                for (const name of Player.playlists)
+                    rows.push({ id: name, title: name, online: false })
+                return rows
+            }
+            delegate: MenuEntry {
+                required property var modelData
+                width: menuList.width
+                text: (modelData.online ? "SC + " : "+ ") + modelData.title
+                onClicked: {
+                    if (modelData.online) Player.editor.begin(true, modelData.id, root.rowIndex)
+                    else Player.addToList(modelData.id, root.rowIndex)
+                    menu.close()
+                }
+            }
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: LiquidScrollBar { id: menuScroll; view: menuList; wheelStep: 76; width: 7 }
             clip: true
-            contentHeight: entries.implicitHeight
-            ColumnLayout {
-                id: entries
-                width: parent.width
+            header: ColumnLayout {
+                width: menuList.width
                 spacing: 3
                 MenuEntry { Layout.fillWidth: true; text: Ui.t("Играть следующим","Play next"); onClicked: { Player.enqueue(root.rowIndex,true); menu.close() } }
                 MenuEntry { Layout.fillWidth: true; text: Ui.t("В очередь","Add to queue"); onClicked: { Player.enqueue(root.rowIndex); menu.close() } }
@@ -134,6 +174,13 @@ Item {
                 MenuEntry { Layout.fillWidth: true; visible: Player.source === "list"; text: Ui.t("Убрать из плейлиста","Remove from playlist"); onClicked: { Player.removeFromList(root.rowIndex); menu.close() } }
                 MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local && !Player.room.active; text: Ui.t("Станция","Station"); onClicked: { Player.station(root.rowIndex); menu.close() } }
                 MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local; text: Ui.t("К артисту","View artist"); onClicked: { menu.close(); Ui.openArtist(root.rowIndex) } }
+                MenuEntry {
+                    objectName: "copyTrackLink"
+                    Layout.fillWidth: true
+                    visible: !!root.trackInfo.canCopyLink
+                    text: Ui.t("Скопировать ссылку", "Copy link")
+                    onClicked: { Player.copyLink(root.rowIndex); menu.close() }
+                }
                 MenuEntry {
                     objectName: "downloadOriginal"
                     Layout.fillWidth: true
@@ -155,24 +202,6 @@ Item {
                     visible: Player.online && !root.trackInfo.local
                     text: Ui.t("Новый в SoundCloud", "New on SoundCloud")
                     onClicked: { menu.close(); Player.editor.begin(true, "", root.rowIndex) }
-                }
-                Repeater {
-                    model: Player.online && !root.trackInfo.local ? Player.cloudLists.filter(entry => entry.own) : []
-                    delegate: MenuEntry {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        text: "SC + " + modelData.title.substring(0, 20)
-                        onClicked: { menu.close(); Player.editor.begin(true, modelData.id, root.rowIndex) }
-                    }
-                }
-                Repeater {
-                    model: Player.playlists
-                    delegate: MenuEntry {
-                        required property string modelData
-                        Layout.fillWidth: true
-                        text: "+ " + modelData.substring(0, 25)
-                        onClicked: { Player.addToList(modelData,root.rowIndex); menu.close() }
-                    }
                 }
             }
         }
@@ -250,10 +279,16 @@ Item {
         anchors.bottomMargin: 24
         radius: 12
         color: Ui.popup
-        width: toastLabel.implicitWidth + 32
-        height: 42
+        width: Math.min(parent.width - 32, toastLabel.implicitWidth + 32)
+        height: Math.max(42, toastLabel.implicitHeight + 20)
         visible: timer.running
-        LabelText { id: toastLabel; anchors.centerIn: parent }
+        LabelText {
+            id: toastLabel
+            anchors.centerIn: parent
+            width: parent.width - 32
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+        }
         Timer { id: timer; interval: 3000 }
     }
 }
