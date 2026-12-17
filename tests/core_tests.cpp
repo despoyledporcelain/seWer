@@ -42,6 +42,45 @@ static QString createWave(const QString &dir, int seconds = 2, int rate = 44100)
 class CoreTests : public QObject {
     Q_OBJECT
 private slots:
+    void themeMaterials() {
+        QTemporaryDir tmp;
+        QString id;
+        {
+            Player player(tmp.path(),{});
+            player.setOption("coverTintMode","color");
+            player.applyTheme("cover");
+            QCOMPARE(player.options()["coverTintMode"],"off");
+            QCOMPARE(player.options()["accentMode"],"cover");
+            player.setOption("coverTintMode","cover");
+            player.applyTheme("acrylic");
+            QCOMPARE(player.options()["accentMode"],"off");
+            QCOMPARE(player.options()["coverTintMode"],"off");
+            player.setOption("windowEffect","hyperglass");
+            player.setOption("hyperglassTint",37);
+            player.setOption("hyperglassFrost",82);
+            player.setOption("coverTintMode","color");
+            player.setOption("coverTintColor","#1299ff");
+            player.setOption("coverTint",.3);
+            player.setOption("coverTransparency",87);
+            player.saveTheme("Glass");
+            id=player.options()["theme"].toMap()["preset"].toString();
+            player.applyTheme("hyperglass");
+            player.save();
+        }
+        Player restored(tmp.path(),{});
+        restored.applyTheme(id);
+        const auto prefs=restored.options();
+        QCOMPARE(prefs["windowEffect"],"hyperglass");
+        QCOMPARE(prefs["hyperglassTint"],37);
+        QCOMPARE(prefs["hyperglassFrost"],82);
+        QCOMPARE(prefs["coverTintMode"],"color");
+        QCOMPARE(prefs["coverTintColor"],"#1299ff");
+        QCOMPARE(prefs["coverTint"].toDouble(),.3);
+        QCOMPARE(prefs["coverTransparency"],60);
+        QCOMPARE(prefs["coverEffect"],"acrylic");
+        QCOMPARE(prefs["accentMode"],"off");
+    }
+
     void themeMigration() {
         QTemporaryDir tmp;
         const auto original=tmp.filePath("legacy"),dir=tmp.filePath("qt");
@@ -193,6 +232,150 @@ private slots:
         QTRY_VERIFY(mixer.stageFailed());
     }
 
+    void soundCloudReroutePendingHls() {
+        QTcpServer oldProxy,newProxy;
+        QVERIFY(oldProxy.listen(QHostAddress::LocalHost,0));
+        QVERIFY(newProxy.listen(QHostAddress::LocalHost,0));
+        const auto restore=qScopeGuard([] { Media::setCloudProxyPort(0); });
+        Media::setCloudProxyPort(oldProxy.serverPort());
+        Mixer mixer;
+        mixer.stage(QUrl("https://cf.sndcdn.com/test.m3u8"),0,10000);
+        QTRY_VERIFY_WITH_TIMEOUT(oldProxy.hasPendingConnections(),3000);
+        auto *oldSocket=oldProxy.nextPendingConnection();
+        QTRY_VERIFY(oldSocket->canReadLine());
+        QVERIFY(oldSocket->readLine().startsWith("CONNECT cf.sndcdn.com:443 "));
+        Media::setCloudProxyPort(newProxy.serverPort());
+        mixer.reconnectNetwork();
+        QTRY_VERIFY_WITH_TIMEOUT(newProxy.hasPendingConnections(),3000);
+        auto *socket=newProxy.nextPendingConnection();
+        QTRY_VERIFY(socket->canReadLine());
+        QVERIFY(socket->readLine().startsWith("CONNECT cf.sndcdn.com:443 "));
+        socket->write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n");
+        socket->disconnectFromHost();
+        oldSocket->disconnectFromHost();
+        QTRY_VERIFY_WITH_TIMEOUT(mixer.stageFailed(),3000);
+        QVERIFY(!oldProxy.hasPendingConnections());
+    }
+
+    void soundCloudProxyRetry() {
+        QTcpServer proxy,replacement;
+        QVERIFY(proxy.listen(QHostAddress::LocalHost,0));
+        QVERIFY(replacement.listen(QHostAddress::LocalHost,0));
+        const auto restore=qScopeGuard([] { Media::setCloudProxyPort(0); });
+        QList<quint16> connections;
+        for (auto *server : {&proxy,&replacement}) {
+          connect(server,&QTcpServer::newConnection,server,[&,server] {
+            auto *socket=server->nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,socket,[&,socket] {
+                if (!socket->peek(socket->bytesAvailable()).contains("\r\n\r\n")) return;
+                QVERIFY(socket->readAll().startsWith("CONNECT cf.sndcdn.com:443 "));
+                connections.append(socket->localPort());
+                socket->write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n");
+                socket->disconnectFromHost();
+            });
+          });
+        }
+
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        player.setOption("scLocalProxyPort",proxy.serverPort());
+        player.setOption("scLocalProxy",true);
+        FixtureNetwork::holdHappCheck(player);
+        auto track=Track::fromCloud({{"id",4},{"title","Echo"}});
+        track.streamEndpoints={QUrl("https://api-v2.soundcloud.com/stream/proxied")};
+        player.library()->replace({track});
+        const QSignalSpy notices(&player,&Player::notice);
+        player.playRow(0);
+        QTRY_VERIFY_WITH_TIMEOUT(FixtureNetwork::waitingForHapp(player),5000);
+        QCOMPARE(net->hits("/stream/proxied"),1);
+        QVERIFY(notices.isEmpty());
+        FixtureNetwork::finishHappCheck(player,replacement.serverPort());
+        QTRY_COMPARE_WITH_TIMEOUT(notices.size(),1,5000);
+        QCOMPARE(notices.first().first().toString(),"stream_proxy_failed");
+        QCOMPARE(net->hits("/stream/proxied"),2);
+        QCOMPARE(connections,QList<quint16>({proxy.serverPort(),replacement.serverPort()}));
+        QVERIFY(player.online());
+        FixtureNetwork::holdHappCheck(player);
+        player.playRow(0);
+        QTRY_VERIFY_WITH_TIMEOUT(FixtureNetwork::waitingForHapp(player),5000);
+        player.toggle();
+        FixtureNetwork::finishHappCheck(player,proxy.serverPort());
+        QCOMPARE(player.options().value("scLocalProxyPort").toInt(),int(replacement.serverPort()));
+        QCOMPARE(net->hits("/stream/proxied"),3);
+        FixtureNetwork::holdHappCheck(player);
+        player.playRow(0);
+        QTRY_VERIFY_WITH_TIMEOUT(FixtureNetwork::waitingForHapp(player),5000);
+        player.setOption("scLocalProxy",false);
+        FixtureNetwork::finishHappCheck(player,proxy.serverPort());
+        QVERIFY(!player.options().value("scLocalProxy").toBool());
+        QCOMPARE(player.options().value("scLocalProxyPort").toInt(),int(replacement.serverPort()));
+        QVERIFY(!player.resolving());
+    }
+
+    void soundCloudDirectRecovery() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        FixtureNetwork::holdHappCheck(player);
+        auto track=Track::fromCloud({{"id",4},{"title","Echo"},{"duration",45000}});
+        track.streamEndpoints={QUrl("https://api-v2.soundcloud.com/stream/a")};
+        const QSignalSpy notices(&player,&Player::notice);
+        net->delay=true;
+        FixtureNetwork::interruptStream(player,track,13250);
+        QCOMPARE(player.position(),13250);
+        QVERIFY(player.resolving());
+        QVERIFY(!FixtureNetwork::waitingForHapp(player));
+        QCOMPARE(net->hits("/stream/a"),1);
+        QVERIFY(notices.isEmpty());
+        player.toggle();
+        net->delayed.last()->complete({},503);
+        QVERIFY(!player.resolving());
+        QVERIFY(notices.isEmpty());
+        FixtureNetwork::interruptStream(player,track,13500);
+        QVERIFY(!player.resolving());
+        QCOMPARE(net->hits("/stream/a"),1);
+        QCOMPARE(notices.size(),1);
+    }
+
+    void soundCloudTransientFallback() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        auto track=Track::fromCloud({{"id",4},{"title","Echo"}});
+        track.streamEndpoints={QUrl("https://api-v2.soundcloud.com/stream/down"),
+                               QUrl("https://api-v2.soundcloud.com/stream/missing")};
+        QString reason;
+        cloud.resolve(track,[&](QUrl,QString error){reason=error;});
+        QTRY_VERIFY(!reason.isEmpty());
+        QCOMPARE(reason,"network");
+        QCOMPARE(net->hits("/stream/missing"),1);
+        track.streamEndpoints.append(QUrl("https://api-v2.soundcloud.com/stream/b"));
+        QUrl played;
+        cloud.resolve(track,[&](QUrl url,QString error){played=url; reason=error;});
+        QTRY_COMPARE(played.path(),"/b");
+        QVERIFY(reason.isEmpty());
+    }
+
+    void soundCloudPrimeRetry() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Player player(tmp.path(),{},nullptr,&output);
+        auto *net=FixtureNetwork::attach(player);
+        Track current;
+        current.path=createWave(tmp.path(),8);
+        current.duration=8000;
+        auto next=Track::fromCloud({{"id",4},{"title","Echo"}});
+        next.streamEndpoints={QUrl("https://api-v2.soundcloud.com/stream/down")};
+        player.library()->replace({current,next});
+        player.playRow(0);
+        QTRY_COMPARE_WITH_TIMEOUT(net->hits("/stream/down"),2,4000);
+        QVERIFY(player.playing());
+        QCOMPARE(player.queue()->count(),1);
+        player.removeQueued(0);
+        QCOMPARE(player.queue()->count(),0);
+    }
+
     void libraryCache() {
         QTemporaryDir tmp;
         {
@@ -222,6 +405,23 @@ private slots:
         QCOMPARE(other.library()->count(),0);
     }
 
+    void soundCloudSignOutKeepsBrowserProfile() {
+        QTemporaryDir tmp;
+        const auto browser=tmp.filePath("soundcloud-webview");
+        QVERIFY(QDir().mkpath(browser));
+        QFile saved(tmp.filePath("soundcloud.session"));
+        QVERIFY(saved.open(QIODevice::WriteOnly));
+        saved.write("fixture");
+        saved.close();
+        Player player(tmp.path(),{});
+        FixtureNetwork::attach(player);
+        QVERIFY(player.online());
+        player.signOutSoundCloud();
+        QVERIFY(!player.online());
+        QVERIFY(!saved.exists());
+        QVERIFY(QDir(browser).exists());
+    }
+
     void artworkCache() {
         QTemporaryDir tmp;
         QUrl url("https://i1.sndcdn.com/test-t500x500.jpg");
@@ -243,6 +443,40 @@ private slots:
         player.loadArtwork(url,this,check);
         player.loadArtwork(url,this,check);
         QTRY_COMPARE_WITH_TIMEOUT(hits,2,1000);
+    }
+
+    void soundCloudSharePendingStream() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        auto track=Track::fromCloud({{"id",4901},{"title","Echo"}});
+        int cancelled=0,probes=0;
+        bool priming=true;
+        QUrl played;
+        cloud.resolve(track,[&](QUrl,QString){++cancelled;},{},[&]{return priming;});
+        priming=false;
+        cloud.resolve(track,[&](QUrl url,QString){played=url;},
+            [&](QUrl,bool,std::function<void(bool)> ready){ ++probes; ready(true); });
+        QCOMPARE(net->hits("/tracks/4901"),1);
+        net->delayed.first()->complete(net->response(net->requests.first()));
+        QCOMPARE(net->hits("/stream/a"),1);
+        track.streamEndpoints={QUrl("https://api-v2.soundcloud.com/stream/a")};
+        QUrl parallel;
+        cloud.resolve(track,[&](QUrl url,QString){parallel=url;});
+        QCOMPARE(net->hits("/stream/a"),1);
+        net->delayed.last()->complete(net->response(track.streamEndpoints.first()));
+        QCOMPARE(played.path(),"/a");
+        QCOMPARE(parallel,played);
+        QCOMPARE(probes,1);
+        QCOMPARE(cancelled,0);
+        cloud.resolve(track,[&](QUrl,QString){++cancelled;});
+        cloud.setSession({},{},"92","Other");
+        cloud.resolve(track,[&](QUrl url,QString){played=url;});
+        QCOMPARE(net->hits("/stream/a"),3);
+        net->delayed.at(2)->complete({},503);
+        QCOMPARE(cancelled,0);
+        net->delayed.last()->complete(net->response(QUrl("https://api-v2.soundcloud.com/stream/b")));
+        QCOMPARE(played.path(),"/b");
     }
 
     void streamFallback() {
@@ -889,6 +1123,100 @@ private slots:
             QCOMPARE(f.envelope(1).second,1.f);
         }
     }
+    void smoothEffectChanges() {
+        Processor processor;
+        Effects settings;
+        settings.volume=1;
+        processor.configure(settings);
+        std::array<float,1920> data{};
+        data.fill(.125f);
+        processor.process(data);
+
+        settings.gains[0]=12;
+        processor.configure(settings);
+        data.fill(.125f);
+        processor.process(data);
+        QCOMPARE(data.front(),.125f);
+        QVERIFY(data.back()>.3f);
+
+        const auto before=data.back();
+        settings.gains[0]=0;
+        processor.configure(settings);
+        data.fill(.125f);
+        processor.process(data);
+        QVERIFY(std::abs(data.front()-before)<.01f);
+        QCOMPARE(data.back(),.125f);
+
+        // A 10 ms width ramp must also finish across several short writes.
+        settings.spatial=true;
+        settings.width=0;
+        settings.mix=1;
+        settings.room=0;
+        processor.configure(settings);
+        for (int i=0;i<5;++i) {
+            std::array<float,192> chunk{};
+            for (size_t j=0;j<chunk.size();j+=2) {
+                chunk[j]=.125f;
+                chunk[j+1]=-.125f;
+            }
+            processor.process(chunk);
+            if (!i) QVERIFY(chunk.front()>.12f);
+            if (i==4) QVERIFY(std::abs(chunk.back())<.00001f);
+        }
+    }
+
+    void partialDeviceWrites() {
+        class ShortOutput final : public QIODevice {
+        public:
+            QByteArray bytes;
+            int calls=0;
+            bool isSequential() const override { return true; }
+            qint64 readData(char *,qint64) override { return -1; }
+            qint64 writeData(const char *data,qint64 size) override {
+                if (!calls++) return 0;
+                // Force the cut through a sample, even on a stereo boundary.
+                const auto n=std::min<qint64>(size,2051);
+                bytes.append(data,n);
+                return n;
+            }
+        } output;
+        QTemporaryDir tmp;
+        const auto url=QUrl::fromLocalFile(createWave(tmp.path(),2,48000));
+        Mixer reference;
+        reference.start(url,0,2000);
+        QTRY_VERIFY(reference.ready());
+        std::array<float,1920> data{};
+        QCOMPARE(reference.render(data),960);
+        const QByteArray expected(reinterpret_cast<const char *>(data.data()),sizeof(data));
+        QVERIFY(output.open(QIODevice::WriteOnly | QIODevice::Unbuffered));
+        Audio audio(nullptr,&output);
+        audio.play(url,0,2000);
+        QTRY_VERIFY(output.bytes.size()>=expected.size());
+        QCOMPARE(output.bytes.first(expected.size()),expected);
+    }
+
+    void seekAfterPitchReset() {
+        QTemporaryDir tmp;
+        const auto url=QUrl::fromLocalFile(createWave(tmp.path(),2,48000));
+        Mixer mixer;
+        Effects settings;
+        settings.pitch=5;
+        mixer.configure(settings);
+        mixer.start(url,0,2000);
+        QTRY_VERIFY(mixer.ready());
+        std::array<float,1920> data{}, expected{};
+        QVERIFY(mixer.render(data)>0);
+        settings.pitch=0;
+        mixer.configure(settings);
+        QVERIFY(mixer.seek(0));
+        Mixer reference;
+        reference.start(url,0,2000);
+        QTRY_VERIFY(mixer.ready() && reference.ready());
+        QCOMPARE(mixer.render(data),960);
+        QCOMPARE(reference.render(expected),960);
+        QVERIFY(data==expected);
+    }
+
     void retryStagedAudio() {
         QTemporaryDir tmp;
         const auto valid=QUrl::fromLocalFile(createWave(tmp.path()));

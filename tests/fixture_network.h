@@ -61,6 +61,15 @@ public:
         player.cloud.setSession();
         emit player.accountChanged();
     }
+    static void holdHappCheck(Player &player) { player.proxyStatus="checking"; }
+    static bool waitingForHapp(const Player &player) { return bool(player.afterHapp); }
+    static void finishHappCheck(Player &player,quint16 port) { player.finishHapp("ready",port); }
+    static void interruptStream(Player &player,const Track &track,qint64 at) {
+        player.state.current=track;
+        player.cloud.recent.insert(track.id,{QUrl("https://cf.sndcdn.com/stale.m3u8"),
+            QDateTime::currentMSecsSinceEpoch()+60000});
+        emit player.audio.failed("network",at);
+    }
     static void startWaveform(Player &player) {
         player.loadingPeaks=true;
         emit player.waveformChanged();
@@ -86,7 +95,10 @@ public:
         if (path=="/tracks/7/download") return R"({"redirectUri":"https://cf.sndcdn.com/original.flac"})";
         if (path=="/original.flac") return "fLaC-test";
         if (path=="/stream/a") return R"({"url":"https://cf.sndcdn.com/a"})";
+        if (path=="/tracks/4901")
+            return R"({"media":{"transcodings":[{"url":"https://api-v2.soundcloud.com/stream/a","format":{"protocol":"hls"}}]}})";
         if (path=="/stream/b") return R"({"url":"https://cf.sndcdn.com/b"})";
+        if (path=="/stream/proxied") return R"({"url":"https://cf.sndcdn.com/test.m3u8"})";
         if (path=="/api/search") return R"([{"trackName":"Echo","artistName":"Band","plainLyrics":"Alternate"}])";
         if (path=="/api/search/multi") return R"({"response":{"sections":[{"type":"song","hits":[{"result":{"id":2,"title":"Echo","primary_artist_names":"Other"}},{"result":{"id":3,"title":"Echo","primary_artist_names":"Band"}}]}]}})";
         if (path=="/songs/3") return R"(<div data-lyrics-container="true"><div data-exclude-from-selection="true"><div>Hidden</div></div>[A]<br/>One &amp; two</div><div data-lyrics-container="true">Three&#x21;</div>)";
@@ -111,7 +123,8 @@ protected:
         if (delay || (stallFirst && req.url().path()=="/stream/a")) delayed.append(reply);
         else QTimer::singleShot(0,reply,[this,reply]{
             const auto url=reply->url();
-            reply->complete(response(url),failTracks && url.path().endsWith("/tracks") ? 503 : 200);
+            const bool failed=(failTracks && url.path().endsWith("/tracks")) || url.path()=="/stream/down";
+            reply->complete(response(url),failed ? 503 : 200);
         });
         return reply;
     }
