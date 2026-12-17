@@ -20,6 +20,11 @@ class Setup : Form {
     readonly Image banner = Image.FromStream(Resource("banner"));
     Rectangle button { get { return done ? new Rectangle(119,259,184,58) : new Rectangle(190,259,240,58); } }
     readonly Rectangle dismiss = new Rectangle(317,259,184,58);
+    readonly CheckBox desktop = new CheckBox {
+        Text="Создать ярлык на рабочем столе", Checked=true, AutoSize=true,
+        ForeColor=Color.Gainsboro, BackColor=Color.Black, FlatStyle=FlatStyle.Flat,
+        UseVisualStyleBackColor=false, TabStop=true
+    };
     bool done, secondary, pressedSecondary;
     readonly Timer timer = new Timer { Interval=15 };
     readonly Stopwatch clock = new Stopwatch();
@@ -48,12 +53,29 @@ class Setup : Form {
         if (args.Length == 1 && args[0] == "--verify") {
             string temp = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Guid.NewGuid().ToString("N").Substring(0,12))).FullName;
             try {
-                Install(temp, delegate {}, false);
-                Install(temp, delegate {}, false);
                 using (var form = new Setup())
                 using (var bmp = new Bitmap(form.Width,form.Height)) {
+                    if (!form.desktop.Checked) throw new InvalidOperationException();
+                    string startMenu=Path.Combine(temp,"Programs"), desktopDir=Path.Combine(temp,"Desktop");
+                    string exe=Path.Combine(temp,"app","seWer.exe");
+                    for (int i=0;i<2;++i) {
+                        Install(temp, delegate {}, false, form.desktop.Checked);
+                        Shortcuts.Verify(startMenu,exe);
+                        Shortcuts.Verify(desktopDir,exe);
+                    }
+                    Shortcuts.Remove(desktopDir,exe);
+                    Install(temp, delegate {}, false, false);
+                    Shortcuts.Verify(startMenu,exe);
+                    if (Directory.GetFiles(desktopDir,"*.lnk").Length!=0) throw new InvalidDataException();
+                    // DrawToBitmap skips child controls on a hidden parent.
+                    form.ShowInTaskbar=false;
+                    form.Opacity=0;
+                    form.Show();
+                    if (!form.desktop.Visible || !form.ClientRectangle.Contains(form.desktop.Bounds) ||
+                        form.desktop.Bounds.Bottom>form.button.Top*form.scale) throw new InvalidDataException();
                     form.DrawToBitmap(bmp,form.ClientRectangle);
                     bmp.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"setup-preview.png"));
+                    form.desktop.Visible=false;
                     form.busy=true; form.shown=64;
                     form.DrawToBitmap(bmp,form.ClientRectangle);
                     bmp.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"setup-progress.png"));
@@ -95,11 +117,16 @@ class Setup : Form {
         using (var g = CreateGraphics()) scale = g.DpiX / 96f;
         scale = Math.Min(scale,Screen.PrimaryScreen.WorkingArea.Height / 410f);
         ClientSize = new Size((int)(620*scale),(int)(357*scale));
+        desktop.Font = new Font("Segoe UI", 13f*scale, FontStyle.Regular, GraphicsUnit.Pixel);
+        Controls.Add(desktop);
+        var size=desktop.GetPreferredSize(Size.Empty);
+        desktop.Location=new Point((ClientSize.Width-size.Width)/2,(int)(243*scale)-size.Height/2);
         using (var path = Pill(ClientRectangle,24*scale)) Region = new Region(path);
+        KeyPreview=true;
         FormClosing += (s,e) => e.Cancel = busy && e.CloseReason == CloseReason.UserClosing;
         KeyDown += (s,e) => {
             if (e.KeyCode == Keys.Escape) Close();
-            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) StartInstall();
+            if (e.KeyCode == Keys.Enter || (e.KeyCode == Keys.Space && !desktop.Focused)) StartInstall();
         };
     }
 
@@ -214,11 +241,13 @@ class Setup : Form {
     async void StartInstall() {
         if (busy) return;
         if (done) { Launch(); return; }
+        bool createDesktop=desktop.Checked;
+        desktop.Visible=false;
         busy=true; hover=false; shown=target=0; clock.Restart(); timer.Start(); Cursor=Cursors.Default; Invalidate();
         try {
-            await Task.Run(() => Install(root, n => target=n, true));
+            await Task.Run(() => Install(root, n => target=n, true, createDesktop));
         } catch (Exception ex) {
-            timer.Stop(); busy=false; Invalidate();
+            timer.Stop(); busy=false; desktop.Visible=true; Invalidate();
             MessageBox.Show(this,"Закройте seWer и повторите установку.\n"+ex.Message,Text);
             return;
         }
@@ -237,7 +266,7 @@ class Setup : Form {
         busy=false; Close();
     }
 
-    static void Install(string dir, Action<int> progress, bool register) {
+    static void Install(string dir, Action<int> progress, bool register, bool createDesktop) {
         if (Directory.Exists(Path.Combine(dir,"app")) && !File.Exists(Path.Combine(dir,"Remove.exe"))) throw new IOException(dir);
         Directory.CreateDirectory(dir);
         string stage = Path.Combine(dir,Guid.NewGuid().ToString("N").Substring(0,12));
@@ -274,12 +303,10 @@ class Setup : Form {
                     key.SetValue("DisplayIcon",exe);
                     key.SetValue("UninstallString","\""+remove+"\"");
                 }
-                dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                dynamic link=shell.CreateShortcut(Path.Combine(Folder(Environment.SpecialFolder.Programs),"seWer (Qt).lnk"));
-                link.TargetPath=exe;
-                link.WorkingDirectory=app;
-                link.Save();
             }
+            Shortcuts.Create(register ? Folder(Environment.SpecialFolder.Programs) : Path.Combine(dir,"Programs"),exe);
+            if (createDesktop)
+                Shortcuts.Create(register ? Folder(Environment.SpecialFolder.DesktopDirectory) : Path.Combine(dir,"Desktop"),exe);
             progress(100);
         } finally { if (Directory.Exists(stage)) Directory.Delete(stage,true); }
     }

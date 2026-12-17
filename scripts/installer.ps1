@@ -7,17 +7,21 @@ try {
     New-Item -ItemType Directory -Force $dest | Out-Null
     $flags = '/nologo','/target:winexe','/platform:x64','/optimize+','/win32icon:assets\icon.ico','/codepage:65001'
     if (!$ReusePackage) {
-        & "$framework\csc.exe" @flags /out:out\setup\Remove.exe installer\Remove.cs
+        & "$framework\csc.exe" @flags /out:out\setup\Remove.exe installer\Remove.cs installer\Shortcuts.cs
         if ($LASTEXITCODE) { throw 'Uninstaller compilation failed' }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $stage = "$dest\payload-$([guid]::NewGuid())"
-        Copy-Item portable $stage -Recurse
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        Get-ChildItem -LiteralPath portable | Where-Object { $_.Extension -ne '.exe' } |
+            Copy-Item -Destination $stage -Recurse
         Copy-Item out\build\seWer.exe,out\build\WebView2Loader.dll,"$dest\Remove.exe" -Destination $stage -Force
         [IO.Compression.ZipFile]::CreateFromDirectory($stage,"$stage.zip")
         Move-Item "$stage.zip" "$dest\app.zip" -Force
-        Remove-Item -LiteralPath $stage -Force -Recurse
+        $resolvedStage = (Resolve-Path -LiteralPath $stage).Path
+        if ((Split-Path $resolvedStage -Parent) -ne $dest -or (Split-Path $resolvedStage -Leaf) -notmatch '^payload-[0-9a-f-]{36}$') { throw 'Unexpected staging path' }
+        Remove-Item -LiteralPath $resolvedStage -Force -Recurse
     }
-    & "$framework\csc.exe" @flags /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /resource:out\setup\app.zip,app /resource:seWer.png,banner /resource:assets\fonts\nunito.ttf,font /out:out\seWer-Setup.exe installer\Setup.cs
+    & "$framework\csc.exe" @flags /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /resource:out\setup\app.zip,app /resource:seWer.png,banner /resource:assets\fonts\nunito.ttf,font /out:out\seWer-Setup.exe installer\Setup.cs installer\Shortcuts.cs
     if ($LASTEXITCODE) { throw 'Setup compilation failed' }
     Get-Item out\seWer-Setup.exe
 } finally { Pop-Location }

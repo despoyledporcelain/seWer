@@ -16,7 +16,9 @@ class Remove {
                 if (File.Exists(Path.Combine(app, "seWer.exe"))) using (File.Open(Path.Combine(app, "seWer.exe"), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {}
                 Directory.Delete(app, true);
             }
-            File.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "seWer (Qt).lnk"));
+            string exe = Path.Combine(app, "seWer.exe");
+            Shortcuts.Remove(Environment.GetFolderPath(Environment.SpecialFolder.Programs), exe);
+            Shortcuts.Remove(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), exe);
             Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\seWer-Qt", false);
             Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe"),
                 @"/d /c %SystemRoot%\System32\ping.exe -n 3 127.0.0.1 >nul & del Remove.exe & cd .. & rd seWer-Qt") {
