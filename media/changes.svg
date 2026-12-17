@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="146" height="42" viewBox="0 0 146 42">
+  <title>Что нового</title>
+  <defs>
+    <linearGradient id="ink" x2=".15" y2="1">
+      <stop stop-color="#33395d"/><stop offset="1" stop-color="#101225"/>
+    </linearGradient>
+    <linearGradient id="star" x2=".5" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#9abaff"/>
+    </linearGradient>
+  </defs>
+  <rect x=".5" y=".5" width="145" height="41" rx="20.5" fill="url(#ink)" stroke="#818ab6"/>
+  <path fill="url(#star)" d="M24 12Q25 9 26 12C28 18 28 18 34 20Q37 21 34 22C28 24 28 24 26 30Q25 33 24 30C22 24 22 24 16 22Q13 21 16 20C22 18 22 18 24 12Z"/>
+  <text x="85" y="26.2" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="16" font-weight="600" fill="#f3f5ff">Что нового</text>
+</svg>

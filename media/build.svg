@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="132" height="42" viewBox="0 0 132 42">
+  <title>Сборка</title>
+  <defs>
+    <linearGradient id="pearl" x2=".28" y2="1">
+      <stop stop-color="#fff"/><stop offset=".48" stop-color="#e4edff"/><stop offset="1" stop-color="#b5bdff"/>
+    </linearGradient>
+  </defs>
+  <rect x=".5" y=".5" width="131" height="41" rx="20.5" fill="url(#pearl)" stroke="#9aace9"/>
+  <g fill="#131830">
+    <path d="M22 13h7v7h-7zm9 0h7v7h-7zm-9 9h7v7h-7zm9 0h7v7h-7z"/>
+    <text x="78" y="26.2" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="16" font-weight="700">Сборка</text>
+  </g>
+</svg>
