@@ -32,6 +32,7 @@ struct Profile {
     void remember(const Track &track, qint64 timestamp);
     void applyTitle(Track &track) const;
     static QVariantMap defaults();
+    static QVariantMap appearance(const QVariantMap &raw);
     static QVariantMap theme(const QVariantMap &raw);
     static QVariantList themes(const QVariantList &raw);
     static QJsonDocument read(const QString &path);

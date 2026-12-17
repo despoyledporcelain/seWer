@@ -26,6 +26,27 @@ QVariantMap Profile::theme(const QVariantMap &raw) {
             {"preset",raw.value("preset").toString().left(64)}};
 }
 
+QVariantMap Profile::appearance(const QVariantMap &raw) {
+    QVariantMap result;
+    auto choice=[&](const QString &key,const QStringList &allowed) {
+        const auto value=raw.value(key).toString();
+        if (allowed.contains(value)) result[key]=value;
+    };
+    choice("windowEffect",{"off","mica","acrylic","hyperglass"});
+    choice("accentMode",{"off","cover","windows","color"});
+    choice("coverEffect",{"off","acrylic"});
+    choice("coverTintMode",{"off","cover","accent","color"});
+    for (const auto &key : {"hyperglassFrost","hyperglassTint"})
+        if (raw.contains(key)) result[key]=qBound(0,raw.value(key).toInt(),100);
+    for (const auto &key : {"coverTransparency","acrylicTransparency"})
+        if (raw.contains(key)) result[key]=qBound(0,raw.value(key).toInt(),60);
+    if (raw.contains("coverTint")) result["coverTint"]=qBound(0.,raw.value("coverTint").toDouble(),1.);
+    const auto color=QColor::fromString(raw.value("coverTintColor").toString());
+    if (color.isValid()) result["coverTintColor"]=color.name();
+    if (raw.contains("ambientGlow")) result["ambientGlow"]=raw.value("ambientGlow").toBool();
+    return result;
+}
+
 QVariantList Profile::themes(const QVariantList &raw) {
     QVariantList list;
     QSet<QString> seen{"cover","default","mica","acrylic","hyperglass"};
@@ -36,7 +57,7 @@ QVariantList Profile::themes(const QVariantList &raw) {
         if (id.isEmpty() || seen.contains(id)) id=QUuid::createUuid().toString(QUuid::Id128);
         seen.insert(id);
         list.append(QVariantMap{{"id",id},{"name",data.value("name").toString().trimmed().left(24)},
-            {"v",theme(data.value("v").toMap())}});
+            {"v",theme(data.value("v").toMap())},{"appearance",appearance(data.value("appearance").toMap())}});
         if (list.size()>=24) break;
     }
     return list;
@@ -57,7 +78,8 @@ QVariantMap Profile::defaults() {
         {"fxPlacement","sidebar"},{"partyPlacement","sidebar"},{"userThemes",QVariantList{}},
         {"accentMode","cover"},{"theme",theme({{"bgMode","cover"},{"radius",20},
             {"preset","cover"},{"accent","#7cf7ff"}})},
-        {"coverTint",.45},{"coverTintMode","cover"},{"coverTransparency",35},{"coverEffect","off"},
+        {"coverTint",.45},{"coverTintMode","off"},{"coverTransparency",35},{"coverEffect","off"},
+        {"cleanCoverDefaults",true},
         {"coverTintColor","#000000"},{"windowEffect","off"},{"acrylicTransparency",45},{"hyperglassFrost",0},{"hyperglassTint",0},
         {"reduceMotion",false},{"ambientGlow",true},{"discordRpc",false},{"discordCover",true},
         {"discordTimestamp","progress"},{"discordPause","show"},
@@ -114,7 +136,10 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     prefs["sideWidth"]=qBound(184,prefs["sideWidth"].toInt(),420);
     prefs["discoStrength"]=qBound(10,prefs["discoStrength"].toInt(),100);
     prefs["discoReach"]=qBound(40,prefs["discoReach"].toInt(),140);
-    prefs["coverTint"]=qBound(0.,prefs["coverTint"].toDouble(),1.);
+    const auto preset=prefs["theme"].toMap().value("preset").toString();
+    if (!data.contains("cleanCoverDefaults") && (preset=="cover" || preset=="acrylic") &&
+        prefs["coverTintMode"]=="cover" && prefs["coverTint"].toDouble()==.45)
+        prefs["coverTintMode"]="off";
     // Migrate the original Acrylic-backed preset once, retaining custom levels.
     if (!data.contains("clearGlassDefaults") && prefs["hyperglassFrost"].toInt()==35 &&
         prefs["hyperglassTint"].toInt()==54) {
@@ -122,9 +147,7 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
         prefs["hyperglassTint"]=0;
     }
     prefs["clearGlassDefaults"]=true;
-    for (const auto &key : {"hyperglassFrost","hyperglassTint"}) prefs[key]=qBound(0,prefs[key].toInt(),100);
-    for (const auto &key : {"coverTransparency","acrylicTransparency"})
-        prefs[key]=qBound(0,prefs[key].toInt(),60);
+    prefs.insert(appearance(prefs));
     // The first native checkpoint did not store lyric overrides.
     auto lyricData=data;
     if (native && !data.contains("lyricsQueries") && !legacy.isEmpty())
@@ -220,27 +243,35 @@ bool Profile::save() const {
     QVariantMap data=prefs;
     data.remove("soundcloudAuth");
     data["lyricsQueries"]=lyricsQueries;
-    data["queue"]=snapshots(queue);
     data["manualCount"]=manualCount;
-    data["parked"]=snapshots(parked);
     data["queueLocal"]=queueLocal;
-    data["cycle"]=snapshots(cycle);
     if (origin.playlist()) {
         data["playingList"]=QVariantMap{{"source",origin.source},{"key",origin.key},
             {"cursor",playlistCursor},{"query",origin.query},{"order",origin.order}};
     }
-    data["past"]=snapshots(past);
     data["allowStation"]=allowStation;
     data["current"]=current.snapshot();
     data["position"]=position;
     data["files"]=files;
-    QVariantMap groups;
-    for (auto it=lists.cbegin();it!=lists.cend();++it) groups[it.key()]=snapshots(it.value());
-    data["lists"]=groups;
-    QVariantList entries;
+    // Convert one track at a time instead of retaining a second library
+    // of QVariantMaps alongside the complete JSON document.
+    auto encode=[](const Tracks &tracks) {
+        QJsonArray rows;
+        for (const auto &track : tracks) rows.append(QJsonObject::fromVariantMap(track.snapshot()));
+        return rows;
+    };
+    auto root=QJsonObject::fromVariantMap(data);
+    root["queue"]=encode(queue);
+    root["parked"]=encode(parked);
+    root["cycle"]=encode(cycle);
+    root["past"]=encode(past);
+    QJsonObject groups;
+    for (auto it=lists.cbegin();it!=lists.cend();++it) groups[it.key()]=encode(it.value());
+    root["lists"]=groups;
+    QJsonArray entries;
     for (qsizetype i=0;i<history.size() && i<times.size();++i)
-        entries << QVariantMap{{"playedAt",times[i]},{"track",history[i].snapshot()},
-                               {"key",history[i].key()},{"source",history[i].local() ? "local" : "sc"}};
-    data["listeningHistory"]=entries;
-    return write(base+"/settings.json",QJsonDocument::fromVariant(data));
+        entries.append(QJsonObject{{"playedAt",times[i]},{"track",QJsonObject::fromVariantMap(history[i].snapshot())},
+                                   {"key",history[i].key()},{"source",history[i].local() ? "local" : "sc"}});
+    root["listeningHistory"]=entries;
+    return write(base+"/settings.json",QJsonDocument(root));
 }

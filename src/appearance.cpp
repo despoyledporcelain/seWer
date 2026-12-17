@@ -57,6 +57,7 @@ void Player::setThemeField(const QString &field,const QVariant &value) {
 void Player::applyTheme(const QString &id) {
     auto &m=state.prefs;
     QVariantMap v;
+    QVariantMap saved;
     QString effect="off",accent="color";
     if (id=="default") {
         v["surfaceStyle"]="flat";
@@ -77,6 +78,7 @@ void Player::applyTheme(const QString &id) {
         const auto all=m.value("userThemes").toList();
         for (const auto &item : all) if (item.toMap().value("id")==id) {
             v=item.toMap().value("v").toMap();
+            saved=item.toMap().value("appearance").toMap();
             break;
         }
         if (v.isEmpty()) return;
@@ -87,9 +89,12 @@ void Player::applyTheme(const QString &id) {
     m["accentMode"]=accent;
     m["windowEffect"]=effect;
     m["coverEffect"]=effect=="acrylic" ? "acrylic" : "off";
-    if (effect=="acrylic") m["coverTransparency"]=40;
-    if (effect=="mica") { m["coverTintMode"]="accent"; m["coverTint"]=.45; }
-    else if (id=="cover") m["coverTintMode"]="cover";
+    m["coverTintMode"]="off";
+    if (effect=="acrylic") {
+        m["coverTransparency"]=40;
+        m["acrylicTransparency"]=45;
+    }
+    m.insert(saved);
     emit optionsChanged();
     scheduleSave();
 }
@@ -102,7 +107,7 @@ void Player::saveTheme(const QString &name) {
     auto label=name.trimmed().left(24);
     if (label.isEmpty()) label=v.value("accent").toString().toUpper();
     v["preset"]=id;
-    list.append(QVariantMap{{"id",id},{"name",label},{"v",v}});
+    list.append(QVariantMap{{"id",id},{"name",label},{"v",v},{"appearance",Profile::appearance(state.prefs)}});
     state.prefs["userThemes"]=list;
     state.prefs["theme"]=v;
     emit optionsChanged();

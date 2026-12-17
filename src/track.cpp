@@ -17,10 +17,21 @@ QString cloudAsset(const QString &url) {
     return u.adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment).toString();
 }
 
+static QString publicPermalink(const QString &value) {
+    if (value.isEmpty()) return {};
+    const QUrl url(value,QUrl::StrictMode);
+    static const QRegularExpression trackPath("^/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/?$");
+    if (!url.isValid() || url.scheme()!="https" || !url.userInfo().isEmpty() || url.port()!=-1 ||
+        (url.host()!="soundcloud.com" && url.host()!="www.soundcloud.com") ||
+        !trackPath.match(url.path()).hasMatch()) return {};
+    return QStringLiteral("https://soundcloud.com")+url.path();
+}
+
 QVariantMap Track::snapshot() const {
     QVariantMap v{{"id", id}, {"path", path}, {"title", title}, {"artist", artist},
             {"genre", genre}, {"coverUrl", local() ? art : cloudAsset(art)},{"duration", duration / 1000.0}};
     if (!local()) {
+        if (!permalink.isEmpty()) v["permalinkUrl"]=permalink;
         if (playCount) v["playCount"]=playCount;
         if (likesCount) v["likesCount"]=likesCount;
         if (releaseYear) v["releaseYear"]=releaseYear;
@@ -44,6 +55,7 @@ Track Track::fromMap(const QVariantMap &v) {
     t.duration = qRound64(qBound(0., v.value("duration").toDouble(), 86400.) * 1000);
     t.art = v.value("coverUrl").toString();
     if (!t.local()) {
+        t.permalink=publicPermalink(v.value("permalinkUrl").toString());
         t.playCount=qMax(0LL,v.value("playCount").toLongLong());
         t.likesCount=qMax(0LL,v.value("likesCount").toLongLong());
         t.releaseYear=v.value("releaseYear").toInt();
@@ -65,6 +77,8 @@ Track Track::fromCloud(const QVariantMap &v) {
     t.title = v.value("title").toString();
     t.artist = v.value("publisher_metadata").toMap().value("artist").toString();
     t.publisherArtist=!t.artist.trimmed().isEmpty();
+    if (v.value("sharing").toString()!="private" && v.value("secret_token").toString().isEmpty())
+        t.permalink=publicPermalink(v.value("permalink_url").toString());
     t.playCount=qMax(0LL,v.value("playback_count").toLongLong());
     t.likesCount=qMax(0LL,v.value("likes_count").toLongLong());
     for (auto key : {"display_date","release_date","published_at","created_at"}) {

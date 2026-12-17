@@ -29,7 +29,8 @@ QVariantMap lyricRow(QString raw,qint64 ms,int offset=0) {
 }
 }
 
-QList<QPair<qint64,int>> Lyrics::words(const QVariantMap &line,qint64 end) {
+QList<QPair<qint64,int>> Lyrics::words(const QVariantMap &line,qint64 end,qint64 *finishAt) {
+    if (finishAt) *finishAt=0;
     const auto start=line.value("time",-1).toLongLong();
     if (start<0 || line.value("section").toBool()) return {};
     if (end<=start) end=start+6000;
@@ -73,6 +74,7 @@ QList<QPair<qint64,int>> Lyrics::words(const QVariantMap &line,qint64 end) {
     const auto limit=start+std::max(6000LL,count*1400LL);
     if (anchors.last().first<count)
         anchors.append({count,std::min(end,std::max(limit,anchors.last().second+240))});
+    if (finishAt) *finishAt=anchors.last().second;
     QList<QPair<qint64,int>> result;
     for (int j=1;j<anchors.size();++j) {
         const auto [first,begin]=anchors.at(j-1);

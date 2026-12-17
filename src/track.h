@@ -11,6 +11,7 @@ struct Track {
     qint64 playCount=0,likesCount=0;
     int releaseYear=0;
     bool publisherArtist=false;
+    QString permalink;
     bool local() const { return !path.isEmpty(); }
     QString key() const { return local() ? "local:" + path.toCaseFolded() : "sc:" + id; }
     bool valid() const;

@@ -10,7 +10,7 @@ class Lyrics : public QObject {
 public:
     using QObject::QObject;
     static QVariantList parse(const QString &text);
-    static QList<QPair<qint64,int>> words(const QVariantMap &line,qint64 end);
+    static QList<QPair<qint64,int>> words(const QVariantMap &line,qint64 end,qint64 *finishAt=nullptr);
     static int lineAt(const QVariantList &lines, qint64 ms);
     static QString queryKey(const Track &track);
     static QVariantList fromLegacy(const QVariantMap &cache,const Track &track,const QString &source={});
