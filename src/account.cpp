@@ -1,5 +1,6 @@
 #include "player.h"
 #include "soundcloudlogin.h"
+#include <QDir>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -67,6 +68,7 @@ void Player::signInSoundCloud() {
 void Player::finishSoundCloudLogin(const QString &error) {
     ++loginAttempt;
     verifyingAccount=false;
+    deletingSoundCloud=false;
     auto *window=std::exchange(loginWindow,nullptr);
     window->dismiss();
     window->deleteLater();
@@ -105,9 +107,31 @@ void Player::restoreSoundCloud() {
 
 void Player::signOutSoundCloud() {
     if (!online() || signingIn()) return;
+    removeSoundCloudSession();
+}
+
+void Player::forgetSoundCloudSession() {
+    if (signingIn()) return;
+    const auto browserData=state.base+"/soundcloud-webview";
+    if (!QDir(browserData).exists()) {
+        if (removeSoundCloudSession()) emit notice("session_deleted");
+        return;
+    }
+    if (QGuiApplication::platformName()!="windows") { emit notice("session_delete_failed"); return; }
+    deletingSoundCloud=true;
+    loginWindow=new SoundCloudLogin({},[this](const QString &error) {
+        finishSoundCloudLogin(error.isEmpty() ? QString{} : QStringLiteral("session_delete_failed"));
+        if (error.isEmpty() && removeSoundCloudSession()) emit notice("session_deleted");
+    });
+    emit signingInChanged();
+    loginWindow->start(browserData,true);
+}
+
+bool Player::removeSoundCloudSession() {
     const auto path=state.base+"/soundcloud.session";
-    if (QFile::exists(path) && !QFile::remove(path)) { emit notice("profile"); return; }
+    if (QFile::exists(path) && !QFile::remove(path)) { emit notice("profile"); return false; }
     clearSoundCloud();
+    return true;
 }
 
 void Player::clearSoundCloud() {

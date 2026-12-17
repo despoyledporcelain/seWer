@@ -10,7 +10,7 @@ public:
     using Ended = std::function<void(QString error)>;
     SoundCloudLogin(Candidate candidate,Ended ended);
     ~SoundCloudLogin() override;
-    void start(const QString &browserData);
+    void start(const QString &browserData,bool clearSession=false);
     void dismiss();
 
 private:

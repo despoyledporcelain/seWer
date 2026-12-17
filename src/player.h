@@ -160,6 +160,7 @@ public:
     Q_INVOKABLE void scan();
     Q_INVOKABLE void signInSoundCloud();
     Q_INVOKABLE void signOutSoundCloud();
+    Q_INVOKABLE void forgetSoundCloudSession();
     Q_INVOKABLE void selectSource(const QString &name,const QString &list={},bool play=false);
     Q_INVOKABLE void exitPlaylist();
     Q_INVOKABLE void search(const QString &term);
@@ -239,6 +240,7 @@ signals:
 private:
     void restoreSoundCloud();
     void finishSoundCloudLogin(const QString &error={});
+    bool removeSoundCloudSession();
     void clearSoundCloud();
     void prepareSearch(Tracks &tracks) const;
     void rememberSearch();
@@ -296,7 +298,7 @@ private:
     Cloud cloud;
     SoundCloudLogin *loginWindow=nullptr;
     int loginAttempt=0;
-    bool verifyingAccount=false,restoringAccount=false;
+    bool verifyingAccount=false,restoringAccount=false,deletingSoundCloud=false;
     Lyrics lyrics;
     Party party;
     Discord discord;

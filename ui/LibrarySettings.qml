@@ -31,7 +31,7 @@ ColumnLayout {
                 enabled: !Player.signingIn
                 Layout.minimumWidth: 94
                 text: Player.online ? Ui.t("Выйти", "Sign out") :
-                      Player.signingIn ? Ui.t("Вход…", "Signing in…") : Ui.t("Войти", "Sign in")
+                      Player.signingIn ? Ui.t("Подожди…", "Please wait…") : Ui.t("Войти", "Sign in")
                 label: text + " · SoundCloud"
                 primary: !Player.online
                 onClicked: {
@@ -39,6 +39,13 @@ ColumnLayout {
                     else Player.signInSoundCloud()
                 }
             }
+        }
+        SettingButton {
+            objectName: "forgetSoundCloudSession"
+            enabled: !Player.signingIn
+            text: Ui.t("Удалить сессию", "Clear session")
+            label: text + " · SoundCloud"
+            onClicked: Player.forgetSoundCloudSession()
         }
         SettingChoice {
             objectName: "librarySource"
