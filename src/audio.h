@@ -1,8 +1,12 @@
 #pragma once
 #include "effects.h"
 #include <QThreadPool>
+#include <QThread>
+#include <atomic>
+#include <mutex>
 #include <QTimer>
 #include <QUrl>
+#include <array>
 #include <memory>
 #include <functional>
 
@@ -27,10 +31,12 @@ public:
     void prepare(const QUrl &url, qint64 duration);
     bool takePrepared(qint64 at);
     void cancelNext();
+    void reconnectNetwork();
     void stop();
     void configure(Effects settings);
+    void setBackground(bool hidden);
     int render(std::span<float> out);
-    qint64 position() const;
+    qint64 position(qsizetype queuedFrames=0) const;
     qint64 duration() const;
     bool ended() const;
     bool ready() const;
@@ -38,6 +44,7 @@ public:
     QString error() const;
     bool takeTransition();
     auto levels() const { return processor.levels(); }
+    double orbitPhase() const { return processor.orbitPhase(); }
 private:
     QThreadPool pool;
     std::unique_ptr<HlsNetwork> network;
@@ -46,7 +53,7 @@ private:
     Effects config;
     std::unique_ptr<Stream> active, standby, tail, candidate;
     int fadeSamples=0, fadeStep=0;
-    bool switched=false;
+    bool switched=false, background=false;
     std::vector<float> scratch;
 };
 
@@ -61,47 +68,53 @@ public:
     void prime(const QUrl &src, qint64 duration);
     bool stagePrepared(qint64 at,bool paused,std::function<void(bool)> ready);
     void discard();
+    void reconnectNetwork();
+    void setBackground(bool hidden);
+    void setLyricsActive(bool active) { lyricsActive=active; }
     void pause(bool paused);
     void seek(qint64 at);
     void stop();
     void setEffects(const Effects &next);
-    bool playing() const { return running; }
-    bool loaded() const { return !current.isEmpty(); }
-    qint64 position() const { return mixer.position(); }
-    qint64 duration() const { return mixer.duration(); }
+    bool playing() const { return snapshot().running; }
+    bool loaded() const { return snapshot().loaded; }
+    qint64 position() const { return snapshot().position; }
+    qint64 presentationPosition() const { return snapshot().presented; }
+    qint64 duration() const { return snapshot().duration; }
     QVariantList levels() const;
+    double orbitPhase() const { return snapshot().phase; }
     void monitorBass(bool enabled);
 signals:
     void bassHit(double strength);
     void tick();
+    void presentationAdvanced();
     void stateChanged();
     void transitioned();
     void finished();
-    void failed(QString error);
+    void failed(QString error,qint64 at);
 private:
-    void pump();
-    void analyzeBass(std::span<const float> pcm);
-    void resetBass();
-    struct BassMeter {
-        double low=0, filtered=0, energy=0, fast=0, floor=0, peak=0;
-        int frames=0, hold=0;
-    } bass;
-    bool bassEnabled=false;
-    double outputGain=1;
-    quint64 bassGeneration=0;
-    void initDevice();
-    void beginOutput(const QUrl &src,bool paused);
-    void pollStage();
-    Mixer mixer;
-    QUrl current, nextSource;
-    QMediaDevices *devices=nullptr;
-    std::unique_ptr<QAudioSink> sink;
-    QIODevice *io=nullptr,*pcmOut=nullptr;
-    QTimer timer,preparing,stageTimeout;
+    struct Output;
+    struct State {
+        bool running=false, loaded=false;
+        qint64 position=0, presented=0, duration=0;
+        double phase=0;
+        std::array<float,5> levels{};
+    };
+    State snapshot() const {
+        std::lock_guard lock(stateMutex);
+        return state;
+    }
+    mutable std::mutex stateMutex;
+    State state;
+    std::atomic<quint64> generation{0},stageSerial{0};
+    std::atomic_bool lyricsActive{false}, tickPending{false}, presentationPending{false};
+    QThread outputThread;
+    QObject *dispatcher=nullptr;
+    std::unique_ptr<Output> output;
+    void command(const std::function<void(Output &)> &action);
+    void enqueue(std::function<void(Output &)> action);
+    void pollStage(bool expired=false);
+    QTimer stageTimeout;
     QUrl staged;
     bool stagedPaused=false;
     std::function<void(bool)> onReady;
-    QByteArray pending;
-    int tickStep=0;
-    bool running=false, floating=false;
 };

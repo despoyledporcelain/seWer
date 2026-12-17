@@ -23,9 +23,10 @@ struct Effects {
 class Processor {
 public:
     void configure(const Effects &next);
-    void process(std::span<float> samples);
+    void process(std::span<float> samples,bool meter=true);
     void reset();
     std::array<float,5> levels() const { return bands; }
+    double orbitPhase() const { return phase; }
 private:
     struct Filter {
         double b0=1,b1=0,b2=0,a1=0,a2=0;
@@ -33,12 +34,24 @@ private:
         void set(int index, double gain);
         double run(double input, int ch);
     };
+    struct Equalizer {
+        std::array<double,7> gains{};
+        std::array<Filter,7> filters{};
+        int count=0;
+        void prepare(const std::array<double,7> &target);
+        void run(double &left,double &right);
+    };
     Effects config;
-    std::array<Filter,7> filters{};
+    Equalizer eq, previousEq;
+    int eqRemaining=0;
+    using SpatialMix = std::array<double,5>;
+    // Direct left/right, opposite channel into left/right, reflection.
+    SpatialMix stage{1,1,0,0,0}, stageGoal{1,1,0,0,0}, stageStep{};
+    int stageRemaining=0;
     double phase=0, sub=0, low=0, mid=0, high=0, gain=0;
     float peak=0;
     std::array<float,5> bands{};
     std::vector<float> delay=std::vector<float>(4800);
     int cursor=0;
-    bool first=true, equalize=false;
+    bool first=true;
 };

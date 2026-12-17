@@ -98,6 +98,24 @@ double Processor::Filter::run(double input, int ch) {
     return out;
 }
 
+void Processor::Equalizer::prepare(const std::array<double,7> &target) {
+    gains=target;
+    count=0;
+    for (int i=0;i<7;++i) {
+        if (target[i]==0) continue;
+        auto &filter=filters[count++];
+        filter=Filter{};
+        filter.set(i,target[i]);
+    }
+}
+
+void Processor::Equalizer::run(double &left,double &right) {
+    for (int i=0;i<count;++i) {
+        left=filters[i].run(left,0);
+        right=filters[i].run(right,1);
+    }
+}
+
 void Processor::reset() {
     auto f = config;
     *this=Processor();
@@ -105,58 +123,92 @@ void Processor::reset() {
 }
 
 void Processor::configure(const Effects &next) {
-    if (first) gain=next.volume;
-    if (first || next.gains!=config.gains) {
-        equalize=false;
-        for (int i=0;i<7;++i) {
-            filters[i].set(i,next.gains[i]);
-            equalize |= next.gains[i]!=0;
-        }
+    if (first) {
+        gain=next.volume;
+        eq.prepare(next.gains);
     }
-    if (config.spatial!=next.spatial) std::fill(delay.begin(),delay.end(),0);
     first=false;
     config=next;
 }
 
-void Processor::process(std::span<float> samples) {
-    const double x=config.orbit ? config.x*std::cos(phase)-config.z*std::sin(phase) : config.x;
-    const double pan=qBound(-1.,x,1.)*(config.phones?.92:.68);
-    const double left=std::sqrt(1-pan), right=std::sqrt(1+pan);
-    const double dist=1-.18*std::hypot(config.x,config.z);
-    const double gainStep=(config.volume-gain)/std::max<size_t>(1,samples.size()/2);
-    if (config.spatial && config.orbit)
-        phase=std::fmod(phase+pi*samples.size()/(Media::rate*config.period),2*pi);
+void Processor::process(std::span<float> samples,bool meter) {
+    const auto frames=samples.size()/2;
+    if (!frames) return;
+    // Crossfade two stable filters rather than changing feedback coefficients
+    // underneath an existing delay state. Coalesce rapid slider edits.
+    constexpr int eqFrames=Media::rate*15/1000;
+    if (!eqRemaining && eq.gains!=config.gains) {
+        previousEq=eq;
+        eq.prepare(config.gains);
+        eqRemaining=eqFrames;
+    }
+    SpatialMix target{1,1,0,0,0};
+    if (config.spatial) {
+        const double x=config.orbit ? config.x*std::cos(phase)-config.z*std::sin(phase) : config.x;
+        const double pan=qBound(-1.,x,1.)*(config.phones?.92:.68);
+        const double wet=(1-.18*std::hypot(config.x,config.z))*config.mix;
+        const double dry=1-config.mix;
+        const double left=wet*std::sqrt(1-pan)*.5, right=wet*std::sqrt(1+pan)*.5;
+        target={dry+left*(1+config.width), dry+right*(1+config.width),
+                left*(1-config.width),right*(1-config.width),wet*config.room*.36};
+        if (config.orbit)
+            phase=std::fmod(phase+2*pi*frames/(Media::rate*config.period),2*pi);
+    }
+    // Smooth panning, width, room and bypass in the sample domain.
+    constexpr int stageFrames=Media::rate/100;
+    if (target!=stageGoal) {
+        stageGoal=target;
+        stageRemaining=stageFrames;
+        for (size_t j=0;j<stage.size();++j) stageStep[j]=(target[j]-stage[j])/stageFrames;
+    }
+    const bool renderStage=config.spatial || stageRemaining;
+    const double gainStep=(config.volume-gain)/frames;
     std::array<float,5> meters{};
     for (size_t i=0;i+1<samples.size();i+=2) {
         double l=samples[i],r=samples[i+1];
-        if (equalize) for (auto &eq : filters) {
-            l=eq.run(l,0); r=eq.run(r,1);
+        if (eqRemaining) {
+            double oldL=l,oldR=r;
+            previousEq.run(oldL,oldR);
+            eq.run(l,r);
+            const double t=1.-double(eqRemaining--)/eqFrames;
+            const double weight=t*t*(3-2*t);
+            l=std::lerp(oldL,l,weight);
+            r=std::lerp(oldR,r,weight);
+        } else if (eq.count) {
+            eq.run(l,r);
         }
-        if (config.spatial) {
-            auto center=(l+r)*.5, side=(l-r)*.5*config.width;
+        if (renderStage) {
+            if (stageRemaining) {
+                for (size_t j=0;j<stage.size();++j) stage[j]+=stageStep[j];
+                if (!--stageRemaining) stage=stageGoal;
+            }
             auto echoL=delay[cursor], echoR=delay[cursor+1];
             delay[cursor]=float(l+echoR*.35);
             delay[cursor+1]=float(r+echoL*.39);
             cursor=(cursor+2)%int(delay.size());
-            l=std::lerp(l,dist*((center+side)*left+echoL*config.room*.36),config.mix);
-            r=std::lerp(r,dist*((center-side)*right+echoR*config.room*.36),config.mix);
+            const double left=l*stage[0]+r*stage[2]+echoL*stage[4];
+            r=r*stage[1]+l*stage[3]+echoR*stage[4];
+            l=left;
         }
-        auto mono=(l+r)*.5;
-        sub+=.00977*(mono-sub);
-        low+=.02966*(mono-low);
-        mid+=.18896*(mono-mid);
-        high+=.54406*(mono-high);
-        meters[0]=std::max(meters[0],float(std::abs(sub)));
-        meters[1]=std::max(meters[1],float(std::abs(low-sub)));
-        meters[2]=std::max(meters[2],float(std::abs(mid-low)));
-        meters[3]=std::max(meters[3],float(std::abs(high-mid)));
-        meters[4]=std::max(meters[4],float(std::abs(mono-high)));
+        if (meter) {
+            auto mono=(l+r)*.5;
+            sub+=.00977*(mono-sub);
+            low+=.02966*(mono-low);
+            mid+=.18896*(mono-mid);
+            high+=.54406*(mono-high);
+            meters[0]=std::max(meters[0],float(std::abs(sub)));
+            meters[1]=std::max(meters[1],float(std::abs(low-sub)));
+            meters[2]=std::max(meters[2],float(std::abs(mid-low)));
+            meters[3]=std::max(meters[3],float(std::abs(high-mid)));
+            meters[4]=std::max(meters[4],float(std::abs(mono-high)));
+        }
         gain+=gainStep;
         peak=std::max(peak*.9997f,float(std::max(std::abs(l),std::abs(r))*gain));
         const auto amp=gain/std::max(1.f,peak);
         samples[i]=float(qBound(-1.,l*amp,1.));
         samples[i+1]=float(qBound(-1.,r*amp,1.));
     }
+    if (renderStage && !config.spatial && !stageRemaining) std::fill(delay.begin(),delay.end(),0);
     gain=config.volume;
     for (size_t i=0;i<bands.size();++i) bands[i]=std::max(bands[i]*.86f, std::min(1.f,meters[i]*3));
 }

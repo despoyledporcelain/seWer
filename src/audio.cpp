@@ -21,7 +21,17 @@ struct Pipe {
     Media::Cancel cancelled = std::make_shared<std::atomic_bool>(false);
     std::mutex mutex;
     std::condition_variable space;
-    std::deque<std::vector<float>> blocks;
+    struct Block {
+        std::vector<float> samples;
+        double rate;
+        bool transformed;
+    };
+    std::deque<Block> blocks;
+    // Return a few consumed buffers to the decoder. Never recycle blocks
+    // inside either the seek history or the device presentation window.
+    std::array<std::vector<float>,4> recycled;
+    size_t spare=0;
+    int transformedBlocks=0;
     int frames = 0;
     int offset = 0;
     int behind=0, limit=bufferFrames;
@@ -29,14 +39,20 @@ struct Pipe {
     qint64 requested=-1;
     std::atomic_bool seeking{false};
     QElapsedTimer latency;
-    bool remote=false, active=false;
+    bool remote=false, decoding=false, background=false;
 
     // cursor/offset point into blocks. behind and frames are stereo frame
     // counts on either side, including the partially consumed block.
     void trimHistory() {
-        const int retain=remote ? frameRate*30 : bufferFrames;
-        while (cursor && behind-int(blocks.front().size()/2)>=retain) {
-            behind-=int(blocks.front().size()/2);
+        // Only prune already-played PCM. Keep the network runway and a
+        // short reverse-seek window even while the player is minimized.
+        const int retain=remote ? frameRate*(background ? 4 : 30) : bufferFrames;
+        while (cursor && behind-int(blocks.front().samples.size()/2)>=retain) {
+            behind-=int(blocks.front().samples.size()/2);
+            if (blocks.front().transformed) --transformedBlocks;
+            auto &samples=blocks.front().samples;
+            if (spare<recycled.size() && samples.capacity()<=16384)
+                recycled[spare++]=std::move(samples);
             blocks.pop_front();
             --cursor;
         }
@@ -44,6 +60,7 @@ struct Pipe {
 
     void request(qint64 at) {
         blocks.clear();
+        transformedBlocks=0;
         frames=offset=behind=0;
         cursor=0;
         requested=at;
@@ -58,7 +75,7 @@ struct Pipe {
     double rate=1, pitch=0;
     bool shift=true;
 
-    bool push(std::vector<float> data) {
+    bool push(std::vector<float> &data,double decodedRate,double decodedPitch=0) {
         if (data.empty()) return true;
         std::unique_lock lock(mutex);
         space.wait(lock,[this]{ return cancelled->load() || requested>=0 || frames < limit; });
@@ -69,7 +86,10 @@ struct Pipe {
             latency.invalidate();
         }
         frames+=int(data.size()/2);
-        blocks.push_back(std::move(data));
+        const bool transformed=decodedRate!=1 || decodedPitch!=0;
+        if (transformed) ++transformedBlocks;
+        blocks.push_back({std::move(data),decodedRate,transformed});
+        if (spare) data=std::move(recycled[--spare]);
         return true;
     }
 
@@ -79,17 +99,15 @@ struct Pipe {
         while (!cancelled->load()) {
             if (opened) {
                 if (input->duration()>0) duration=input->duration();
-                soundtouch::SoundTouch stretch;
-                stretch.setSampleRate(frameRate);
-                stretch.setChannels(2);
-                std::vector<float> buffer;
+                std::unique_ptr<soundtouch::SoundTouch> stretch;
+                std::vector<float> buffer,out;
                 double prevRate=1,prevPitch=0;
-                bool prevShift=true, processed=false;
+                bool prevShift=true;
                 auto receive=[&] {
-                    std::vector<float> out(blockFrames*2);
-                    while (auto n=stretch.receiveSamples(out.data(),blockFrames)) {
+                    out.resize(blockFrames*2);
+                    while (auto n=stretch->receiveSamples(out.data(),blockFrames)) {
                         out.resize(n*2);
-                        if (!push(std::move(out))) return false;
+                        if (!push(out,prevRate,prevPitch)) return false;
                         out.resize(blockFrames*2);
                     }
                     return true;
@@ -104,23 +122,28 @@ struct Pipe {
                     bool changePitch;
                     {
                         std::lock_guard lock(mutex);
+                        decoding=true;
                         speed=rate; semitones=pitch; changePitch=shift;
                     }
-                    if (!processed && speed==1 && semitones==0) {
-                        if (!push(std::move(buffer))) return;
+                    if (!stretch && speed==1 && semitones==0) {
+                        if (!push(buffer,speed)) return;
                         continue;
                     }
-                    if (!processed || speed!=prevRate || prevPitch!=semitones || prevShift!=changePitch) {
-                        stretch.setRate(changePitch ? speed : 1);
-                        stretch.setTempo(changePitch ? 1 : speed);
-                        stretch.setPitchSemiTones(semitones);
+                    if (!stretch || speed!=prevRate || prevPitch!=semitones || prevShift!=changePitch) {
+                        if (!stretch) {
+                            stretch=std::make_unique<soundtouch::SoundTouch>();
+                            stretch->setSampleRate(frameRate);
+                            stretch->setChannels(2);
+                        }
+                        stretch->setRate(changePitch ? speed : 1);
+                        stretch->setTempo(changePitch ? 1 : speed);
+                        stretch->setPitchSemiTones(semitones);
                         prevRate=speed; prevShift=changePitch; prevPitch=semitones;
-                        processed=true;
                     }
-                    stretch.putSamples(buffer.data(),unsigned(buffer.size()/2));
+                    stretch->putSamples(buffer.data(),unsigned(buffer.size()/2));
                     if (!receive()) return;
                 }
-                if (processed && !cancelled->load()) { stretch.flush(); receive(); }
+                if (stretch && !cancelled->load()) { stretch->flush(); receive(); }
             }
             std::unique_lock lock(mutex);
             if (requested<0) {
@@ -169,10 +192,17 @@ public:
         }
         pipe->space.notify_one();
     }
+    void setBackground(bool hidden) {
+        std::lock_guard lock(pipe->mutex);
+        pipe->background=hidden;
+        pipe->trimHistory();
+    }
     void set(const Effects &settings) {
         std::lock_guard lock(pipe->mutex);
         const bool changed=pipe->rate!=settings.speed || pipe->pitch!=settings.pitch || pipe->shift!=settings.shiftPitch;
-        if (changed && pipe->active && pipe->remote && !pipe->cancelled->load()) pipe->request(qRound64(ms));
+        // A paused or staged remote deck may already have PCM at the old
+        // tempo before its first read. Leave an in-flight initial open alone.
+        if (changed && pipe->decoding && pipe->remote && !pipe->cancelled->load()) pipe->request(qRound64(ms));
         pipe->rate=settings.speed;
         pipe->pitch=settings.pitch;
         pipe->shift=settings.shiftPitch;
@@ -182,12 +212,14 @@ public:
         auto &p=*pipe;
         if (p.cancelled->load()) return false;
         const auto delta=qRound64((at-ms)*frameRate/1000.);
-        if (p.requested<0 && delta>=-p.behind && delta<p.frames && p.rate==1 && p.pitch==0) {
+        // A pitch-shifted block may still be cached after the controls return
+        // to neutral. Never replay it as unprocessed audio on a backward seek.
+        if (p.requested<0 && delta>=-p.behind && delta<p.frames && p.rate==1 && !p.transformedBlocks && p.pitch==0) {
             p.frames-=int(delta);
             p.behind+=int(delta);
             p.offset+=int(delta)*2;
-            while (p.offset<0) p.offset+=int(p.blocks[--p.cursor].size());
-            while (p.offset>=int(p.blocks[p.cursor].size())) p.offset-=int(p.blocks[p.cursor++].size());
+            while (p.offset<0) p.offset+=int(p.blocks[--p.cursor].samples.size());
+            while (p.offset>=int(p.blocks[p.cursor].samples.size())) p.offset-=int(p.blocks[p.cursor++].samples.size());
             p.trimHistory();
             p.space.notify_one();
             if (qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) qInfo()<<"seek PCM cache hit";
@@ -197,14 +229,17 @@ public:
     }
     int read(std::span<float> dst) {
         std::unique_lock lock(pipe->mutex);
-        pipe->active=true;
         if (pipe->remote) pipe->limit=frameRate*30;
         const int frames=std::min(pipe->frames,int(dst.size()/2));
         int left=frames*2;
         auto out=dst.data();
         while (left>0) {
-            const auto &v=pipe->blocks[pipe->cursor];
+            const auto &block=pipe->blocks[pipe->cursor];
+            const auto &v=block.samples;
             const int n=std::min(left,int(v.size())-pipe->offset);
+            // Buffered audio keeps its original tempo when the slider moves.
+            // n counts interleaved stereo samples, not frames.
+            ms+=(n/2)*1000.*block.rate/frameRate;
             std::copy_n(v.data()+pipe->offset,n,out);
             pipe->offset+=n;
             out+=n; left-=n;
@@ -216,7 +251,6 @@ public:
         pipe->frames-=frames;
         pipe->behind+=frames;
         pipe->trimHistory();
-        ms+=frames*1000.*pipe->rate/frameRate;
         lock.unlock();
         if (frames>0) pipe->space.notify_one();
         return frames;
@@ -226,7 +260,11 @@ public:
         return pipe->frames;
     }
     bool ended() const { return pipe->done && !available(); }
-    QString error() const { return pipe->done ? pipe->error : QString(); }
+    QString error() const {
+        if (!pipe->done) return {};
+        std::lock_guard lock(pipe->mutex);
+        return pipe->done ? pipe->error : QString();
+    }
     std::shared_ptr<Pipe> pipe;
     double ms;
 };
@@ -243,9 +281,17 @@ HlsNetwork *Mixer::networkFor(const QUrl &url) {
     return network.get();
 }
 
+void Mixer::setBackground(bool hidden) {
+    background=hidden;
+    for (Stream *s : {active.get(),standby.get(),tail.get(),candidate.get()})
+        if (s) s->setBackground(hidden);
+}
+
 void Mixer::configure(Effects next) {
+    const bool decoderChanged=next.speed!=config.speed || next.pitch!=config.pitch || next.shiftPitch!=config.shiftPitch;
     config=std::move(next);
-    for (Stream *s : {active.get(),standby.get(),tail.get(),candidate.get()}) if (s) s->set(config);
+    if (decoderChanged)
+        for (Stream *s : {active.get(),standby.get(),tail.get(),candidate.get()}) if (s) s->set(config);
     processor.configure(config);
 }
 
@@ -272,11 +318,13 @@ void Mixer::start(const QUrl &url,qint64 at,qint64 length) {
     cancelStage();
     stop();
     active=std::make_unique<Stream>(pool,url,at,length,config,networkFor(url));
+    if (background) active->setBackground(true);
 }
 
 // Keep the old stream usable while the first decoded frames are pending.
 void Mixer::stage(const QUrl &url,qint64 at,qint64 length) {
     candidate=std::make_unique<Stream>(pool,url,at,length,config,networkFor(url));
+    if (background) candidate->setBackground(true);
 }
 void Mixer::cancelStage() { candidate.reset(); }
 bool Mixer::stageReady() const { return candidate && candidate->available()>0; }
@@ -291,6 +339,7 @@ void Mixer::prepare(const QUrl &url,qint64 length) {
     standby.reset();
     auto at=config.fade>0 ? qRound64(config.introSeconds(length/1000.)*1000) : 0;
     standby=std::make_unique<Stream>(pool,url,at,length,config,networkFor(url));
+    if (background) standby->setBackground(true);
 }
 bool Mixer::takePrepared(qint64 at) {
     if (candidate || !prepared() || qRound64(standby->ms)!=at) return false;
@@ -298,11 +347,33 @@ bool Mixer::takePrepared(qint64 at) {
     return true;
 }
 void Mixer::cancelNext() { standby.reset(); }
+void Mixer::reconnectNetwork() { if (network) network->reconnect(); }
 bool Mixer::takeTransition() { return std::exchange(switched,false); }
-bool Mixer::ended() const { return active && active->ended() && !prepared(); }
+bool Mixer::ended() const { return active && active->ended() && (!prepared() || !active->error().isEmpty()); }
 bool Mixer::ready() const { return active && active->available()>0; }
 bool Mixer::prepared() const { return standby && standby->available()>0; }
-qint64 Mixer::position() const { return active ? qRound64(active->ms) : 0; }
+qint64 Mixer::position(qsizetype queuedFrames) const {
+    if (!active) return 0;
+    double ms=active->ms;
+    if (queuedFrames>0) {
+        // Walk only the short tail waiting in the output device. A tempo
+        // change can split this queue across two different source rates.
+        auto &p=*active->pipe;
+        std::lock_guard lock(p.mutex);
+        auto i=p.cursor;
+        qsizetype available=p.offset/2;
+        while (queuedFrames>0 && (available || i)) {
+            if (!available) available=qsizetype(p.blocks[--i].samples.size()/2);
+            const auto used=std::min(available,queuedFrames);
+            ms-=used*1000.*p.blocks[i].rate/frameRate;
+            queuedFrames-=used;
+            available=0;
+        }
+        // A remote reconfiguration may already have discarded the history.
+        ms-=queuedFrames*1000.*p.rate/frameRate;
+    }
+    return std::max(0LL,qRound64(ms));
+}
 qint64 Mixer::duration() const { return active ? active->pipe->duration.load() : 0; }
 QString Mixer::error() const { return active ? active->error() : QString(); }
 
@@ -311,7 +382,7 @@ int Mixer::render(std::span<float> out) {
     if (prepared() && !switched) {
         const double seconds=config.fadeSeconds(duration()/1000.,standby->pipe->duration.load()/1000.);
         const double remaining=std::max(0.,(duration()-active->ms)/(1000*config.speed));
-        if (active->ended() || (duration()>0 && seconds>0 && remaining<=seconds && ready())) {
+        if ((active->ended() && active->error().isEmpty()) || (duration()>0 && seconds>0 && remaining<=seconds && ready())) {
             fadeStep=0;
             fadeSamples=active->ended() ? 0 : qRound(std::min(seconds,remaining)*frameRate);
             tail=std::move(active);
@@ -334,33 +405,291 @@ int Mixer::render(std::span<float> out) {
         }
         if (fadeStep>=fadeSamples || tail->ended()) tail.reset();
     }
-    processor.process(out.first(frames*2));
+    processor.process(out.first(frames*2),!background);
     return frames;
 }
 
-Audio::Audio(QObject *parent,QIODevice *output) : QObject(parent),pcmOut(output) {
-    timer.setInterval(pcmOut ? 20 : 12);
-    timer.setTimerType(Qt::PreciseTimer);
-    connect(&timer,&QTimer::timeout,this,&Audio::pump);
-    preparing.setInterval(12);
-    stageTimeout.setSingleShot(true);
-    connect(&stageTimeout,&QTimer::timeout,this,[this] {
-        if (mixer.stageReady()) { pollStage(); return; }
-        auto done=std::exchange(onReady,{});
-        cancelStage();
-        if (done) done(false);
-    });
-    connect(&preparing,&QTimer::timeout,this,&Audio::pollStage);
-}
-Audio::~Audio() { cancelStage(); stop(); }
+// The device, its timer, and every access to the mixer belong to one
+// event loop. The UI only reads a small snapshot. Output never waits for UI
+// events, including when a crossfade occurs during a long layout pass.
+struct Audio::Output : QObject {
+    Audio &owner;
+    Mixer mixer;
+    QUrl current,nextSource;
+    QMediaDevices *devices=nullptr;
+    std::unique_ptr<QAudioSink> sink;
+    QIODevice *io=nullptr,*pcmOut=nullptr;
+    QTimer timer;
+    struct BassMeter {
+        double low=0, filtered=0, energy=0, fast=0, floor=0, peak=0;
+        int frames=0, hold=0;
+    } bass;
+    bool bassEnabled=false, background=false;
+    double outputGain=1;
+    quint64 bassGeneration=0;
+    struct OutputBlock {
+        static constexpr int capacity=960;
+        std::array<float,capacity*2> samples;
+        std::array<qint16,capacity*2> converted;
+        qsizetype offset=0, remaining=0;
+        void clear() { offset=remaining=0; }
+    } pending;
+    qint64 presented=0;
+    int tickStep=0;
+    bool running=false, floating=false;
 
-void Audio::initDevice() {
+    Output(Audio &audio,QIODevice *device) : owner(audio),pcmOut(device) {
+        timer.setInterval(pcmOut ? 20 : 12);
+        timer.setTimerType(Qt::PreciseTimer);
+        connect(&timer,&QTimer::timeout,this,[this] { pump(); });
+    }
+    void publish() {
+        State next{running,!current.isEmpty(),mixer.position(),presented,
+                   mixer.duration(),mixer.orbitPhase(),mixer.levels()};
+        std::lock_guard lock(owner.stateMutex);
+        owner.state=next;
+    }
+    void post(std::function<void(Audio &)> event) {
+        QMetaObject::invokeMethod(&owner,[target=&owner,id=owner.generation.load(),event=std::move(event)] {
+            if (id==target->generation.load()) event(*target);
+        },Qt::QueuedConnection);
+    }
+    void pulse(bool slow) {
+        // At most one pending event per clock, even if the UI is blocked.
+        auto &flag=slow ? owner.tickPending : owner.presentationPending;
+        if (flag.exchange(true)) return;
+        QMetaObject::invokeMethod(&owner,[target=&owner,id=owner.generation.load(),slow] {
+            (slow ? target->tickPending : target->presentationPending).store(false);
+            if (id!=target->generation.load()) return;
+            if (slow) emit target->tick();
+            else emit target->presentationAdvanced();
+        },Qt::QueuedConnection);
+    }
+    void end(const QString &error,qint64 at) {
+        stop();
+        publish();
+        post([error,at](Audio &audio) {
+            emit audio.stateChanged();
+            if (error.isEmpty()) emit audio.finished();
+            else emit audio.failed(error,at);
+        });
+    }
+    void watchStage(quint64 token) {
+        if (owner.stageSerial.load()!=token) return;
+        if (mixer.stageReady() || mixer.stageFailed()) {
+            // Commit on the UI thread, once, after the queue row is bound.
+            // A cancellation or a newer probe invalidates this completion.
+            QMetaObject::invokeMethod(&owner,[target=&owner,token] {
+                if (target->stageSerial.load()==token) target->pollStage();
+            },Qt::QueuedConnection);
+        } else {
+            QTimer::singleShot(background ? 32 : 12,this,[this,token] { watchStage(token); });
+        }
+    }
+    void initDevice();
+    void beginOutput(const QUrl &src,bool paused);
+    void pause(bool paused);
+    void seek(qint64 at);
+    void stop();
+    void resetBass();
+    void analyzeBass(std::span<const float> pcm);
+    void pump();
+};
+
+Audio::Audio(QObject *parent,QIODevice *device) : QObject(parent) {
+    // Caller-owned PCM devices keep their original thread affinity.
+    if (device) {
+        dispatcher=this;
+        output=std::make_unique<Output>(*this,device);
+    } else {
+        dispatcher=new QObject;
+        dispatcher->moveToThread(&outputThread);
+        connect(&outputThread,&QThread::finished,dispatcher,&QObject::deleteLater);
+        outputThread.setObjectName(QStringLiteral("seWer audio output"));
+        outputThread.start();
+        QMetaObject::invokeMethod(dispatcher,[this] {
+            output=std::make_unique<Output>(*this,nullptr);
+        },Qt::BlockingQueuedConnection);
+    }
+    stageTimeout.setSingleShot(true);
+    connect(&stageTimeout,&QTimer::timeout,this,[this] { pollStage(true); });
+}
+
+Audio::~Audio() {
+    stageTimeout.stop();
+    ++stageSerial;
+    auto shutdown=[this] {
+        output->stop();
+        output.reset();
+    };
+    if (dispatcher==this) shutdown();
+    else {
+        QMetaObject::invokeMethod(dispatcher,shutdown,Qt::BlockingQueuedConnection);
+        outputThread.quit();
+        outputThread.wait();
+    }
+}
+
+void Audio::command(const std::function<void(Output &)> &action) {
+    auto run=[this,&action] {
+        action(*output);
+        output->publish();
+    };
+    if (dispatcher==this) run();
+    else QMetaObject::invokeMethod(dispatcher,run,Qt::BlockingQueuedConnection);
+}
+
+void Audio::enqueue(std::function<void(Output &)> action) {
+    QMetaObject::invokeMethod(dispatcher,[this,action=std::move(action)] {
+        action(*output);
+        output->publish();
+    },Qt::AutoConnection);
+}
+
+void Audio::play(const QUrl &src,qint64 at,qint64 length,bool paused) {
+    cancelStage();
+    command([&](Output &out) {
+        ++generation;
+        out.mixer.start(src,at,length);
+        out.beginOutput(src,paused);
+    });
+    emit stateChanged();
+    emit tick();
+}
+
+void Audio::stage(const QUrl &src,qint64 at,qint64 length,bool paused,std::function<void(bool)> ready,int timeout) {
+    cancelStage();
+    staged=src;
+    stagedPaused=paused;
+    onReady=std::move(ready);
+    enqueue([src,at,length,token=stageSerial.load()](Output &out) {
+        if (out.owner.stageSerial.load()!=token) return;
+        out.mixer.stage(src,at,length);
+        out.watchStage(token);
+    });
+    if (timeout>0) stageTimeout.start(timeout);
+}
+
+bool Audio::stagePrepared(qint64 at,bool paused,std::function<void(bool)> ready) {
+    QUrl source;
+    command([&](Output &out) {
+        if (!out.nextSource.isEmpty() && out.mixer.takePrepared(at))
+            source=std::exchange(out.nextSource,{});
+    });
+    if (source.isEmpty()) return false;
+    staged=source;
+    stagedPaused=paused;
+    onReady=std::move(ready);
+    QTimer::singleShot(0,this,[this,token=stageSerial.load()] {
+        if (stageSerial.load()==token) pollStage();
+    });
+    return true;
+}
+
+void Audio::cancelStage() {
+    stageTimeout.stop();
+    ++stageSerial;
+    if (!staged.isEmpty() || onReady)
+        command([](Output &out) { out.mixer.cancelStage(); });
+    staged.clear();
+    onReady={};
+}
+
+void Audio::pollStage(bool expired) {
+    if (!onReady) return;
+    bool ready=false,failed=false;
+    command([&](Output &out) {
+        ready=out.mixer.stageReady();
+        if (ready) {
+            ++generation;
+            out.mixer.activate();
+            out.beginOutput(staged,stagedPaused);
+        } else if (expired || out.mixer.stageFailed()) {
+            failed=true;
+            out.mixer.cancelStage();
+        }
+    });
+    if (!ready && !failed) {
+        // A tempo change can invalidate the ready block between the output
+        // thread's notification and this commit. Resume watching that deck.
+        enqueue([token=stageSerial.load()](Output &out) { out.watchStage(token); });
+        return;
+    }
+    stageTimeout.stop();
+    ++stageSerial;
+    staged.clear();
+    auto done=std::exchange(onReady,{});
+    done(ready);
+    if (ready) {
+        emit stateChanged();
+        emit tick();
+    }
+}
+
+void Audio::prime(const QUrl &src,qint64 length) {
+    command([&](Output &out) { out.nextSource=src; out.mixer.prepare(src,length); });
+}
+void Audio::discard() {
+    enqueue([](Output &out) { out.nextSource.clear(); out.mixer.cancelNext(); });
+}
+void Audio::reconnectNetwork() {
+    enqueue([](Output &out) { out.mixer.reconnectNetwork(); });
+}
+void Audio::setEffects(const Effects &next) {
+    // Slider changes are serialized with transport commands, without a
+    // round trip through the output thread on every pointer movement.
+    enqueue([next](Output &out) {
+        out.outputGain=next.volume;
+        out.mixer.configure(next);
+    });
+}
+void Audio::setBackground(bool hidden) {
+    enqueue([hidden](Output &out) {
+        out.background=hidden;
+        out.mixer.setBackground(hidden);
+        if (!out.pcmOut) out.timer.setInterval(hidden ? 24 : 12);
+        out.resetBass();
+    });
+}
+void Audio::monitorBass(bool enabled) {
+    enqueue([enabled](Output &out) {
+        if (out.bassEnabled==enabled) return;
+        out.bassEnabled=enabled;
+        out.resetBass();
+    });
+}
+void Audio::pause(bool paused) {
+    const auto old=snapshot();
+    if (!old.loaded || paused==!old.running) return;
+    command([paused](Output &out) { out.pause(paused); });
+    emit stateChanged();
+}
+void Audio::seek(qint64 at) {
+    if (!loaded()) return;
+    cancelStage();
+    command([&](Output &out) {
+        // A seek can race a queued crossfade notification. It does not
+        // change the track, so preserve the notification for this generation.
+        if (!out.current.isEmpty()) out.seek(at);
+    });
+    emit tick();
+}
+void Audio::stop() {
+    cancelStage();
+    command([this](Output &out) { ++generation; out.stop(); });
+}
+QVariantList Audio::levels() const {
+    const auto v=snapshot().levels;
+    return {v[0],v[1],v[2],v[3],v[4]};
+}
+
+void Audio::Output::initDevice() {
     if (pcmOut) { io=pcmOut; floating=true; return; }
     if (!devices) {
         devices=new QMediaDevices(this);
         connect(devices,&QMediaDevices::audioOutputsChanged,this,[this] {
             if (sink && sink->state()!=QAudio::StoppedState && !running) return;
-            if (running) initDevice();
+            if (running) { initDevice(); publish(); }
         });
     }
     if (sink) sink->reset();
@@ -376,8 +705,11 @@ void Audio::initDevice() {
     if (!output.isFormatSupported(f)) {
         running=false;
         timer.stop();
-        emit stateChanged();
-        emit failed(QStringLiteral("audio_device"));
+        publish();
+        post([at=mixer.position()](Audio &audio) {
+            emit audio.stateChanged();
+            emit audio.failed(QStringLiteral("audio_device"),at);
+        });
         return;
     }
     sink=std::make_unique<QAudioSink>(output,f);
@@ -386,65 +718,17 @@ void Audio::initDevice() {
     if (!io) {
         running=false;
         timer.stop();
-        emit stateChanged();
-        emit failed(QStringLiteral("audio_device"));
+        publish();
+        post([at=mixer.position()](Audio &audio) {
+            emit audio.stateChanged();
+            emit audio.failed(QStringLiteral("audio_device"),at);
+        });
     }
 }
 
-void Audio::play(const QUrl &src,qint64 at,qint64 length,bool paused) {
-    cancelStage();
-    mixer.start(src,at,length);
-    beginOutput(src,paused);
-    emit stateChanged();
-    emit tick();
-}
-
-void Audio::stage(const QUrl &src,qint64 at,qint64 length,bool paused,std::function<void(bool)> ready,int timeout) {
-    cancelStage();
-    staged=src;
-    stagedPaused=paused;
-    onReady=std::move(ready);
-    mixer.stage(src,at,length);
-    preparing.start();
-    if (timeout>0) stageTimeout.start(timeout);
-}
-
-bool Audio::stagePrepared(qint64 at,bool paused,std::function<void(bool)> ready) {
-    if (nextSource.isEmpty() || !mixer.takePrepared(at)) return false;
-    staged=std::exchange(nextSource,{});
-    stagedPaused=paused;
-    onReady=std::move(ready);
-    // Let Player finish binding the queue row before invoking the commit.
-    QTimer::singleShot(0,this,&Audio::pollStage);
-    return true;
-}
-
-void Audio::cancelStage() {
-    stageTimeout.stop();
-    preparing.stop();
-    mixer.cancelStage();
-    staged.clear();
-    onReady={};
-}
-
-void Audio::pollStage() {
-    if (!mixer.stageReady() && !mixer.stageFailed()) return;
-    stageTimeout.stop();
-    preparing.stop();
-    auto done=std::exchange(onReady,{});
-    if (!mixer.stageReady()) {
-        cancelStage();
-        done(false);
-        return;
-    }
-    mixer.activate();
-    beginOutput(std::exchange(staged,{}),stagedPaused);
-    done(true);
-    emit stateChanged();
-    emit tick();
-}
-
-void Audio::beginOutput(const QUrl &src,bool paused) {
+void Audio::Output::beginOutput(const QUrl &src,bool paused) {
+    presented=mixer.position();
+    tickStep=0;
     resetBass();
     if (sink) sink->reset();
     pending.clear();
@@ -457,13 +741,7 @@ void Audio::beginOutput(const QUrl &src,bool paused) {
         if (io) timer.start();
     } else timer.stop();
 }
-void Audio::prime(const QUrl &src,qint64 length) { nextSource=src; mixer.prepare(src,length); }
-void Audio::discard() { nextSource.clear(); mixer.cancelNext(); }
-void Audio::setEffects(const Effects &next) {
-    outputGain=next.volume;
-    mixer.configure(next);
-}
-void Audio::pause(bool paused) {
+void Audio::Output::pause(bool paused) {
     if (current.isEmpty() || paused==!running) return;
     resetBass();
     running=!paused;
@@ -475,24 +753,26 @@ void Audio::pause(bool paused) {
         else sink->resume();
         if (io) timer.start();
     }
-    emit stateChanged();
 }
-void Audio::seek(qint64 at) {
+void Audio::Output::seek(qint64 at) {
     if (current.isEmpty()) return;
     resetBass();
-    auto length=duration();
+    auto length=mixer.duration();
     at=std::clamp<qint64>(at,0,length>0 ? length-1 : std::max<qint64>(0,at));
-    cancelStage();
-    if (!mixer.seek(at)) { play(current,at,length,!running); return; }
+    if (!mixer.seek(at)) {
+        mixer.start(current,at,length);
+        beginOutput(current,!running);
+        return;
+    }
+    presented=at;
     pending.clear();
     if (sink) {
         sink->reset();
         io=running ? sink->start() : nullptr;
         if (running && !io) initDevice();
     }
-    emit tick();
 }
-void Audio::stop() {
+void Audio::Output::stop() {
     resetBass();
     timer.stop();
     if (sink) sink->reset();
@@ -500,25 +780,16 @@ void Audio::stop() {
     pending.clear();
     running=false;
     mixer.stop();
+    presented=0;
     current.clear();
     nextSource.clear();
 }
-QVariantList Audio::levels() const {
-    auto v=mixer.levels();
-    return {v[0],v[1],v[2],v[3],v[4]};
-}
-void Audio::monitorBass(bool enabled) {
-    if (enabled==bassEnabled) return;
-    bassEnabled=enabled;
-    resetBass();
-}
-
-void Audio::resetBass() {
+void Audio::Output::resetBass() {
     ++bassGeneration;
     bass={};
 }
 
-void Audio::analyzeBass(std::span<const float> pcm) {
+void Audio::Output::analyzeBass(std::span<const float> pcm) {
     // Analyze the final mix once, before conversion or partial device writes.
     // 20 ms RMS windows avoid triggering on each cycle of a sustained bass note.
     constexpr int window=frameRate/50;
@@ -547,53 +818,59 @@ void Audio::analyzeBass(std::span<const float> pcm) {
         const int lead=sink ? int(sink->format().durationForBytes(queued)/1000) : 0;
         const auto generation=bassGeneration;
         QTimer::singleShot(std::clamp(lead-54,0,250),this,[this,generation,strength] {
-            if (generation==bassGeneration && running && bassEnabled) emit bassHit(strength);
+            if (generation==bassGeneration && running && bassEnabled && !background)
+                post([strength](Audio &audio) { emit audio.bassHit(strength); });
         });
     }
 }
 
-void Audio::pump() {
+void Audio::Output::pump() {
     if (!running || !io) return;
     if (!pcmOut && sink->state()==QAudio::StoppedState && sink->error()!=QAudio::NoError) {
-        stop();
-        emit stateChanged();
-        emit failed(QStringLiteral("audio_device"));
+        end(QStringLiteral("audio_device"),mixer.position());
         return;
     }
     const auto stride=pcmOut ? 8 : sink->format().bytesPerFrame();
     for (int pass=0; pass<(pcmOut ? 1 : 6); ++pass) {
-        if (pending.isEmpty()) {
-            auto frames=pcmOut ? blockFrames : std::min<qsizetype>(blockFrames,sink->bytesFree()/stride);
+        if (!pending.remaining) {
+            auto frames=pcmOut ? OutputBlock::capacity : std::min<qsizetype>(OutputBlock::capacity,sink->bytesFree()/stride);
             if (frames<1) break;
-            std::array<float,blockFrames*2> tmp;
-            int n=mixer.render({tmp.data(),size_t(frames*2)});
+            int n=mixer.render({pending.samples.data(),size_t(frames*2)});
             if (mixer.takeTransition()) {
+                presented=0;
                 resetBass();
                 current=std::exchange(nextSource,{});
-                emit transitioned();
+                ++owner.generation;
+                publish();
+                post([](Audio &audio) { emit audio.transitioned(); });
             }
             if (!n) {
                 if (mixer.ended() && (pcmOut || sink->state()==QAudio::IdleState)) {
-                    auto error=mixer.error();
-                    stop();
-                    emit stateChanged();
-                    if (error.isEmpty()) emit finished();
-                    else emit failed(error);
+                    end(mixer.error(),mixer.position());
                     return;
                 }
                 break;
             }
-            if (bassEnabled && outputGain>0) analyzeBass({tmp.data(),size_t(n)*2});
-            if (floating) pending=QByteArray(reinterpret_cast<char *>(tmp.data()),n*stride);
-            else {
-                pending.resize(n*stride);
-                auto *pcm=reinterpret_cast<qint16 *>(pending.data());
-                for (int j=0;j<n*2;++j) pcm[j]=qint16(tmp[j]*32767);
-            }
+            if (!background && bassEnabled && outputGain>0) analyzeBass({pending.samples.data(),size_t(n)*2});
+            if (!floating)
+                for (int j=0;j<n*2;++j) pending.converted[j]=qint16(pending.samples[j]*32767);
+            pending.offset=0;
+            pending.remaining=n*stride;
         }
-        auto written=io->write(pending);
-        if (written<=0) break;
-        pending.remove(0,written);
+        const auto *bytes=floating ? reinterpret_cast<const char *>(pending.samples.data())
+                                   : reinterpret_cast<const char *>(pending.converted.data());
+        const auto written=io->write(bytes+pending.offset,pending.remaining);
+        if (written<0) {
+            end(QStringLiteral("audio_device"),presented);
+            return;
+        }
+        if (!written) break;
+        pending.offset+=written;
+        pending.remaining-=written;
     }
-    if (++tickStep>=5) { tickStep=0; emit tick(); }
+    const auto queued=sink ? std::max<qsizetype>(0,sink->bufferSize()-sink->bytesFree()) : 0;
+    presented=std::max(presented,mixer.position((queued+pending.remaining+stride-1)/stride));
+    publish();
+    if (++tickStep>=(background ? 8 : 5)) { tickStep=0; pulse(true); }
+    else if (!background && owner.lyricsActive.load()) pulse(false);
 }
