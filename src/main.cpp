@@ -98,6 +98,17 @@ int main(int argc,char **argv) {
     if (engine.rootObjects().isEmpty()) return 2;
     auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     if (!window) return 3;
+    auto *updates=engine.singletonInstance<Updater *>("SeWer","Updates");
+    QTimer periodic;
+    periodic.setInterval(6*60*60*1000);
+    auto checkUpdates=[&] {
+        if (player.options().value("autoUpdates").toBool()) updates->check(true);
+    };
+    if (updates && QGuiApplication::platformName()=="windows") {
+        QTimer::singleShot(12000,&app,checkUpdates);
+        QObject::connect(&periodic,&QTimer::timeout,&app,checkUpdates);
+        periodic.start();
+    }
     manageWindowResources(window,player,engine);
 #ifdef Q_OS_WIN
     // Offscreen Qt has no real HWND and must never register global shortcuts.

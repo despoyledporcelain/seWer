@@ -39,6 +39,96 @@ ColumnLayout {
         }
     }
     SettingGroup {
+        id: updateCard
+        objectName: "updates"
+        readonly property string stage: Updates.phase
+        readonly property bool busy: stage === "checking" || stage === "downloading"
+        readonly property bool ready: stage === "ready"
+        readonly property bool available: stage === "available"
+        readonly property string statusText: {
+            switch (stage) {
+            case "checking": return Ui.t("Проверяем версию…", "Checking for updates…")
+            case "empty": return Ui.t("Стабильных обновлений пока нет", "No stable updates published yet")
+            case "current": return Ui.t("Установлена последняя версия", "You’re up to date")
+            case "available": return Ui.t("Доступна версия ", "Available version ") + Updates.version
+            case "downloading": return Ui.t("Загрузка ", "Downloading ") + Updates.version + "  ·  " + Updates.progress + "%"
+            case "ready": return Ui.t("Версия %1 проверена и готова", "Version %1 verified and ready").arg(Updates.version)
+            case "started": return Ui.t("Установщик запущен", "Installer opened")
+            case "invalid": return Ui.t("Проверка подлинности не пройдена. Установка заблокирована.", "Verification failed. Installation blocked.")
+            case "disk": return Ui.t("Не удалось сохранить файл. Проверьте место на диске.", "Couldn’t save the update. Check your disk space.")
+            case "network": return Ui.t("Нет связи с GitHub. Повторите позже.", "Can’t reach GitHub. Try again later.")
+            case "launch": return Ui.t("Не удалось запустить установщик", "Couldn’t start the installer")
+            default: return Ui.t("Стабильный канал · Windows x64", "Stable channel · Windows x64")
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Rectangle {
+                implicitWidth: 9; implicitHeight: 9; radius: 5
+                color: updateCard.ready || updateCard.stage === "current" ? "#83dcba" :
+                       ["invalid","disk","network","launch"].includes(updateCard.stage) ? "#ffaa97" : "#b7caff"
+            }
+            LabelText {
+                Layout.fillWidth: true
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+                text: updateCard.statusText
+            }
+        }
+        Rectangle {
+            visible: updateCard.stage === "downloading"
+            Layout.fillWidth: true
+            implicitHeight: 5; radius: 3
+            color: "#22ffffff"
+            Rectangle {
+                width: parent.width * Updates.progress / 100
+                height: parent.height; radius: 3; color: "#b7caff"
+                Behavior on width { NumberAnimation { duration: Ui.reduced ? 0 : 140 } }
+            }
+        }
+        LabelText {
+            Layout.fillWidth: true
+            visible: !!text
+            wrapMode: Text.Wrap
+            color: Ui.settingsHint
+            text: Updates.notes
+        }
+        SwitchRow {
+            label: Updates.installed ? Ui.t("Загружать автоматически","Download automatically")
+                                     : Ui.t("Проверять автоматически","Check automatically")
+            checked: Ui.prefs.autoUpdates
+            onToggle: {
+                Player.setOption("autoUpdates", !checked)
+                if (!Ui.prefs.autoUpdates && updateCard.busy) Updates.cancel()
+                else if (Ui.prefs.autoUpdates) Updates.check(true)
+            }
+        }
+        LabelText {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            size: 12
+            color: Ui.settingsHint
+            text: Updates.installed ? Ui.t("Перезапуск только по вашей команде.", "Restart only when you choose.")
+                                    : Ui.t("Установщик создаст отдельную копию. Папка portable останется без изменений.", "Setup installs a separate copy and keeps the portable folder intact.")
+        }
+        SettingButton {
+            objectName: "updateAction"
+            Layout.fillWidth: true
+            primary: updateCard.ready || updateCard.available
+            text: updateCard.ready ? (Updates.installed ? Ui.t("Установить и перезапустить","Install and restart")
+                                                      : Ui.t("Открыть установщик","Open installer"))
+                 : updateCard.busy ? Ui.t("Отменить","Cancel")
+                 : updateCard.available ? Ui.t("Скачать обновление","Download update")
+                 : Ui.t("Проверить обновления","Check for updates")
+            onClicked: {
+                if (updateCard.busy) Updates.cancel()
+                else if (updateCard.ready) Updates.install()
+                else if (updateCard.available) Updates.download()
+                else Updates.check(false)
+            }
+        }
+    }
+    SettingGroup {
         objectName: "releases"
         heading: ""
         SettingButton {

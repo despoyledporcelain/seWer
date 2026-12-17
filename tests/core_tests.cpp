@@ -6,6 +6,7 @@
 #include <QTcpSocket>
 #include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QDataStream>
 #include <QDir>
 #include <cmath>
@@ -17,6 +18,7 @@
 #include "party.h"
 #include "cloud.h"
 #include "player.h"
+#include "updater.h"
 #include "waveform.h"
 #include "fixture_network.h"
 #include "searchtext.h"
@@ -42,6 +44,25 @@ static QString createWave(const QString &dir, int seconds = 2, int rate = 44100)
 class CoreTests : public QObject {
     Q_OBJECT
 private slots:
+    void updateTrust() {
+        QFile fixture(QFINDTESTDATA("update-sample.json"));
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        auto raw=fixture.readAll();
+        QCOMPARE(Updater::verify(raw)["version"].toString(),QString("0.0.1"));
+        auto obj=QJsonDocument::fromJson(raw).object();
+        obj["payload"]="ZmFrZQ==";
+        QVERIFY(Updater::verify(QJsonDocument(obj).toJson()).isEmpty());
+        QVERIFY(Updater::verify("{}").isEmpty());
+        QVERIFY(Updater::newer("0.10.0","0.9.9"));
+        for (auto v:{"0.5.0","0.4.9","0.6.1-beta","1.0.0/evil","1.0.0.0","01.0.0"})
+            QVERIFY(!Updater::newer(v,"0.5.0"));
+        QTemporaryFile file;
+        QVERIFY(file.open());
+        file.write("abc");
+        file.close();
+        QVERIFY(Updater::matches(file.fileName(),"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        QVERIFY(!Updater::matches(file.fileName(),QString(64,'0')));
+    }
     void themeMaterials() {
         QTemporaryDir tmp;
         QString id;

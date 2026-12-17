@@ -1,6 +1,14 @@
 #pragma once
 #include "player.h"
+#include "updater.h"
 #include <QQmlEngine>
+
+struct StudioUpdates {
+    Q_GADGET
+    QML_FOREIGN(Updater)
+    QML_NAMED_ELEMENT(Updates)
+    QML_SINGLETON
+};
 
 struct StudioPlayer {
     Q_GADGET

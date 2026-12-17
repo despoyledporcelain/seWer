@@ -48,3 +48,32 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: seWer-Windows-x64
+          path: out
+      - name: Sign stable update metadata
+        env:
+          SEWER_UPDATE_KEY: ${{ secrets.SEWER_UPDATE_KEY }}
+        run: ./scripts/sign-update.ps1 -Tag $env:GITHUB_REF_NAME
+      - name: Publish stable Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $notes = "release-notes/$tag.md"
+          $opts = if (Test-Path -LiteralPath $notes) { '--notes-file', $notes } else { '--generate-notes' }
+          gh release create $tag --verify-tag --title "seWer $tag" @opts out/seWer-Setup.exe out/latest.json
+          if ($LASTEXITCODE) { throw 'Release failed' }

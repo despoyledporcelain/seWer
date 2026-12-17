@@ -11,7 +11,6 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 [assembly: AssemblyProduct("seWer")]
-[assembly: AssemblyVersion("0.5.0.0")]
 class Setup : Form {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     static Stream Resource(string name) { return Assembly.GetExecutingAssembly().GetManifestResourceStream(name); }
@@ -50,6 +49,29 @@ class Setup : Form {
     static void Main(string[] args) {
         AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling",false); AppContext.SetSwitch("Switch.System.IO.BlockLongPaths",false); SetProcessDPIAware();
         Application.EnableVisualStyles();
+        if (args.Length == 2 && args[0] == "--update") {
+            try {
+                int pid;
+                if (!Int32.TryParse(args[1],out pid) || pid<=0) throw new ArgumentException();
+                string app=Path.Combine(root,"app");
+                string exe=Path.Combine(app,"seWer.exe");
+                if (!File.Exists(exe) || !File.Exists(Path.Combine(root,"Remove.exe")))
+                    throw new IOException("Установленная версия не найдена.");
+                Process previous=null;
+                try { previous=Process.GetProcessById(pid); }
+                catch (ArgumentException) { /* Already closed */ }
+                using (previous) {
+                    if (previous!=null && !previous.WaitForExit(30000))
+                        throw new IOException("Закройте seWer и повторите обновление.");
+                }
+                Install(root, delegate {}, true, false);
+                Process.Start(new ProcessStartInfo(exe) { WorkingDirectory=app });
+            } catch (Exception ex) {
+                MessageBox.Show("Не удалось завершить обновление.\n"+ex.Message,"seWer");
+                Environment.ExitCode=1;
+            }
+            return;
+        }
         if (args.Length == 1 && args[0] == "--verify") {
             string temp = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Guid.NewGuid().ToString("N").Substring(0,12))).FullName;
             try {
@@ -299,7 +321,7 @@ class Setup : Form {
             if (register) {
                 using (var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\seWer-Qt")) {
                     key.SetValue("DisplayName","seWer (Qt)");
-                    key.SetValue("DisplayVersion","0.5.0");
+                    key.SetValue("DisplayVersion",Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
                     key.SetValue("DisplayIcon",exe);
                     key.SetValue("UninstallString","\""+remove+"\"");
                 }

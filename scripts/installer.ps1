@@ -21,7 +21,10 @@ try {
         if ((Split-Path $resolvedStage -Parent) -ne $dest -or (Split-Path $resolvedStage -Leaf) -notmatch '^payload-[0-9a-f-]{36}$') { throw 'Unexpected staging path' }
         Remove-Item -LiteralPath $resolvedStage -Force -Recurse
     }
-    & "$framework\csc.exe" @flags /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /resource:out\setup\app.zip,app /resource:seWer.png,banner /resource:assets\fonts\nunito.ttf,font /out:out\seWer-Setup.exe installer\Setup.cs installer\Shortcuts.cs
+    $version = (Select-String '^CMAKE_PROJECT_VERSION:STATIC=(\d+\.\d+\.\d+)$' out/build/CMakeCache.txt).Matches.Groups[1].Value
+    if (!$version) { throw 'Build the player before packaging' }
+    '[assembly: System.Reflection.AssemblyVersion("' + $version + '.0")]' | Set-Content "$dest\Version.cs" -Encoding ascii
+    & "$framework\csc.exe" @flags /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /resource:out\setup\app.zip,app /resource:seWer.png,banner /resource:assets\fonts\nunito.ttf,font /out:out\seWer-Setup.exe installer\Setup.cs installer\Shortcuts.cs out\setup\Version.cs
     if ($LASTEXITCODE) { throw 'Setup compilation failed' }
     Get-Item out\seWer-Setup.exe
 } finally { Pop-Location }

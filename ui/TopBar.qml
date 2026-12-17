@@ -42,6 +42,12 @@ Item {
         spacing: 6
         BarAction {
             id: settingsButton
+            Rectangle {
+                anchors { top: parent.top; right: parent.right; margins: 3 }
+                width: 9; height: 9; radius: 5
+                color: "#b7caff"
+                visible: Updates.phase === "ready" || Updates.phase === "available"
+            }
             symbol: "settings"
             label: Ui.settings
             iconSize: 24

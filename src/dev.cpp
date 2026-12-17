@@ -21,6 +21,7 @@ int main(int argc, char **argv) {
     QQuickWindow::setDefaultAlphaBuffer(true);
     QApplication app(argc,argv);
     app.setApplicationName("seWer Dev");
+    app.setApplicationVersion(SEWER_VERSION);
     app.setWindowIcon(QIcon(":/sewer/assets/icon.png"));
     QQuickStyle::setStyle("Basic");
     const QDir fonts(":/sewer/assets/fonts");

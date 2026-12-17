@@ -57,6 +57,7 @@ qt_add_library(sewer_core STATIC
     src/party.cpp
     src/discord.cpp
     src/player.cpp
+    src/updater.cpp
     src/catalog.cpp
     src/playlisteditor.cpp
     src/artists.cpp
@@ -71,7 +72,7 @@ target_include_directories(sewer_core
 target_include_directories(sewer_core SYSTEM PRIVATE "${WEBVIEW2_ROOT}/build/native/include")
 target_link_libraries(sewer_core
     PUBLIC Qt6::Gui Qt6::Multimedia Qt6::Network Qt6::WebSockets Qt6::Concurrent
-    PRIVATE SoundTouch ole32 crypt32 iphlpapi ws2_32
+    PRIVATE SoundTouch ole32 crypt32 iphlpapi ws2_32 bcrypt
         "${qt_bin}/avformat-61.dll"
         "${qt_bin}/avcodec-61.dll"
         "${qt_bin}/avutil-59.dll"
@@ -208,6 +209,8 @@ if(BUILD_TESTING)
     qt_add_executable(ui_smoke tests/ui_smoke.cpp)
     target_link_libraries(ui_smoke PRIVATE sewer_ui sewer_uiplugin Qt6::Widgets Qt6::Test)
     add_test(NAME ui_smoke COMMAND ui_smoke)
+    # Keep animation timing checks isolated from audio and network stress tests.
+    set_tests_properties(ui_smoke PROPERTIES RUN_SERIAL TRUE)
     qt_add_executable(audio_soak EXCLUDE_FROM_ALL tests/soak.cpp)
     target_link_libraries(audio_soak PRIVATE sewer_core)
     add_executable(hls_check EXCLUDE_FROM_ALL tests/hls_check.cpp src/media.cpp src/hls.cpp)
@@ -225,5 +228,6 @@ endif()
 
 # Local preview only. Never included in portable builds.
 add_executable(sewer_dev EXCLUDE_FROM_ALL src/dev.cpp)
+target_compile_definitions(sewer_dev PRIVATE SEWER_VERSION="${PROJECT_VERSION}")
 set_target_properties(sewer_dev PROPERTIES OUTPUT_NAME sewer_dev_build)
 target_link_libraries(sewer_dev PRIVATE sewer_ui sewer_uiplugin Qt6::Widgets dwmapi)

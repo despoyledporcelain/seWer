@@ -89,7 +89,7 @@ QVariantMap Profile::defaults() {
         {"muted",false},{"shuffle",false},{"sideWidth",252},{"progressBarStyle","classic"},
         {"lyricOffset",0},{"lyricsSize",22},{"lyricsOnline",true},{"lyricsSources",QStringList{"lrclib","genius"}},{"stationAutoplay",true},{"scLocalProxy",false},{"scLocalProxyPort",10809},
         {"lyricsCentered",false},{"lyricsFollow",true},{"lyricsShortcut",true},{"lyricsEffect","glow"},{"lyricsSync","word"},
-        {"startWithWindows",false}
+        {"startWithWindows",false},{"autoUpdates",true}
     };
 }
 

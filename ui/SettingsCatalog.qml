@@ -43,7 +43,8 @@ QtObject {
         windows: ["system","Запуск и закрытие","Startup and closing","запускать windows сворачивать трей автозапуск start launch minimize tray close"],
         motion: ["system","Анимации","Animations","уменьшить движение эффекты reduce motion effects"],
         info: ["about","seWer","seWer","сайт github версия version website"],
-        releases: ["about","История обновлений","Release history","версии изменения релизы version changes"]
+        updates: ["about","Обновления","Updates","установить проверить автоматически версия download install auto update"],
+        releases: ["about","История seWer Tauri","seWer Tauri history","версии изменения релизы version changes"]
     })
 
     function find(query: string): list<string> {
