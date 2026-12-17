@@ -51,7 +51,7 @@ void Cloud::verifySession(const QString &token,const QString &client,Json done) 
 }
 
 void Cloud::setSession(QString value,QString id,QString account,QString name) {
-    recent.clear();
+    resetStreams();
     ++serial;
     ++followSerial;
     writeAfter=0;
@@ -278,11 +278,32 @@ QList<QUrl> Cloud::streams(const QVariantMap &data) {
     return optionsByPriority;
 }
 
-void Cloud::tryStream(QList<QUrl> urls,Url done,Probe probe,std::function<bool()> current) {
+void Cloud::fetchStream(const QUrl &url,Json done,int timeout) {
+    // A click can overtake prefetch while SoundCloud is still resolving the
+    // track. Share only the pending GET. Each consumer checks its own serial.
+    auto &pending=resolving[url];
+    if (pending) {
+        pending->append(std::move(done));
+        return;
+    }
+    pending=std::make_shared<QList<Json>>();
+    pending->append(std::move(done));
+    fetch(url,[this,url,callbacks=pending,generation=serial](QVariant data,QString error) {
+        // A proxy reset may already have started another GET for this URL.
+        if (resolving.value(url)==callbacks) resolving.remove(url);
+        for (const auto &callback : std::as_const(*callbacks)) {
+            if (serial!=generation) break;
+            callback(data,error);
+        }
+    },"GET",{},timeout);
+}
+
+void Cloud::tryStream(QList<QUrl> urls,Url done,Probe probe,std::function<bool()> current,
+                      QString previousFailure) {
     if (current && !current()) return;
-    if (urls.isEmpty()) { done({},"unavailable"); return; }
+    if (urls.isEmpty()) { done({},previousFailure.isEmpty() ? QStringLiteral("unavailable") : previousFailure); return; }
     auto first=urls.takeFirst();
-    fetch(first,[this,urls,done,probe,current](QVariant reply,QString err){
+    fetchStream(first,[this,urls,done,probe,current,previousFailure](QVariant reply,QString err){
         if (current && !current()) return;
         auto url=reply.toMap().value("url").toUrl();
         if (err.isEmpty() && Media::validPlaybackUrl(url)) {
@@ -291,16 +312,16 @@ void Cloud::tryStream(QList<QUrl> urls,Url done,Probe probe,std::function<bool()
             probe(url,!urls.isEmpty(),[this,urls,done,probe,current,url](bool ok) {
                 if (current && !current()) return;
                 if (ok) done(url,{});
-                else if (urls.isEmpty()) done({},"decode");
-                else tryStream(urls,[done](QUrl next,QString error) {
-                    // A missing fallback must not hide a failure to open actual media.
-                    done(next,error=="unavailable" ? QStringLiteral("decode") : error);
-                },probe,current);
+                else tryStream(urls,done,probe,current,"decode");
             });
+            return;
         }
-        else if (!urls.isEmpty() && err!="expired" && err!="limited") tryStream(urls,done,probe,current);
-        else done({},err.isEmpty() ? "unavailable" : err);
-    },"GET",{},urls.isEmpty() ? 15000 : 2400);
+        if (err=="expired" || err=="limited" || err=="login") { done({},err); return; }
+        // A missing variant does not prove that the entire track is unavailable.
+        // In particular, auto-advance must not drop a row after a transient fault.
+        const auto failure=err=="network" || previousFailure.isEmpty() ? err : previousFailure;
+        tryStream(urls,done,probe,current,failure);
+    },urls.isEmpty() ? 15000 : 2400);
 }
 
 void Cloud::waveform(const Track &track,Url done) {
@@ -336,7 +357,7 @@ void Cloud::resolve(const Track &track,Url done,Probe probe,std::function<bool()
         done=complete;
     }
     const auto fresh=[this,id=track.id,previous=track.streamEndpoints,done,probe,current](QString originalError) {
-        fetch(QUrl(origin+"/tracks/"+id),[this,previous,done,originalError,probe,current](QVariant value,QString err) {
+        fetchStream(QUrl(origin+"/tracks/"+id),[this,previous,done,originalError,probe,current](QVariant value,QString err) {
             if (current && !current()) return;
             if (!err.isEmpty()) { done({},err); return; }
             auto options=streams(value.toMap());

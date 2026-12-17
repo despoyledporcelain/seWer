@@ -13,7 +13,9 @@ public:
     using Url = std::function<void(QUrl,QString)>;
     using Probe = std::function<void(QUrl,bool,std::function<void(bool)>)>;
     using SearchResult = std::function<void(Tracks,int,QString)>;
-    void setProxy(const QNetworkProxy &proxy) { recent.clear(); net->setProxy(proxy); }
+    void setProxy(const QNetworkProxy &proxy) { resetStreams(); net->setProxy(proxy); }
+    void reconnectProxy() { resetStreams(); net->clearConnectionCache(); }
+    void invalidateStream(const QString &id) { recent.remove(id); }
     bool connected() const { return !user.isEmpty(); }
     QString accountId() const { return user; }
     QString username() const { return displayName; }
@@ -60,11 +62,15 @@ private:
                  const QByteArray &method="GET",const QVariantMap &body={},int timeout=15000);
     void pages(const QUrl &url, int count, QVariantList accumulated, Json done);
     void hydrate(QVariantList rows, int start, Result done);
-    void tryStream(QList<QUrl> urls, Url done, Probe probe, std::function<bool()> current);
+    void resetStreams() { recent.clear(); resolving.clear(); }
+    void fetchStream(const QUrl &url,Json done,int timeout=15000);
+    void tryStream(QList<QUrl> urls, Url done, Probe probe, std::function<bool()> current,
+                   QString previousFailure={});
     friend class FixtureNetwork;
     std::unique_ptr<QNetworkAccessManager> net=std::make_unique<QNetworkAccessManager>();
     struct Recent { QUrl url; qint64 expires=0; };
     QHash<QString,Recent> recent;
+    QHash<QUrl,std::shared_ptr<QList<Json>>> resolving;
     QString token,client,user,displayName;
     int serial=0;
     int followSerial=0;
