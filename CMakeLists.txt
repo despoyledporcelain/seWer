@@ -48,6 +48,7 @@ qt_add_library(sewer_core STATIC
     src/audio.cpp
     src/profile.cpp
     src/lyrics.cpp
+    src/geniussync.cpp
     src/lyricsquery.cpp
     src/cloud.cpp
     src/happ.cpp

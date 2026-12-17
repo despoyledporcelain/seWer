@@ -256,6 +256,7 @@ void Player::change(Track t,qint64 at,bool paused,bool remember,
         if (ok) {
             if (commit) commit();
             if (!resuming) accept(t,remember);
+            else if (wantsLyrics && !t.local()) lyrics.resumeGenius(audio.currentSource());
             previousPosition=at;
             state.position=at;
             if (party.active() && !party.guest()) party.update(t,at,playing());

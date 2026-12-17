@@ -518,6 +518,23 @@ private slots:
             [](QUrl,bool,std::function<void(bool)> ready){ready(false);});
         QTRY_COMPARE(reason,"decode");
     }
+    void geniusCleanupAndTiming() {
+        QCOMPARE(Lyrics::geniusText(R"html(<div data-lyrics-container="true">[Intro: artist]<br>
+            (producer)<br>[Verse] One (two)<br>Three<br>42Embed</div>)html"),
+            QStringLiteral("One (two)\nThree"));
+        const auto rows=Lyrics::parse("[00:01.250] One<00:01.720> two<00:02.500>\n"
+                                      "Unmatched\n[00:04.220] Three<00:05.000>");
+        QCOMPARE(rows.size(),3);
+        QCOMPARE(rows[0].toMap().value("text").toString(),QStringLiteral("One two"));
+        QCOMPARE(rows[1].toMap().value("time").toInt(),-1);
+        QCOMPARE(Lyrics::lineAt(rows,4220),2);
+        qint64 finish=0;
+        const auto words=Lyrics::words(rows[0].toMap(),4220,&finish);
+        QCOMPARE(words.size(),2);
+        QCOMPARE(words[0].first,1250);
+        QCOMPARE(words[1].first,1720);
+        QCOMPARE(finish,2500);
+    }
     void lyricsSources() {
         QTemporaryDir tmp;
         Lyrics lyrics;
@@ -534,9 +551,9 @@ private slots:
         const auto count=net->requests.size();
         lyrics.select("genius");
         const auto lines=spy.last().first().toList();
-        QCOMPARE(lines.size(),3);
-        QCOMPARE(lines[1].toMap().value("text"),"One & two");
-        QCOMPARE(lines[2].toMap().value("text"),"Three!");
+        QCOMPARE(lines.size(),2);
+        QCOMPARE(lines[0].toMap().value("text"),"One & two");
+        QCOMPARE(lines[1].toMap().value("text"),"Three!");
         lyrics.fetch(track,tmp.path(),false,false,{},false,{"genius","lrclib"});
         QCOMPARE(spy.last().first().toList(),lines);
         QCOMPARE(net->requests.size(),count);

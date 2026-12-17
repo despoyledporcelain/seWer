@@ -1,5 +1,6 @@
 #include "lyrics.h"
 #include <QTimer>
+#include <QDateTime>
 #include "profile.h"
 #include <QCryptographicHash>
 #include <QDir>
@@ -26,6 +27,40 @@ QVariantMap lyricRow(QString raw,qint64 ms,int offset=0) {
         row["offset"]=offset;
     }
     return row;
+}
+
+QString cleanGeniusLine(QString text) {
+    static const QRegularExpression labels(R"(\[[^\[\]]*\])");
+    static const QRegularExpression aside(R"(^(?:\([^()]*\)\s*)+$)");
+    static const QRegularExpression footer(R"(^You might also like$|^\d*Embed$|\d+Embed$)",
+                                           QRegularExpression::CaseInsensitiveOption);
+    text.replace(labels," ");
+    text=text.simplified();
+    text.remove(footer);
+    text=text.trimmed();
+    return aside.match(text).hasMatch() ? QString{} : text;
+}
+
+QString cleanGeniusText(const QString &text) {
+    QStringList lines;
+    for (const auto &part : text.split('\n')) {
+        const auto line=cleanGeniusLine(part);
+        if (!line.isEmpty()) lines.append(line);
+    }
+    return lines.join('\n');
+}
+
+QVariantList cleanGeniusRows(const QVariantList &rows) {
+    QVariantList result;
+    for (const auto &item : rows) {
+        auto row=item.toMap();
+        const auto text=cleanGeniusLine(row.value("text").toString());
+        if (text.isEmpty()) continue;
+        row["text"]=text;
+        row["section"]=false;
+        result.append(row);
+    }
+    return result;
 }
 }
 
@@ -138,6 +173,8 @@ int Lyrics::lineAt(const QVariantList &lines, qint64 ms) {
 }
 
 void Lyrics::cancel() {
+    stopSync();
+    syncSource.clear();
     ++serial;
     for (auto reply : std::exchange(requests,{}))
         if (reply && !reply->isFinished()) reply->abort();
@@ -196,7 +233,7 @@ QVariantList Lyrics::fromLegacy(const QVariantMap &cache,const Track &t,const QS
 }
 
 void Lyrics::fetch(const Track &t, const QString &dir, bool online, bool refresh,
-                   const QString &legacyDir,bool manual,QStringList sources) {
+                   const QString &legacyDir,bool manual,QStringList sources,const QUrl &stream) {
     cancel();
     if (!t.valid()) { emit result({},"no_track"); return; }
     if (t.local() && !manual) {
@@ -212,6 +249,14 @@ void Lyrics::fetch(const Track &t, const QString &dir, bool online, bool refresh
     const auto key=QCryptographicHash::hash((t.artist+'\n'+t.title+'\n'+QString::number(t.duration)).toUtf8(),
                                            QCryptographicHash::Sha256).toHex();
     cachePath=dir+"/"+key;
+    duration=t.duration;
+    refreshSync=refresh;
+    recordingKey=t.key();
+    syncSource=t.local() ? QUrl::fromLocalFile(t.path) : stream;
+    if (t.local()) {
+        const QFileInfo file(t.path);
+        recordingKey+=":"+QString::number(file.size())+":"+QString::number(file.lastModified().toMSecsSinceEpoch());
+    }
     order=cleanSources(sources);
     online=online && !order.isEmpty();
     const auto file=cachePath+".json";
@@ -222,6 +267,7 @@ void Lyrics::fetch(const Track &t, const QString &dir, bool online, bool refresh
             const auto stored=Profile::read(name=="genius" ? cachePath+".genius.json" : file).object();
             auto rows=parse(stored.value("lyrics").toString());
             if (rows.isEmpty()) rows=stored.value("lines").toArray().toVariantList();
+            if (name=="genius") rows=cleanGeniusRows(rows);
             if (rows.isEmpty()) continue;
             if (stored.value("legacy").toBool()) { list=rows; continue; }
             variants[name]=rows;
@@ -235,7 +281,8 @@ void Lyrics::fetch(const Track &t, const QString &dir, bool online, bool refresh
                 cacheRead=true;
             }
             for (const auto &name : std::as_const(order)) {
-                const auto rows=fromLegacy(legacyCache,t,name);
+                auto rows=fromLegacy(legacyCache,t,name);
+                if (name=="genius") rows=cleanGeniusRows(rows);
                 if (rows.isEmpty()) continue;
                 variants[name]=rows;
                 states[name]="cached";
@@ -251,7 +298,6 @@ void Lyrics::fetch(const Track &t, const QString &dir, bool online, bool refresh
     if (!online) { emit result({},"no_lyrics"); return; }
     query=LyricsQuery(t,manual);
     if (query.searches.isEmpty()) { emit result({},"no_lyrics"); return; }
-    duration=t.duration;
     for (const auto &[artist,title] : std::as_const(query.searches)) {
         const auto term=(artist+" "+title).simplified();
         if (!geniusQueries.contains(term)) geniusQueries.append(term);
@@ -294,16 +340,25 @@ QVariantList Lyrics::sources() const {
         const bool synced=it!=variants.cend() && std::any_of(it->cbegin(),it->cend(),[](const QVariant &row){
             return row.toMap().value("time",-1).toLongLong()>=0;
         });
-        rows.append(QVariantMap{{"id",name},{"state",states.value(name)},{"active",active==name},
+        const bool partial=name=="genius" && synced && std::any_of(it->cbegin(),it->cend(),[](const QVariant &row){
+            return row.toMap().value("time",-1).toLongLong()<0;
+        });
+        rows.append(QVariantMap{{"id",name},{"state",states.value(name)},{"active",active==name},{"partial",partial},
                                 {"available",it!=variants.cend()},{"synced",synced}});
     }
     return rows;
 }
 
 void Lyrics::select(const QString &name) {
-    if (active==name || !variants.contains(name)) return;
+    if (!variants.contains(name)) return;
+    if (active==name) {
+        if (name=="genius" && states.value(name).startsWith("sync_")) syncGenius();
+        return;
+    }
+    stopSync();
     active=name;
     emit result(variants.value(name),{});
+    if (name=="genius") syncGenius();
     emit sourcesChanged();
 }
 
@@ -439,7 +494,7 @@ QString Lyrics::geniusText(const QString &html) {
             }
         }
     }
-    return chunks.join('\n');
+    return cleanGeniusText(chunks.join('\n'));
 }
 
 void Lyrics::lookupGenius(int index) {
@@ -478,8 +533,8 @@ void Lyrics::lookupGenius(int index) {
 void Lyrics::readSong(const QString &id) {
     auto plain=[](const QString &text) {
         QVariantList lines;
-        for (const auto &part : text.split('\n')) {
-            if (!part.trimmed().isEmpty()) lines.append(lyricRow(part,-1));
+        for (const auto &line : text.split('\n',Qt::SkipEmptyParts)) {
+            lines.append(lyricRow(line,-1));
             if (lines.size()>=8000) break;
         }
         return lines;
@@ -489,7 +544,7 @@ void Lyrics::readSong(const QString &id) {
         if (!text.isEmpty()) { complete("genius",plain(text),false); return; }
         get(QUrl("https://genius.com/api/songs/"+id),[this,error,plain](QByteArray bytes,bool failed) {
             const auto obj=QJsonDocument::fromJson(bytes).object();
-            complete("genius",plain(obj["response"]["song"]["lyrics"].toString()),error || failed);
+            complete("genius",plain(cleanGeniusText(obj["response"]["song"]["lyrics"].toString())),error || failed);
         });
     });
 }

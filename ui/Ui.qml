@@ -262,6 +262,16 @@ QtObject {
     signal searchRequested()
     signal locateRequested()
     function t(r: string, e: string): string { return root.ru ? r : e }
+    function syncError(state: string): string {
+        switch (state) {
+        case "sync_audio": return t("Ошибка аудио", "Audio error")
+        case "sync_start": return t("Сбой запуска", "Launch failed")
+        case "sync_engine": return t("Сбой Whisper", "Whisper failed")
+        case "sync_timeout": return t("Время вышло", "Timed out")
+        case "sync_json": return t("Ошибка разметки", "Invalid output")
+        default: return t("Мало совпадений", "Too few matches")
+        }
+    }
     function alpha(c: color, value: real): color { return Qt.rgba(c.r, c.g, c.b, value) }
     function windowColor(material: int): color {
         if (material === 3) return alpha(base, 1 - prefs.acrylicTransparency / 100)

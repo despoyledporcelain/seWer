@@ -132,8 +132,13 @@ Rectangle {
                         if (modelData.state === "searching") return Ui.t("Ищу…", "Searching…")
                         if (modelData.state === "error") return Ui.t("Ошибка", "Error")
                         if (modelData.state === "miss") return Ui.t("Не найден", "No match")
+                        if (modelData.state === "aligning") return Ui.t("Синхронизация…", "Syncing…")
+                        if (modelData.state === "waiting") return Ui.t("Жду аудио", "Waiting for audio")
+                        if (modelData.state.startsWith("sync_")) return Ui.syncError(modelData.state) + " ↻"
+                        if (modelData.partial) return Ui.t("Частично", "Partial sync")
+                        if (modelData.synced) return Ui.t("По времени", "Synced")
                         if (modelData.state === "cached" && modelData.active) return Ui.t("Из кэша", "Cached")
-                        return modelData.synced ? Ui.t("По времени", "Synced") : Ui.t("Текст", "Plain")
+                        return Ui.t("Текст", "Plain")
                     }
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1

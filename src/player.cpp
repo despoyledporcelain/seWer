@@ -439,8 +439,11 @@ void Player::requestLyrics(bool enabled,bool refresh) {
     const auto query=lyricsQuery();
     track.artist=query.value("artist").toString();
     track.title=query.value("title").toString();
+    const auto sources=state.prefs["lyricsSources"].toStringList();
+    const auto stream=!track.local() && audio.loaded() && sources.contains("genius")
+        ? audio.currentSource() : QUrl{};
     lyrics.fetch(track,state.base+"/lyrics",state.prefs["lyricsOnline"].toBool(),refresh,
-                 state.legacy,query.value("manual").toBool(),state.prefs["lyricsSources"].toStringList());
+                 state.legacy,query.value("manual").toBool(),sources,stream);
 }
 QVariantMap Player::lyricWord() const {
     if (currentWord<0) return {{"waiting",!wordTimes.isEmpty()}};

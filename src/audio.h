@@ -77,6 +77,10 @@ public:
     void setEffects(const Effects &next);
     bool playing() const { return snapshot().running; }
     bool loaded() const { return snapshot().loaded; }
+    QUrl currentSource() const {
+        std::lock_guard lock(stateMutex);
+        return playingSource;
+    }
     qint64 position() const { return snapshot().position; }
     qint64 presentationPosition() const { return snapshot().presented; }
     qint64 duration() const { return snapshot().duration; }
@@ -105,6 +109,7 @@ private:
     }
     mutable std::mutex stateMutex;
     State state;
+    QUrl playingSource;
     std::atomic<quint64> generation{0},stageSerial{0};
     std::atomic_bool lyricsActive{false}, tickPending{false}, presentationPending{false};
     QThread outputThread;

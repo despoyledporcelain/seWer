@@ -228,7 +228,11 @@ Item {
             model: Player.lyricSources
             delegate: Action {
                 required property var modelData
-                text: modelData.id === "lrclib" ? "LRCLIB" : "Genius"
+                text: modelData.id === "lrclib" ? "LRCLIB" :
+                      modelData.state === "aligning" ? Ui.t("Genius · синхронизация…", "Genius · syncing…") :
+                      modelData.state.startsWith("sync_") ? "Genius · " + Ui.syncError(modelData.state) + " ↻" :
+                      modelData.partial ? Ui.t("Genius · частично", "Genius · partial") :
+                      modelData.synced ? "Genius ✓" : "Genius"
                 selected: modelData.active
                 enabled: modelData.available
                 flatStyle: true

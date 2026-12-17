@@ -448,6 +448,7 @@ struct Audio::Output : QObject {
                    mixer.duration(),mixer.orbitPhase(),mixer.levels()};
         std::lock_guard lock(owner.stateMutex);
         owner.state=next;
+        owner.playingSource=current;
     }
     void post(std::function<void(Audio &)> event) {
         QMetaObject::invokeMethod(&owner,[target=&owner,id=owner.generation.load(),event=std::move(event)] {

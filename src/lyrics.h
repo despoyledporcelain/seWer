@@ -4,11 +4,14 @@
 #include <QPointer>
 #include <QDeadlineTimer>
 #include <functional>
+#include <atomic>
+#include <memory>
 
 class Lyrics : public QObject {
     Q_OBJECT
 public:
     using QObject::QObject;
+    ~Lyrics() override;
     static QVariantList parse(const QString &text);
     static QList<QPair<qint64,int>> words(const QVariantMap &line,qint64 end,qint64 *finishAt=nullptr);
     static int lineAt(const QVariantList &lines, qint64 ms);
@@ -17,7 +20,9 @@ public:
     static QString geniusText(const QString &html);
     static QStringList cleanSources(const QStringList &sources);
     void fetch(const Track &track, const QString &cacheDir, bool online, bool refresh=false,
-               const QString &legacyDir={},bool manual=false,QStringList sources={"lrclib"});
+               const QString &legacyDir={},bool manual=false,QStringList sources={"lrclib"},
+               const QUrl &stream={});
+    void resumeGenius(const QUrl &stream);
     void cancel();
     void select(const QString &source);
     QVariantList sources() const;
@@ -25,6 +30,12 @@ signals:
     void sourcesChanged();
     void result(QVariantList lines, QString status);
 private:
+    void syncGenius();
+    void stopSync();
+    std::shared_ptr<std::atomic_bool> syncCancel;
+    QUrl syncSource;
+    QString recordingKey;
+    bool refreshSync=false;
     void publish();
     void lookupLrc(int index);
     void lookupGenius(int index);
