@@ -1,6 +1,8 @@
 #include "player.h"
 #include "soundcloudlogin.h"
 #include <QCoreApplication>
+#include <QBuffer>
+#include <QImageReader>
 #include <QDesktopServices>
 #include <QDir>
 #include <QJsonObject>
@@ -14,6 +16,8 @@
 
 Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevice *pcmOut)
     : QObject(parent),state(dir,legacy),audio(nullptr,pcmOut) {
+    Media::setCloudProxyPort(state.prefs.value("scLocalProxy").toBool()
+        ? state.prefs.value("scLocalProxyPort").toUInt() : 0);
     if (state.prefs.value("scLocalProxy").toBool()) {
         const QNetworkProxy proxy(QNetworkProxy::HttpProxy,"127.0.0.1",state.prefs.value("scLocalProxyPort").toUInt());
         cloud.setProxy(proxy);
@@ -25,6 +29,11 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         cache->setMaximumCacheSize(128*1024*1024);
         artwork.setCache(cache);
     }
+    diskWrites.setMaxThreadCount(1);
+    diskWrites.setThreadPriority(QThread::LowPriority);
+    diskWrites.setExpiryTimeout(5000);
+    artPool.setMaxThreadCount(2);
+    artPool.setExpiryTimeout(5000);
     scanner.setMaxThreadCount(1);
     scanner.setThreadPriority(QThread::LowestPriority);
     for (const auto &row : Profile::read(state.base+"/recent-searches.json").toVariant().toList()) {
@@ -51,8 +60,20 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
     checkpoint.setInterval(30000);
     searchDelay.setSingleShot(true);
     searchDelay.setInterval(150);
-    connect(&saveTimer,&QTimer::timeout,this,&Player::save);
-    connect(&checkpoint,&QTimer::timeout,this,[this]{if (audio.playing()) save();});
+    playbackDeadline.setSingleShot(true);
+    playbackDeadline.setInterval(18000);
+    connect(&playbackDeadline,&QTimer::timeout,this,[this] {
+        if (!loading) return;
+        if (auto retry=std::exchange(playbackRetry,{})) {
+            retry();
+            return;
+        }
+        failedKey=pendingKey;
+        cancelChange();
+        emit notice("stream_timeout");
+    });
+    connect(&saveTimer,&QTimer::timeout,this,[this]{saveInBackground();});
+    connect(&checkpoint,&QTimer::timeout,this,[this]{if (audio.playing()) saveInBackground();});
     connect(&searchDelay,&QTimer::timeout,this,&Player::refresh);
     connect(&discord,&Discord::changed,this,&Player::discordChanged);
     connect(&audio,&Audio::stateChanged,this,[this] {
@@ -62,6 +83,9 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         scheduleSave();
     });
     connect(&audio,&Audio::tick,this,&Player::sync);
+    connect(&audio,&Audio::presentationAdvanced,this,[this] {
+        if (!inBackground && wantsLyrics && !stamps.isEmpty()) updateLine();
+    });
     connect(&audio,&Audio::bassHit,this,&Player::bassHit);
     connect(this,&Player::trackChanged,this,&Player::lyricQueryChanged);
     connect(this,&Player::trackChanged,this,&Player::updateWaveform);
@@ -86,7 +110,16 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         accept(t,true);
         emit playbackChanged();
     });
-    connect(&audio,&Audio::failed,this,[this](const QString &e) {
+    connect(&audio,&Audio::failed,this,[this](const QString &e,qint64 at) {
+        state.position=at;
+        if (e!="audio_device" && online() && state.current.valid() && !state.current.local() &&
+            !loading && !party.guest() &&
+            (!lastRecovery.isValid() || lastRecovery.hasExpired(30000))) {
+            lastRecovery.start();
+            cloud.invalidateStream(state.current.id);
+            change(state.current,at,false,false,{},{},true);
+            return;
+        }
         emit playbackChanged();
         emit notice(e=="audio_device" ? e : QString("decode"));
     });
@@ -100,6 +133,7 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
             if (at>=0) stamps.append({at,i});
         }
         std::sort(stamps.begin(),stamps.end());
+        audio.setLyricsActive(wantsLyrics && !stamps.isEmpty());
         emit lyricsChanged();
         updateLine(true);
     });
@@ -141,6 +175,8 @@ Player::~Player() {
     if (cancellation) cancellation->store(true);
     scanner.clear();
     if (started) save();
+    else while (writing) finishWrite();
+    diskWrites.waitForDone();
     discord.clear();
     party.leave();
     audio.stop();
@@ -179,11 +215,66 @@ QVariantList Player::releases() const {
     return list;
 }
 void Player::scheduleSave() { if (started) saveTimer.start(); }
-void Player::save() {
-    state.queue=upcoming.tracks();
+bool Player::largeProfile() const {
+    qsizetype count=state.history.size()+upcoming.count()+state.cycle.size()+
+        state.past.size()+state.parked.size()+state.files.size();
+    for (const auto &list : state.lists) {
+        count+=list.size();
+        if (count>=512) return true;
+    }
+    return count>=512;
+}
+
+Profile Player::profileSnapshot() {
     state.position=position();
-    if (!state.save()) emit notice("profile");
-    state.queue.clear();
+    // Qt containers share storage until edited. Never touch the live queue
+    // or the player's mutable profile from the disk worker.
+    auto snapshot=state;
+    snapshot.queue=upcoming.tracks();
+    return snapshot;
+}
+
+void Player::saveInBackground(std::function<void(bool)> done) {
+    saveTimer.stop();
+    if (writing) {
+        writeAgain=true;
+        // The playlist editor admits just one commit while busy. Automatic
+        // checkpoints can join it but must not replace its completion.
+        if (done) nextWriteDone=std::move(done);
+        return;
+    }
+    writeDone=std::move(done);
+    writing=new QFutureWatcher<bool>(this);
+    connect(writing,&QFutureWatcher<bool>::finished,this,&Player::finishWrite);
+    writing->setFuture(QtConcurrent::run(&diskWrites,[copy=profileSnapshot()] {
+        return copy.save();
+    }));
+}
+
+void Player::finishWrite() {
+    auto *job=std::exchange(writing,nullptr);
+    if (!job) return;
+    disconnect(job,nullptr,this,nullptr);
+    const bool ok=job->result();
+    job->deleteLater();
+    auto done=std::exchange(writeDone,{});
+    const bool again=std::exchange(writeAgain,false);
+    auto next=std::exchange(nextWriteDone,{});
+    if (done) done(ok);
+    else if (!ok) emit notice("profile");
+    if (again) saveInBackground(std::move(next));
+}
+
+bool Player::persistNow() {
+    saveTimer.stop();
+    // Manual saves and shutdown are barriers. An older atomic rename may
+    // never overwrite the new snapshot after this function returns.
+    while (writing) finishWrite();
+    return profileSnapshot().save();
+}
+
+void Player::save() {
+    if (!persistNow()) emit notice("profile");
 }
 
 void Player::effects() {
@@ -202,6 +293,8 @@ void Player::setOption(const QString &name,const QVariant &value) {
         v=v.toInt();
     }
     else if (name=="hyperglassFrost" || name=="hyperglassTint") v=qBound(0,v.toInt(),100);
+    else if (name=="acrylicTransparency" || name=="coverTransparency") v=qBound(0,v.toInt(),60);
+    else if (name=="coverTint") v=qBound(0.,v.toDouble(),1.);
     else if (name=="volume") v=qBound(0.,v.toDouble(),1.);
     else if (name=="speed") v=qBound(.75,v.toDouble(),1.25);
     else if (name=="pitch") v=qBound(-12,v.toInt(),12);
@@ -225,13 +318,26 @@ void Player::setOption(const QString &name,const QVariant &value) {
     else if (name=="language") v=v.toString()=="EN" ? "EN" : "RU";
     if (m.value(name)==v) return;
     m.insert(name,v);
+    if (name=="windowEffect" || name=="accentMode" || name=="ambientGlow" ||
+        name=="acrylicTransparency" || name=="hyperglassFrost" || name=="hyperglassTint" ||
+        name=="coverEffect" || name=="coverTransparency" || name.startsWith("coverTint")) {
+        auto theme=m.value("theme").toMap();
+        theme["preset"]="";
+        m["theme"]=theme;
+    }
     if (name=="scLocalProxy" || name=="scLocalProxyPort") {
+        // finishHapp takes its callback before applying a detected port. Any
+        // callback still pending here belongs to the previous user settings.
+        manualHapp=false;
+        playbackRetry={};
+        if (afterHapp) cancelChange();
         const auto proxy=m.value("scLocalProxy").toBool()
             ? QNetworkProxy(QNetworkProxy::HttpProxy,"127.0.0.1",m.value("scLocalProxyPort").toUInt())
             : QNetworkProxy();
         cloud.setProxy(proxy);
         artwork.setProxy(proxy);
-        if (loginWindow) finishSoundCloudLogin();
+        if (loginWindow && !deletingSoundCloud) finishSoundCloudLogin();
+        Media::setCloudProxyPort(m.value("scLocalProxy").toBool() ? proxy.port() : 0);
     }
     if (name=="shuffle") {
         auto tracks=upcoming.tracks().mid(state.manualCount);
@@ -251,7 +357,9 @@ void Player::setOption(const QString &name,const QVariant &value) {
     if (name=="lyricOffset") updateLine();
     if ((name=="lyricsOnline" || name=="lyricsSources") && wantsLyrics) requestLyrics(true,true);
     if (name=="progressBarStyle") updateWaveform();
-    effects();
+    if (name=="volume" || name=="muted" || name=="speed" || name=="pitch" ||
+        name=="shiftPitch" || name=="spatial" || name=="eqOn" || name=="eqGains" ||
+        name.startsWith("crossfade")) effects();
     emit optionsChanged();
     if (name.startsWith("discord") || name=="speed") updateDiscord();
     scheduleSave();
@@ -275,6 +383,12 @@ void Player::setBand(int band,double gain) {
     state.prefs["eqGains"]=gains;
     state.prefs["eqOn"]=true;
     effects(); emit optionsChanged(); scheduleSave();
+}
+QVariantMap Player::eqPresets() const {
+    QVariantMap result;
+    for (const auto name : {"flat","bass","vocal","treble","punch","air","rock","electro"})
+        result.insert(QString::fromLatin1(name),Effects::preset(name));
+    return result;
 }
 void Player::preset(const QString &name) {
     auto gains=Effects::preset(name);
@@ -318,7 +432,9 @@ void Player::setLyricsQuery(const QString &artist,const QString &title) {
 
 void Player::requestLyrics(bool enabled,bool refresh) {
     wantsLyrics=enabled;
-    if (!enabled) { lyrics.cancel(); return; }
+    audio.setLyricsActive(false);
+    lyricsDeferred=enabled && inBackground && !refresh;
+    if (!enabled || lyricsDeferred) { lyrics.cancel(); return; }
     auto track=state.current;
     const auto query=lyricsQuery();
     track.artist=query.value("artist").toString();
@@ -326,43 +442,128 @@ void Player::requestLyrics(bool enabled,bool refresh) {
     lyrics.fetch(track,state.base+"/lyrics",state.prefs["lyricsOnline"].toBool(),refresh,
                  state.legacy,query.value("manual").toBool(),state.prefs["lyricsSources"].toStringList());
 }
+QVariantMap Player::lyricWord() const {
+    if (currentWord<0) return {{"waiting",!wordTimes.isEmpty()}};
+    const auto &cue=wordTimes.at(currentWord);
+    const auto finish=currentWord+1<wordTimes.size() ? wordTimes.at(currentWord+1).first : lastWordFinish;
+    return {{"from",currentWord ? wordTimes.at(currentWord-1).second : 0},
+            {"to",cue.second},{"start",cue.first},{"finish",finish}};
+}
+
 void Player::updateLine(bool newText) {
-    const auto at=position()+state.prefs.value("lyricOffset").toInt();
+    const auto at=lyricPosition()+state.prefs.value("lyricOffset").toInt();
     auto it=std::upper_bound(stamps.cbegin(),stamps.cend(),QPair<qint64,int>{at,INT_MAX});
     auto index=it==stamps.cbegin() ? -1 : (it-1)->second;
-    if (newText || line!=index) {
+    const bool changedLine=newText || line!=index;
+    if (changedLine) {
         line=index;
-        wordTimes=Lyrics::words(text.value(line).toMap(),it!=stamps.cend() ? it->first : duration());
-        emit lineChanged();
+        wordTimes=Lyrics::words(text.value(line).toMap(),it!=stamps.cend() ? it->first : duration(),&lastWordFinish);
     }
     const auto word=std::upper_bound(wordTimes.cbegin(),wordTimes.cend(),QPair<qint64,int>{at,INT_MAX});
-    const int end=word==wordTimes.cbegin() ? 0 : (word-1)->second;
-    if (litCharacters!=end) { litCharacters=end; emit wordChanged(); }
+    const int nextWord=int(word-wordTimes.cbegin())-1;
+    const bool changedWord=changedLine || currentWord!=nextWord;
+    currentWord=nextWord;
+    litCharacters=currentWord<0 ? 0 : wordTimes.at(currentWord).second;
+    if (changedLine) emit lineChanged();
+    if (changedWord) emit wordChanged();
+}
+
+void Player::setBackground(bool hidden) {
+    if (inBackground==hidden) return;
+    inBackground=hidden;
+    audio.setBackground(hidden);
+    if (!hidden) {
+        if (lyricsDeferred) requestLyrics(true);
+        else if (wantsLyrics) updateLine();
+        if (!accent.isValid()) updateArt();
+        updateWaveform();
+        emit progress();
+    }
+    emit backgroundChanged();
+}
+
+void Player::trimVisuals() {
+    if (!inBackground) return;
+    ++artGeneration;
+    coverRequests.clear();
+    for (auto *job : std::as_const(artJobs)) {
+        disconnect(job,nullptr,this,nullptr);
+        job->deleteLater();
+    }
+    artJobs.clear();
+    artPool.clear();
+    covers.clear();
+    waveforms.clear();
+    emit releaseCovers();
 }
 
 void Player::updateArt() {
-    accent=QColor();
+    const QUrl url(state.current.art);
+    const auto *known=coverColors.object(url);
+    accent=known ? *known : QColor();
     emit colorChanged();
-    const auto url=QUrl(state.current.art);
-    if (url.isEmpty()) return;
-    auto extract=[this,key=currentKey()](QByteArray data,QString path) {
-        auto *w=new QFutureWatcher<QColor>(this);
-        connect(w,&QFutureWatcher<QColor>::finished,this,[this,key,w] {
-            w->deleteLater();
-            if (key!=currentKey() || w->isCanceled()) return;
-            accent=w->result();
-            emit colorChanged();
+    if (known || inBackground || url.isEmpty()) return;
+    requestCover(url,900,this,[this,url](const QImage &,QColor color) {
+        if (url!=QUrl(state.current.art)) return;
+        accent=color;
+        emit colorChanged();
+    });
+}
+
+void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallback callback) {
+    if (url.isEmpty() || inBackground) return;
+    const auto key=QString::number(pixels)+":"+url.toString(QUrl::FullyEncoded);
+    if (auto *cached=covers.object(key)) {
+        const auto copy=*cached;
+        callback(copy.image,copy.accent);
+        return;
+    }
+    auto &subscribers=coverRequests[key];
+    subscribers.append({owner,std::move(callback)});
+    if (subscribers.size()>1) return;
+    auto decode=[this,url,key,pixels,generation=artGeneration](QByteArray data,QString path) {
+        if (generation!=artGeneration) return;
+        if (path.isEmpty() && data.isEmpty()) { coverRequests.remove(key); return; }
+        auto *watch=new QFutureWatcher<CoverImage>(this);
+        artJobs.insert(watch);
+        connect(watch,&QFutureWatcher<CoverImage>::finished,this,[this,watch,key,url,generation] {
+            artJobs.remove(watch);
+            watch->deleteLater();
+            if (generation!=artGeneration) return;
+            const auto callbacks=coverRequests.take(key);
+            if (watch->isCanceled()) return;
+            const auto result=watch->result();
+            if (result.image.isNull()) return;
+            covers.insert(key,new CoverImage(result),int(result.image.sizeInBytes()/1024)+1);
+            if (result.accent.isValid()) coverColors.insert(url,new QColor(result.accent));
+            for (const auto &[owner,callback] : callbacks)
+                if (owner) callback(result.image,result.accent);
         });
-        w->setFuture(QtConcurrent::run([data=std::move(data),path=std::move(path)] {
-            return Media::accent(path.isEmpty() ? QImage::fromData(data) : QImage(path));
+        const auto *cached=coverColors.object(url);
+        const QColor known=cached ? *cached : QColor();
+        watch->setFuture(QtConcurrent::run(&artPool,[data=std::move(data),path=std::move(path),pixels,known] {
+            QBuffer buffer;
+            QImageReader reader;
+            if (path.isEmpty()) {
+                buffer.setData(data);
+                buffer.open(QIODevice::ReadOnly);
+                reader.setDevice(&buffer);
+            } else reader.setFileName(path);
+            reader.setAutoTransform(true);
+            const auto size=reader.size();
+            if (pixels>0 && size.width()>pixels && size.height()>pixels)
+                reader.setScaledSize(size.scaled(pixels,pixels,Qt::KeepAspectRatioByExpanding));
+            auto image=reader.read();
+            return CoverImage{image,known.isValid() ? known : Media::accent(image)};
         }));
     };
-    if (url.isLocalFile()) { extract({},url.toLocalFile()); return; }
-    loadArtwork(url,this,[extract](QByteArray data){ extract(std::move(data),{}); });
+    if (url.isLocalFile()) decode({},url.toLocalFile());
+    else if (url.scheme()=="qrc") decode({},":"+url.path());
+    else loadArtwork(url,this,[decode](QByteArray data) { decode(std::move(data),{}); });
 }
 
 void Player::loadArtwork(const QUrl &url,QObject *owner,ArtworkCallback callback) {
-    if (cloudAsset(url.toString()).isEmpty()) return;
+    if (cloudAsset(url.toString()).isEmpty()) { callback({}); return; }
     auto &waiting=artRequests[url];
     waiting.append({owner,std::move(callback)});
     if (waiting.size()>1) return;
@@ -374,8 +575,8 @@ void Player::loadArtwork(const QUrl &url,QObject *owner,ArtworkCallback callback
     connect(r,&QNetworkReply::finished,this,[this,url,r] {
         r->deleteLater();
         const auto waiting=artRequests.take(url);
-        if (r->error()!=QNetworkReply::NoError || r->bytesAvailable()>8*1024*1024) return;
-        const auto data=r->readAll();
+        const auto data=r->error()==QNetworkReply::NoError && r->bytesAvailable()<=8*1024*1024
+            ? r->readAll() : QByteArray{};
         for (const auto &[owner,callback] : waiting) if (owner) callback(data);
     });
 }

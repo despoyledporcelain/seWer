@@ -83,7 +83,7 @@ QVariantList Waveform::decode(const QByteArray &bytes,bool png) {
 
 void Player::updateWaveform() {
     const auto &track=state.current;
-    const auto key=state.prefs.value("progressBarStyle")=="waveform" && online() &&
+    const auto key=!inBackground && state.prefs.value("progressBarStyle")=="waveform" && online() &&
         track.valid() && !track.local() ? track.key() : QString();
     if (key==peakKey) return;
     const auto generation=++peakSerial;

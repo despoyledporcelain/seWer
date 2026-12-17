@@ -12,11 +12,13 @@
 #include <QCache>
 #include <QNetworkAccessManager>
 #include <QSet>
+#include <mutex>
 
 class SoundCloudLogin;
 
 class Player : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool background READ background NOTIFY backgroundChanged)
     Q_PROPERTY(TrackModel *library READ library CONSTANT)
     Q_PROPERTY(TrackModel *queue READ queue CONSTANT)
     Q_PROPERTY(int manualCount READ manualCount NOTIFY queueChanged)
@@ -30,8 +32,11 @@ class Player : public QObject {
     Q_PROPERTY(QVariantMap collection READ collection NOTIFY libraryChanged)
     Q_PROPERTY(QString downloadFolder READ downloadFolder NOTIFY optionsChanged)
     Q_PROPERTY(qint64 position READ position NOTIFY progress)
+    Q_PROPERTY(qint64 lyricPosition READ lyricPosition NOTIFY progress)
     Q_PROPERTY(qint64 duration READ duration NOTIFY progress)
     Q_PROPERTY(QVariantList levels READ levels NOTIFY progress)
+    Q_PROPERTY(double orbitPhase READ orbitPhase NOTIFY progress)
+    Q_PROPERTY(QVariantMap eqPresets READ eqPresets CONSTANT)
     Q_PROPERTY(QVariantList waveform READ waveform NOTIFY waveformChanged)
     Q_PROPERTY(bool waveformLoading READ waveformLoading NOTIFY waveformChanged)
     Q_PROPERTY(QString customFont READ customFont NOTIFY customFontChanged)
@@ -70,12 +75,19 @@ class Player : public QObject {
     Q_PROPERTY(QString lyricsState READ lyricsState NOTIFY lyricsChanged)
     Q_PROPERTY(int currentLine READ currentLine NOTIFY lineChanged)
     Q_PROPERTY(int wordEnd READ wordEnd NOTIFY wordChanged)
+    Q_PROPERTY(QVariantMap lyricWord READ lyricWord NOTIFY wordChanged)
     Q_PROPERTY(bool discordConnected READ discordConnected NOTIFY discordChanged)
     Q_PROPERTY(QVariantList releases READ releases CONSTANT)
     Q_PROPERTY(QString version READ version CONSTANT)
 public:
     explicit Player(const QString &dir,const QString &legacy,QObject *parent=nullptr,QIODevice *pcmOut=nullptr);
     ~Player() override;
+    bool background() const { return inBackground; }
+    QUrl currentArtwork() const { return QUrl(state.current.art); }
+    void setBackground(bool hidden);
+    void trimVisuals();
+    using CoverCallback=std::function<void(const QImage &,QColor)>;
+    void requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallback callback);
     using ArtworkCallback=std::function<void(QByteArray)>;
     void loadArtwork(const QUrl &url,QObject *owner,ArtworkCallback callback);
     TrackModel *library() { return &visible; }
@@ -91,8 +103,11 @@ public:
     QVariantMap collection() const;
     QString downloadFolder() const;
     qint64 position() const { return audio.loaded() ? audio.position() : state.position; }
+    qint64 lyricPosition() const { return audio.loaded() ? audio.presentationPosition() : state.position; }
     qint64 duration() const { return audio.duration()>0 ? audio.duration() : state.current.duration; }
     QVariantList levels() const { return audio.levels(); }
+    double orbitPhase() const { return audio.orbitPhase(); }
+    QVariantMap eqPresets() const;
     QVariantList waveform() const { return peaks; }
     bool waveformLoading() const { return loadingPeaks; }
     QString customFont() const { return fontFamily; }
@@ -137,6 +152,7 @@ public:
     QString lyricsState() const { return lyricState; }
     int currentLine() const { return line; }
     int wordEnd() const { return litCharacters; }
+    QVariantMap lyricWord() const;
     bool liked() const;
     bool discordConnected() const { return discord.connected(); }
     QVariantList releases() const;
@@ -204,9 +220,12 @@ public:
     Q_INVOKABLE void joinRoom(const QString &name,const QString &code);
     Q_INVOKABLE void suggest(int index);
     Q_INVOKABLE void reveal(int index);
+    Q_INVOKABLE void copyLink(int index);
     Q_INVOKABLE int locate() const;
     Q_INVOKABLE void monitorBass(bool enabled) { audio.monitorBass(enabled); }
 signals:
+    void backgroundChanged();
+    void releaseCovers();
     void bassHit(double strength);
     void pinChanged();
     void stationOpened();
@@ -255,7 +274,15 @@ private:
     void refreshPeakUrl(int generation);
     void finishPeaks(QVariantList result = {});
     void reindex(QString request={});
-    void applyFilter();
+    bool largeProfile() const;
+    Profile profileSnapshot();
+    void saveInBackground(std::function<void(bool)> done={});
+    void finishWrite();
+    bool persistNow();
+    void applyFilter(bool interactive=false);
+    PlaybackOrigin visibleOrigin;
+    bool filterRunning=false,filterQueued=false;
+    int filterRevision=0;
     void refreshView(bool play);
     PlaybackOrigin currentOrigin() const;
     void appendPlayingPage(const Tracks &page);
@@ -264,7 +291,7 @@ private:
     void scheduleSave();
     void effects();
     void change(Track t,qint64 at=0,bool paused=false,bool remember=true,
-                std::function<void()> commit={},std::function<void()> failed={});
+                std::function<void()> commit={},std::function<void()> failed={},bool resuming=false);
     void cancelChange();
     void playFrom(const Tracks &tracks,int index,PlaybackOrigin origin={});
     void adoptSource(const Tracks &tracks,int index,const PlaybackOrigin &origin);
@@ -274,8 +301,12 @@ private:
     void previewLoop();
     void accept(const Track &track,bool remember);
     void resetPrime();
+    void reconnectCloudProxy();
+    void detectHapp(std::function<void(bool)> done={});
+    void finishHapp(const QString &status,quint16 port=0);
     void advance(bool automatic);
     void prime();
+    void resolvePrime(const Track &track,int id,int retries);
     void sync();
     void updateLine(bool newText=false);
     void updateArt();
@@ -292,6 +323,8 @@ private:
     PlaylistEditor playlistEditor{this};
     const QString favorites=QStringLiteral("@favorites");
     QString listStatus,proxyStatus;
+    std::function<void(bool)> afterHapp;
+    bool manualHapp=false;
     PlaybackOrigin pendingOrigin;
     TrackModel visible,upcoming;
     Audio audio;
@@ -302,6 +335,14 @@ private:
     Lyrics lyrics;
     Party party;
     Discord discord;
+    bool inBackground=false,lyricsDeferred=false;
+    int artGeneration=0;
+    struct CoverImage { QImage image; QColor accent; };
+    QThreadPool artPool;
+    QSet<QFutureWatcher<CoverImage> *> artJobs;
+    QCache<QString,CoverImage> covers{32*1024};
+    QCache<QUrl,QColor> coverColors{512};
+    QHash<QString,QList<std::pair<QPointer<QObject>,CoverCallback>>> coverRequests;
     QNetworkAccessManager artwork;
     QHash<QUrl,QList<std::pair<QPointer<QObject>,ArtworkCallback>>> artRequests;
     QCache<QString,QVariantList> waveforms{24};
@@ -310,8 +351,15 @@ private:
     bool loadingPeaks=false;
     QString peakKey,fontFamily;
     int peakSerial=0,fontId=-1;
-    QThreadPool scanner;
-    QTimer saveTimer,checkpoint,searchDelay;
+    QThreadPool scanner, diskWrites;
+    QFutureWatcher<bool> *writing=nullptr;
+    bool writeAgain=false;
+    std::function<void(bool)> writeDone,nextWriteDone;
+    std::mutex likesCommit;
+    Media::Cancel cancelLikesWrite;
+    QTimer saveTimer,checkpoint,searchDelay,playbackDeadline;
+    std::function<void()> playbackRetry;
+    int streamAttempt=0;
     Media::Cancel cancellation;
     Tracks local,likes,results,loopPreview;
     Track stationSeed;
@@ -346,8 +394,10 @@ private:
          wantsLyrics=false,logged=false,started=false,wasInRoom=false;
     double listened=0;
     qint64 previousPosition=0;
-    QElapsedTimer listenClock;
+    QElapsedTimer listenClock,lastRecovery;
     QVector<QPair<qint64,int>> stamps;
     QList<QPair<qint64,int>> wordTimes;
+    qint64 lastWordFinish=0;
+    int currentWord=-1;
     int litCharacters=0;
 };

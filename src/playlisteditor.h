@@ -60,6 +60,7 @@ private:
     QTimer delay;
     QString name,key,oldName,term,problem,art,preview;
     QByteArray image;
-    int serial=0,searchSerial=0,mode=0;
+    int serial=0,searchSerial=0,mode=0,filterSerial=0;
+    bool filtering=false,filterQueued=false;
     bool opened=false,online=false,waiting=false,looking=false,loadedOk=false;
 };

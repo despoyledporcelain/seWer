@@ -1,9 +1,12 @@
 #include "player.h"
 #include "searchtext.h"
 #include <QCollator>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -80,7 +83,7 @@ void Player::reindex(QString request) {
         refreshLocal(state.history);
         for (auto &list : state.lists) refreshLocal(list);
         emit listsChanged();
-        if (view=="local" || view=="history" || view=="favorites" || view=="list") applyFilter();
+        if (view=="local" || view=="history" || view=="favorites" || view=="list") applyFilter(true);
         else emit libraryChanged();
         if (!request.isEmpty()) {
             for (int i=0;i<local.size();++i) if (local.at(i).path.compare(request,Qt::CaseInsensitive)==0) {
@@ -97,7 +100,7 @@ void Player::reindex(QString request) {
                 if (cancel->load() || !indexing || !local.isEmpty()) return;
                 local=std::move(cached);
                 for (auto &t : local) state.applyTitle(t);
-                if (view=="local") applyFilter();
+                if (view=="local") applyFilter(true);
             },Qt::QueuedConnection);
         };
     }
@@ -132,7 +135,12 @@ static bool matchesTerm(const Track &t,const QString &term) {
 }
 
 static Tracks orderedRows(Tracks rows,const QString &term,int sorting) {
-    if (!term.isEmpty()) rows.removeIf([&](const Track &t){return !matchesTerm(t,term);});
+    if (!term.isEmpty()) {
+        Tracks matches;
+        for (const auto &t : std::as_const(rows))
+            if (matchesTerm(t,term)) matches.append(t);
+        rows=std::move(matches);
+    }
     if (sorting>0) {
         QCollator collator;
         collator.setCaseSensitivity(Qt::CaseInsensitive);
@@ -145,7 +153,28 @@ static Tracks orderedRows(Tracks rows,const QString &term,int sorting) {
     return rows;
 }
 
-void Player::applyFilter() {
+namespace {
+struct FilterResult {
+    Tracks rows;
+    QList<qint64> times;
+};
+FilterResult filtered(Tracks rows,QList<qint64> times,const PlaybackOrigin &origin) {
+    if (origin.source!="history")
+        return {orderedRows(std::move(rows),origin.source=="search" ? QString{} : origin.query,origin.order),{}};
+    if (origin.query.isEmpty()) return {std::move(rows),std::move(times)};
+    FilterResult result;
+    for (qsizetype i=0;i<rows.size();++i) {
+        if (!matchesTerm(rows.at(i),origin.query)) continue;
+        result.rows.append(rows.at(i));
+        result.times.append(times.value(i));
+    }
+    return result;
+}
+}
+
+void Player::applyFilter(bool interactive) {
+    ++filterRevision;
+    filterQueued=false;
     Tracks rows;
     if (view=="local") rows=local;
     else if (view=="history") rows=state.history;
@@ -153,18 +182,38 @@ void Player::applyFilter() {
     else if (view=="list") rows=state.lists.value(selected);
     else if (view=="favorites") rows=state.lists.value(favorites);
     else rows=results;
-    const auto term=filter.trimmed();
-    QList<qint64> times;
-    if (view=="history") {
-        rows.clear();
-        for (int i=0;i<state.history.size();++i) {
-            if (!term.isEmpty() && !matchesTerm(state.history.at(i),term)) continue;
-            rows.append(state.history.at(i));
-            times.append(state.times.at(i));
+    auto times=view=="history" ? state.times : QList<qint64>{};
+    const auto origin=currentOrigin();
+    const bool preserve=view=="local" || view=="sc";
+    auto commit=[this,origin,preserve](FilterResult result) {
+        visibleOrigin=origin;
+        visible.replace(std::move(result.rows),std::move(result.times),preserve);
+        emit libraryChanged();
+    };
+    // Source changes and queue mutations need an immediately usable model.
+    // Repeated searches keep the last visible rows clickable with their own
+    // playback origin. At most one job and one newer request can exist.
+    if (interactive && rows.size()>=512 && (sorting || !origin.query.isEmpty()) &&
+        (preserve || view=="list" || view=="favorites" || view=="history")) {
+        if (filterRunning) {
+            filterQueued=true;
+        } else {
+            filterRunning=true;
+            auto *job=new QFutureWatcher<FilterResult>(this);
+            connect(job,&QFutureWatcher<FilterResult>::finished,this,[this,job,commit,revision=filterRevision] {
+                job->deleteLater();
+                filterRunning=false;
+                if (filterQueued) { applyFilter(true); return; }
+                if (revision==filterRevision && !job->isCanceled()) commit(job->result());
+            });
+            job->setFuture(QtConcurrent::run([rows=std::move(rows),times=std::move(times),origin]() mutable {
+                return filtered(std::move(rows),std::move(times),origin);
+            }));
         }
-    } else rows=orderedRows(std::move(rows),view=="search" ? QString{} : term,sorting);
-    visible.replace(std::move(rows),std::move(times),view=="local" || view=="sc");
-    emit libraryChanged();
+        emit libraryChanged();
+        return;
+    }
+    commit(filtered(std::move(rows),std::move(times),origin));
 }
 
 void Player::prepareSearch(Tracks &tracks) const {
@@ -189,9 +238,9 @@ void Player::search(const QString &term) {
         results.clear();
         if (!term.trimmed().isEmpty() && online()) searchDelay.start();
         applyFilter();
-    } else applyFilter();
+    } else applyFilter(true);
 }
-void Player::sortBy(int mode) { sorting=qBound(0,mode,3); applyFilter(); }
+void Player::sortBy(int mode) { sorting=qBound(0,mode,3); applyFilter(true); }
 
 void Player::refresh() { refreshView(false); }
 
@@ -304,9 +353,25 @@ void Player::cacheLikes(bool save) {
     for (const auto &t : state.lists.value(favorites)) likedKeys.insert(t.key());
     if (save && state.writable) {
         const auto path=state.base+"/sc_likes.json";
-        if (!online()) QFile::remove(path);
-        else Profile::write(path,QJsonDocument::fromVariant(QVariantMap{
-            {"account",cloud.accountId()},{"tracks",snapshots(likes)}}));
+        if (cancelLikesWrite) cancelLikesWrite->store(true);
+        if (!online()) {
+            // Sign-out also fences a write that has already started committing.
+            std::lock_guard lock(likesCommit);
+            QFile::remove(path);
+        } else {
+            cancelLikesWrite=std::make_shared<std::atomic_bool>(false);
+            diskWrites.start([path,account=cloud.accountId(),rows=likes,cancel=cancelLikesWrite,gate=&likesCommit] {
+                if (cancel->load()) return;
+                QJsonArray entries;
+                for (const auto &row : rows) {
+                    if (cancel->load()) return;
+                    entries.append(QJsonObject::fromVariantMap(row.snapshot()));
+                }
+                std::lock_guard lock(*gate);
+                if (!cancel->load()) Profile::write(path,QJsonDocument(
+                    QJsonObject{{"account",account},{"tracks",entries}}));
+            });
+        }
     }
     emit likesChanged();
 }
@@ -352,11 +417,20 @@ void Player::loadPlaylists() {
     });
 }
 
+void Player::copyLink(int index) {
+    const auto track=item(index);
+    if (!track.valid() || track.local() || track.permalink.isEmpty()) return;
+    if (auto *clipboard=QGuiApplication::clipboard()) {
+        clipboard->setText(track.permalink);
+        emit notice("link_copied");
+    }
+}
+
 QVariantMap Player::rowInfo(int index) const {
     auto t=item(index);
     if (!t.valid()) return {};
     return {{"key",t.key()},{"id",t.id},{"title",t.title},{"artist",t.artist},{"cover",t.art},
-            {"local",t.local()},{"liked",likedKeys.contains(t.key())}};
+            {"local",t.local()},{"canCopyLink",!t.permalink.isEmpty()},{"liked",likedKeys.contains(t.key())}};
 }
 
 bool Player::pinCurrent() const {
@@ -365,7 +439,9 @@ bool Player::pinCurrent() const {
     if (view!=(track.local() ? "local" : "sc")) return false;
     // A search filter alone must never create a second current row.
     const auto &all=track.local() ? local : likes;
-    return std::none_of(all.cbegin(),all.cend(),[key=track.key()](const Track &t){return t.key()==key;});
+    return std::none_of(all.cbegin(),all.cend(),[&track](const Track &t) {
+        return track.local() ? t.path.compare(track.path,Qt::CaseInsensitive)==0 : t.id==track.id;
+    });
 }
 
 QVariantMap Player::collection() const {

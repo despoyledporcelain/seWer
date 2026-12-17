@@ -16,10 +16,14 @@ Track Player::item(int index) const {
 }
 
 int Player::locate() const {
-    if (currentKey().isEmpty()) return -1;
-    auto key=currentKey();
-    for (int i=0;i<visible.count();++i)
-        if (visible.tracks()[i].key()==key) return i;
+    const auto &track=state.current;
+    if (!track.valid()) return -1;
+    for (int i=0;i<visible.count();++i) {
+        const auto &row=visible.tracks().at(i);
+        if (track.local()!=row.local()) continue;
+        if (track.local() ? row.path.compare(track.path,Qt::CaseInsensitive)==0 : row.id==track.id)
+            return i;
+    }
     return -1;
 }
 
@@ -74,7 +78,7 @@ void Player::adoptSource(const Tracks &tracks,int index,const PlaybackOrigin &or
 }
 
 void Player::playFirst() {
-    if (visible.count()) playFrom(visible.tracks(),0,currentOrigin());
+    if (visible.count()) playFrom(visible.tracks(),0,visibleOrigin);
     else emit notice("no_track");
 }
 
@@ -84,7 +88,7 @@ void Player::playRow(int index) {
     if (party.guest()) { party.suggest(t); return; }
     if (party.active() && t.local()) { emit notice("cloud_only"); return; }
     if (loading && pendingKey==t.key()) return;
-    const auto origin=currentOrigin();
+    const auto origin=visibleOrigin;
     if (t.key()==currentKey() && audio.loaded() && !loading &&
         ((!origin.playlist() && view!="artist" && view!="search") || state.origin==origin)) { toggle(); return; }
     playFrom(visible.tracks(),index,origin);
@@ -218,6 +222,9 @@ void Player::seek(qint64 at) {
 
 void Player::cancelChange() {
     ++serial;
+    playbackDeadline.stop();
+    playbackRetry={};
+    afterHapp={};
     pendingOrigin={};
     audio.cancelStage();
     pendingRow=QPersistentModelIndex();
@@ -226,45 +233,35 @@ void Player::cancelChange() {
 }
 
 void Player::change(Track t,qint64 at,bool paused,bool remember,
-                    std::function<void()> commit,std::function<void()> failed) {
+                    std::function<void()> commit,std::function<void()> failed,bool resuming) {
     if (!t.valid()) return;
     cancelChange();
     const auto request=++serial;
-    const bool match=primed==t.key() && !party.active();
+    const bool match=!resuming && primed==t.key() && !party.active();
     failedKey.clear();
     pendingKey=t.key();
     loading=true;
     emit playbackChanged();
-    if (!t.local()) {
-        QTimer::singleShot(18000,this,[this,request,failed] {
-            if (request!=serial || !loading) return;
-            ++serial;
-            failedKey=pendingKey;
-            audio.cancelStage();
-            loading=false;
-            pendingKey.clear();
-            if (failed) failed();
-            pendingRow=QPersistentModelIndex();
-            emit playbackChanged();
-            emit notice("stream_timeout");
-        });
-    }
+    if (!t.local()) playbackDeadline.start();
     QElapsedTimer startup;
     if (qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) startup.start();
-    auto complete=[this,t,request,at,remember,commit,failed,startup](bool ok,const QString &error) {
+    const bool throughProxy=!t.local() && state.prefs.value("scLocalProxy").toBool();
+    auto complete=[this,t,request,at,remember,commit,failed,startup,resuming](bool ok,const QString &error) {
         if (startup.isValid()) qInfo()<<"track ready ms"<<startup.elapsed()<<"success"<<ok;
         if (request!=serial) return;
+        playbackDeadline.stop();
+        playbackRetry={};
         loading=false;
         pendingKey.clear();
         if (ok) {
             if (commit) commit();
-            accept(t,remember);
+            if (!resuming) accept(t,remember);
             previousPosition=at;
             state.position=at;
             if (party.active() && !party.guest()) party.update(t,at,playing());
         } else {
             failedKey=t.key();
-            if (failed) failed();
+            if (failed && (t.local() || error=="unavailable")) failed();
             if (error=="unavailable" && !t.local()) emit notice("stream_unavailable");
             else if (error=="decode" && !t.local() && state.prefs.value("scLocalProxy").toBool())
                 emit notice("stream_proxy_failed");
@@ -278,17 +275,54 @@ void Player::change(Track t,qint64 at,bool paused,bool remember,
         return;
     }
     resetPrime();
-    cloud.resolve(t,[this,t,request,at,paused,complete](QUrl url,QString error) {
+    const auto resolved=[this,t,request,at,paused,complete](QUrl url,QString error) {
         if (request!=serial) return;
         auto finish=[complete,error](bool ok){complete(ok,error);};
         if (!error.isEmpty()) {
             QTimer::singleShot(0,this,[finish]{finish(false);});
         } else if (t.local()) audio.stage(url,at,t.duration,paused,finish);
         else finish(true);
-    },[this,at,length=t.duration,paused,startup](QUrl url,bool hasFallback,std::function<void(bool)> ready) {
+    };
+    const auto probe=[this,at,length=t.duration,paused,startup,throughProxy,resuming]
+        (QUrl url,bool hasFallback,std::function<void(bool)> ready) {
         if (startup.isValid()) qInfo()<<"stream resolved ms"<<startup.elapsed();
-        audio.stage(url,at,length,paused,std::move(ready),hasFallback ? 3600 : 0);
-    },[this,request] { return serial==request && loading; });
+        int timeout=0;
+        if (hasFallback) timeout=3600;
+        else if (throughProxy && !resuming && playbackRetry) timeout=5500;
+        audio.stage(url,at,length,paused,std::move(ready),timeout);
+    };
+    const auto current=[this,request] { return serial==request && loading; };
+    const auto resolve=[this,t,resolved,probe,current] {
+        const auto attempt=++streamAttempt;
+        const auto active=[this,current,attempt] { return attempt==streamAttempt && current(); };
+        cloud.resolve(t,[this,resolved,active](QUrl url,QString error) {
+            if (!active()) return;
+            if (error=="decode" || error=="network") {
+                if (auto retry=std::exchange(playbackRetry,{})) {
+                    retry();
+                    return;
+                }
+            }
+            resolved(std::move(url),std::move(error));
+        },probe,active);
+    };
+    const auto rediscover=[this,current,resolve] {
+        ++streamAttempt;
+        audio.cancelStage();
+        playbackDeadline.start();
+        detectHapp([this,current,resolve](bool found) {
+            if (!current()) return;
+            if (!found) reconnectCloudProxy();
+            playbackDeadline.start();
+            resolve();
+        });
+    };
+    if (resuming && throughProxy) {
+        rediscover();
+        return;
+    }
+    if (throughProxy) playbackRetry=rediscover;
+    resolve();
 }
 
 void Player::accept(const Track &track,bool remember) {
@@ -298,6 +332,7 @@ void Player::accept(const Track &track,bool remember) {
     }
     primed.clear(); loopPreview.clear(); ++primeSerial;
     state.current=track;
+    lastRecovery.invalidate();
     state.position=0;
     previousPosition=0;
     listened=0; logged=false;
@@ -327,10 +362,20 @@ void Player::prime() {
     const auto t=nextTrack();
     if (!t.valid()) return;
     primed=t.key();
-    const auto id=++primeSerial;
-    cloud.resolve(t,[this,t,id](QUrl url,QString error) {
-        if (id!=primeSerial || !error.isEmpty() || !audio.loaded()) return;
-        audio.prime(url,t.duration);
+    resolvePrime(t,++primeSerial,1);
+}
+
+void Player::resolvePrime(const Track &t,int id,int retries) {
+    cloud.resolve(t,[this,t,id,retries](QUrl url,QString error) {
+        if (id!=primeSerial || !audio.loaded()) return;
+        if (error.isEmpty()) audio.prime(url,t.duration);
+        else if (error=="network" && retries>0) {
+            // Hold the key during backoff so audio ticks cannot start more requests.
+            QTimer::singleShot(1500,this,[this,t,id,retries] {
+                if (id==primeSerial && audio.loaded() && !loading && nextTrack().key()==t.key())
+                    resolvePrime(t,id,retries-1);
+            });
+        }
     },{},[this,id] { return id==primeSerial; });
 }
 
@@ -412,7 +457,9 @@ void Player::sync() {
         }
     } else listenClock.invalidate();
     previousPosition=at;
-    if (wantsLyrics) updateLine();
-    emit progress();
+    if (!inBackground) {
+        if (wantsLyrics) updateLine();
+        emit progress();
+    }
     prime();
 }

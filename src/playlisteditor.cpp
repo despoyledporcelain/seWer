@@ -88,6 +88,8 @@ void PlaylistEditor::discard() {
     if (waiting && loadedOk) return;
     ++serial;
     ++searchSerial;
+    ++filterSerial;
+    filterQueued=false;
     delay.stop();
     opened=waiting=looking=loadedOk=online=false;
     oldName.clear(); key.clear(); term.clear(); name.clear(); image.clear();
@@ -107,6 +109,8 @@ void PlaylistEditor::find(const QString &query,int source) {
     if (source==2 && !(online && existing())) return;
     term=query;
     mode=source;
+    ++filterSerial;
+    filterQueued=false;
     problem.clear();
     delay.stop();
     ++searchSerial;
@@ -123,7 +127,7 @@ void PlaylistEditor::refresh() {
     const auto request=++searchSerial;
     if (mode==0 || (mode==1 && term.trimmed().isEmpty())) {
         looking=false;
-        candidates=mode==0 ? (online ? player->likes : player->local+player->likes) : Tracks{};
+        candidates.clear();
         filter();
         return;
     }
@@ -143,13 +147,52 @@ void PlaylistEditor::refresh() {
     else player->cloud.search(term.trimmed(),0,[receive](Tracks tracks,int,QString err){ receive(std::move(tracks),err); });
 }
 void PlaylistEditor::filter() {
-    auto options=unseenTracks(draft.tracks(),candidates);
-    const auto match=term.trimmed();
-    if (mode==0 && !match.isEmpty())
-        options.removeIf([&](const Track &t) {
-            return !t.title.contains(match,Qt::CaseInsensitive) && !t.artist.contains(match,Qt::CaseInsensitive);
-        });
-    pool.replace(std::move(options));
+    const auto revision=++filterSerial;
+    filterQueued=false;
+    if (mode!=0) {
+        pool.replace(unseenTracks(draft.tracks(),candidates));
+        emit changed();
+        return;
+    }
+    const auto local=online ? Tracks{} : player->local;
+    auto collect=[local,likes=player->likes,existing=draft.tracks(),match=term.trimmed()] {
+        QSet<QString> seen;
+        for (const auto &track : existing) seen.insert(track.key());
+        Tracks options;
+        for (const auto *source : {&local,&likes}) {
+            for (const auto &track : *source) {
+                if (!match.isEmpty() && !track.title.contains(match,Qt::CaseInsensitive) &&
+                    !track.artist.contains(match,Qt::CaseInsensitive)) continue;
+                const auto key=track.key();
+                if (seen.contains(key) || !track.valid()) continue;
+                seen.insert(key);
+                options.append(track);
+            }
+        }
+        return options;
+    };
+    if (local.size()+player->likes.size()+draft.count()<512) {
+        looking=false;
+        pool.replace(collect());
+    } else {
+        looking=true;
+        if (pool.count()) pool.replace({});
+        if (filtering) filterQueued=true;
+        else {
+            filtering=true;
+            auto *job=new QFutureWatcher<Tracks>(this);
+            connect(job,&QFutureWatcher<Tracks>::finished,this,[this,job,revision] {
+                job->deleteLater();
+                filtering=false;
+                if (filterQueued) { filter(); return; }
+                if (!opened || filterSerial!=revision) return;
+                looking=false;
+                pool.replace(job->result());
+                emit changed();
+            });
+            job->setFuture(QtConcurrent::run(std::move(collect)));
+        }
+    }
     emit changed();
 }
 void PlaylistEditor::add(int index) {
@@ -185,15 +228,20 @@ void PlaylistEditor::save() {
     emit changed();
     if (!online) {
         auto &state=player->state;
-        const auto backup=state.lists;
+        const auto previous=state.lists.value(key);
         if (!key.isEmpty()) state.lists.remove(key);
         state.lists[name]=draft.tracks();
-        state.queue=player->upcoming.tracks();
-        state.position=player->position();
-        const bool ok=state.save();
-        state.queue.clear();
-        if (!ok) { state.lists=backup; finish("profile"); return; }
-        finish({});
+        auto complete=[this,previous](bool ok) {
+            if (!ok) {
+                player->state.lists.remove(name);
+                if (!key.isEmpty()) player->state.lists[key]=previous;
+                finish("profile");
+                return;
+            }
+            finish({});
+        };
+        if (player->largeProfile()) player->saveInBackground(std::move(complete));
+        else complete(player->persistNow());
         return;
     }
     if (!key.isEmpty() && name==oldName && draft.tracks()==original) { upload(); return; }
@@ -238,7 +286,10 @@ void PlaylistEditor::finish(QString failure,bool deleted) {
     const auto source=online ? QStringLiteral("cloudList") : QStringLiteral("list");
     const bool wasPlaying=player->playingSource()==source && player->playingList()==key;
     player->playlistChanged(source,key,deleted ? QString{} : (online ? key : name),draft.tracks());
-    if (!online && wasPlaying) player->save();
+    if (!online && wasPlaying) {
+        if (player->largeProfile()) player->saveInBackground();
+        else player->save();
+    }
     if (online) player->loadPlaylists();
     else emit player->listsChanged();
     if (player->view==(online ? "cloudList" : "list") && player->selected==key) {

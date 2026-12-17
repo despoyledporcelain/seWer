@@ -62,7 +62,33 @@ QList<quint16> happPorts() {
 }
 }
 
+void Player::reconnectCloudProxy() {
+    resetPrime();
+    cloud.reconnectProxy();
+    artwork.clearConnectionCache();
+    audio.reconnectNetwork();
+}
+
 void Player::findHapp() {
+    manualHapp=true;
+    detectHapp();
+}
+
+void Player::finishHapp(const QString &status,quint16 port) {
+    auto done=std::exchange(afterHapp,{});
+    const bool wanted=std::exchange(manualHapp,false) || bool(done);
+    if (wanted && port) {
+        setOption("scLocalProxyPort",int(port));
+        setOption("scLocalProxy",true);
+        reconnectCloudProxy();
+    }
+    proxyStatus=wanted ? status : QString{};
+    emit proxyStatusChanged();
+    if (done) done(port!=0);
+}
+
+void Player::detectHapp(std::function<void(bool)> done) {
+    if (done) afterHapp=std::move(done);
     if (proxyStatus=="checking") return;
     proxyStatus="checking";
     emit proxyStatusChanged();
@@ -71,8 +97,7 @@ void Player::findHapp() {
         watch->deleteLater();
         const auto ports=watch->result();
         if (ports.isEmpty()) {
-            proxyStatus="missing";
-            emit proxyStatusChanged();
+            finishHapp("missing");
             return;
         }
         auto remaining=std::make_shared<int>(ports.size());
@@ -98,12 +123,8 @@ void Player::findHapp() {
                     if (*remaining<=0) return;
                     if (*successes==3) {
                         *remaining=0;
-                        setOption("scLocalProxyPort",int(port));
-                        setOption("scLocalProxy",true);
-                        proxyStatus="ready";
-                    } else if (--*remaining==0) proxyStatus="failed";
-                    else return;
-                    emit proxyStatusChanged();
+                        finishHapp("ready",port);
+                    } else if (--*remaining==0) finishHapp("failed");
                 });
             }
         }
