@@ -4,7 +4,7 @@ import SeWer
 
 ColumnLayout {
     id: root
-    property int expanded: -1
+    property int expanded: 0
     property bool open: false
     spacing: 14
     SettingGroup {
@@ -13,17 +13,44 @@ ColumnLayout {
         RowLayout {
             Layout.fillWidth: true
             spacing: 16
-            Image {
+            Item {
+                id: logo
+                Layout.preferredWidth: 96
+                Layout.preferredHeight: 96
+                property real phase: 1
+                TapHandler { onTapped: if (!Ui.reduced) burst.restart() }
+                NumberAnimation {
+                    id: burst
+                    target: logo; property: "phase"
+                    from: 0; to: 1; duration: 760
+                }
+                Image {
+                anchors.centerIn: parent
+                width: 84; height: width
+                scale: 1 + .12 * Math.sin(logo.phase * Math.PI * 2) * (1 - logo.phase)
                 source: "qrc:/sewer/assets/icon.png"
                 sourceSize: Qt.size(192,192)
-                Layout.preferredWidth: 86
-                Layout.preferredHeight: 86
                 asynchronous: true
                 visible: status === Image.Ready
                 Accessible.ignored: true
                 rotation: pointer.hovered && !Ui.reduced ? -5 : 0
                 Behavior on rotation { NumberAnimation { duration: Ui.reduced ? 0 : 150 } }
                 HoverHandler { id: pointer }
+                }
+                Repeater {
+                    model: 5
+                    delegate: BrandStar {
+                        required property int index
+                        readonly property real angle: index * 1.257 + logo.phase * .44
+                        readonly property real distance: 23 + 36 * (1 - Math.pow(1 - logo.phase, 3))
+                        x: 24 + Math.cos(angle) * distance
+                        y: 24 + Math.sin(angle) * distance
+                        scale: (.42 + index % 2 * .18) * Math.sin(logo.phase * Math.PI)
+                        rotation: 56 * logo.phase
+                        opacity: 1 - logo.phase
+                        visible: opacity > 0
+                    }
+                }
             }
             ColumnLayout {
                 Layout.fillWidth: true

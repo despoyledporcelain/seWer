@@ -15,17 +15,6 @@ Item {
     readonly property real buttonSize: sizeAt(width)
     readonly property real stacked: stackAt(width)
     implicitHeight: heightAt(width)
-    component Well: Rectangle {
-        required property Item group
-        x: group.x - 4
-        y: group.y - 4
-        width: group.width + 8
-        height: group.height + 8
-        radius: Math.min(height / 2, Ui.radius * 1.3)
-        color: Ui.settingsWell
-    }
-    Well { group: modes }
-    Well { group: sound }
     Rectangle {
         readonly property real goal: modes.x + 19 + 39 * modes.slot
         property real leading: goal
@@ -35,8 +24,8 @@ Item {
         y: modes.y + (modes.height - height) / 2
         width: 34 + stretch
         height: 34 - stretch * 0.13
-        radius: Math.min(17, Ui.radius)
-        color: Ui.alpha(Ui.accent, 0.24)
+        radius: height / 2
+        color: Ui.alpha(Ui.bright, 0.10)
         opacity: pointer.hovered ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
         Behavior on leading { NumberAnimation { duration: Ui.reduced ? 0 : 160; easing.type: Easing.OutCubic } }
@@ -176,10 +165,6 @@ Item {
         property real emphasis: selected ? 1 : 0
         Behavior on emphasis { NumberAnimation { duration: Ui.reduced ? 0 : 340; easing.type: Easing.OutCubic } }
         readonly property real pulse: 4 * emphasis * (1 - emphasis)
-        background: Rectangle {
-            radius: tab.rounding
-            color: Ui.alpha(Ui.accent, tab.visualFocus ? 0.36 : 0.19 * tab.emphasis)
-        }
         contentItem: Item {
             Glyph {
                 width: tab.iconSize; height: width
@@ -187,7 +172,7 @@ Item {
                 ink: tab.paint
                 progress: tab.motion
                 x: (parent.width - width) / 2 + tab.dx * tab.proximity * 0.17
-                y: (parent.height - height) / 2 - 3 * tab.pulse - 3.5 * tab.proximity
+                y: (parent.height - height) / 2 - 2 * tab.emphasis - 3 * tab.pulse - 3.5 * tab.proximity
                 rotation: tab.dx * tab.proximity * 0.24
                 scale: tab.down && !Ui.reduced ? 0.94 : 1 + 0.12 * tab.pulse + 0.18 * tab.proximity
             }
@@ -196,7 +181,22 @@ Item {
     component Mode: Action {
         flatStyle: true
         rounding: Math.min(19, Ui.radius)
-        paint: selected ? Ui.bright : Ui.ink
+        id: mode
+        paint: selected ? Ui.tint(Ui.bright, Ui.ink, .25) : Ui.ink
+        background: Rectangle {
+            radius: height / 2
+            color: Ui.alpha(Ui.bright, mode.visualFocus ? .18 : mode.down ? .1 : 0)
+            Rectangle {
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 2
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: mode.selected ? 14 : 0
+                height: 3; radius: 1.5
+                color: Ui.bright
+                Behavior on width { NumberAnimation { duration: Ui.reduced ? 0 : 240; easing.type: Easing.OutBack } }
+                Rectangle { anchors.centerIn: parent; width: parent.width * 1.3; height: 7; radius: 4; color: Ui.alpha(Ui.bright, .17) }
+            }
+        }
         scale: Ui.reduced ? 1 : down ? 0.94 : hovered ? 1.04 : 1
         Behavior on scale { NumberAnimation { duration: Ui.reduced ? 0 : 160; easing.type: Easing.OutCubic } }
     }

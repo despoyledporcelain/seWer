@@ -231,7 +231,8 @@ QVariantList Player::releases() const {
     QVariantList list;
     auto keys=obj.keys();
     std::sort(keys.begin(),keys.end(),[](auto a,auto b) {
-        return QVersionNumber::fromString(a.mid(1))>QVersionNumber::fromString(b.mid(1));
+        const auto order=QVersionNumber::compare(QVersionNumber::fromString(a.mid(1)),QVersionNumber::fromString(b.mid(1)));
+        return order ? order>0 : a.size()<b.size();
     });
     for (const auto &key : std::as_const(keys)) {
         auto record=obj.value(key).toObject();
