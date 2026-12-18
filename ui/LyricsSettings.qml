@@ -57,23 +57,100 @@ ColumnLayout {
     }
     SettingGroup {
         objectName: "sources"
-        SwitchRow {
-            label: Ui.t("Искать текст в сети", "Look up lyrics online")
-            checked: Ui.prefs.lyricsOnline
-            onToggle: {
-                if (!checked && !Ui.prefs.lyricsSources.length) Player.setOption("lyricsSources", ["lrclib", "genius"])
-                Player.setOption("lyricsOnline", !checked)
-            }
+        LabelText {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: Ui.settingsHint
+            text: !Ui.prefs.lyricsOnline || !Ui.prefs.lyricsSources.length
+                ? Ui.t("Только локальные файлы и сохранённые тексты.", "Local files and cached lyrics only.")
+                : Ui.t("Перетащи нужный источник наверх. Отключи оба, чтобы оставить только сохранённые тексты и файлы рядом с треком.",
+                       "Drag your preferred source to the top. Turn both off to use only cached lyrics and local files.")
         }
-        SettingChoice {
+        Item {
+            id: sources
             objectName: "lyricsSources"
-            visible: Ui.prefs.lyricsOnline
-            label: Ui.t("Порядок источников","Source order")
-            columns: 2
-            readonly property var orders: [["lrclib", "genius"], ["genius", "lrclib"], ["lrclib"], ["genius"]]
-            labels: ["LRCLIB → Genius", "Genius → LRCLIB", "LRCLIB", "Genius"]
-            selected: orders.findIndex(pair => pair.join() === Ui.prefs.lyricsSources.join())
-            onChosen: i => Player.setOption("lyricsSources", orders[i])
+            Layout.fillWidth: true
+            implicitHeight: 112
+            readonly property var keys: ["lrclib", "genius"]
+            readonly property var activeKeys: Ui.prefs.lyricsOnline ? Ui.prefs.lyricsSources : []
+            readonly property int first: Ui.prefs.lyricsSources[0] === "genius" ? 1 : 0
+            property int preview: -1
+            signal chosen(int index)
+            onChosen: index => Player.setOption("lyricsSources", [keys[index], keys[1 - index]])
+            function toggle(i: int) {
+                const key = keys[i]
+                if (activeKeys.includes(key)) {
+                    if (activeKeys.length === 1) Player.setOption("lyricsOnline", false)
+                    else Player.setOption("lyricsSources", [keys[1-i]])
+                } else {
+                    Player.setOption("lyricsSources", activeKeys.concat([key]))
+                    if (!Ui.prefs.lyricsOnline) Player.setOption("lyricsOnline", true)
+                }
+            }
+            Repeater {
+                model: ["LRCLIB", "Genius"]
+                delegate: Rectangle {
+                    id: card
+                    required property int index
+                    required property string modelData
+                    readonly property int slot: index === sources.first ? 0 : 1
+                    property real offset: slot * 60
+                    width: sources.width
+                    height: 52
+                    radius: Math.min(14, Ui.radius)
+                    y: grab.held ? offset : 60 * (index === (sources.preview < 0 ? sources.first : sources.preview) ? 0 : 1)
+                    z: grab.pressed ? 1 : 0
+                    color: grab.pressed ? Ui.tint("#24242b", Ui.accent, .20) : Ui.fill
+                    Behavior on y { enabled: !grab.pressed && !Ui.reduced; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                    SwitchRow {
+                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 48; rightMargin: 14 }
+                        label: card.modelData
+                        checked: sources.activeKeys.includes(sources.keys[card.index])
+                        onToggle: sources.toggle(card.index)
+                    }
+                    MouseArea {
+                        id: grab
+                        width: parent.width - 74
+                        height: parent.height
+                        enabled: sources.activeKeys.length === 2
+                        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                        preventStealing: true
+                        property real origin: 0
+                        property bool held: false
+                        activeFocusOnTab: enabled
+                        Accessible.role: Accessible.Button
+                        Accessible.name: Ui.t("Поменять источники местами", "Swap sources")
+                        Accessible.onPressAction: sources.chosen(1 - sources.first)
+                        Keys.onSpacePressed: sources.chosen(1 - sources.first)
+                        Keys.onUpPressed: sources.chosen(card.index)
+                        Keys.onDownPressed: sources.chosen(1 - card.index)
+                        onPressed: mouse => {
+                            origin = mouse.y
+                            card.offset = 60 * card.slot
+                            held = true
+                        }
+                        onPositionChanged: mouse => {
+                            if (!pressed) return
+                            card.offset = Math.max(0, Math.min(60, mapToItem(sources, mouse.x, mouse.y).y - origin))
+                            sources.preview = card.offset < 30 ? card.index : 1 - card.index
+                        }
+                        onReleased: {
+                            if (sources.preview >= 0 && sources.preview !== sources.first) sources.chosen(sources.preview)
+                            held = false
+                            sources.preview = -1
+                        }
+                        onCanceled: { held = false; sources.preview = -1 }
+                        Column {
+                            x: 16; anchors.verticalCenter: parent.verticalCenter; spacing: 4
+                            Repeater {
+                                model: 3
+                                Rectangle { width: 15; height: 2; radius: 1; color: grab.activeFocus ? Ui.bright : Ui.settingsHint }
+                            }
+                            opacity: grab.enabled ? 1 : .3
+                        }
+                    }
+                }
+            }
         }
     }
 }
