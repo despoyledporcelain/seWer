@@ -1,21 +1,39 @@
 #include "soundcloudlogin.h"
 #include "cloud.h"
 #include <QCoreApplication>
+#include <QDebug>
+#include <QDir>
 #include <QEvent>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLibrary>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTimer>
 #include <QUrlQuery>
 #include <WebView2.h>
+#include <string>
+#include <utility>
 #include <wrl/client.h>
 
 // The Microsoft SDK's MIDL UUID attributes are unavailable in MinGW.
 __CRT_UUID_DECL(ICoreWebView2_2,0x9e8f0cf8,0xe670,0x4b5e,0xb2,0xbc,0x73,0xe0,0x61,0xe3,0x18,0x4c)
 __CRT_UUID_DECL(ICoreWebView2_13,0xf75f09a8,0x667e,0x4983,0x88,0xd6,0xc8,0x77,0x3f,0x31,0x5e,0x84)
+__CRT_UUID_DECL(ICoreWebView2_18,0x7a626017,0x28be,0x49b2,0xb8,0x65,0x3b,0xa2,0xb3,0x52,0x2d,0x90)
+__CRT_UUID_DECL(ICoreWebView2NewWindowRequestedEventHandler,0xd4c185fe,0xc81c,0x4989,0x97,0xaf,0x2d,0x3f,0xa7,0xab,0x56,0x51)
+__CRT_UUID_DECL(ICoreWebView2BasicAuthenticationRequestedEventHandler,0x58b4d6c2,0x18d4,0x497e,0xb3,0x9b,0x9a,0x96,0x53,0x3f,0xa2,0x78)
+__CRT_UUID_DECL(ICoreWebView2ClientCertificateRequestedEventHandler,0xd7175ba2,0xbcc3,0x11eb,0x85,0x29,0x02,0x42,0xac,0x13,0x00,0x03)
+__CRT_UUID_DECL(ICoreWebView2PermissionRequestedEventHandler,0x15e1c6a3,0xc72a,0x4df3,0x91,0xd7,0xd0,0x97,0xfb,0xec,0x6b,0xfd)
+__CRT_UUID_DECL(ICoreWebView2PermissionRequestedEventArgs3,0xe61670bc,0x3dce,0x4177,0x86,0xd2,0xc6,0x29,0xae,0x3c,0xb6,0xac)
+__CRT_UUID_DECL(ICoreWebView2DownloadStartingEventHandler,0xefedc989,0xc396,0x41ca,0x83,0xf7,0x07,0xf8,0x45,0xa5,0x57,0x24)
+__CRT_UUID_DECL(ICoreWebView2LaunchingExternalUriSchemeEventHandler,0x74f712e0,0x8165,0x43a9,0xa1,0x3f,0x0c,0xce,0x59,0x7e,0x75,0xdf)
 __CRT_UUID_DECL(ICoreWebView2Profile2,0xfa740d4b,0x5eae,0x4344,0xa8,0xad,0x74,0xbe,0x31,0x92,0x53,0x97)
 __CRT_UUID_DECL(ICoreWebView2ClearBrowsingDataCompletedHandler,0xe9710a06,0x1d1d,0x49b2,0x82,0x34,0x22,0x6f,0x35,0x84,0x6a,0xe5)
 __CRT_UUID_DECL(ICoreWebView2SourceChangedEventHandler,0x3c067f9f,0x5388,0x4772,0x8b,0x48,0x79,0xf7,0xef,0x1a,0xb3,0x7c)
+__CRT_UUID_DECL(ICoreWebView2NavigationCompletedEventHandler,0xd33a35bf,0x1c49,0x4f98,0x93,0xab,0x00,0x6e,0x05,0x33,0xfe,0x1c)
+__CRT_UUID_DECL(ICoreWebView2ExecuteScriptCompletedHandler,0x49511172,0xcc67,0x4bca,0x99,0x23,0x13,0x71,0x12,0xf4,0xc4,0xcc)
 __CRT_UUID_DECL(ICoreWebView2WebResourceResponseReceivedEventHandler,0x7de9898a,0x24f5,0x40c3,0xa2,0xde,0xd4,0xf4,0x58,0xe6,0x98,0x28)
 __CRT_UUID_DECL(ICoreWebView2GetCookiesCompletedHandler,0x5a4f5069,0x5c15,0x47c3,0x86,0x46,0xf4,0xde,0x1c,0x11,0x66,0x70)
 __CRT_UUID_DECL(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,0x4e8a3389,0xc9d8,0x4bd2,0xb6,0xb5,0x12,0x4f,0xee,0x6c,0xc1,0x4d)
@@ -62,13 +80,49 @@ QString takeString(LPWSTR value) {
     CoTaskMemFree(value);
     return text;
 }
+
+// Hiding the host alone does not suppress browser dialogs or window.open().
+// Fail closed on old runtimes that cannot guarantee a silent recovery.
+bool quietRecovery(const ComPtr<ICoreWebView2_2> &view,const ComPtr<ICoreWebView2Settings> &settings) {
+    ComPtr<ICoreWebView2_18> quiet;
+    if (!settings || FAILED(settings->put_AreDefaultScriptDialogsEnabled(FALSE)) || FAILED(view.As(&quiet)))
+        return false;
+    auto popup=handler<ICoreWebView2NewWindowRequestedEventHandler,ICoreWebView2 *,ICoreWebView2NewWindowRequestedEventArgs *>(
+        [](auto *,auto *args) { args->put_Handled(TRUE); });
+    auto auth=handler<ICoreWebView2BasicAuthenticationRequestedEventHandler,ICoreWebView2 *,ICoreWebView2BasicAuthenticationRequestedEventArgs *>(
+        [](auto *,auto *args) { args->put_Cancel(TRUE); });
+    auto certificate=handler<ICoreWebView2ClientCertificateRequestedEventHandler,ICoreWebView2 *,ICoreWebView2ClientCertificateRequestedEventArgs *>(
+        [](auto *,auto *args) { args->put_Cancel(TRUE); args->put_Handled(TRUE); });
+    auto download=handler<ICoreWebView2DownloadStartingEventHandler,ICoreWebView2 *,ICoreWebView2DownloadStartingEventArgs *>(
+        [](auto *,auto *args) { args->put_Cancel(TRUE); args->put_Handled(TRUE); });
+    auto external=handler<ICoreWebView2LaunchingExternalUriSchemeEventHandler,ICoreWebView2 *,ICoreWebView2LaunchingExternalUriSchemeEventArgs *>(
+        [](auto *,auto *args) { args->put_Cancel(TRUE); });
+    auto permission=handler<ICoreWebView2PermissionRequestedEventHandler,ICoreWebView2 *,ICoreWebView2PermissionRequestedEventArgs *>(
+        [](auto *,ICoreWebView2PermissionRequestedEventArgs *args) {
+            ComPtr<ICoreWebView2PermissionRequestedEventArgs3> request;
+            if (SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(request.GetAddressOf()))))
+                request->put_SavesInProfile(FALSE);
+            args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+        });
+    EventRegistrationToken token{};
+    return SUCCEEDED(quiet->put_IsMuted(TRUE)) &&
+           SUCCEEDED(quiet->add_NewWindowRequested(popup.Get(),&token)) &&
+           SUCCEEDED(quiet->add_BasicAuthenticationRequested(auth.Get(),&token)) &&
+           SUCCEEDED(quiet->add_ClientCertificateRequested(certificate.Get(),&token)) &&
+           SUCCEEDED(quiet->add_DownloadStarting(download.Get(),&token)) &&
+           SUCCEEDED(quiet->add_LaunchingExternalUriScheme(external.Get(),&token)) &&
+           SUCCEEDED(quiet->add_PermissionRequested(permission.Get(),&token));
+}
 }
 
 struct SoundCloudLogin::Browser {
     Browser(SoundCloudLogin *window,Candidate candidate,Ended ended)
         : window(window),candidate(std::move(candidate)),ended(std::move(ended)) {
         poll.setInterval(850);
-        QObject::connect(&poll,&QTimer::timeout,window,[this] { readSession(); });
+        QObject::connect(&poll,&QTimer::timeout,window,[this] {
+            if (mode==Mode::Like && likeFailure<0) readLikeReply();
+            else readSession();
+        });
     }
 
     void start(const QString &data) {
@@ -109,25 +163,21 @@ struct SoundCloudLogin::Browser {
             finish("webview_failed");
             return;
         }
-        if (clearing) {
+        if (mode==Mode::Clear) {
             clearSiteData(core);
             return;
         }
         ComPtr<ICoreWebView2_2> view;
-        if (FAILED(core.As(&view)) || FAILED(view->get_CookieManager(cookies.GetAddressOf()))) {
+        if (FAILED(core.As(&view))) {
             finish("webview_failed");
             return;
         }
         ComPtr<ICoreWebView2Settings> settings;
         if (SUCCEEDED(view->get_Settings(settings.GetAddressOf()))) settings->put_IsWebMessageEnabled(FALSE);
-        auto source=handler<ICoreWebView2SourceChangedEventHandler,ICoreWebView2 *,ICoreWebView2SourceChangedEventArgs *>(
-            [guard=QPointer(window)](ICoreWebView2 *sender,ICoreWebView2SourceChangedEventArgs *) {
-                if (!guard || !guard->browser->active) return;
-                LPWSTR address=nullptr;
-                sender->get_Source(&address);
-                const QUrl url(takeString(address));
-                guard->setTitle("seWer — "+url.host());
-            });
+        if (mode!=Mode::TrackPage && FAILED(view->get_CookieManager(cookies.GetAddressOf()))) {
+            finish("webview_failed");
+            return;
+        }
         auto resource=handler<ICoreWebView2WebResourceResponseReceivedEventHandler,
             ICoreWebView2 *,ICoreWebView2WebResourceResponseReceivedEventArgs *>(
             [guard=QPointer(window)](ICoreWebView2 *,ICoreWebView2WebResourceResponseReceivedEventArgs *args) {
@@ -137,20 +187,208 @@ struct SoundCloudLogin::Browser {
                 LPWSTR address=nullptr;
                 request->get_Uri(&address);
                 const QUrl url(takeString(address));
-                if (!Cloud::validEndpoint(url)) return;
-                const auto id=QUrlQuery(url).queryItemValue("client_id",QUrl::FullyDecoded);
+                auto &browser=*guard->browser;
+                if (browser.mode==Mode::TrackPage || browser.mode==Mode::Like)
+                    browser.traceLikeResponse(url,request.Get(),args);
+                if (browser.mode==Mode::TrackPage) return;
+                const QUrlQuery query(url);
+                const auto id=query.queryItemValue("client_id",QUrl::FullyDecoded);
                 static const QRegularExpression allowed("\\A[A-Za-z0-9]{32}\\z");
-                if (allowed.match(id).hasMatch()) guard->browser->client=id;
+                if (!allowed.match(id).hasMatch()) return;
+                if (browser.mode==Mode::Like) {
+                    if (!Cloud::validLikeEndpoint(url)) return;
+                    ComPtr<ICoreWebView2HttpRequestHeaders> headers;
+                    if (FAILED(request->get_Headers(headers.GetAddressOf()))) return;
+                    const auto header=[&](LPCWSTR name) {
+                        LPWSTR value=nullptr;
+                        headers->GetHeader(name,&value);
+                        return takeString(value);
+                    };
+                    browser.likeClient=id;
+                    for (const auto name : {L"apollographql-client-name",L"apollographql-client-version",L"app-locale"}) {
+                        const auto value=header(name);
+                        static const QRegularExpression plain("\\A[A-Za-z0-9._-]{1,64}\\z");
+                        if (plain.match(value).hasMatch())
+                            browser.likeClientHeaders.insert(QString::fromWCharArray(name),value);
+                    }
+                    static const QRegularExpression oauth("\\AOAuth ([A-Za-z0-9._-]{16,4096})\\z",
+                        QRegularExpression::CaseInsensitiveOption);
+                    const auto liveToken=oauth.match(header(L"Authorization")).captured(1);
+                    if (!liveToken.isEmpty() && liveToken!=browser.likeToken) browser.likePageToken=liveToken;
+                    if (browser.likePageLoaded && !browser.likeStarted) browser.startLikeMutation();
+                    return;
+                }
+                if (!Cloud::validEndpoint(url)) return;
+                if (id!=browser.client) {
+                    browser.client=id;
+                    browser.readSession();
+                }
             });
-        EventRegistrationToken sourceChange{},resourceResponse{};
-        view->add_SourceChanged(source.Get(),&sourceChange);
-        resize();
-        if (FAILED(view->add_WebResourceResponseReceived(resource.Get(),&resourceResponse)) ||
-            FAILED(view->Navigate(L"https://soundcloud.com/signin"))) {
+        EventRegistrationToken resourceResponse{};
+        if (FAILED(view->add_WebResourceResponseReceived(resource.Get(),&resourceResponse))) {
             finish("webview_failed");
             return;
         }
-        poll.start();
+        resize();
+        if (mode==Mode::Like) {
+            if (FAILED(controller->put_IsVisible(FALSE)) || !quietRecovery(view,settings)) {
+                finishLike(0);
+                return;
+            }
+            auto loaded=handler<ICoreWebView2NavigationCompletedEventHandler,
+                ICoreWebView2 *,ICoreWebView2NavigationCompletedEventArgs *>(
+                [guard=QPointer(window)](auto *,auto *args) {
+                    if (!guard || !guard->browser->active || guard->browser->likeStarted) return;
+                    BOOL loaded=FALSE;
+                    args->get_IsSuccess(&loaded);
+                    auto &browser=*guard->browser;
+                    if (!loaded) { browser.finishLike(0); return; }
+                    browser.likePageLoaded=true;
+                    if (!browser.likeClient.isEmpty()) browser.startLikeMutation();
+                    else QTimer::singleShot(2000,guard.data(),[guard] {
+                        if (guard) guard->browser->startLikeMutation();
+                    });
+                });
+            EventRegistrationToken navigation{};
+            if (FAILED(view->add_NavigationCompleted(loaded.Get(),&navigation))) finishLike(0);
+            else openSite();
+            return;
+        }
+        if (mode==Mode::Recover) {
+            if (FAILED(controller->put_IsVisible(FALSE)) || !quietRecovery(view,settings)) {
+                finish("expired");
+                return;
+            }
+            openSite();
+            return;
+        }
+        auto source=handler<ICoreWebView2SourceChangedEventHandler,ICoreWebView2 *,ICoreWebView2SourceChangedEventArgs *>(
+            [guard=QPointer(window)](ICoreWebView2 *sender,ICoreWebView2SourceChangedEventArgs *) {
+                if (!guard || !guard->browser->active) return;
+                LPWSTR address=nullptr;
+                sender->get_Source(&address);
+                const QUrl url(takeString(address));
+                guard->setTitle("seWer — "+url.host());
+            });
+        EventRegistrationToken sourceChange{};
+        view->add_SourceChanged(source.Get(),&sourceChange);
+        openSite();
+    }
+
+    void openSite() {
+        ComPtr<ICoreWebView2> view;
+        const auto address=mode==Mode::TrackPage ? trackPage.toString(QUrl::FullyEncoded).toStdWString() :
+            mode==Mode::Login ? std::wstring(L"https://soundcloud.com/signin") : std::wstring(L"https://soundcloud.com/");
+        if (FAILED(controller->get_CoreWebView2(view.GetAddressOf())) || FAILED(view->Navigate(address.c_str()))) {
+            finish("webview_failed");
+            return;
+        }
+        if (mode==Mode::Login || mode==Mode::Recover) poll.start();
+    }
+
+    void traceLikeResponse(const QUrl &url,ICoreWebView2WebResourceRequest *request,
+                           ICoreWebView2WebResourceResponseReceivedEventArgs *args) const {
+        if (QCoreApplication::applicationName()!="seWer Dev") return;
+        const bool siteGraph=mode==Mode::TrackPage && Cloud::validLikeEndpoint(url);
+        if (!siteGraph && (url.scheme()!="https" || (url.host()!="api-v2.soundcloud.com" && url.host()!="api.soundcloud.com")))
+            return;
+        const auto path=url.path();
+        const auto route=siteGraph ? "graphql" : path.contains("/track_likes/") ? "users/track_likes" :
+            path.startsWith("/likes/tracks/") ? "likes/tracks" :
+            (path.contains("/likes") || path.contains("/favorites")) ? "likes" : nullptr;
+        if (!route && (mode!=Mode::Like || !likeRetried || path!="/me")) return;
+        LPWSTR verb=nullptr;
+        request->get_Method(&verb);
+        const auto method=takeString(verb);
+        if (mode==Mode::TrackPage && method!="POST" && method!="PUT" && method!="DELETE") return;
+        ComPtr<ICoreWebView2WebResourceResponseView> response;
+        int status=0;
+        if (SUCCEEDED(args->get_Response(response.GetAddressOf()))) response->get_StatusCode(&status);
+        qInfo().noquote()<<"[sc-like]"<<(mode==Mode::TrackPage ? "site" : "webview")
+                         <<method<<url.host()<<(route ? route : "me")<<status;
+    }
+
+    void sendLike(ICoreWebView2 *view);
+
+    void startLikeMutation() {
+        if (!active || likeStarted) return;
+        ComPtr<ICoreWebView2> view;
+        if (FAILED(controller->get_CoreWebView2(view.GetAddressOf()))) { finishLike(0); return; }
+        sendLike(view.Get());
+    }
+
+    QUrl currentLikeUrl() const {
+        auto url=likeUrl;
+        if (likeClient.isEmpty()) return url;
+        QUrlQuery query(url);
+        query.removeAllQueryItems("client_id");
+        query.addQueryItem("client_id",likeClient);
+        url.setQuery(query);
+        return url;
+    }
+
+    void retryLike(const QString &token) {
+        if (likeFailure<0) return;
+        if (token==likeToken && currentLikeUrl()==sentLikeUrl && likeClientHeaders==sentLikeHeaders) return;
+        ComPtr<ICoreWebView2> view;
+        if (FAILED(controller->get_CoreWebView2(view.GetAddressOf()))) return;
+        likeRetried=true;
+        likeToken=token;
+        poll.stop();
+        sendLike(view.Get());
+    }
+
+    bool onLikeOrigin(ICoreWebView2 *view) const {
+        LPWSTR address=nullptr;
+        const auto result=view->get_Source(&address);
+        const QUrl source(takeString(address));
+        return SUCCEEDED(result) && source.scheme()=="https" && source.userInfo().isEmpty() &&
+            source.port()==-1 && (source.host()=="soundcloud.com" || source.host()=="www.soundcloud.com");
+    }
+
+    void readLikeReply() {
+        if (!active || reading) return;
+        ComPtr<ICoreWebView2> view;
+        if (FAILED(controller->get_CoreWebView2(view.GetAddressOf()))) {
+            finishLike(0);
+            return;
+        }
+        auto ready=handler<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>(
+            [guard=QPointer(window)](HRESULT error,LPCWSTR result) {
+                if (!guard || !guard->browser->active) return;
+                auto &browser=*guard->browser;
+                browser.reading=false;
+                if (FAILED(error) || !result) { browser.finishLike(0); return; }
+                const auto reply=QJsonDocument::fromJson(QString::fromWCharArray(result).toUtf8()).array();
+                if (reply.size()!=3) return;
+                const auto status=reply.at(0).toInt();
+                if ((status==401 || status==0) && !browser.likeRetried) {
+                    browser.likeFailure=status;
+                    browser.readSession();
+                    QTimer::singleShot(4000,guard.data(),[guard,status] {
+                        if (guard && guard->browser->likeFailure>=0) guard->browser->finishLike(status);
+                    });
+                    return;
+                }
+                browser.finishLike(status,reply.at(1).toString().toUtf8(),reply.at(2).toString().toUtf8());
+            });
+        reading=true;
+        constexpr auto replyScript=LR"JS(
+            (location.origin === "https://soundcloud.com" || location.origin === "https://www.soundcloud.com")
+                ? (window.seWerLikeReply ?? null) : [0, "", ""]
+        )JS";
+        if (FAILED(view->ExecuteScript(replyScript,ready.Get()))) finishLike(0);
+    }
+
+    void finishLike(int status,QByteArray retryAfter={},QByteArray body={}) {
+        if (!active) return;
+        active=false;
+        poll.stop();
+        if (QCoreApplication::applicationName()=="seWer Dev")
+            qInfo().noquote()<<"[sc-like] webview ToggleTrackLike"<<status;
+        QTimer::singleShot(0,window,[this,status,retryAfter=std::move(retryAfter),body=std::move(body)] {
+            if (auto callback=std::exchange(likeReply,{})) callback(status,retryAfter,body);
+        });
     }
 
     void clearSiteData(const ComPtr<ICoreWebView2> &core) {
@@ -171,7 +409,11 @@ struct SoundCloudLogin::Browser {
     }
 
     void readSession() {
-        if (!active || reading || client.isEmpty()) return;
+        if (!active || reading || (mode!=Mode::Like && client.isEmpty())) return;
+        if (mode==Mode::Like && !likePageToken.isEmpty()) {
+            retryLike(likePageToken);
+            return;
+        }
         auto ready=handler<ICoreWebView2GetCookiesCompletedHandler,HRESULT,ICoreWebView2CookieList *>(
             [guard=QPointer(window)](HRESULT status,ICoreWebView2CookieList *list) {
                 if (!guard || !guard->browser->active) return;
@@ -189,12 +431,21 @@ struct SoundCloudLogin::Browser {
                     raw=nullptr;
                     cookie->get_Value(&raw);
                     const auto value=QUrl::fromPercentEncoding(takeString(raw).toUtf8()).trimmed();
+                    if (browser.mode==Mode::Like) {
+                        static const QRegularExpression webToken(R"token(\A"?([A-Za-z0-9._-]{16,4096})"?\z)token");
+                        const auto token=webToken.match(value).captured(1);
+                        if (token.isEmpty()) continue;
+                        browser.retryLike(token);
+                        return;
+                    }
                     static const QRegularExpression pattern(
                         R"token(\A"?([0-9]{1,3}-[0-9]{4,}-[0-9]{6,}-[A-Za-z0-9]{8,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)"?\z)token");
                     const auto token=pattern.match(value).captured(1);
-                    if (token.isEmpty() || token.size()>4096 || token==browser.lastToken) continue;
-                    browser.lastToken=token;
-                    browser.candidate(token,browser.client);
+                    if (token.isEmpty() || token.size()>4096) continue;
+                    const auto identity=qMakePair(token,browser.client);
+                    if (browser.submitted.contains(identity)) continue;
+                    browser.submitted.insert(identity);
+                    if (browser.candidate) browser.candidate(token,browser.client);
                     break;
                 }
             });
@@ -208,12 +459,23 @@ struct SoundCloudLogin::Browser {
     }
 
     void finish(QString error) {
-        QTimer::singleShot(0,window,[this,error=std::move(error)] { if (active) ended(error); });
+        if (mode==Mode::Like) { finishLike(qMax(0,likeFailure)); return; }
+        if (!active) return;
+        active=false;
+        poll.stop();
+        if (mode==Mode::Recover) error="expired";
+        // The owner can close the controller. Leave the COM callback first.
+        QTimer::singleShot(0,window,[this,error=std::move(error)] {
+            if (auto callback=std::exchange(ended,{})) callback(error);
+        });
     }
 
     void stop() {
         active=false;
         poll.stop();
+        ended={};
+        likeReply={};
+        submitted.clear();
         cookies.Reset();
         if (controller) controller->Close();
         controller.Reset();
@@ -222,33 +484,134 @@ struct SoundCloudLogin::Browser {
     SoundCloudLogin *window;
     Candidate candidate;
     Ended ended;
+    LikeReply likeReply;
+    QUrl likeUrl,sentLikeUrl,trackPage;
+    QVariantMap likeBody;
+    QJsonObject likeClientHeaders,sentLikeHeaders;
+    QString likeToken,likePageToken,likeClient,likeAccount;
+    int likeFailure=-1;
+    bool likeStarted=false,likeRetried=false,likePageLoaded=false;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2CookieManager> cookies;
     QTimer poll;
-    QString client,lastToken;
-    bool active=true,reading=false,clearing=false;
+    QString client;
+    QSet<QPair<QString,QString>> submitted;
+    Mode mode=Mode::Login;
+    bool active=true,reading=false;
 };
 
 SoundCloudLogin::SoundCloudLogin(Candidate candidate,Ended ended)
     : browser(std::make_unique<Browser>(this,std::move(candidate),std::move(ended))) {
     setTitle("seWer — soundcloud.com");
-    resize(900,700);
+    resize(506,630);
     setMinimumSize({460,420});
 }
 
 SoundCloudLogin::~SoundCloudLogin() { browser->stop(); }
 
-void SoundCloudLogin::start(const QString &browserData,bool clearSession) {
-    browser->clearing=clearSession;
-    if (!clearSession) {
+void SoundCloudLogin::start(const QString &browserData,Mode mode) {
+    browser->mode=mode;
+    if (mode==Mode::Recover && (browserData.isEmpty() || !QDir(browserData).exists())) {
+        browser->finish("expired");
+        return;
+    }
+    if (mode==Mode::Login || mode==Mode::TrackPage) {
         show();
         requestActivate();
     }
     browser->start(browserData);
-    const auto timeout=clearSession ? std::chrono::seconds(20) : std::chrono::minutes(5);
-    QTimer::singleShot(timeout,this,[this,clearSession] {
-        browser->finish(clearSession ? QStringLiteral("session_delete_failed") : QStringLiteral("login_timeout"));
+    if (mode==Mode::TrackPage) return;
+    const auto timeout=mode==Mode::Recover ? std::chrono::seconds(9) :
+                       mode==Mode::Like ? std::chrono::seconds(25) :
+                       mode==Mode::Clear ? std::chrono::seconds(20) : std::chrono::minutes(5);
+    QTimer::singleShot(timeout,this,[this,mode] {
+        browser->finish(mode==Mode::Clear ? QStringLiteral("session_delete_failed") : QStringLiteral("login_timeout"));
     });
+}
+
+void SoundCloudLogin::Browser::sendLike(ICoreWebView2 *view) {
+    if (!onLikeOrigin(view)) { finishLike(qMax(0,likeFailure)); return; }
+    likeStarted=true;
+    likeFailure=-1;
+    sentLikeUrl=currentLikeUrl();
+    sentLikeHeaders=likeClientHeaders;
+    QUrl profile("https://api-v2.soundcloud.com/me");
+    profile.setQuery(QUrlQuery(likeUrl));
+    const auto args=QJsonDocument(QJsonArray{sentLikeUrl.toString(QUrl::FullyEncoded),profile.toString(QUrl::FullyEncoded),
+        QJsonObject::fromVariantMap(likeBody),sentLikeHeaders,likeToken,likeAccount,likeRetried})
+        .toJson(QJsonDocument::Compact);
+    const auto script=QStringLiteral(R"JS(
+        (([url, profile, body, clientHeaders, token, account, verify]) => {
+            if (location.origin !== "https://soundcloud.com" &&
+                location.origin !== "https://www.soundcloud.com") return false;
+            window.seWerLikeReply = null;
+            (async () => {
+                try {
+                    const auth = { "Authorization": "OAuth " + token };
+                    if (verify) {
+                        const session = await fetch(profile, { headers: auth, redirect: "error" });
+                        if (!session.ok) {
+                            window.seWerLikeReply = [session.status, session.headers.get("Retry-After") || "", ""];
+                            return;
+                        }
+                        const user = await session.json();
+                        const id = String(user.urn ?? user.id).replace(/^soundcloud:users:/, "");
+                        if (id !== account) {
+                            window.seWerLikeReply = [401, "", ""];
+                            return;
+                        }
+                    }
+                    const response = await fetch(url, {
+                        method: "POST", credentials: "include", redirect: "error",
+                        headers: {
+                            ...clientHeaders, ...auth,
+                            "Content-Type": "application/json",
+                            "Accept": "application/graphql-response+json, application/json"
+                        },
+                        body: JSON.stringify(body)
+                    });
+                    const text = response.ok ? (await response.text()).slice(0, 8000) : "";
+                    let status = response.status;
+                    if (text) {
+                        try {
+                            const errors = JSON.parse(text).errors;
+                            if (Array.isArray(errors) && errors.some(error =>
+                                ["UNAUTHENTICATED", "UNAUTHORIZED"].includes(error?.extensions?.code))) status = 401;
+                        } catch {}
+                    }
+                    window.seWerLikeReply = [status, response.headers.get("Retry-After") || "", text];
+                } catch {
+                    window.seWerLikeReply = [0, "", ""];
+                }
+            })();
+            return true;
+        })(%1)
+    )JS").arg(QString::fromUtf8(args)).toStdWString();
+    auto started=handler<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>(
+        [guard=QPointer(window)](HRESULT error,LPCWSTR result) {
+            if (!guard || !guard->browser->active) return;
+            if (FAILED(error) || !result || QString::fromWCharArray(result)!="true")
+                guard->browser->finishLike(0);
+            else guard->browser->poll.start(250);
+        });
+    if (FAILED(view->ExecuteScript(script.c_str(),started.Get()))) finishLike(0);
+}
+
+void SoundCloudLogin::startLike(const QString &browserData,const QUrl &url,const QVariantMap &body,
+                                const QString &token,const QString &account,LikeReply done) {
+    browser->likeReply=std::move(done);
+    browser->likeUrl=url;
+    browser->likeBody=body;
+    browser->likeToken=token;
+    browser->likeAccount=account;
+    start(browserData,Mode::Like);
+}
+
+void SoundCloudLogin::startTrackPage(const QString &browserData,const QUrl &url) {
+    browser->trackPage=url;
+    setTitle("seWer — SoundCloud");
+    resize(960,720);
+    start(browserData,Mode::TrackPage);
 }
 
 void SoundCloudLogin::dismiss() {
@@ -258,7 +621,7 @@ void SoundCloudLogin::dismiss() {
 
 bool SoundCloudLogin::event(QEvent *event) {
     if (event->type()==QEvent::Close && browser->active) {
-        if (!browser->clearing) browser->finish({});
+        if (browser->mode!=Mode::Clear) browser->finish({});
         event->ignore();
         return true;
     }

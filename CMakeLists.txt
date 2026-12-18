@@ -59,6 +59,7 @@ qt_add_library(sewer_core STATIC
     src/player.cpp
     src/updater.cpp
     src/catalog.cpp
+    src/likes.cpp
     src/playlisteditor.cpp
     src/artists.cpp
     src/playback.cpp

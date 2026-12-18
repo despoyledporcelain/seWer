@@ -13,14 +13,22 @@ public:
     using Url = std::function<void(QUrl,QString)>;
     using Probe = std::function<void(QUrl,bool,std::function<void(bool)>)>;
     using SearchResult = std::function<void(Tracks,int,QString)>;
+    using LikeReply = std::function<void(int,QByteArray,QByteArray)>;
+    using LikeTransport = std::function<bool(const QUrl &,const QVariantMap &,const QString &,const QString &,LikeReply)>;
     void setProxy(const QNetworkProxy &proxy) { resetStreams(); net->setProxy(proxy); }
     void reconnectProxy() { resetStreams(); net->clearConnectionCache(); }
     void invalidateStream(const QString &id) { recent.remove(id); }
     bool connected() const { return !user.isEmpty(); }
     QString accountId() const { return user; }
     QString username() const { return displayName; }
+    bool usesToken(const QString &value) const { return token==value; }
     void verifySession(const QString &token,const QString &client,Json done);
     void setSession(QString token={},QString client={},QString user={},QString name={});
+    QString sessionState() const { return sessionStatus; }
+    void checkSession();
+    bool renewSession(const QString &value,const QString &id,const QString &account);
+    void recoveryFailed(const QString &error);
+    int writeDelay() const;
     void likes(Result done);
     void search(const QString &query,int offset,SearchResult done);
     static QVariantList mapArtists(const QVariantList &items);
@@ -35,6 +43,7 @@ public:
     void resolve(const Track &track, Url done, Probe probe={}, std::function<bool()> current={});
     void waveform(const Track &track,Url done);
     void setLike(const Track &track, bool liked, Json done);
+    void setLikeTransport(LikeTransport transport) { likeTransport=std::move(transport); }
     void playlists(Json done);
     static QString validateList(const QVariantMap &data,const QString &account,const QString &id,
                                 const QString &title,const Tracks &expected);
@@ -51,16 +60,20 @@ public:
     void download(const QString &id,const QString &target,Json done,
                   std::function<void(qint64,qint64)> progress);
     static bool validEndpoint(const QUrl &url);
+    static bool validLikeEndpoint(const QUrl &url);
     static QList<QUrl> streams(const QVariantMap &data);
     static Tracks mapTracks(const QVariantList &items);
 signals:
-    void sessionExpired();
+    void recoveryRequested();
+    void sessionStateChanged();
 private:
+    void finishCheck(const QString &error);
     void followPage(const QString &id,int request,QUrl url,QSet<QUrl> visited,Json done);
-    void fetch(QUrl url, Json done, const QByteArray &method="GET", const QVariantMap &body={},int timeout=15000);
+    void fetch(QUrl url, Json done, const QByteArray &method="GET", const QVariantMap &body={},int timeout=15000,
+               bool retried=false);
     void request(QUrl url,const QString &token,const QString &client,Json done,
                  const QByteArray &method="GET",const QVariantMap &body={},int timeout=15000);
-    void pages(const QUrl &url, int count, QVariantList accumulated, Json done);
+    void pages(const QUrl &url, int count, QVariantList accumulated, Json done,QSet<QUrl> visited={});
     void hydrate(QVariantList rows, int start, Result done);
     void resetStreams() { recent.clear(); resolving.clear(); }
     void fetchStream(const QUrl &url,Json done,int timeout=15000);
@@ -74,5 +87,10 @@ private:
     QString token,client,user,displayName;
     int serial=0;
     int followSerial=0;
-    qint64 writeAfter=0;
+    QString sessionStatus;
+    QList<std::function<void(QString)>> afterCheck;
+    int credentialVersion=0;
+    qint64 checkedUntil=0;
+    QHash<QString,qint64> limitedUntil;
+    LikeTransport likeTransport;
 };

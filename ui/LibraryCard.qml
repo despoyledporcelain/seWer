@@ -33,10 +33,7 @@ Item {
     }
     Connections {
         target: Player
-        function onLikesChanged() { tile.liked = Player.isLiked(tile.model.trackKey) }
-    }
-    GridView.onReused: {
-        liked = Player.isLiked(model.trackKey)
+        function onLikesChanged() { tile.liked = Qt.binding(() => Player.isLiked(tile.model.trackKey)) }
     }
     ItemDelegate {
         id: card

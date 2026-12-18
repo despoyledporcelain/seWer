@@ -1,7 +1,10 @@
 #include "cloud.h"
 #include "media.h"
 #include "searchtext.h"
+#include <QCoreApplication>
+#include <QDebug>
 #include <QJsonDocument>
+#include <QMetaMethod>
 #include <QNetworkReply>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -14,6 +17,11 @@
 
 namespace {
 const auto origin=QStringLiteral("https://api-v2.soundcloud.com");
+
+bool webLike(const QUrl &url,const QByteArray &method) {
+    return method=="POST" && Cloud::validLikeEndpoint(url);
+}
+
 bool validId(const QString &id) {
     static const QRegularExpression digits("^[1-9][0-9]{0,19}$");
     return digits.match(id).hasMatch();
@@ -23,13 +31,35 @@ QString networkError(int status) {
     if (status==403) return "denied";
     if (status==429) return "limited";
     if (status==404) return "unavailable";
+    if (status>=400 && status<500 && status!=408 && status!=499) return "denied";
     return "network";
+}
+
+QString rateBucket(const QUrl &url,const QByteArray &method) {
+    if (method!="GET") return "writes";
+    const auto path=url.path();
+    if (path.startsWith("/users/")) return "users/"+path.section('/',3,3);
+    return path.section('/',1,1);
+}
+
+qint64 retryDeadline(const QByteArray &header) {
+    const auto now=QDateTime::currentMSecsSinceEpoch();
+    bool ok=false;
+    const auto seconds=header.trimmed().toLongLong(&ok);
+    if (ok && seconds>=0) return now+1000*std::clamp<qint64>(seconds,1,INT_MAX);
+    const auto date=QDateTime::fromString(QString::fromLatin1(header),Qt::RFC2822Date);
+    return date.isValid() && date.toMSecsSinceEpoch()>now ? date.toMSecsSinceEpoch() : now+60000;
 }
 }
 
 bool Cloud::validEndpoint(const QUrl &url) {
     return url.isValid() && url.scheme()=="https" && url.userInfo().isEmpty() && !url.hasFragment() &&
            url.host()=="api-v2.soundcloud.com" && url.port()==-1;
+}
+
+bool Cloud::validLikeEndpoint(const QUrl &url) {
+    return url.isValid() && url.scheme()=="https" && url.userInfo().isEmpty() && !url.hasFragment() &&
+           url.port()==-1 && url.host()=="graph.soundcloud.com" && url.path()=="/graphql";
 }
 
 void Cloud::verifySession(const QString &token,const QString &client,Json done) {
@@ -47,49 +77,167 @@ void Cloud::verifySession(const QString &token,const QString &client,Json done) 
         const auto name=info.value("username").toString().simplified().left(160);
         if (!validId(id) || name.isEmpty()) { done({},"network"); return; }
         done(QVariantMap{{"id",id},{"name",name}},{});
-    });
+    },"GET",{},5000);
 }
 
 void Cloud::setSession(QString value,QString id,QString account,QString name) {
     resetStreams();
     ++serial;
     ++followSerial;
-    writeAfter=0;
+    ++credentialVersion;
+    afterCheck.clear();
+    const bool notify=!sessionStatus.isEmpty();
+    sessionStatus.clear();
+    checkedUntil=0;
+    limitedUntil.clear();
     token=std::move(value);
     client=std::move(id);
     user=std::move(account);
     displayName=std::move(name);
+    if (notify) emit sessionStateChanged();
 }
 
-void Cloud::fetch(QUrl url, Json done, const QByteArray &method, const QVariantMap &body,int timeout) {
-    if (!connected()) { done({},"login"); return; }
-    if (method!="GET" && QDateTime::currentMSecsSinceEpoch()<writeAfter) {
-        done({},"limited"); return;
-    }
-    request(url,token,client,[this,done,generation=serial,method](QVariant data,QString error) {
-        if (generation!=serial) return;
-        if (method!="GET" && (error=="denied" || error=="limited"))
-            writeAfter=QDateTime::currentMSecsSinceEpoch()+60000;
+void Cloud::checkSession() {
+    if (!connected() || sessionStatus=="checking") return;
+    sessionStatus="checking";
+    emit sessionStateChanged();
+    verifySession(token,client,[this,generation=serial,version=credentialVersion,rejected=!afterCheck.isEmpty()]
+        (QVariant info,QString error) {
+        if (generation!=serial || version!=credentialVersion || sessionStatus!="checking") return;
         if (error=="expired") {
-            QTimer::singleShot(0,this,[this,generation] { if (generation==serial) emit sessionExpired(); });
+            if (isSignalConnected(QMetaMethod::fromSignal(&Cloud::recoveryRequested))) emit recoveryRequested();
+            else finishCheck(error);
+            return;
         }
-        done(std::move(data),std::move(error));
+        if (error.isEmpty() && info.toMap().value("id").toString()!=user) error="expired";
+        if (error.isEmpty() && rejected) checkedUntil=QDateTime::currentMSecsSinceEpoch()+10000;
+        finishCheck(error);
+    });
+}
+
+bool Cloud::renewSession(const QString &value,const QString &id,const QString &account) {
+    // The caller has verified /me for this pair. Keep in-flight operations and
+    // rate limits bound to the same account across a credential rotation.
+    if (!connected() || account!=user || value.isEmpty() || id.isEmpty()) return false;
+    token=value;
+    client=id;
+    ++credentialVersion;
+    checkedUntil=0;
+    recent.clear();
+    finishCheck({});
+    return true;
+}
+
+void Cloud::recoveryFailed(const QString &error) {
+    if (sessionStatus=="checking") finishCheck(error.isEmpty() ? QStringLiteral("expired") : error);
+}
+
+void Cloud::finishCheck(const QString &error) {
+    const auto generation=serial;
+    auto waiting=std::exchange(afterCheck,{});
+    sessionStatus=error;
+    emit sessionStateChanged();
+    for (const auto &resume : std::as_const(waiting)) {
+        if (generation!=serial) break;
+        resume(error);
+    }
+}
+
+int Cloud::writeDelay() const {
+    return int(std::clamp<qint64>(limitedUntil.value("writes")-QDateTime::currentMSecsSinceEpoch(),0,INT_MAX));
+}
+
+void Cloud::fetch(QUrl url, Json done, const QByteArray &method, const QVariantMap &body,int timeout,bool retried) {
+    if (!connected()) { done({},"login"); return; }
+    if (sessionStatus=="checking") {
+        afterCheck.append([this,url,done,method,body,timeout,retried](QString error) {
+            if (error.isEmpty()) fetch(url,done,method,body,timeout,retried);
+            else done({},error);
+        });
+        return;
+    }
+    if (!sessionStatus.isEmpty()) { done({},sessionStatus); return; }
+    request(url,token,client,[this,done,generation=serial,version=credentialVersion,url,method,body,timeout,retried]
+        (QVariant data,QString error) {
+        if (generation!=serial) return;
+        if (error!="expired") { done(std::move(data),std::move(error)); return; }
+        if (retried) {
+            done({},webLike(url,method) ? "like_401" : "denied");
+            return;
+        }
+        const auto resume=[this,url,done,method,body,timeout,version](QString failure) {
+            if (!failure.isEmpty()) done({},failure);
+            else if (credentialVersion==version) done({},webLike(url,method) ? "like_401" : "denied");
+            else fetch(url,done,method,body,timeout,true);
+        };
+        if (version!=credentialVersion || checkedUntil>QDateTime::currentMSecsSinceEpoch()) {
+            resume({});
+        } else if (sessionStatus.isEmpty() || sessionStatus=="checking") {
+            afterCheck.append(resume);
+            checkSession();
+        } else {
+            done({},sessionStatus);
+        }
     },method,body,timeout);
 }
 
 void Cloud::request(QUrl url,const QString &token,const QString &client,Json done,
                     const QByteArray &method,const QVariantMap &body,int timeout) {
-    if (!validEndpoint(url)) { done({},"unavailable"); return; }
+    const bool like=webLike(url,method);
+    if (!validEndpoint(url) && !like) { done({},"unavailable"); return; }
+    const auto bucket=rateBucket(url,method);
+    if (limitedUntil.value(bucket)>QDateTime::currentMSecsSinceEpoch()) { done({},"limited"); return; }
     QUrlQuery q(url);
     q.removeAllQueryItems("client_id");
     q.addQueryItem("client_id",client);
     url.setQuery(q);
+    const auto likeField=body.value("variables").toMap().value("like").toBool()
+        ? QStringLiteral("likeTrack") : QStringLiteral("unlikeTrack");
+    auto complete=[this,done,method,bucket,generation=serial,like,likeField]
+        (int code,const QByteArray &retryAfter,QByteArray bytes) {
+        if (generation!=serial) return;
+        const auto data=QJsonDocument::fromJson(bytes);
+        const auto errors=data.object().value("errors");
+        if (like && code>=200 && code<300 && errors.isArray()) {
+            for (const auto &error : errors.toArray()) {
+                const auto kind=error.toObject().value("extensions").toObject().value("code").toString();
+                if (kind=="UNAUTHENTICATED" || kind=="UNAUTHORIZED") { code=401; break; }
+                if (kind=="FORBIDDEN") { code=403; break; }
+                if (kind=="RATE_LIMITED" || kind=="TOO_MANY_REQUESTS") { code=429; break; }
+            }
+        }
+        if (code==429)
+            limitedUntil[bucket]=(std::max)(limitedUntil.value(bucket),retryDeadline(retryAfter));
+        if (code<200 || code>=300) {
+            if (like && code>=400 && code<500 && code!=401 && code!=408 && code!=429 && code!=499)
+                done({},QStringLiteral("like_web_%1").arg(code));
+            else done({},networkError(code));
+            return;
+        }
+        bytes=bytes.trimmed();
+        const auto trimmed=bytes.trimmed();
+        if (!like && method!="GET" && (trimmed.isEmpty() || trimmed=="true")) {
+            done({},{});
+            return;
+        }
+        if (data.isNull() || data.object().contains("error") ||
+            (!errors.isUndefined() && !errors.isNull() && (!errors.isArray() || !errors.toArray().isEmpty())) ||
+            (like && !data.object().value("data").toObject().value(likeField).isObject())) {
+            done({},method=="GET" ? "network" : "unverified");
+            return;
+        }
+        done(data.toVariant(),{});
+    };
+    if (like && likeTransport && likeTransport(url,body,token,user,complete)) return;
+
     QNetworkRequest req(url);
     req.setTransferTimeout(timeout);
     if (method=="GET" && (timeout<15000 || url.path().startsWith("/media/")))
         req.setPriority(QNetworkRequest::HighPriority);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
-    req.setRawHeader("Accept","application/json");
+    req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
+    req.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
+    req.setRawHeader("Accept",like ? "application/graphql-response+json, application/json" : "application/json");
     req.setRawHeader("Authorization","OAuth "+token.toUtf8());
     req.setRawHeader("Origin","https://soundcloud.com");
     req.setRawHeader("Referer","https://soundcloud.com/");
@@ -97,35 +245,60 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
     if (!body.isEmpty()) {
         req.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
         payload=QJsonDocument::fromVariant(body).toJson(QJsonDocument::Compact);
-    }
+    } else if (method!="GET") req.setHeader(QNetworkRequest::ContentLengthHeader,0);
     auto *r=method=="GET" ? net->get(req) : net->sendCustomRequest(req,method,payload);
-    if (timeout<15000) QTimer::singleShot(timeout,r,[r] { if (!r->isFinished()) r->abort(); });
+    QTimer::singleShot(timeout,r,[r] { if (!r->isFinished()) r->abort(); });
     connect(r,&QNetworkReply::readyRead,r,[r] {
         if (r->bytesAvailable()>32*1024*1024) r->abort();
     });
-    connect(r,&QNetworkReply::finished,this,[r,done=std::move(done),method] {
+    connect(r,&QNetworkReply::finished,this,[r,complete=std::move(complete),like,method] {
         r->deleteLater();
-        int code=r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (r->error()!=QNetworkReply::NoError || code<200 || code>=300) {
-            done({},networkError(code)); return;
-        }
-        auto data=QJsonDocument::fromJson(r->readAll());
-        if (data.isNull() && method=="GET") { done({},"network"); return; }
-        done(data.toVariant(),{});
+        auto code=r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (code>=200 && code<300 && r->error()!=QNetworkReply::NoError) code=0;
+        if (like && QCoreApplication::applicationName()=="seWer Dev")
+            qInfo().noquote()<<"[sc-like] qt"<<method<<code;
+        complete(code,r->rawHeader("Retry-After"),code>=200 && code<300 ? r->readAll() : QByteArray{});
     });
 }
 
-void Cloud::pages(const QUrl &url, int count, QVariantList accumulated, Json done) {
-    fetch(url,[this,count,items=std::move(accumulated),done](QVariant response,QString error) mutable {
+namespace {
+QVariant pageRows(const QVariant &reply) {
+    return reply.typeId()==QMetaType::QVariantList ? reply : reply.toMap().value("collection");
+}
+
+bool nextPage(const QUrl &current,const QVariant &href,QUrl &next) {
+    if (href.isNull()) return true;
+    if (href.typeId()!=QMetaType::QString) return false;
+    const auto text=href.toString();
+    if (text.isEmpty()) return true;
+    const QUrl link(text,QUrl::StrictMode);
+    if (!link.isValid()) return false;
+    next=current.resolved(link);
+    if (!Cloud::validEndpoint(next) || next.path()!=current.path()) return false;
+    // The request always adds the current client_id. It must not hide a cycle.
+    QUrlQuery query(next);
+    query.removeAllQueryItems("client_id");
+    next.setQuery(query);
+    return next!=current;
+}
+}
+
+void Cloud::pages(const QUrl &url,int count,QVariantList accumulated,Json done,QSet<QUrl> visited) {
+    if (count<=0 || visited.contains(url)) { done({},"network"); return; }
+    // Artist previews and stations request only one page. A library snapshot
+    // must reach the end before it can replace the last known good copy.
+    const bool preview=count==1 && visited.isEmpty();
+    visited.insert(url);
+    fetch(url,[this,url,count,preview,visited=std::move(visited),items=std::move(accumulated),done]
+          (QVariant response,QString error) mutable {
         if (!error.isEmpty()) { done({},error); return; }
-        auto map=response.toMap();
-        if (!map.contains("collection") && response.typeId()!=QMetaType::QVariantList) {
-            done({},"network"); return;
-        }
-        items.append(map.value("collection",response).toList());
-        auto next=map.value("next_href").toUrl();
-        if (!next.isEmpty() && count>1) pages(next,count-1,std::move(items),done);
-        else done(items,{});
+        const auto rows=pageRows(response);
+        if (rows.typeId()!=QMetaType::QVariantList) { done({},"network"); return; }
+        items.append(rows.toList());
+        QUrl next;
+        if (!preview && !nextPage(url,response.toMap().value("next_href"),next)) { done({},"network"); return; }
+        if (next.isEmpty()) { done(items,{}); return; }
+        pages(next,count-1,std::move(items),done,std::move(visited));
     });
 }
 
@@ -144,8 +317,21 @@ Tracks Cloud::mapTracks(const QVariantList &items) {
 }
 
 void Cloud::likes(Result done) {
-    pages(QUrl(origin+"/users/"+user+"/likes?limit=200"),20,{},[done](QVariant items,QString err) {
-        done(mapTracks(items.toList()),err);
+    pages(QUrl(origin+"/users/"+user+"/likes?limit=200"),100,{},[done](QVariant items,QString err) {
+        if (!err.isEmpty()) { done({},err); return; }
+        QVariantList tracks;
+        QSet<QString> seen;
+        for (const auto &row : items.toList()) {
+            auto item=row.toMap();
+            if (!item.value("playlist").isNull() || item.value("kind")=="playlist") continue;
+            if (item.contains("track")) item=item.value("track").toMap();
+            const auto id=item.value("id").toString();
+            if (!validId(id) || item.value("title").toString().trimmed().isEmpty()) { done({},"network"); return; }
+            if (seen.contains(id)) continue;
+            seen.insert(id);
+            tracks.append(item);
+        }
+        done(mapTracks(tracks),{});
     });
 }
 
@@ -375,7 +561,15 @@ void Cloud::resolve(const Track &track,Url done,Probe probe,std::function<bool()
 
 void Cloud::setLike(const Track &t,bool liked,Json done) {
     if (!t.valid() || t.local()) { done({},"no_track"); return; }
-    fetch(QUrl(origin+"/users/"+user+"/track_likes/"+t.id),done,liked ? "PUT" : "DELETE");
+    static const auto query=QStringLiteral(R"GQL(
+        mutation ToggleTrackLike($trackUrn: ID!, $like: Boolean!) {
+            likeTrack(payload: {trackUrn: $trackUrn}) @include(if: $like) { __typename }
+            unlikeTrack(payload: {trackUrn: $trackUrn}) @skip(if: $like) { __typename }
+        }
+    )GQL");
+    const QVariantMap variables{{"trackUrn","soundcloud:tracks:"+t.id},{"like",liked}};
+    fetch(QUrl("https://graph.soundcloud.com/graphql"),std::move(done),"POST",
+          {{"operationName","ToggleTrackLike"},{"query",query},{"variables",variables}});
 }
 
 void Cloud::playlists(Json done) {

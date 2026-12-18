@@ -25,6 +25,7 @@ QVariantList snapshots(const Tracks &tracks);
 Tracks readTracks(const QVariantList &list);
 Tracks unseenTracks(const Tracks &existing,const Tracks &incoming);
 QString cloudAsset(const QString &url);
+QString soundCloudTrackPermalink(const QString &url);
 QString timeLabel(qint64 ms);
 
 class TrackModel : public QAbstractListModel {

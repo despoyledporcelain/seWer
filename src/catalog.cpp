@@ -250,6 +250,7 @@ void Player::refreshView(bool play) {
     if (view=="artist") { fetchArtistTracks(false); return; }
     if (view!="sc" && view!="search" && view!="cloudList") { applyFilter(); return; }
     if (!online()) { applyFilter(); emit notice("login"); return; }
+    if (view=="sc") { refreshLikes(); return; }
     auto generation=++viewSerial;
     pageFailed=false;
     artistsPending=view=="search" && !filter.trimmed().isEmpty();
@@ -260,14 +261,8 @@ void Player::refreshView(bool play) {
         if (!err.isEmpty()) { pageFailed=true; emit libraryChanged(); emit notice(err); return; }
         if (view=="search") prepareSearch(tracks);
         else for (auto &t : tracks) state.applyTitle(t);
-        if (view=="sc") {
-            likesSynced=true;
-            likes=std::move(tracks);
-            cacheLikes();
-        } else {
-            results=std::move(tracks);
-            if (view=="search" && !results.isEmpty()) rememberSearch();
-        }
+        results=std::move(tracks);
+        if (view=="search" && !results.isEmpty()) rememberSearch();
         applyFilter();
         if (view=="cloudList" && play && request==serial) playFirst();
         if (view=="search" && state.origin.source=="search" && !party.active() && !filter.trimmed().isEmpty()) {
@@ -283,8 +278,7 @@ void Player::refreshView(bool play) {
             setTail(std::move(updated));
         }
     };
-    if (view=="sc") cloud.likes(finish);
-    else if (view=="cloudList") cloud.playlistTracks(selected,finish);
+    if (view=="cloudList") cloud.playlistTracks(selected,finish);
     else if (!filter.trimmed().isEmpty()) {
         const auto query=SearchText::query(filter);
         cloud.artists(query,[this,generation](QVariant rows,QString err) {
@@ -337,71 +331,6 @@ void Player::appendPlayingPage(const Tracks &page) {
     scheduleSave();
 }
 
-void Player::restoreLikes() {
-    likesSynced=false;
-    const auto data=Profile::read(state.base+"/sc_likes.json").toVariant().toMap();
-    if (data.value("account").toString()!=cloud.accountId()) return;
-    likes=readTracks(data.value("tracks").toList());
-    likes.removeIf([](const Track &t){return t.local();});
-    for (auto &t : likes) state.applyTitle(t);
-    cacheLikes(false);
-}
-
-void Player::cacheLikes(bool save) {
-    likedKeys.clear();
-    for (const auto &t : std::as_const(likes)) likedKeys.insert(t.key());
-    for (const auto &t : state.lists.value(favorites)) likedKeys.insert(t.key());
-    if (save && state.writable) {
-        const auto path=state.base+"/sc_likes.json";
-        if (cancelLikesWrite) cancelLikesWrite->store(true);
-        if (!online()) {
-            // Sign-out also fences a write that has already started committing.
-            std::lock_guard lock(likesCommit);
-            QFile::remove(path);
-        } else {
-            cancelLikesWrite=std::make_shared<std::atomic_bool>(false);
-            diskWrites.start([path,account=cloud.accountId(),rows=likes,cancel=cancelLikesWrite,gate=&likesCommit] {
-                if (cancel->load()) return;
-                QJsonArray entries;
-                for (const auto &row : rows) {
-                    if (cancel->load()) return;
-                    entries.append(QJsonObject::fromVariantMap(row.snapshot()));
-                }
-                std::lock_guard lock(*gate);
-                if (!cancel->load()) Profile::write(path,QJsonDocument(
-                    QJsonObject{{"account",account},{"tracks",entries}}));
-            });
-        }
-    }
-    emit likesChanged();
-}
-bool Player::liked() const { return likedKeys.contains(currentKey()); }
-
-void Player::toggleLike(int index) {
-    auto t=item(index);
-    if (!t.valid() || likeWrites.contains(t.key())) return;
-    bool add=!likedKeys.contains(t.key());
-    auto commit=[this,add,t](QVariant,QString err) {
-        likeWrites.remove(t.key());
-        if (!err.isEmpty()) { emit notice(err); return; }
-        auto &target=t.local() ? state.lists[favorites] : likes;
-        if (add) target.prepend(t);
-        else target.removeIf([&](auto &entry){return entry.key()==t.key();});
-        if (t.local()) {
-            if (add) likedKeys.insert(t.key());
-            else likedKeys.remove(t.key());
-            emit likesChanged();
-        } else cacheLikes();
-        if (view=="sc" || view=="favorites") applyFilter();
-        if (t.local()) scheduleSave();
-    };
-    if (t.local()) commit({},{});
-    else {
-        likeWrites.insert(t.key());
-        cloud.setLike(t,add,commit);
-    }
-}
-
 void Player::loadPlaylists() {
     if (!online()) return;
     listStatus="loading";
@@ -430,7 +359,8 @@ QVariantMap Player::rowInfo(int index) const {
     auto t=item(index);
     if (!t.valid()) return {};
     return {{"key",t.key()},{"id",t.id},{"title",t.title},{"artist",t.artist},{"cover",t.art},
-            {"local",t.local()},{"canCopyLink",!t.permalink.isEmpty()},{"liked",likedKeys.contains(t.key())}};
+            {"local",t.local()},{"canCopyLink",!t.permalink.isEmpty()},{"permalink",t.permalink},
+            {"liked",likedKeys.contains(t.key())}};
 }
 
 bool Player::pinCurrent() const {

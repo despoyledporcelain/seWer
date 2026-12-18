@@ -62,6 +62,8 @@ class Player : public QObject {
     Q_PROPERTY(bool online READ online NOTIFY accountChanged)
     Q_PROPERTY(QString username READ username NOTIFY accountChanged)
     Q_PROPERTY(bool signingIn READ signingIn NOTIFY signingInChanged)
+    Q_PROPERTY(QString sessionState READ sessionState NOTIFY signingInChanged)
+    Q_PROPERTY(int pendingLikes READ pendingLikes NOTIFY likesChanged)
     Q_PROPERTY(QStringList playlists READ playlists NOTIFY listsChanged)
     Q_PROPERTY(QVariantList cloudLists READ cloudLists NOTIFY listsChanged)
     Q_PROPERTY(QString listsStatus READ listsStatus NOTIFY listsStatusChanged)
@@ -115,7 +117,7 @@ public:
     bool resolving() const { return loading; }
     QString pendingTrackKey() const { return pendingKey; }
     bool scanning() const { return indexing; }
-    bool fetching() const { return busy || searchDelay.isActive() || artistsPending; }
+    bool fetching() const { return busy || searchDelay.isActive() || artistsPending || (view=="sc" && readingLikes); }
     bool fetchFailed() const { return pageFailed; }
     QString failedTrackKey() const { return failedKey; }
     Q_INVOKABLE bool isLiked(const QString &key) const { return likedKeys.contains(key); }
@@ -137,6 +139,8 @@ public:
     bool online() const { return cloud.connected(); }
     QString username() const { return cloud.username(); }
     bool signingIn() const { return loginWindow || restoringAccount; }
+    QString sessionState() const { return cloud.sessionState(); }
+    int pendingLikes() const { return int(likeWrites.size()); }
     QStringList playlists() const { auto names=state.lists.keys(); names.removeAll(favorites); return names; }
     QVariantList cloudLists() const { return remoteLists; }
     QString listsStatus() const { return online() ? listStatus : QString{}; }
@@ -174,7 +178,7 @@ public:
     Q_INVOKABLE void setDownloads(const QUrl &path);
     Q_INVOKABLE void addFiles(const QList<QUrl> &paths);
     Q_INVOKABLE void scan();
-    Q_INVOKABLE void signInSoundCloud();
+    Q_INVOKABLE void signInSoundCloud(bool reconnect=false);
     Q_INVOKABLE void signOutSoundCloud();
     Q_INVOKABLE void forgetSoundCloudSession();
     Q_INVOKABLE void selectSource(const QString &name,const QString &list={},bool play=false);
@@ -215,6 +219,8 @@ public:
     Q_INVOKABLE void next();
     Q_INVOKABLE void seek(qint64 at);
     Q_INVOKABLE void toggleLike(int index=-1);
+    Q_INVOKABLE void refreshLikes();
+    Q_INVOKABLE void openSoundCloudTrack(const QString &permalink);
     Q_INVOKABLE void requestLyrics(bool enabled,bool refresh=false);
     Q_INVOKABLE void setLyricsQuery(const QString &artist,const QString &title);
     Q_INVOKABLE void joinRoom(const QString &name,const QString &code);
@@ -255,9 +261,14 @@ signals:
     void wordChanged();
     void discordChanged();
     void notice(QString key);
+    void likePageAvailable(QString permalink);
     void showPlayer();
 private:
     void restoreSoundCloud();
+    void startSoundCloudLogin(bool recover,bool reconnect=false);
+    void verifyCandidate(QString token,QString client,int attempt,int retries=0);
+    void sessionChanged();
+    void configureBrowserProxy() const;
     void finishSoundCloudLogin(const QString &error={});
     bool removeSoundCloudSession();
     void clearSoundCloud();
@@ -311,9 +322,11 @@ private:
     void updateLine(bool newText=false);
     void updateArt();
     void updateDiscord();
-    bool likesSynced=false;
+    bool likesSynced=false,readingLikes=false;
     void restoreLikes();
     void cacheLikes(bool save=true);
+    void flushLikes();
+    void setLiked(const Track &track,bool add,int position=0);
     Track item(int index) const;
     Track nextTrack() const;
     friend class PlaylistEditor;
@@ -330,8 +343,13 @@ private:
     Audio audio;
     Cloud cloud;
     SoundCloudLogin *loginWindow=nullptr;
+    SoundCloudLogin *likeWindow=nullptr;
+    SoundCloudLogin *trackPageWindow=nullptr;
     int loginAttempt=0;
-    bool verifyingAccount=false,restoringAccount=false,deletingSoundCloud=false;
+    bool verifyingAccount=false,restoringAccount=false,deletingSoundCloud=false,recoveringAccount=false;
+    QString nextToken,nextClient;
+    QTimer accountRetry,likeRetry;
+    int accountBackoff=5000,likeBackoff=5000;
     Lyrics lyrics;
     Party party;
     Discord discord;
@@ -385,7 +403,15 @@ private:
         bool pending=false,failed=false;
     } artistBack;
     QString view="local",selected,filter,lyricState,primed,pendingKey;
-    QSet<QString> likeWrites,likedKeys;
+    struct LikeWrite {
+        Track track;
+        int position=0;
+        bool confirmed=false,desired=false,uncertain=false;
+    };
+    QHash<QString,LikeWrite> likeWrites;
+    QStringList likeOrder;
+    QString writingLike;
+    QSet<QString> likedKeys,changedDuringRead;
     QColor accent;
     int serial=0,primeSerial=0,viewSerial=0,likeSerial=0;
     int line=-1,sorting=0;

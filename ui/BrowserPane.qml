@@ -289,6 +289,26 @@ Rectangle {
             }
         }
         RowLayout {
+            visible: root.cloud && !root.queued && list.count > 0 &&
+                     (Player.sessionState === "expired" || Player.sessionState === "denied")
+            Layout.fillWidth: true
+            spacing: 6
+            LabelText {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                color: Ui.muted
+                size: 12
+                wrapMode: Text.Wrap
+                text: Ui.t("Для синхронизации нужен вход", "Sign in to sync")
+            }
+            Action {
+                text: Ui.t("Войти", "Sign in")
+                enabled: !Player.signingIn
+                extent: 29
+                onClicked: Player.signInSoundCloud()
+            }
+        }
+        RowLayout {
             visible: root.profile && !root.wide
             spacing: 5
             Action {
@@ -543,7 +563,7 @@ Rectangle {
                           Player.query ? Ui.t("Ничего не найдено", "No matches") : Ui.t("Здесь пока нет треков", "No tracks yet")
                 }
                 Action {
-                    visible: !root.loading && !root.queued && Player.online && (Player.fetchFailed || (root.searching && !!Player.query.trim()))
+                    visible: !root.loading && !root.queued && Player.online && Player.sessionState !== "expired" && (Player.fetchFailed || (root.searching && !!Player.query.trim()))
                     Layout.alignment: Qt.AlignHCenter
                     text: Player.fetchFailed ? Ui.t("Повторить", "Retry") : Ui.t("Новый поиск", "New search")
                     onClicked: {
@@ -552,7 +572,7 @@ Rectangle {
                     }
                 }
                 Action {
-                    visible: !root.loading && !root.queued && root.cloud && !Player.online
+                    visible: !root.loading && !root.queued && root.cloud && (!Player.online || Player.sessionState === "expired")
                     enabled: !Player.signingIn
                     Layout.alignment: Qt.AlignHCenter
                     text: Ui.t("Войти в SoundCloud", "Sign in to SoundCloud")

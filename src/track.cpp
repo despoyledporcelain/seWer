@@ -17,7 +17,7 @@ QString cloudAsset(const QString &url) {
     return u.adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment).toString();
 }
 
-static QString publicPermalink(const QString &value) {
+QString soundCloudTrackPermalink(const QString &value) {
     if (value.isEmpty()) return {};
     const QUrl url(value,QUrl::StrictMode);
     static const QRegularExpression trackPath("^/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/?$");
@@ -55,7 +55,7 @@ Track Track::fromMap(const QVariantMap &v) {
     t.duration = qRound64(qBound(0., v.value("duration").toDouble(), 86400.) * 1000);
     t.art = v.value("coverUrl").toString();
     if (!t.local()) {
-        t.permalink=publicPermalink(v.value("permalinkUrl").toString());
+        t.permalink=soundCloudTrackPermalink(v.value("permalinkUrl").toString());
         t.playCount=qMax(0LL,v.value("playCount").toLongLong());
         t.likesCount=qMax(0LL,v.value("likesCount").toLongLong());
         t.releaseYear=v.value("releaseYear").toInt();
@@ -78,7 +78,7 @@ Track Track::fromCloud(const QVariantMap &v) {
     t.artist = v.value("publisher_metadata").toMap().value("artist").toString();
     t.publisherArtist=!t.artist.trimmed().isEmpty();
     if (v.value("sharing").toString()!="private" && v.value("secret_token").toString().isEmpty())
-        t.permalink=publicPermalink(v.value("permalink_url").toString());
+        t.permalink=soundCloudTrackPermalink(v.value("permalink_url").toString());
     t.playCount=qMax(0LL,v.value("playback_count").toLongLong());
     t.likesCount=qMax(0LL,v.value("likes_count").toLongLong());
     for (auto key : {"display_date","release_date","published_at","created_at"}) {
@@ -95,7 +95,7 @@ Track Track::fromCloud(const QVariantMap &v) {
     if (t.artist.isEmpty()) t.artist=t.uploader;
     t.genre = v.value("genre").toString();
     t.tags=(t.genre+" "+v.value("tag_list").toString()).trimmed().left(512);
-    t.duration = std::clamp<qint64>(0, v.value("duration").toLongLong(), 86400000);
+    t.duration = std::clamp<qint64>(v.value("duration").toLongLong(), 0, 86400000);
     t.art = cloudAsset(v.value("artwork_url").toString()).replace("-large.", "-t500x500.");
     t.waveform=cloudAsset(v.value("waveform_url").toString());
     return t;

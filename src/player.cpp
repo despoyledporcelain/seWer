@@ -5,6 +5,7 @@
 #include <QImageReader>
 #include <QDesktopServices>
 #include <QDir>
+#include <QGuiApplication>
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkDiskCache>
@@ -16,6 +17,21 @@
 
 Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevice *pcmOut)
     : QObject(parent),state(dir,legacy),audio(nullptr,pcmOut) {
+    cloud.setLikeTransport([this](const QUrl &url,const QVariantMap &body,const QString &token,
+                                  const QString &account,Cloud::LikeReply done) {
+        const auto folder=state.base+"/soundcloud-webview";
+        if (QGuiApplication::platformName()!="windows" || !QDir(folder).exists()) return false;
+        configureBrowserProxy();
+        likeWindow=new SoundCloudLogin({}, {});
+        likeWindow->startLike(folder,url,body,token,account,
+            [this,done=std::move(done)](int status,QByteArray retryAfter,QByteArray body) {
+                auto *window=std::exchange(likeWindow,nullptr);
+                window->dismiss();
+                window->deleteLater();
+                done(status,std::move(retryAfter),std::move(body));
+            });
+        return true;
+    });
     Media::setCloudProxyPort(state.prefs.value("scLocalProxy").toBool()
         ? state.prefs.value("scLocalProxyPort").toUInt() : 0);
     if (state.prefs.value("scLocalProxy").toBool()) {
@@ -54,7 +70,7 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         downloadExtension.clear();
         if (std::exchange(downloading,false)) emit downloadFinished("login");
     });
-    for (const auto &t : state.lists.value(favorites)) likedKeys.insert(t.key());
+    for (const auto &t : state.lists.value(favorites)) if (t.local()) likedKeys.insert(t.key());
     saveTimer.setSingleShot(true);
     saveTimer.setInterval(650);
     checkpoint.setInterval(30000);
@@ -95,7 +111,15 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         emit listsStatusChanged();
         if (online()) loadPlaylists();
     });
-    connect(&cloud,&Cloud::sessionExpired,this,&Player::clearSoundCloud);
+    accountRetry.setSingleShot(true);
+    likeRetry.setSingleShot(true);
+    connect(&likeRetry,&QTimer::timeout,this,&Player::flushLikes);
+    connect(&accountRetry,&QTimer::timeout,this,[this] {
+        if (online()) cloud.checkSession();
+        else restoreSoundCloud();
+    });
+    connect(&cloud,&Cloud::recoveryRequested,this,[this] { startSoundCloudLogin(true); });
+    connect(&cloud,&Cloud::sessionStateChanged,this,&Player::sessionChanged);
     connect(&audio,&Audio::finished,this,[this]{advance(true);});
     connect(&audio,&Audio::transitioned,this,[this] {
         auto t=nextTrack();
@@ -172,6 +196,8 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
 
 Player::~Player() {
     delete loginWindow;
+    delete likeWindow;
+    delete trackPageWindow;
     if (cancellation) cancellation->store(true);
     scanner.clear();
     if (started) save();
@@ -336,7 +362,9 @@ void Player::setOption(const QString &name,const QVariant &value) {
             : QNetworkProxy();
         cloud.setProxy(proxy);
         artwork.setProxy(proxy);
-        if (loginWindow && !deletingSoundCloud) finishSoundCloudLogin();
+        if (loginWindow && !deletingSoundCloud) finishSoundCloudLogin(recoveringAccount ? "network" : "");
+        if (accountRetry.isActive()) accountRetry.start(500);
+        if (!likeWrites.isEmpty()) likeRetry.start(500);
         Media::setCloudProxyPort(m.value("scLocalProxy").toBool() ? proxy.port() : 0);
     }
     if (name=="shuffle") {

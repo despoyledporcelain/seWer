@@ -80,17 +80,12 @@ int main(int argc,char **argv) {
 #endif
     QQmlApplicationEngine engine;
     auto *net=engine.networkAccessManager();
-    const auto originalArgs=qgetenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
-    auto applyProxy=[net,&player,originalArgs,last=-1]() mutable {
+    auto applyProxy=[net,&player,last=-1]() mutable {
         const auto prefs=player.options();
         const int port=prefs.value("scLocalProxy").toBool()?prefs.value("scLocalProxyPort").toInt():0;
         if (port==last) return;
         last=port;
         net->setProxy(port?QNetworkProxy(QNetworkProxy::HttpProxy,"127.0.0.1",port):QNetworkProxy());
-        if (!originalArgs.contains("--proxy-"))
-            qputenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",port
-                ? originalArgs+" --proxy-server=http://127.0.0.1:"+QByteArray::number(port)
-                : originalArgs);
     };
     applyProxy();
     QObject::connect(&player,&Player::optionsChanged,net,applyProxy);

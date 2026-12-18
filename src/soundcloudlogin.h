@@ -1,16 +1,23 @@
 #pragma once
 
 #include <QWindow>
+#include <QUrl>
+#include <QVariantMap>
 #include <functional>
 #include <memory>
 
 class SoundCloudLogin final : public QWindow {
 public:
+    enum class Mode { Login, Recover, Clear, Like, TrackPage };
     using Candidate = std::function<void(QString token,QString client)>;
     using Ended = std::function<void(QString error)>;
+    using LikeReply = std::function<void(int,QByteArray,QByteArray)>;
     SoundCloudLogin(Candidate candidate,Ended ended);
     ~SoundCloudLogin() override;
-    void start(const QString &browserData,bool clearSession=false);
+    void start(const QString &browserData,Mode mode=Mode::Login);
+    void startLike(const QString &browserData,const QUrl &url,const QVariantMap &body,
+                   const QString &token,const QString &account,LikeReply done);
+    void startTrackPage(const QString &browserData,const QUrl &url);
     void dismiss();
 
 private:

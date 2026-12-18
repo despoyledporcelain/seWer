@@ -25,6 +25,26 @@ ColumnLayout {
                     text: Player.online ? Player.username : Ui.t("Аккаунт не подключён", "Not connected")
                     color: Ui.settingsHint
                 }
+                LabelText {
+                    Layout.fillWidth: true
+                    visible: !!text
+                    wrapMode: Text.Wrap
+                    color: Ui.settingsHint
+                    size: 12
+                    text: Player.sessionState === "expired" || Player.sessionState === "denied"
+                          ? Ui.t("Войди снова для синхронизации", "Sign in again to sync")
+                          : Player.sessionState === "checking" ? Ui.t("Проверяю подключение…", "Checking connection…")
+                          : Player.sessionState === "network" ? Ui.t("Нет связи. Повторю автоматически", "Offline. Will retry automatically")
+                          : Player.sessionState === "limited" ? Ui.t("SoundCloud ограничил запросы", "SoundCloud rate limit reached") : ""
+                }
+            }
+            SettingButton {
+                visible: Player.online && !!Player.sessionState && Player.sessionState !== "checking"
+                enabled: !Player.signingIn && Player.sessionState !== "limited"
+                text: Player.sessionState === "network" || Player.sessionState === "limited"
+                      ? Ui.t("Повторить", "Retry") : Ui.t("Войти", "Sign in")
+                primary: true
+                onClicked: Player.signInSoundCloud()
             }
             SettingButton {
                 objectName: "soundCloudSignIn"
@@ -39,6 +59,14 @@ ColumnLayout {
                     else Player.signInSoundCloud()
                 }
             }
+        }
+        LabelText {
+            Layout.fillWidth: true
+            visible: Player.pendingLikes > 0
+            color: Ui.settingsHint
+            size: 12
+            wrapMode: Text.Wrap
+            text: Ui.t("Лайки в очереди на синхронизацию · ", "Likes waiting to sync · ") + Player.pendingLikes
         }
         SettingButton {
             objectName: "forgetSoundCloudSession"

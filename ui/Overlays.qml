@@ -9,10 +9,14 @@ Item {
     property int rowIndex: -1
     readonly property bool downloadOpen: download.active
     property var trackInfo: ({})
+    property string likePage: ""
     property string mode: ""
     property string initial: ""
     readonly property var messages: ({
         "login": Ui.t("Сначала войди в SoundCloud", "Sign in to SoundCloud first"),
+        "account_mismatch": Ui.t("Открыт другой аккаунт SoundCloud. Для смены аккаунта сначала выйди из текущего", "Different SoundCloud account. Sign out before switching accounts"),
+        "unverified": Ui.t("SoundCloud не подтвердил изменение. Обнови список", "SoundCloud didn’t confirm the change. Refresh the list"),
+        "likes_save_failed": Ui.t("Не удалось сохранить лайки на этом компьютере", "Couldn’t save likes on this computer"),
         "webview_failed": Ui.t("Не удалось открыть окно входа. Проверь Microsoft Edge WebView2 Runtime", "Couldn't open sign-in. Check Microsoft Edge WebView2 Runtime"),
         "login_timeout": Ui.t("Время ожидания входа истекло", "SoundCloud sign-in timed out"),
         "session_save_failed": Ui.t("Вход выполнен. Не удалось сохранить сеанс на этом компьютере", "Signed in. The session couldn't be saved on this computer"),
@@ -25,6 +29,7 @@ Item {
         "theme_limit": Ui.t("Сохранено 24 темы. Удали одну, чтобы добавить новую.", "24 themes saved. Remove one to add another."),
         "expired": Ui.t("Сеанс SoundCloud истёк. Войди снова", "SoundCloud session expired. Sign in again"),
         "denied": Ui.t("SoundCloud отклонил запрос", "SoundCloud denied the request"),
+        "like_401": Ui.t("SoundCloud не принял авторизацию для лайка (401)", "SoundCloud refused like authorization (401)"),
         "limited": Ui.t("Слишком много запросов", "Too many requests"),
         "no_track": Ui.t("Выбери трек", "Choose a track"),
         "queued": Ui.t("Добавлено в очередь", "Added to queue"),
@@ -168,12 +173,28 @@ Item {
                 spacing: 3
                 MenuEntry { Layout.fillWidth: true; text: Ui.t("Играть следующим","Play next"); onClicked: { Player.enqueue(root.rowIndex,true); menu.close() } }
                 MenuEntry { Layout.fillWidth: true; text: Ui.t("В очередь","Add to queue"); onClicked: { Player.enqueue(root.rowIndex); menu.close() } }
-                MenuEntry { Layout.fillWidth: true; text: root.trackInfo.liked ? Ui.t("Убрать лайк","Unlike") : Ui.t("Нравится","Like"); onClicked: { Player.toggleLike(root.rowIndex); menu.close() } }
+                MenuEntry {
+                    Layout.fillWidth: true
+                    text: root.trackInfo.liked ? Ui.t("Убрать лайк","Unlike") : Ui.t("Нравится","Like")
+                    onClicked: {
+                        if (Player.rowInfo(root.rowIndex).key === root.trackInfo.key) Player.toggleLike(root.rowIndex)
+                        menu.close()
+                    }
+                }
                 MenuEntry { Layout.fillWidth: true; text: Ui.t("Переименовать","Rename"); onClicked: { menu.close(); Ui.editRequested("track",root.rowIndex,root.trackInfo.title) } }
                 MenuEntry { Layout.fillWidth: true; visible: !!root.trackInfo.local; text: Ui.t("Открыть папку","Open folder"); onClicked: { Player.reveal(root.rowIndex); menu.close() } }
                 MenuEntry { Layout.fillWidth: true; visible: Player.source === "list"; text: Ui.t("Убрать из плейлиста","Remove from playlist"); onClicked: { Player.removeFromList(root.rowIndex); menu.close() } }
                 MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local && !Player.room.active; text: Ui.t("Станция","Station"); onClicked: { Player.station(root.rowIndex); menu.close() } }
                 MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local; text: Ui.t("К артисту","View artist"); onClicked: { menu.close(); Ui.openArtist(root.rowIndex) } }
+                MenuEntry {
+                    Layout.fillWidth: true
+                    visible: Player.online && !!root.trackInfo.permalink
+                    text: Ui.t("Открыть на SoundCloud", "Open on SoundCloud")
+                    onClicked: {
+                        menu.close()
+                        Player.openSoundCloudTrack(root.trackInfo.permalink)
+                    }
+                }
                 MenuEntry {
                     objectName: "copyTrackLink"
                     Layout.fillWidth: true
@@ -268,8 +289,25 @@ Item {
                 if (root.mode === "track") edit.close()
             }
         }
+        function onAccountChanged() {
+            root.likePage = ""
+            openTrack.reconnect = false
+        }
+        function onLikePageAvailable(permalink) {
+            root.likePage = permalink
+            timer.restart()
+        }
         function onNotice(key) {
-            toastLabel.text = root.messages[key] || Ui.t("Действие недоступно","Action unavailable")
+            root.likePage = ""
+            openTrack.reconnect = key === "like_401" || key === "like_web_401"
+            const failure = /^like_web_(\d{3})$/.exec(key)
+            if (failure) {
+                const code = failure[1]
+                const reason = code === "403" ? Ui.t("SoundCloud запретил изменение лайка", "SoundCloud refused the like change")
+                             : code === "404" ? Ui.t("Трек недоступен для лайка", "Track unavailable for liking")
+                             : Ui.t("Не удалось изменить лайк", "Couldn’t change like")
+                toastLabel.text = reason + " · Web " + code
+            } else toastLabel.text = root.messages[key] || Ui.t("Действие недоступно","Action unavailable")
             timer.restart()
         }
     }
@@ -280,15 +318,33 @@ Item {
         radius: 12
         color: Ui.popup
         width: Math.min(parent.width - 32, toastLabel.implicitWidth + 32)
-        height: Math.max(42, toastLabel.implicitHeight + 20)
+        height: Math.max(42, toastLabel.implicitHeight + 20) + (openTrack.visible ? openTrack.height + 8 : 0)
         visible: timer.running
         LabelText {
             id: toastLabel
-            anchors.centerIn: parent
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: 10
             width: parent.width - 32
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
         }
-        Timer { id: timer; interval: 3000 }
+        Action {
+            id: openTrack
+            property bool reconnect: false
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 10
+            visible: reconnect || !!root.likePage
+            extent: 30
+            text: root.likePage ? Ui.t("Открыть трек на SoundCloud", "Open track on SoundCloud")
+                                : Ui.t("Войти в SoundCloud заново", "Sign in to SoundCloud again")
+            onClicked: {
+                timer.stop()
+                if (root.likePage) Player.openSoundCloudTrack(root.likePage)
+                else if (reconnect) Player.signInSoundCloud(true)
+            }
+        }
+        Timer { id: timer; interval: root.likePage ? 9000 : 3000 }
     }
 }

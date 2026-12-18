@@ -863,6 +863,347 @@ private slots:
         QCOMPARE(player.queue()->count(),0);
     }
 
+    void isolatedUnauthorizedResponse() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        QSignalSpy recovery(&cloud,&Cloud::recoveryRequested);
+        QString error="pending";
+        cloud.likes([&](Tracks,QString err){ error=err; });
+        net->delayed.first()->complete({},401);
+        QCOMPARE(net->hits("/me"),1);
+        net->delayed.last()->complete(R"({"id":91,"username":"Test"})");
+        QCOMPARE(error,"denied");
+        QCOMPARE(recovery.size(),0);
+        QVERIFY(cloud.connected());
+        QVERIFY(cloud.sessionState().isEmpty());
+    }
+
+    void likeCompletesDuringSessionCheck() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        player.library()->replace({Track::fromCloud({{"id",7},{"title","Echo"}})});
+        player.toggleLike(0);
+        auto &cloud=FixtureNetwork::session(player);
+        cloud.artist("42",[](QVariant,QString){});
+        net->delayed.last()->complete({},401);
+        QCOMPARE(player.sessionState(),"checking");
+        auto *put=net->pending("/graphql");
+        QVERIFY(put);
+        put->complete(net->likeSuccess(true));
+        QCOMPARE(player.pendingLikes(),0);
+        QVERIFY(player.isLiked("sc:7"));
+        net->delayed.last()->complete({},503);
+        QCOMPARE(player.sessionState(),"network");
+        QCOMPARE(net->likeHits("7"),1);
+        QVERIFY(player.isLiked("sc:7"));
+    }
+
+    void simultaneousSessionRecovery() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        QSignalSpy recovery(&cloud,&Cloud::recoveryRequested);
+        QStringList results;
+        auto done=[&](QVariant,QString err){results.append(err);};
+        const auto track=Track::fromCloud({{"id",7},{"title","Echo"}});
+        cloud.setLike(track,true,done);
+        cloud.artist("42",done);
+        cloud.artists("x",done);
+        net->delayed.at(0)->complete({},401);
+        net->delayed.at(1)->complete({},401);
+        QCOMPARE(net->hits("/me"),1);
+        net->delayed.last()->complete({},401);
+        QCOMPARE(recovery.size(),1);
+        cloud.artist("43",done);
+        QCOMPARE(net->hits("/users/43"),0);
+        QVERIFY(!cloud.renewSession(QString(24,'c'),QString(32,'b'),"92"));
+        QVERIFY(results.isEmpty());
+        QVERIFY(cloud.renewSession(QString(24,'c'),QString(32,'b'),"91"));
+        net->delayed.at(2)->complete({},401);
+        QCOMPARE(net->hits("/me"),1);
+        QCOMPARE(net->likeHits("7"),2);
+        QCOMPARE(net->hits("/users/43"),1);
+        QCOMPARE(net->hits("/search/users"),2);
+        QCOMPARE(net->delayed.size(),8);
+        for (int i=4;i<8;++i) {
+            const auto req=net->delayed.at(i)->request();
+            QCOMPARE(req.rawHeader("Authorization"),QByteArray("OAuth ")+QByteArray(24,'c'));
+            QCOMPARE(req.attribute(QNetworkRequest::CookieLoadControlAttribute).toInt(),int(QNetworkRequest::Manual));
+            const auto body=req.url().path()=="/users/43" ? QByteArray(R"({"id":43,"username":"Band"})")
+                                                        : net->response(req.url());
+            const bool repeated=Cloud::validLikeEndpoint(req.url());
+            net->delayed.at(i)->complete(body,repeated ? 401 : 200);
+        }
+        QCOMPARE(results.size(),4);
+        QCOMPARE(results.count("like_401"),1);
+        QCOMPARE(recovery.size(),1);
+        QVERIFY(cloud.connected());
+    }
+
+    void webLikeContract() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        const auto track=Track::fromCloud({{"id",7},{"title","Echo"}});
+        QString result="pending";
+        auto done=[&](QVariant,QString error){ result=error; };
+        cloud.setLike(track,true,done);
+        const auto req=net->delayed.last()->request();
+        QCOMPARE(req.url().host(),"graph.soundcloud.com");
+        QCOMPARE(req.url().path(),"/graphql");
+        QCOMPARE(req.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray(),"POST");
+        QCOMPARE(req.rawHeader("Content-Type"),"application/json");
+        QVERIFY(Cloud::validLikeEndpoint(req.url()));
+        QCOMPARE(net->likeHits("7"),1);
+        QCOMPARE(net->likeVariables.last().value("like"),QVariant(true));
+        net->delayed.last()->complete({},403);
+        QCOMPARE(result,"like_web_403");
+        QCOMPARE(net->requests.size(),1);
+        cloud.setLike(track,true,done);
+        net->delayed.last()->complete(R"({"errors":[{"extensions":{"code":"UNAUTHENTICATED"}}]})");
+        QCOMPARE(net->requests.last().host(),"api-v2.soundcloud.com");
+        QCOMPARE(net->requests.last().path(),"/me");
+        net->delayed.last()->complete(R"({"id":91,"username":"Test"})");
+        QCOMPARE(result,"like_401");
+        QCOMPARE(net->requests.size(),3);
+        cloud.setLike(track,false,done);
+        QCOMPARE(net->requests.last().path(),"/graphql");
+        QCOMPARE(net->likeVariables.last().value("like"),QVariant(false));
+        net->delayed.last()->complete({},403);
+        QCOMPARE(result,"like_web_403");
+        QVERIFY(cloud.renewSession(QString(24,'d'),QString(32,'b'),"91"));
+        cloud.setLike(track,false,done);
+        QCOMPARE(net->requests.last(),req.url());
+        net->delayed.last()->complete(net->likeSuccess(false));
+        QVERIFY(result.isEmpty());
+    }
+
+    void likeRefusalKeepsOriginalTrack() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        QSignalSpy offered(&player,&Player::likePageAvailable);
+        auto t=Track::fromCloud({{"id",7},{"title","Echo"},{"permalink_url","https://soundcloud.com/band/echo"}});
+        player.library()->replace({t});
+        player.toggleLike(0);
+        player.library()->replace({Track::fromCloud({{"id",8},{"title","Different"}})});
+        net->delayed.last()->complete({},403);
+        QCOMPARE(offered.size(),1);
+        QCOMPARE(offered.first().first().toString(),"https://soundcloud.com/band/echo");
+        QVERIFY(!player.isLiked("sc:7"));
+        QCOMPARE(player.pendingLikes(),0);
+        player.toggleLike(0);
+        net->delayed.last()->complete({},403);
+        QCOMPARE(offered.size(),1);
+        player.refreshLikes();
+        net->delayed.last()->complete(R"({"collection":[{"track":{"id":7,"title":"Echo"}}]})");
+        QVERIFY(player.isLiked("sc:7"));
+        QCOMPARE(net->likeHits("7"),1);
+    }
+
+    void soundCloudLimitAndBadReply() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        QString error="pending";
+        auto done=[&](QVariant,QString err){error=err;};
+        cloud.follow("42",true,done);
+        net->delayed.last()->complete({},403);
+        QCOMPARE(error,"denied");
+        cloud.follow("43",true,done);
+        QCOMPARE(net->delayed.size(),2);
+        net->delayed.last()->complete("<html>login</html>");
+        QCOMPARE(error,"unverified");
+        cloud.follow("44",true,done);
+        net->delayed.last()->complete({},204);
+        QVERIFY(error.isEmpty());
+        cloud.follow("45",true,done);
+        net->delayed.last()->complete({},429,"120");
+        QCOMPARE(error,"limited");
+        QVERIFY(cloud.writeDelay()>110000);
+        cloud.follow("46",false,done);
+        QCOMPARE(net->hits("/me/followings/46"),0);
+        cloud.artist("42",done);
+        QCOMPARE(net->hits("/users/42"),1);
+        net->delayed.last()->complete(net->response(net->requests.last()));
+        QVERIFY(error.isEmpty());
+    }
+
+    void optimisticLikesAndRefresh() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        player.selectSource("sc");
+        player.selectSource("search");
+        const auto t=Track::fromCloud({{"id",7},{"title","Echo"}});
+        player.library()->replace({t});
+        player.toggleLike(0);
+        QVERIFY(player.isLiked(t.key()));
+        QCOMPARE(player.pendingLikes(),1);
+        auto *put=net->pending("/graphql");
+        QVERIFY(put);
+        put->complete(net->likeSuccess(true));
+        QCOMPARE(player.pendingLikes(),0);
+        auto *get=net->pending("/users/91/likes");
+        QVERIFY(get);
+        get->complete(net->response(get->url()));
+        QCOMPARE(player.source(),"search");
+        QVERIFY(player.isLiked("sc:987"));
+        QVERIFY(player.isLiked(t.key()));
+        player.selectSource("sc");
+        QCOMPARE(player.library()->count(),2);
+        QCOMPARE(net->hits("/users/91/likes"),1);
+        player.refresh();
+        player.toggleLike(1);
+        QVERIFY(!player.isLiked("sc:987"));
+        net->delayed.last()->complete({},403);
+        QCOMPARE(player.library()->count(),2);
+        QCOMPARE(player.library()->tracks().at(1).id,"987");
+        player.toggleLike(1);
+        net->delayed.last()->complete(net->likeSuccess(false));
+        get=net->pending("/users/91/likes");
+        QVERIFY(get);
+        get->complete(net->response(get->url()));
+        QVERIFY(!player.isLiked("sc:987"));
+        QCOMPARE(player.library()->count(),0);
+    }
+
+    void lastLikeWins() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        player.library()->replace({Track::fromCloud({{"id",7},{"title","Echo"}})});
+        player.toggleLike(0);
+        player.toggleLike(0);
+        QVERIFY(!player.isLiked("sc:7"));
+        QCOMPARE(net->likeHits("7"),1);
+        net->delayed.last()->complete(net->likeSuccess(true));
+        QTRY_COMPARE(net->likeHits("7"),2);
+        QCOMPARE(net->likeVariables.last().value("like"),QVariant(false));
+        net->delayed.last()->complete(net->likeSuccess(false));
+        QCOMPARE(player.pendingLikes(),0);
+        QVERIFY(!player.isLiked("sc:7"));
+        player.toggleLike(0);
+        player.toggleLike(0);
+        player.toggleLike(0);
+        net->delayed.last()->complete(net->likeSuccess(true));
+        QCOMPARE(net->likeHits("7"),3);
+        QCOMPARE(player.pendingLikes(),0);
+        QVERIFY(player.isLiked("sc:7"));
+    }
+
+    void offlineLikesSurviveRestart() {
+        QTemporaryDir tmp;
+        {
+            Player player(tmp.path(),{});
+            auto *net=FixtureNetwork::attach(player);
+            net->delay=true;
+            player.selectSource("sc");
+            net->delayed.last()->complete(net->response(net->requests.last()));
+            player.toggleLike(0);
+            net->delayed.last()->complete({},503);
+            QCOMPARE(player.pendingLikes(),1);
+            QVERIFY(!player.isLiked("sc:987"));
+        }
+        Player restored(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(restored);
+        net->delay=true;
+        QCOMPARE(restored.pendingLikes(),1);
+        restored.selectSource("sc");
+        net->delayed.last()->complete(net->response(net->requests.last()));
+        QCOMPARE(net->likeHits("987"),1);
+        QCOMPARE(restored.library()->count(),0);
+        auto *reply=net->delayed.last().data();
+        restored.signOutSoundCloud();
+        reply->complete(net->likeSuccess(false));
+        QCOMPARE(restored.pendingLikes(),0);
+        QVERIFY(!QFile::exists(tmp.filePath("sc_likes.json")));
+    }
+
+    void expiredSessionKeepsLibrary() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        player.selectSource("sc");
+        net->delayed.last()->complete(net->response(net->requests.last()));
+        player.refresh();
+        net->delayed.last()->complete({},401);
+        QCOMPARE(net->hits("/me"),1);
+        net->delayed.last()->complete({},401);
+        QCOMPARE(player.sessionState(),"expired");
+        QVERIFY(player.online());
+        QCOMPARE(player.source(),"sc");
+        QCOMPARE(player.library()->count(),1);
+        player.toggleLike(0);
+        QCOMPARE(player.pendingLikes(),1);
+        QCOMPARE(net->likeHits("987"),0);
+        QVERIFY(FixtureNetwork::session(player).renewSession(QString(24,'c'),QString(32,'b'),"91"));
+        QTRY_COMPARE(net->likeHits("987"),1);
+        net->pending("/graphql")->complete(net->likeSuccess(false));
+        QCOMPARE(player.pendingLikes(),0);
+    }
+
+    void soundCloudLikePages() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        Tracks likes;
+        QString error="pending";
+        cloud.likes([&](Tracks tracks,QString err) { likes=tracks; error=err; });
+        net->delayed.last()->complete(R"({"collection":[{"track":{"id":7,"title":"First","duration":-50}},
+            {"playlist":{"id":15,"title":"Set"}}],"next_href":"?offset=2&client_id=outdated"})");
+        QCOMPARE(error,"pending");
+        QCOMPARE(net->hits("/users/91/likes"),2);
+        QCOMPARE(QUrlQuery(net->requests.last()).queryItemValue("offset"),"2");
+        net->delayed.last()->complete(R"({"collection":[{"track":{"id":7,"title":"Duplicate"}},
+            {"track":{"id":8,"title":"Second","duration":90000000}}],"next_href":null})");
+        QVERIFY(error.isEmpty());
+        QCOMPARE(likes.size(),2);
+        QCOMPARE(likes.first().title,"First");
+        QCOMPARE(likes.first().duration,0);
+        QCOMPARE(likes.last().id,"8");
+        QCOMPARE(likes.last().duration,86400000);
+    }
+
+    void soundCloudRejectsBrokenPages() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        QString error;
+        auto receive=[&](Tracks tracks,QString err) { QVERIFY(tracks.isEmpty()); error=err; };
+        for (const auto *body : {R"({"collection":null})",R"({"collection":[{}]})",
+                 R"({"collection":[],"next_href":42})",R"({"collection":[],"next_href":"/users/92/likes"})",
+                 "{\"collection\":[],\"next_href\":\"https://example.org/users/91/likes\"}"}) {
+            error.clear();
+            cloud.likes(receive);
+            net->delayed.last()->complete(body);
+            QCOMPARE(error,"network");
+        }
+        error.clear();
+        const auto before=net->requests.size();
+        cloud.likes(receive);
+        net->delayed.last()->complete(R"({"collection":[{"track":{"id":7,"title":"Partial"}}],"next_href":"?offset=1"})");
+        net->delayed.last()->complete(R"({"collection":[],"next_href":"?limit=200&client_id=other"})");
+        QCOMPARE(net->requests.size(),before+2);
+        QCOMPARE(error,"network");
+
+        error="pending";
+        cloud.likes(receive);
+        for (int page=1;page<=100;++page) {
+            QCOMPARE(error,"pending");
+            const auto body=QStringLiteral(R"({"collection":[],"next_href":"?offset=%1"})").arg(page);
+            net->delayed.last()->complete(body.toUtf8());
+        }
+        QCOMPARE(error,"network");
+    }
+
     void searchPage() {
         Track a,b,c;
         a.id="10"; b.id="11"; c.id="12";

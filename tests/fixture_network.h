@@ -1,5 +1,6 @@
 #pragma once
 #include "player.h"
+#include <QJsonDocument>
 #include <QNetworkReply>
 #include <QUrlQuery>
 #include <cstring>
@@ -12,9 +13,10 @@ public:
         setUrl(req.url());
         open(ReadOnly | Unbuffered);
     }
-    void complete(QByteArray data, int status=200) {
+    void complete(QByteArray data, int status=200,QByteArray retryAfter={}) {
         if (isFinished()) return;
         bytes=std::move(data);
+        if (!retryAfter.isEmpty()) setRawHeader("Retry-After",retryAfter);
         setAttribute(QNetworkRequest::HttpStatusCodeAttribute,status);
         setFinished(true);
         emit readyRead();
@@ -42,7 +44,7 @@ public:
     static FixtureNetwork *attach(Cloud &cloud) {
         auto *fake=new FixtureNetwork;
         cloud.net.reset(fake);
-        cloud.setSession({},{},"91","Test");
+        cloud.setSession(QString(24,'a'),QString(32,'b'),"91","Test");
         return fake;
     }
     static FixtureNetwork *attach(Lyrics &lyrics) {
@@ -53,13 +55,19 @@ public:
     static FixtureNetwork *attach(Player &player) {
         auto *fake=new FixtureNetwork;
         player.cloud.net.reset(fake);
-        player.cloud.setSession({},{},"91","Test");
+        player.cloud.setSession(QString(24,'a'),QString(32,'b'),"91","Test");
         emit player.accountChanged();
         return fake;
     }
     static void detach(Player &player) {
         player.cloud.setSession();
         emit player.accountChanged();
+    }
+    static Cloud &session(Player &player) { return player.cloud; }
+    FixtureReply *pending(const QString &path) const {
+        for (auto reply : delayed)
+            if (reply && !reply->isFinished() && reply->url().path()==path) return reply;
+        return nullptr;
     }
     static void holdHappCheck(Player &player) { player.proxyStatus="checking"; }
     static bool waitingForHapp(const Player &player) { return bool(player.afterHapp); }
@@ -79,10 +87,20 @@ public:
         player.waveforms.remove(player.peakKey);
     }
     QList<QUrl> requests;
+    QList<QVariantMap> likeVariables;
     QList<QPointer<FixtureReply>> delayed;
     bool delay=false,failTracks=false,stallFirst=false;
     int hits(QString path) const {
         return std::count_if(requests.begin(),requests.end(),[&](const QUrl &url){return url.path()==path;});
+    }
+    int likeHits(const QString &id) const {
+        return std::count_if(likeVariables.cbegin(),likeVariables.cend(),[&](const QVariantMap &vars) {
+            return vars.value("trackUrn").toString()=="soundcloud:tracks:"+id;
+        });
+    }
+    static QByteArray likeSuccess(bool liked) {
+        return liked ? R"({"data":{"likeTrack":{"__typename":"LikeTrackPayload"}}})"
+                     : R"({"data":{"unlikeTrack":{"__typename":"UnlikeTrackPayload"}}})";
     }
     QByteArray response(const QUrl &url) {
         const auto path=url.path();
@@ -117,14 +135,17 @@ public:
         return R"({"collection":[]})";
     }
 protected:
-    QNetworkReply *createRequest(Operation,const QNetworkRequest &req,QIODevice *) override {
+    QNetworkReply *createRequest(Operation,const QNetworkRequest &req,QIODevice *outgoing) override {
         requests.append(req.url());
+        const bool like=Cloud::validLikeEndpoint(req.url()) && outgoing;
+        if (like) likeVariables.append(QJsonDocument::fromJson(outgoing->readAll()).toVariant().toMap()
+                                      .value("variables").toMap());
         auto *reply=new FixtureReply(req,this);
         if (delay || (stallFirst && req.url().path()=="/stream/a")) delayed.append(reply);
-        else QTimer::singleShot(0,reply,[this,reply]{
+        else QTimer::singleShot(0,reply,[this,reply,like,liked=like && likeVariables.last().value("like").toBool()]{
             const auto url=reply->url();
             const bool failed=(failTracks && url.path().endsWith("/tracks")) || url.path()=="/stream/down";
-            reply->complete(response(url),failed ? 503 : 200);
+            reply->complete(like ? likeSuccess(liked) : response(url),failed ? 503 : 200);
         });
         return reply;
     }
