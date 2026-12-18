@@ -365,6 +365,10 @@ int main(int argc,char **argv) {
     if (!recents || recents->property("count").toInt()!=2) return 41;
     QTest::qWait(550);
     frame("search-idle");
+    if (!locateItem("query") || locateItem("query")->hasActiveFocus()) return 230;
+    if (!clickItem("query") || !locateItem("query")->hasActiveFocus()) return 231;
+    QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,QPoint(35,145));
+    if (locateItem("query")->hasActiveFocus()) return 232;
     const auto idleField=bounds("query");
     player.forgetSearch("echo");
     QTest::qWait(35);
@@ -382,6 +386,7 @@ int main(int argc,char **argv) {
     player.setDownloads(QUrl::fromLocalFile(tmp.path()));
     if (!QMetaObject::invokeMethod(ui,"rowMenu",Q_ARG(int,0),Q_ARG(double,120.),Q_ARG(double,100.))) return 78;
     QTest::qWait(50);
+    frame("track-actions");
     if (!clickItem("downloadOriginal")) return 79;
     auto *name=locateItem("downloadName");
     if (!name || !name->property("text").toString().contains("Hello")) return 80;
@@ -466,7 +471,27 @@ int main(int argc,char **argv) {
                 QTest::qWait(410);
                 frame("settings-"+QString(sec));
             }
+            if (QString(sec)=="playback") {
+                auto *graph=locateItem("fadePreview");
+                if (!graph) return 233;
+                const auto p=graph->mapToScene(QPointF(graph->width()*.75,graph->height()/2)).toPoint();
+                QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,p);
+                if (player.options().value("crossfade").toDouble()<=0) return 234;
+                QTest::qWait(280);
+                frame("crossfade");
+                player.setOption("crossfade",0.);
+            }
             if (QString(sec)=="library") {
+                FixtureNetwork::attach(player);
+                FixtureNetwork::session(player).setSession(QString(24,'a'),QString(32,'b'),"91","Test",
+                                                          QUrl::fromLocalFile(coverPath).toString());
+                auto *portrait=locateItem("accountPortrait");
+                if (!portrait || !QTest::qWaitFor([&]{
+                    auto *image=portrait->findChild<Cover *>();
+                    return image && image->ready() && portrait->width()==96 && portrait->height()==96;
+                },1500)) return 235;
+                frame("account-avatar");
+                FixtureNetwork::detach(player);
                 auto *button=root->findChild<QObject *>("soundCloudSignIn");
                 auto *forget=root->findChild<QObject *>("forgetSoundCloudSession");
                 const int windows=app.allWindows().size();
@@ -772,7 +797,21 @@ int main(int argc,char **argv) {
         ui->setProperty("panelName",QString(panel));
         QTest::qWait(50);
         if (QString(panel)=="queue") {
-            player.moveQueued(0,1);
+            QTest::qWait(400);
+            auto beforeDrag=player.queue()->tracks();
+            if (player.manualCount()<2 || beforeDrag.size()<2) return 236;
+            auto *grip=locateItem("queueGrip0");
+            if (!grip) return 237;
+            const auto start=grip->mapToScene(grip->boundingRect().center()).toPoint();
+            const auto end=start+QPoint(0,44);
+            QSignalSpy moves(player.queue(),&QAbstractItemModel::rowsMoved);
+            QTest::mousePress(shell,Qt::LeftButton,Qt::NoModifier,start);
+            QTest::mouseMove(shell,end,35);
+            QTest::qWait(180);
+            frame("queue-moving");
+            QTest::mouseRelease(shell,Qt::LeftButton,Qt::NoModifier,end);
+            beforeDrag.move(0,1);
+            if (moves.size()!=1 || player.queue()->tracks()!=beforeDrag) return 238;
             player.removeQueued(0);
             QTest::qWait(60);
         }

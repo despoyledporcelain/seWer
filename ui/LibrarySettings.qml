@@ -18,6 +18,7 @@ ColumnLayout {
                 spacing: 16
                 ChatAvatar {
                     id: accountPortrait
+                    objectName: "accountPortrait"
                     visible: Player.online
                     nickname: Player.username
                     color: Ui.tint("#1c1c24", Ui.accent, 0.18)

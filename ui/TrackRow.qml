@@ -9,6 +9,16 @@ ItemDelegate {
     required property var model
     required property bool queued
     required property bool wide
+    property int movingFrom: -1
+    property int movingTo: -1
+    readonly property bool lifted: queued && movingFrom >= 0 && index === movingFrom
+    property real gap: !queued || movingFrom < 0 ? 0 :
+        index > movingFrom && index <= movingTo ? -step :
+        index < movingFrom && index >= movingTo ? step : 0
+    Behavior on gap {
+        enabled: row.movingFrom >= 0 && !Ui.reduced
+        NumberAnimation { duration: 165; easing.type: Easing.OutCubic }
+    }
     property bool pinned: false
     readonly property bool history: !pinned && !queued && Player.source === "history"
     readonly property bool editable: !pinned && !queued && Player.source === "list" && !Player.query.trim() && Player.order === 0
@@ -49,7 +59,7 @@ ItemDelegate {
         size: 11
         font.bold: true
         text: row.manual ? Ui.t("Вручную", "Added manually") : Ui.t("Далее", "Up next")
-        y: grip.active ? -row.offset : 0
+        y: grip.active ? -row.offset : -row.gap
     }
     Accessible.name: model.trackTitle + " " + (row.loading ? Ui.t("Загрузка трека", "Loading track") : model.artist)
     Accessible.role: Accessible.ListItem
@@ -62,7 +72,7 @@ ItemDelegate {
         Ui.waveLift(wavePhase)
     opacity: Ui.waveFade(wavePhase)
     transform: [
-        Translate { x: row.stripOffset; y: grip.active ? row.offset : row.lift + row.scrollOffset },
+        Translate { x: row.stripOffset; y: grip.active ? row.offset : row.lift + row.scrollOffset + row.gap },
         Rotation { angle: grip.active && !Ui.reduced ? -1.5 : 0; origin.x: row.width / 2; origin.y: row.height / 2 }
     ]
     function moveTo(target: int) {
@@ -88,6 +98,7 @@ ItemDelegate {
         else Player.playRow(index)
     }
     background: Rectangle {
+        visible: !row.lifted
         color: grip.active ? Ui.popup : row.current ? Ui.alpha(Ui.accent, 0.12) :
                row.hovered || row.visualFocus ? Ui.alpha(Ui.ink, 0.065) : "transparent"
         radius: row.libraryRow ? 9 : 8
@@ -96,8 +107,10 @@ ItemDelegate {
         Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 120 } }
     }
     contentItem: RowLayout {
+        visible: !row.lifted
         spacing: 9
         Item {
+            objectName: row.queued ? "queueGrip" + row.index : ""
             visible: row.draggable
             Layout.preferredWidth: 17
             Layout.fillHeight: true
@@ -111,6 +124,7 @@ ItemDelegate {
             HoverHandler { cursorShape: grip.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor }
             DragHandler {
                 id: grip
+                enabled: !row.queued
                 target: null
                 xAxis.enabled: false
                 property int dropIndex: -1

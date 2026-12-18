@@ -460,6 +460,109 @@ Rectangle {
             id: list
             visible: !root.shared && !root.recents
             objectName: "trackList"
+            MouseArea {
+                id: reorder
+                objectName: "queueDrag"
+                parent: list
+                width: 32
+                height: list.height
+                z: 8
+                visible: root.queued && !root.shared
+                preventStealing: true
+                cursorShape: fromRow >= 0 ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                property int fromRow: -1
+                property int targetRow: -1
+                property int lower: 0
+                property int upper: 0
+                property real pitch: 44
+                property real startY: 0
+                property real grabOffset: 0
+                property string title
+                property string artistName
+                property string coverUrl
+                readonly property real previewY: Math.max(startY + (lower - fromRow) * pitch,
+                    Math.min(startY + (upper - fromRow) * pitch, mouseY + list.contentY - grabOffset))
+                function updateTarget() {
+                    if (fromRow >= 0) targetRow = fromRow + Math.round((previewY - startY) / pitch)
+                }
+                function cancelMove() { fromRow = -1; targetRow = -1 }
+                onPressed: mouse => {
+                    const y = mouse.y + list.contentY
+                    const index = list.indexAt(mouse.x, y)
+                    const item = index < 0 ? null : list.itemAtIndex(index)
+                    if (!item || y < item.y + item.headingHeight || item.lastRow <= item.firstRow) {
+                        mouse.accepted = false
+                        return
+                    }
+                    list.cancelFlick()
+                    startY = item.y + item.headingHeight
+                    grabOffset = y - startY
+                    pitch = item.rowHeight + list.spacing
+                    lower = item.firstRow
+                    upper = item.lastRow
+                    title = item.model.trackTitle || ""
+                    artistName = item.model.artist || ""
+                    coverUrl = item.model.artwork || ""
+                    targetRow = index
+                    fromRow = index
+                }
+                onPositionChanged: updateTarget()
+                onCanceled: cancelMove()
+                onVisibleChanged: if (!visible) cancelMove()
+                onReleased: {
+                    updateTarget()
+                    const from = fromRow, to = targetRow
+                    cancelMove()
+                    if (from >= 0 && to !== from) Player.moveQueued(from, to)
+                }
+                Connections {
+                    target: Player.queue
+                    function onModelAboutToBeReset() { reorder.cancelMove() }
+                    function onRowsAboutToBeRemoved() { reorder.cancelMove() }
+                    function onRowsAboutToBeInserted() { reorder.cancelMove() }
+                    function onRowsAboutToBeMoved() { reorder.cancelMove() }
+                }
+                Timer {
+                    running: reorder.fromRow >= 0
+                    interval: 16
+                    repeat: true
+                    onTriggered: {
+                        const y = reorder.mouseY
+                        const delta = y < 36 ? y - 36 : Math.max(0, y - list.height + 36)
+                        if (!delta || (delta < 0 && reorder.targetRow === reorder.lower)
+                                   || (delta > 0 && reorder.targetRow === reorder.upper)) return
+                        list.contentY = list.originY + Math.max(0, Math.min(list.contentHeight - list.height,
+                            list.contentY - list.originY + Math.max(-11, Math.min(11, delta * .25))))
+                        reorder.updateTarget()
+                    }
+                }
+                Rectangle {
+                    visible: reorder.fromRow >= 0
+                    y: reorder.previewY - list.contentY
+                    width: list.width
+                    height: reorder.pitch - list.spacing
+                    radius: Math.min(Ui.radius, 12)
+                    color: Ui.tint(Ui.popup, Ui.accent, .14)
+                    border.color: Ui.alpha(Ui.bright, .28)
+                    scale: !visible || Ui.reduced ? 1 : .98
+                    Behavior on scale { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.margins: 5
+                        spacing: 9
+                        Glyph { name: "queue/queue-grip"; ink: Ui.bright; Layout.preferredWidth: 17; Layout.preferredHeight: 18 }
+                        Art { url: reorder.coverUrl; radius: 6; Layout.preferredWidth: 30; Layout.preferredHeight: 30 }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 1
+                            LabelText { text: reorder.title; Layout.fillWidth: true; Layout.minimumWidth: 0; size: 12; font.weight: Font.Bold }
+                            LabelText { text: reorder.artistName; Layout.fillWidth: true; Layout.minimumWidth: 0; size: 11; color: Ui.settingsHint }
+                        }
+                        LabelText { text: (reorder.targetRow + 1).toString(); size: 11; color: Ui.bright; Layout.rightMargin: 6 }
+                    }
+                }
+            }
             readonly property bool showingResults: root.wide && root.searching && !root.idle && (count > 0 || root.hasArtists)
             property real resultPhase: 1
             onShowingResultsChanged: if (showingResults && !Ui.reduced) showResults.restart()
@@ -504,6 +607,8 @@ Rectangle {
                 id: standardRow
                 TrackRow {
                     queued: root.queued
+                    movingFrom: reorder.fromRow
+                    movingTo: reorder.targetRow
                     wide: root.wide
                     scrollOffset: trackScroll.displacement(y + height / 2)
                     // Stagger by visible position, including after scrolling and delegate reuse.
