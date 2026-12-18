@@ -143,7 +143,7 @@ Item {
                             width: 34; height: 34
                             anchors.centerIn: parent
                             radius: settingsButton.rounding
-                            color: "transparent"
+                            color: tab.hovered ? Ui.alpha(Ui.bright, .12) : "transparent"
                             border.color: tab.visualFocus ? Ui.ink : "transparent"
                         }
                         objectName: "nav-" + slot.modelData
@@ -153,6 +153,7 @@ Item {
                                 width: tab.iconSize; height: width
                                 name: tab.symbol
                                 ink: tab.hovered ? Ui.bright : tab.paint
+                                progress: tab.motion
                             }
                         }
                         y: -Math.abs(slot.index - 2) * 5 * (1 - root.reveal)

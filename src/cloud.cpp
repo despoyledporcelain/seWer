@@ -353,7 +353,7 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
         r->deleteLater();
         auto code=r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (code>=200 && code<300 && r->error()!=QNetworkReply::NoError) code=0;
-        if (like && QCoreApplication::applicationName()=="seWer Dev")
+        if (like && (code<200 || code>=300) && QCoreApplication::applicationName()=="seWer Dev")
             qInfo().noquote()<<"[sc-like] qt"<<method<<code;
         if (chatSend && QCoreApplication::applicationName()=="seWer Dev")
             qInfo()<<"[sc-chat] POST"<<code;

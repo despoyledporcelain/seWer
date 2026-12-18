@@ -315,6 +315,7 @@ struct SoundCloudLogin::Browser {
         ComPtr<ICoreWebView2WebResourceResponseView> response;
         int status=0;
         if (SUCCEEDED(args->get_Response(response.GetAddressOf()))) response->get_StatusCode(&status);
+        if (status>=200 && status<400) return;
         qInfo().noquote()<<"[sc-like]"<<(mode==Mode::TrackPage ? "site" : "webview")
                          <<method<<url.host()<<(route ? route : "me")<<status;
     }
@@ -395,7 +396,7 @@ struct SoundCloudLogin::Browser {
         if (!active) return;
         active=false;
         poll.stop();
-        if (QCoreApplication::applicationName()=="seWer Dev")
+        if ((status<200 || status>=300) && QCoreApplication::applicationName()=="seWer Dev")
             qInfo().noquote()<<"[sc-like] webview ToggleTrackLike"<<status;
         QTimer::singleShot(0,window,[this,status,retryAfter=std::move(retryAfter),body=std::move(body)] {
             if (auto callback=std::exchange(likeReply,{})) callback(status,retryAfter,body);

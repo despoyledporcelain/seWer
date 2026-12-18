@@ -132,13 +132,12 @@ Item {
     }
     component Mode: Action {
         flatStyle: true
-        rounding: Math.min(19, Ui.radius)
+        rounding: Math.min(10, Ui.radius)
         id: mode
-        motion: 0
         paint: selected ? Ui.tint(Ui.bright, Ui.ink, .25) : Ui.ink
         background: Rectangle {
-            radius: height / 2
-            color: Ui.alpha(Ui.bright, mode.visualFocus ? .18 : mode.down ? .14 : mode.hovered ? .08 : 0)
+            radius: mode.rounding
+            color: Ui.alpha(Ui.bright, mode.visualFocus || mode.down ? .18 : mode.hovered ? .12 : 0)
             Rectangle {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 2
