@@ -17,6 +17,7 @@ public:
     void start(const QString &browserData,Mode mode=Mode::Login);
     void startLike(const QString &browserData,const QUrl &url,const QVariantMap &body,
                    const QString &token,const QString &account,LikeReply done);
+    bool canReuseForLike(const QString &account) const;
     void startTrackPage(const QString &browserData,const QUrl &url);
     void dismiss();
 

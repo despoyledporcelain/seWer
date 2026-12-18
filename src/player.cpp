@@ -17,17 +17,29 @@
 
 Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevice *pcmOut)
     : QObject(parent),state(dir,legacy),audio(nullptr,pcmOut) {
+    likeIdle.setSingleShot(true);
+    connect(&likeIdle,&QTimer::timeout,this,&Player::closeLikeBrowser);
     cloud.setLikeTransport([this](const QUrl &url,const QVariantMap &body,const QString &token,
                                   const QString &account,Cloud::LikeReply done) {
         const auto folder=state.base+"/soundcloud-webview";
         if (QGuiApplication::platformName()!="windows" || !QDir(folder).exists()) return false;
-        configureBrowserProxy();
-        likeWindow=new SoundCloudLogin({}, {});
+        // flushLikes serializes writes. Never replace a live request or replay it here.
+        if (likeWindow && !likeIdle.isActive()) {
+            done(0,{},{});
+            return true;
+        }
+        likeIdle.stop();
+        if (likeWindow && !likeWindow->canReuseForLike(account)) closeLikeBrowser();
+        if (!likeWindow) {
+            configureBrowserProxy();
+            likeWindow=new SoundCloudLogin({}, {});
+        }
+        retireAfterLike=loginWindow || deletingSoundCloud;
         likeWindow->startLike(folder,url,body,token,account,
             [this,done=std::move(done)](int status,QByteArray retryAfter,QByteArray body) {
-                auto *window=std::exchange(likeWindow,nullptr);
-                window->dismiss();
-                window->deleteLater();
+                if (status>=200 && status<300 && !retireAfterLike && sessionState().isEmpty())
+                    likeIdle.start(60000);
+                else closeLikeBrowser();
                 done(status,std::move(retryAfter),std::move(body));
             });
         return true;
@@ -195,6 +207,19 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
     effects();
 }
 
+void Player::closeLikeBrowser() {
+    likeIdle.stop();
+    if (auto *window=std::exchange(likeWindow,nullptr)) {
+        window->dismiss();
+        window->deleteLater();
+    }
+}
+
+void Player::invalidateLikeBrowser() {
+    if (likeIdle.isActive()) closeLikeBrowser();
+    else retireAfterLike=true;
+}
+
 Player::~Player() {
     delete loginWindow;
     delete likeWindow;
@@ -357,6 +382,7 @@ void Player::setOption(const QString &name,const QVariant &value) {
         m["theme"]=theme;
     }
     if (name=="scLocalProxy" || name=="scLocalProxyPort") {
+        invalidateLikeBrowser();
         // finishHapp takes its callback before applying a detected port. Any
         // callback still pending here belongs to the previous user settings.
         manualHapp=false;

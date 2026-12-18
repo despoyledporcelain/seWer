@@ -173,6 +173,7 @@ void Player::flushLikes() {
     writingLike=key;
     cloud.setLike(change.track,change.desired,[this,key,sent=change.desired](QVariant,QString error) {
         if (writingLike!=key || !likeWrites.contains(key)) return;
+        if (!error.isEmpty()) invalidateLikeBrowser();
         writingLike.clear();
         auto &write=likeWrites[key];
         if (readingLikes) changedDuringRead.insert(key);

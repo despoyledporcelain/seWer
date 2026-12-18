@@ -344,6 +344,8 @@ private:
     void restoreLikes();
     void cacheLikes(bool save=true);
     void flushLikes();
+    void invalidateLikeBrowser();
+    void closeLikeBrowser();
     void setLiked(const Track &track,bool add,int position=0);
     Track item(int index) const;
     Track nextTrack() const;
@@ -363,6 +365,8 @@ private:
     Cloud cloud;
     SoundCloudLogin *loginWindow=nullptr;
     SoundCloudLogin *likeWindow=nullptr;
+    QTimer likeIdle;
+    bool retireAfterLike=false;
     SoundCloudLogin *trackPageWindow=nullptr;
     int loginAttempt=0;
     bool verifyingAccount=false,restoringAccount=false,deletingSoundCloud=false,recoveringAccount=false;

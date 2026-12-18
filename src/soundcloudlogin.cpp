@@ -241,15 +241,20 @@ struct SoundCloudLogin::Browser {
             auto loaded=handler<ICoreWebView2NavigationCompletedEventHandler,
                 ICoreWebView2 *,ICoreWebView2NavigationCompletedEventArgs *>(
                 [guard=QPointer(window)](auto *,auto *args) {
-                    if (!guard || !guard->browser->active || guard->browser->likeStarted) return;
+                    if (!guard) return;
+                    auto &browser=*guard->browser;
+                    if (!browser.active || browser.likeStarted) {
+                        // The document was replaced. Do not lend it to another write.
+                        browser.likePageLoaded=false;
+                        return;
+                    }
                     BOOL loaded=FALSE;
                     args->get_IsSuccess(&loaded);
-                    auto &browser=*guard->browser;
                     if (!loaded) { browser.finishLike(0); return; }
                     browser.likePageLoaded=true;
                     if (!browser.likeClient.isEmpty()) browser.startLikeMutation();
-                    else QTimer::singleShot(2000,guard.data(),[guard] {
-                        if (guard) guard->browser->startLikeMutation();
+                    else QTimer::singleShot(2000,guard.data(),[guard,operation=browser.likeOperation] {
+                        if (guard && guard->browser->likeOperation==operation) guard->browser->startLikeMutation();
                     });
                 });
             EventRegistrationToken navigation{};
@@ -298,7 +303,7 @@ struct SoundCloudLogin::Browser {
     }
 
     void traceLikeResponse(const QUrl &url,ICoreWebView2WebResourceRequest *request,
-                           ICoreWebView2WebResourceResponseReceivedEventArgs *args) const {
+                           ICoreWebView2WebResourceResponseReceivedEventArgs *args) {
         if (QCoreApplication::applicationName()!="seWer Dev") return;
         const bool siteGraph=mode==Mode::TrackPage && Cloud::validLikeEndpoint(url);
         if (!siteGraph && (url.scheme()!="https" || (url.host()!="api-v2.soundcloud.com" && url.host()!="api.soundcloud.com")))
@@ -311,6 +316,7 @@ struct SoundCloudLogin::Browser {
         LPWSTR verb=nullptr;
         request->get_Method(&verb);
         const auto method=takeString(verb);
+        if (mode==Mode::Like && method=="GET" && path.contains("/track_likes/")) ++likePageReads;
         if (mode==Mode::TrackPage && method!="POST" && method!="PUT" && method!="DELETE") return;
         ComPtr<ICoreWebView2WebResourceResponseView> response;
         int status=0;
@@ -377,8 +383,9 @@ struct SoundCloudLogin::Browser {
                 if ((status==401 || status==0) && !browser.likeRetried) {
                     browser.likeFailure=status;
                     browser.readSession();
-                    QTimer::singleShot(4000,guard.data(),[guard,status] {
-                        if (guard && guard->browser->likeFailure>=0) guard->browser->finishLike(status);
+                    QTimer::singleShot(4000,guard.data(),[guard,status,operation=browser.likeOperation] {
+                        if (guard && guard->browser->likeOperation==operation && guard->browser->likeFailure>=0)
+                            guard->browser->finishLike(status);
                     });
                     return;
                 }
@@ -396,6 +403,16 @@ struct SoundCloudLogin::Browser {
         if (!active) return;
         active=false;
         poll.stop();
+        likeDeadline.stop();
+        likeToken.clear();
+        likePageToken.clear();
+        likeBody.clear();
+        likeUrl.clear();
+        sentLikeUrl.clear();
+        sentLikeHeaders=QJsonObject{};
+        if (QCoreApplication::applicationName()=="seWer Dev" && qEnvironmentVariableIntValue("SEWER_TRACE_LIKES")==1)
+            qInfo()<<"[sc-like]"<<(likeOperation==1 ? "new page" : "reused page")
+                   <<"track_likes GETs during write:"<<likePageReads<<"status:"<<status;
         if ((status<200 || status>=300) && QCoreApplication::applicationName()=="seWer Dev")
             qInfo().noquote()<<"[sc-like] webview ToggleTrackLike"<<status;
         QTimer::singleShot(0,window,[this,status,retryAfter=std::move(retryAfter),body=std::move(body)] {
@@ -485,6 +502,7 @@ struct SoundCloudLogin::Browser {
     void stop() {
         active=false;
         poll.stop();
+        likeDeadline.stop();
         ended={};
         likeReply={};
         submitted.clear();
@@ -501,6 +519,9 @@ struct SoundCloudLogin::Browser {
     QVariantMap likeBody;
     QJsonObject likeClientHeaders,sentLikeHeaders;
     QString likeToken,likePageToken,likeClient,likeAccount;
+    QTimer likeDeadline;
+    quint64 likeOperation=0;
+    int likePageReads=0;
     int likeFailure=-1;
     bool likeStarted=false,likeRetried=false,likePageLoaded=false;
     ComPtr<ICoreWebView2Controller> controller;
@@ -532,9 +553,8 @@ void SoundCloudLogin::start(const QString &browserData,Mode mode) {
         requestActivate();
     }
     browser->start(browserData);
-    if (mode==Mode::TrackPage) return;
+    if (mode==Mode::TrackPage || mode==Mode::Like) return;
     const auto timeout=mode==Mode::Recover ? std::chrono::seconds(9) :
-                       mode==Mode::Like ? std::chrono::seconds(25) :
                        mode==Mode::Clear ? std::chrono::seconds(20) : std::chrono::minutes(5);
     QTimer::singleShot(timeout,this,[this,mode] {
         browser->finish(mode==Mode::Clear ? QStringLiteral("session_delete_failed") : QStringLiteral("login_timeout"));
@@ -609,14 +629,37 @@ void SoundCloudLogin::Browser::sendLike(ICoreWebView2 *view) {
     if (FAILED(view->ExecuteScript(script.c_str(),started.Get()))) finishLike(0);
 }
 
+bool SoundCloudLogin::canReuseForLike(const QString &account) const {
+    if (browser->mode!=Mode::Like || browser->active || browser->likeReply || !browser->likePageLoaded ||
+        !browser->controller || account.isEmpty() || browser->likeAccount!=account) return false;
+    ComPtr<ICoreWebView2> view;
+    return SUCCEEDED(browser->controller->get_CoreWebView2(view.GetAddressOf())) && view && browser->onLikeOrigin(view.Get());
+}
+
 void SoundCloudLogin::startLike(const QString &browserData,const QUrl &url,const QVariantMap &body,
                                 const QString &token,const QString &account,LikeReply done) {
+    const bool reuse=browser->mode==Mode::Like;
+    if (!reuse) {
+        browser->likeDeadline.setSingleShot(true);
+        connect(&browser->likeDeadline,&QTimer::timeout,this,[this] {
+            browser->finishLike(qMax(0,browser->likeFailure));
+        });
+    }
+    ++browser->likeOperation;
+    browser->likePageReads=0;
+    browser->active=true;
+    browser->reading=false;
+    browser->likeStarted=false;
+    browser->likeRetried=false;
+    browser->likeFailure=-1;
     browser->likeReply=std::move(done);
     browser->likeUrl=url;
     browser->likeBody=body;
     browser->likeToken=token;
     browser->likeAccount=account;
-    start(browserData,Mode::Like);
+    browser->likeDeadline.start(25000);
+    if (reuse) browser->startLikeMutation();
+    else start(browserData,Mode::Like);
 }
 
 void SoundCloudLogin::startTrackPage(const QString &browserData,const QUrl &url) {

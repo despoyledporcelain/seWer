@@ -85,6 +85,7 @@ void Player::openSoundCloudPage(const QUrl &address,bool chat) {
 }
 
 void Player::startSoundCloudLogin(bool recover,bool reconnect) {
+    invalidateLikeBrowser();
     const auto folder=state.base+"/soundcloud-webview";
     if (loginWindow || QGuiApplication::platformName()!="windows" || (recover && !QDir(folder).exists())) {
         if (recover) cloud.recoveryFailed("expired");
@@ -170,6 +171,7 @@ void Player::finishSoundCloudLogin(const QString &error) {
 }
 
 void Player::sessionChanged() {
+    if (!sessionState().isEmpty()) invalidateLikeBrowser();
     emit signingInChanged();
     accountRetry.stop();
     if (!online()) { accountBackoff=5000; return; }
@@ -267,6 +269,7 @@ void Player::signOutSoundCloud() {
 
 void Player::forgetSoundCloudSession() {
     if (signingIn()) return;
+    invalidateLikeBrowser();
     accountRetry.stop();
     const auto browserData=state.base+"/soundcloud-webview";
     if (!QDir(browserData).exists()) {
@@ -296,6 +299,7 @@ bool Player::removeSoundCloudSession() {
 
 void Player::clearSoundCloud() {
     if (!online()) return;
+    likeIdle.stop();
     delete std::exchange(likeWindow,nullptr);
     delete std::exchange(trackPageWindow,nullptr);
     cloud.setSession();
