@@ -208,18 +208,69 @@ Item {
         spacing: 4
         Mode { objectName: "toggleEffects"; symbol: "player/equalizer"; label: Ui.eq; selected: Ui.panelName === "effects" || Ui.externalOpen("effects"); onClicked: Ui.togglePanel("effects") }
         Rail {
+            id: volume
+            objectName: "volumeRail"
             visible: root.width > 331
-            orientation: Ui.classic && !root.narrow ? Qt.Vertical : Qt.Horizontal
-            Layout.preferredWidth: horizontal ? Math.min(100, root.width * 0.15) : 24
-            Layout.preferredHeight: horizontal ? 24 : 72
-            accent: Ui.bright
+            Layout.preferredWidth: Math.min(100, root.width * .15)
+            Layout.preferredHeight: 34
             reduced: Ui.reduced
             label: Ui.t("Громкость", "Volume")
+            readonly property bool engaged: hovered || pressed || visualFocus
+            property real liquid: engaged ? 1 : 0
+            property real tail: visualPosition
+            Behavior on liquid { NumberAnimation { duration: Ui.reduced ? 0 : 180; easing.type: Easing.OutCubic } }
+            Behavior on tail { NumberAnimation { duration: Ui.reduced ? 0 : 135; easing.type: Easing.OutCubic } }
             value: Ui.prefs.muted ? 0 : Math.pow(Ui.prefs.volume, 1 / 2.2)
-            onMoved: {
-                const gain = Math.pow(value, 2.2)
-                Player.setOption("muted", false)
-                Player.setOption("volume", gain)
+            stepSize: .01
+            snapMode: Rail.NoSnap
+            function setLevel(level: real) {
+                if (Ui.prefs.muted) Player.setOption("muted", false)
+                Player.setOption("volume", Math.pow(Math.max(0, Math.min(1, level)), 2.2))
+            }
+            onMoved: setLevel(value)
+            WheelHandler {
+                onWheel: event => {
+                    volume.setLevel(volume.value + event.angleDelta.y / 4000)
+                    event.accepted = true
+                }
+            }
+            background: Rectangle {
+                anchors.centerIn: parent
+                width: volume.availableWidth
+                height: 6 + 5 * volume.liquid
+                radius: height / 2
+                color: Ui.alpha(Ui.ink, .18)
+                Rectangle {
+                    width: parent.width * volume.tail
+                    height: parent.height; radius: parent.radius
+                    color: Ui.alpha(Ui.bright, .42)
+                }
+                Rectangle {
+                    width: parent.width * volume.visualPosition
+                    height: parent.height; radius: parent.radius
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: Ui.tint(Ui.accent, Ui.ink, .50) }
+                        GradientStop { position: 1; color: Ui.bright }
+                    }
+                }
+            }
+            handle: Item {
+                width: 10; height: 18
+                x: volume.visualPosition * (volume.availableWidth - width)
+                y: (volume.height - height) / 2
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 10 + 5 * volume.liquid + Math.min(8, Math.abs(volume.visualPosition - volume.tail) * 55)
+                    height: 10 + 5 * volume.liquid
+                    radius: height / 2
+                    color: Ui.ink
+                    Rectangle {
+                        anchors.fill: parent; anchors.margins: -4
+                        radius: height / 2
+                        color: Ui.alpha(Ui.bright, .16 * volume.liquid)
+                    }
+                }
             }
         }
         Mode {

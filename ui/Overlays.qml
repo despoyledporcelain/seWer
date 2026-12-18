@@ -109,6 +109,7 @@ Item {
     }
     Popup {
         id: menu
+        objectName: "trackContextMenu"
         Connections {
             target: Player.library
             function onModelAboutToBeReset() {
@@ -120,21 +121,57 @@ Item {
         property real anchorY: 0
         x: Math.max(6, Math.min(anchorX, root.width - width - 10))
         y: Math.max(6, Math.min(anchorY, root.height - height - 8))
-        width: 245
+        width: Math.min(290, root.width - 20)
         padding: 8
-        height: Math.min(root.height - 32, (menuList.headerItem?.implicitHeight ?? 0) + menuList.count * 41 + 16)
+        height: Math.min(root.height - 32, (menuList.headerItem?.implicitHeight ?? 0) + menuList.count * 37 + 16)
         onOpened: menuList.positionViewAtBeginning()
-        background: Rectangle { radius: 13; color: Ui.popup }
+        transformOrigin: anchorY > y + height / 2 ?
+                         (anchorX > x + width / 2 ? Popup.BottomRight : Popup.BottomLeft) :
+                         (anchorX > x + width / 2 ? Popup.TopRight : Popup.TopLeft)
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.reduced ? 0 : 135 }
+                NumberAnimation { property: "scale"; from: .91; to: 1; duration: Ui.reduced ? 0 : 285; easing.type: Easing.OutBack; easing.overshoot: .8 }
+            }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; to: 0; duration: Ui.reduced ? 0 : 100 }
+        }
+        background: Rectangle {
+            radius: Math.min(21, Ui.radius + 3)
+            color: Ui.alpha(Ui.tint(Ui.tint(Ui.background, "#292930", .64), Ui.accent, .085),
+                            Ui.clearGlass ? .82 : Ui.translucentSettings ? .91 : .99)
+            border.color: Ui.alpha(Ui.bright, .17)
+            Loader {
+                active: Ui.clearGlass
+                anchors.fill: parent
+                sourceComponent: GlassSurface { corner: Math.min(21, Ui.radius + 3) }
+            }
+        }
         component MenuEntry: Action {
             id: entry
             implicitWidth: 180
-            contentItem: LabelText {
-                text: entry.text
-                size: entry.textSize
-                color: entry.paint
-                horizontalAlignment: Text.AlignHCenter
-                leftPadding: 10
-                rightPadding: 10
+            extent: 34
+            rounding: Math.min(12, Ui.radius)
+            surface: visualFocus || hovered ? Ui.alpha(Ui.bright, .1) : "transparent"
+            contentItem: RowLayout {
+                spacing: 11
+                Glyph {
+                    Layout.leftMargin: 12
+                    Layout.preferredWidth: 17; Layout.preferredHeight: 17
+                    name: entry.symbol || "party/plus"
+                    progress: entry.motion
+                    ink: entry.hovered ? Ui.bright : Ui.settingsHint
+                }
+                LabelText {
+                    text: entry.text
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    size: 13
+                    color: entry.paint
+                    rightPadding: 8
+                    transform: Translate { x: 3 * entry.motion }
+                }
             }
             transform: Translate { y: menuScroll.displacement(entry.y + entry.height / 2) }
         }
@@ -158,7 +195,7 @@ Item {
             delegate: MenuEntry {
                 required property var modelData
                 width: menuList.width
-                text: (modelData.online ? "SC + " : "+ ") + modelData.title
+                text: (modelData.online ? "SC · " : "") + modelData.title
                 onClicked: {
                     if (modelData.online) Player.editor.begin(true, modelData.id, root.rowIndex)
                     else Player.addToList(modelData.id, root.rowIndex)
@@ -171,25 +208,44 @@ Item {
             header: ColumnLayout {
                 width: menuList.width
                 spacing: 3
-                MenuEntry { Layout.fillWidth: true; text: Ui.t("Играть следующим","Play next"); onClicked: { Player.enqueue(root.rowIndex,true); menu.close() } }
-                MenuEntry { Layout.fillWidth: true; text: Ui.t("В очередь","Add to queue"); onClicked: { Player.enqueue(root.rowIndex); menu.close() } }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.margins: 6
+                    spacing: 11
+                    Art {
+                        Layout.preferredWidth: 40; Layout.preferredHeight: 40
+                        url: root.trackInfo.cover || ""
+                        radius: 9
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 2
+                        LabelText { text: root.trackInfo.title || ""; font.weight: Font.Bold; Layout.fillWidth: true; Layout.minimumWidth: 0 }
+                        LabelText { text: root.trackInfo.artist || ""; color: Ui.settingsHint; size: 12; Layout.fillWidth: true; Layout.minimumWidth: 0 }
+                    }
+                }
+                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.fill }
+                MenuEntry { Layout.fillWidth: true; symbol: "player/next"; text: Ui.t("Играть следующим","Play next"); onClicked: { Player.enqueue(root.rowIndex,true); menu.close() } }
+                MenuEntry { Layout.fillWidth: true; symbol: "queue/toggle"; text: Ui.t("В очередь","Add to queue"); onClicked: { Player.enqueue(root.rowIndex); menu.close() } }
                 MenuEntry {
                     Layout.fillWidth: true
+                    symbol: root.trackInfo.liked ? "heart1" : "heart0"
                     text: root.trackInfo.liked ? Ui.t("Убрать лайк","Unlike") : Ui.t("Нравится","Like")
                     onClicked: {
                         if (Player.rowInfo(root.rowIndex).key === root.trackInfo.key) Player.toggleLike(root.rowIndex)
                         menu.close()
                     }
                 }
-                MenuEntry { Layout.fillWidth: true; text: Ui.t("Переименовать","Rename"); onClicked: { menu.close(); Ui.editRequested("track",root.rowIndex,root.trackInfo.title) } }
-                MenuEntry { Layout.fillWidth: true; visible: !!root.trackInfo.local; text: Ui.t("Открыть папку","Open folder"); onClicked: { Player.reveal(root.rowIndex); menu.close() } }
-                MenuEntry { Layout.fillWidth: true; visible: Player.source === "list"; text: Ui.t("Убрать из плейлиста","Remove from playlist"); onClicked: { Player.removeFromList(root.rowIndex); menu.close() } }
-                MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local && !Player.room.active; text: Ui.t("Станция","Station"); onClicked: { Player.station(root.rowIndex); menu.close() } }
-                MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local; text: Ui.t("К артисту","View artist"); onClicked: { menu.close(); Ui.openArtist(root.rowIndex) } }
+                MenuEntry { Layout.fillWidth: true; symbol: "edit"; text: Ui.t("Переименовать","Rename"); onClicked: { menu.close(); Ui.editRequested("track",root.rowIndex,root.trackInfo.title) } }
+                MenuEntry { Layout.fillWidth: true; visible: !!root.trackInfo.local; symbol: "topbar/source-folder"; text: Ui.t("Открыть папку","Open folder"); onClicked: { Player.reveal(root.rowIndex); menu.close() } }
+                MenuEntry { Layout.fillWidth: true; visible: Player.source === "list"; symbol: "party/close"; text: Ui.t("Убрать из плейлиста","Remove from playlist"); onClicked: { Player.removeFromList(root.rowIndex); menu.close() } }
+                MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local && !Player.room.active; symbol: "wave"; text: Ui.t("Станция","Station"); onClicked: { Player.station(root.rowIndex); menu.close() } }
+                MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local; symbol: "player"; text: Ui.t("К артисту","View artist"); onClicked: { menu.close(); Ui.openArtist(root.rowIndex) } }
                 MenuEntry {
                     Layout.fillWidth: true
                     visible: Player.online && !!root.trackInfo.permalink
-                    text: Ui.t("Открыть на SoundCloud", "Open on SoundCloud")
+                    symbol: "forward"; text: Ui.t("Открыть на SoundCloud", "Open on SoundCloud")
                     onClicked: {
                         menu.close()
                         Player.openSoundCloudTrack(root.trackInfo.permalink)
@@ -199,14 +255,14 @@ Item {
                     objectName: "copyTrackLink"
                     Layout.fillWidth: true
                     visible: !!root.trackInfo.canCopyLink
-                    text: Ui.t("Скопировать ссылку", "Copy link")
+                    symbol: "party/copy"; text: Ui.t("Скопировать ссылку", "Copy link")
                     onClicked: { Player.copyLink(root.rowIndex); menu.close() }
                 }
                 MenuEntry {
                     objectName: "downloadOriginal"
                     Layout.fillWidth: true
                     visible: Player.online && !root.trackInfo.local
-                    text: Ui.t("Скачать оригинал","Download original")
+                    symbol: "local"; text: Ui.t("Скачать оригинал","Download original")
                     onClicked: {
                         download.selection = root.trackInfo
                         menu.close()
