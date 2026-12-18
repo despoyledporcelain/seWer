@@ -207,6 +207,9 @@ public:
     Q_INVOKABLE QVariantMap rowInfo(int index) const;
     Q_INVOKABLE void moveInList(int from,int to);
     Q_INVOKABLE void loadPlaylists();
+    Q_INVOKABLE void requestPlaylistMembers(const QString &id);
+    Q_INVOKABLE int playlistMembership(bool remote,const QString &id,const QString &key) const;
+    Q_INVOKABLE void setPlaylistMembership(bool remote,const QString &id,int index,const QString &key,bool include);
     Q_INVOKABLE void saveList(const QString &name,const QString &oldName={});
     Q_INVOKABLE void deleteList(const QString &name);
     Q_INVOKABLE void addToList(const QString &name,int index);
@@ -260,6 +263,7 @@ signals:
     void proxyStatusChanged();
     void libraryChanged();
     void listsChanged();
+    void playlistMembershipChanged();
     void listsStatusChanged();
     void accountChanged();
     void accountAvatarChanged();
@@ -353,6 +357,9 @@ private:
     friend class FixtureNetwork;
     Profile state;
     int listsSerial=0;
+    QHash<QString,QSet<QString>> playlistMembers;
+    QSet<QString> memberReads,memberErrors,memberWrites;
+    int memberGeneration=0;
     PlaylistEditor playlistEditor{this};
     const QString favorites=QStringLiteral("@favorites");
     QString listStatus,proxyStatus;

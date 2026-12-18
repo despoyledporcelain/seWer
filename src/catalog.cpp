@@ -339,10 +339,119 @@ void Player::loadPlaylists() {
         if (request!=listsSerial) return;
         listStatus=err;
         if (err.isEmpty()) {
+            ++memberGeneration;
+            memberReads.clear();
+            memberErrors.clear();
+            playlistMembers.clear();
             remoteLists=rows.toList();
+            for (auto &row : remoteLists) {
+                auto info=row.toMap();
+                if (!info.contains("members")) continue;
+                const auto keys=info.take("members").toStringList();
+                playlistMembers.insert(info.value("id").toString(),QSet<QString>(keys.cbegin(),keys.cend()));
+                row=info;
+            }
             emit listsChanged();
+            emit playlistMembershipChanged();
         }
         emit listsStatusChanged();
+    });
+}
+
+// Only the visible picker rows need membership. Most lists already supplied
+// their IDs in the catalog response, including empty playlists.
+void Player::requestPlaylistMembers(const QString &id) {
+    if (!online() || playlistMembers.contains(id) || memberReads.contains(id) || memberWrites.contains(id)) return;
+    if (std::none_of(remoteLists.cbegin(),remoteLists.cend(),[&](const QVariant &entry) {
+        const auto info=entry.toMap();
+        return info.value("own").toBool() && info.value("id").toString()==id;
+    })) return;
+    memberErrors.remove(id);
+    memberReads.insert(id);
+    cloud.playlistMembers(id,[this,id,generation=memberGeneration](QVariant data,QString err) {
+        if (generation!=memberGeneration) return;
+        memberReads.remove(id);
+        if (err.isEmpty()) {
+            const auto keys=data.toStringList();
+            playlistMembers.insert(id,QSet<QString>(keys.cbegin(),keys.cend()));
+        } else memberErrors.insert(id);
+        emit playlistMembershipChanged();
+    });
+}
+
+int Player::playlistMembership(bool remote,const QString &id,const QString &key) const {
+    if (!remote) {
+        const auto list=state.lists.constFind(id);
+        if (list==state.lists.cend() || id==favorites) return -2;
+        return std::any_of(list->cbegin(),list->cend(),[&](const Track &t){return t.key()==key;});
+    }
+    if (memberWrites.contains(id)) return 2;
+    if (memberErrors.contains(id)) return -2;
+    const auto members=playlistMembers.constFind(id);
+    if (members==playlistMembers.cend()) return -1;
+    return members->contains(key);
+}
+
+void Player::setPlaylistMembership(bool remote,const QString &id,int index,const QString &key,bool include) {
+    const auto track=item(index);
+    if (!track.valid() || track.key()!=key || playlistMembership(remote,id,key)!=(include ? 0 : 1)) return;
+    if (!remote) {
+        if (include) { addToList(id,index); return; }
+        auto &list=state.lists[id];
+        list.removeIf([&](const Track &t){return t.key()==key;});
+        playlistChanged("list",id,id,list);
+        if (view=="list" && selected==id) applyFilter();
+        emit listsChanged();
+        scheduleSave();
+        return;
+    }
+    if (!online() || track.local()) return;
+    memberWrites.insert(id);
+    emit playlistMembershipChanged();
+    auto finish=[this,id](const Tracks &tracks,const QString &err) {
+        memberWrites.remove(id);
+        if (!err.isEmpty()) {
+            playlistMembers.remove(id);
+            memberErrors.insert(id);
+            emit playlistMembershipChanged();
+            emit notice(err);
+            if (err=="list_unverified" || err=="list_changed") loadPlaylists();
+            return;
+        }
+        QSet<QString> keys;
+        for (const auto &t : tracks) keys.insert(t.key());
+        playlistMembers.insert(id,std::move(keys));
+        for (auto &entry : remoteLists) {
+            auto info=entry.toMap();
+            if (info.value("id").toString()!=id) continue;
+            info["count"]=int(tracks.size());
+            entry=info;
+            break;
+        }
+        playlistChanged("cloudList",id,id,tracks);
+        if (view=="cloudList" && selected==id) {
+            ++viewSerial;
+            busy=false;
+            results=tracks;
+            applyFilter();
+        }
+        emit listsChanged();
+        emit playlistMembershipChanged();
+        if (listStatus=="loading") loadPlaylists();
+    };
+    // Read a fresh, complete list and apply the requested state, never a blind
+    // toggle. updateList checks for concurrent edits and verifies the write.
+    cloud.editList(id,[this,id,track,include,finish](QVariantMap info,Tracks original,QString err) {
+        if (!err.isEmpty()) { finish({},err); return; }
+        const auto matches=[&](const Track &t){return t.id==track.id;};
+        if (std::any_of(original.cbegin(),original.cend(),matches)==include) { finish(original,{}); return; }
+        auto updated=original;
+        if (include) updated.append(track);
+        else updated.removeIf(matches);
+        const auto title=info.value("title").toString();
+        cloud.updateList(id,title,updated,title,original,false,[updated,finish](QVariant,QString error) {
+            finish(updated,error);
+        });
     });
 }
 

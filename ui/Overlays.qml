@@ -7,6 +7,7 @@ import SeWer
 Item {
     id: root
     property int rowIndex: -1
+    readonly property bool menuOpen: menu.visible
     readonly property bool downloadOpen: download.active
     property var trackInfo: ({})
     property string likePage: ""
@@ -70,6 +71,7 @@ Item {
         function onDownloadsRequested() { downloads.open() }
         function onFilesRequested() { files.open() }
         function onRowMenu(index, x, y) {
+            menu.pickerOpen = false
             root.rowIndex = index
             root.trackInfo = Player.rowInfo(index)
             if (!root.trackInfo.key) return
@@ -119,12 +121,30 @@ Item {
         }
         property real anchorX: 0
         property real anchorY: 0
-        x: Math.max(6, Math.min(anchorX, root.width - width - 10))
-        y: Math.max(6, Math.min(anchorY, root.height - height - 8))
-        width: Math.min(290, root.width - 20)
-        padding: 8
-        height: Math.min(root.height - 32, (menuList.headerItem?.implicitHeight ?? 0) + menuList.count * 37 + 16)
-        onOpened: menuList.positionViewAtBeginning()
+        property bool pickerOpen: false
+        readonly property real mainWidth: 218 + Math.max(0, Math.round(160 * (Ui.scale - 1)))
+        readonly property real mainX: Math.max(8, Math.min(anchorX, root.width - mainWidth - 8))
+        readonly property real sideWidth: Math.min(256, Math.max(mainX - 16, root.width - mainX - mainWidth - 16))
+        readonly property bool leftSide: mainX + mainWidth + sideWidth + 16 > root.width
+        readonly property real mainY: Math.max(8, Math.min(anchorY, root.height - mainCard.height - 8))
+        readonly property real sideY: Math.max(8, Math.min(mainY + addEntry.y, root.height - sideCard.height - 8))
+        x: mainX - (pickerOpen && leftSide ? sideWidth + 8 : 0)
+        y: pickerOpen ? Math.min(mainY, sideY) : mainY
+        width: mainWidth + (pickerOpen ? sideWidth + 8 : 0)
+        height: Math.max(mainY + mainCard.height, pickerOpen ? sideY + sideCard.height : 0) - y
+        padding: 0
+        focus: true
+        closePolicy: Popup.CloseOnPressOutside
+        Shortcut {
+            sequence: "Escape"
+            enabled: menu.visible
+            onActivated: {
+                if (menu.pickerOpen) menu.pickerOpen = false
+                else menu.close()
+            }
+        }
+        onClosed: pickerOpen = false
+        Connections { target: Player; function onAccountChanged() { menu.close() } }
         transformOrigin: anchorY > y + height / 2 ?
                          (anchorX > x + width / 2 ? Popup.BottomRight : Popup.BottomLeft) :
                          (anchorX > x + width / 2 ? Popup.TopRight : Popup.TopLeft)
@@ -137,28 +157,24 @@ Item {
         exit: Transition {
             NumberAnimation { property: "opacity"; to: 0; duration: Ui.reduced ? 0 : 100 }
         }
-        background: Rectangle {
-            radius: Math.min(21, Ui.radius + 3)
-            color: Ui.alpha(Ui.tint(Ui.tint(Ui.background, "#292930", .64), Ui.accent, .085),
-                            Ui.clearGlass ? .82 : Ui.translucentSettings ? .91 : .99)
-            border.color: Ui.alpha(Ui.bright, .17)
-            Loader {
-                active: Ui.clearGlass
-                anchors.fill: parent
-                sourceComponent: GlassSurface { corner: Math.min(21, Ui.radius + 3) }
-            }
+        background: Item {}
+        component MenuCard: Rectangle {
+            radius: Math.min(12, Ui.radius)
+            color: Ui.popup
+            border.color: Ui.alpha(Ui.bright, .12)
         }
         component MenuEntry: Action {
             id: entry
             implicitWidth: 180
-            extent: 34
-            rounding: Math.min(12, Ui.radius)
-            surface: visualFocus || hovered ? Ui.alpha(Ui.bright, .1) : "transparent"
+            extent: 28
+            property bool submenu: false
+            rounding: Math.min(8, Ui.radius)
+            surface: selected || visualFocus || hovered ? Ui.alpha(Ui.bright, .1) : "transparent"
             contentItem: RowLayout {
-                spacing: 11
+                spacing: 8
                 Glyph {
-                    Layout.leftMargin: 12
-                    Layout.preferredWidth: 17; Layout.preferredHeight: 17
+                    Layout.leftMargin: 9
+                    Layout.preferredWidth: 14; Layout.preferredHeight: 14
                     name: entry.symbol || "party/plus"
                     progress: entry.motion
                     ink: entry.hovered ? Ui.bright : Ui.settingsHint
@@ -167,118 +183,222 @@ Item {
                     text: entry.text
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    size: 13
+                    size: 12
                     color: entry.paint
                     rightPadding: 8
-                    transform: Translate { x: 3 * entry.motion }
+                    transform: Translate { x: 2 * entry.motion }
+                }
+                Glyph {
+                    visible: entry.submenu
+                    Layout.preferredWidth: 11; Layout.preferredHeight: 11
+                    Layout.rightMargin: 8
+                    name: "party/back"
+                    ink: Ui.settingsHint
+                    rotation: entry.selected ? 270 : 180
+                    Behavior on rotation { NumberAnimation { duration: Ui.reduced ? 0 : 160; easing.type: Easing.OutCubic } }
                 }
             }
-            transform: Translate { y: menuScroll.displacement(entry.y + entry.height / 2) }
         }
-        contentItem: ListView {
-            id: menuList
-            currentIndex: -1
-            reuseItems: true
-            spacing: 3
-            // Instantiate only entries near the viewport. Never build a
-            // button for every playlist while the context menu is closed.
-            model: {
-                if (!menu.visible) return []
-                const rows = []
-                if (Player.online && !root.trackInfo.local)
-                    for (const list of Player.cloudLists)
-                        if (list.own) rows.push({ id: list.id, title: list.title, online: true })
-                for (const name of Player.playlists)
-                    rows.push({ id: name, title: name, online: false })
-                return rows
-            }
-            delegate: MenuEntry {
-                required property var modelData
-                width: menuList.width
-                text: (modelData.online ? "SC · " : "") + modelData.title
-                onClicked: {
-                    if (modelData.online) Player.editor.begin(true, modelData.id, root.rowIndex)
-                    else Player.addToList(modelData.id, root.rowIndex)
-                    menu.close()
-                }
-            }
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: LiquidScrollBar { id: menuScroll; view: menuList; wheelStep: 76; width: 7 }
-            clip: true
-            header: ColumnLayout {
-                width: menuList.width
-                spacing: 3
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.margins: 6
-                    spacing: 11
-                    Art {
-                        Layout.preferredWidth: 40; Layout.preferredHeight: 40
-                        url: root.trackInfo.cover || ""
-                        radius: 9
-                    }
-                    ColumnLayout {
+        contentItem: Item {
+            MouseArea { anchors.fill: parent; onClicked: menu.close() }
+            MenuCard {
+                id: mainCard
+                x: menu.mainX - menu.x
+                y: menu.mainY - menu.y
+                width: menu.mainWidth
+                height: entries.implicitHeight + 10
+                ColumnLayout {
+                    id: entries
+                    anchors.fill: parent
+                    anchors.margins: 5
+                    spacing: 1
+                    MenuEntry { Layout.fillWidth: true; symbol: "player/next"; text: Ui.t("Играть следующим","Play next"); onClicked: { Player.enqueue(root.rowIndex,true); menu.close() } }
+                    MenuEntry { Layout.fillWidth: true; symbol: "queue/toggle"; text: Ui.t("В очередь","Add to queue"); onClicked: { Player.enqueue(root.rowIndex); menu.close() } }
+                    MenuEntry {
                         Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        spacing: 2
-                        LabelText { text: root.trackInfo.title || ""; font.weight: Font.Bold; Layout.fillWidth: true; Layout.minimumWidth: 0 }
-                        LabelText { text: root.trackInfo.artist || ""; color: Ui.settingsHint; size: 12; Layout.fillWidth: true; Layout.minimumWidth: 0 }
+                        symbol: root.trackInfo.liked ? "heart1" : "heart0"
+                        text: root.trackInfo.liked ? Ui.t("Убрать лайк","Unlike") : Ui.t("Нравится","Like")
+                        onClicked: {
+                            if (Player.rowInfo(root.rowIndex).key === root.trackInfo.key) Player.toggleLike(root.rowIndex)
+                            menu.close()
+                        }
+                    }
+                    MenuEntry { Layout.fillWidth: true; symbol: "edit"; text: Ui.t("Переименовать","Rename"); onClicked: { menu.close(); Ui.editRequested("track",root.rowIndex,root.trackInfo.title) } }
+                    MenuEntry { Layout.fillWidth: true; visible: !!root.trackInfo.local; symbol: "topbar/source-folder"; text: Ui.t("Открыть папку","Open folder"); onClicked: { Player.reveal(root.rowIndex); menu.close() } }
+                    MenuEntry { Layout.fillWidth: true; visible: Player.source === "list"; symbol: "party/close"; text: Ui.t("Убрать из плейлиста","Remove from playlist"); onClicked: { Player.removeFromList(root.rowIndex); menu.close() } }
+                    MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local && !Player.room.active; symbol: "wave"; text: Ui.t("Станция","Station"); onClicked: { Player.station(root.rowIndex); menu.close() } }
+                    MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local; symbol: "player"; text: Ui.t("К артисту","View artist"); onClicked: { menu.close(); Ui.openArtist(root.rowIndex, false) } }
+                    MenuEntry {
+                        Layout.fillWidth: true
+                        visible: Player.online && !!root.trackInfo.permalink
+                        symbol: "forward"; text: Ui.t("Открыть на SoundCloud", "Open on SoundCloud")
+                        onClicked: {
+                            menu.close()
+                            Player.openSoundCloudTrack(root.trackInfo.permalink)
+                        }
+                    }
+                    MenuEntry {
+                        objectName: "copyTrackLink"
+                        Layout.fillWidth: true
+                        visible: !!root.trackInfo.canCopyLink
+                        symbol: "party/copy"; text: Ui.t("Скопировать ссылку", "Copy link")
+                        onClicked: { Player.copyLink(root.rowIndex); menu.close() }
+                    }
+                    MenuEntry {
+                        objectName: "downloadOriginal"
+                        Layout.fillWidth: true
+                        visible: Player.online && !root.trackInfo.local
+                        symbol: "local"; text: Ui.t("Скачать оригинал","Download original")
+                        onClicked: {
+                            download.selection = root.trackInfo
+                            menu.close()
+                            download.active = true
+                        }
+                    }
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; Layout.margins: 3; color: Ui.fill }
+                    MenuEntry {
+                        id: addEntry
+                        Layout.fillWidth: true
+                        submenu: true
+                        selected: menu.pickerOpen
+                        text: Ui.t("Добавить в плейлист", "Add to playlist")
+                        onClicked: menu.pickerOpen = !menu.pickerOpen
                     }
                 }
-                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.fill }
-                MenuEntry { Layout.fillWidth: true; symbol: "player/next"; text: Ui.t("Играть следующим","Play next"); onClicked: { Player.enqueue(root.rowIndex,true); menu.close() } }
-                MenuEntry { Layout.fillWidth: true; symbol: "queue/toggle"; text: Ui.t("В очередь","Add to queue"); onClicked: { Player.enqueue(root.rowIndex); menu.close() } }
-                MenuEntry {
-                    Layout.fillWidth: true
-                    symbol: root.trackInfo.liked ? "heart1" : "heart0"
-                    text: root.trackInfo.liked ? Ui.t("Убрать лайк","Unlike") : Ui.t("Нравится","Like")
-                    onClicked: {
-                        if (Player.rowInfo(root.rowIndex).key === root.trackInfo.key) Player.toggleLike(root.rowIndex)
-                        menu.close()
+            }
+            MenuCard {
+                id: sideCard
+                visible: menu.pickerOpen
+                x: menu.leftSide ? 0 : menu.mainWidth + 8
+                y: menu.sideY - menu.y
+                width: menu.sideWidth
+                height: pickerHeader.implicitHeight + options.height + 10
+                onVisibleChanged: if (visible && !Ui.reduced) appear.restart()
+                NumberAnimation {
+                    id: appear
+                    target: sideCard; property: "opacity"; from: 0; to: 1; duration: 130
+                }
+                ColumnLayout {
+                    id: pickerHeader
+                    x: 5; y: 5; width: parent.width - 10
+                    spacing: 1
+                    MenuEntry {
+                        Layout.fillWidth: true
+                        text: Ui.t("Новый плейлист", "New playlist")
+                        onClicked: { menu.close(); Player.editor.begin(false, "", root.rowIndex) }
                     }
-                }
-                MenuEntry { Layout.fillWidth: true; symbol: "edit"; text: Ui.t("Переименовать","Rename"); onClicked: { menu.close(); Ui.editRequested("track",root.rowIndex,root.trackInfo.title) } }
-                MenuEntry { Layout.fillWidth: true; visible: !!root.trackInfo.local; symbol: "topbar/source-folder"; text: Ui.t("Открыть папку","Open folder"); onClicked: { Player.reveal(root.rowIndex); menu.close() } }
-                MenuEntry { Layout.fillWidth: true; visible: Player.source === "list"; symbol: "party/close"; text: Ui.t("Убрать из плейлиста","Remove from playlist"); onClicked: { Player.removeFromList(root.rowIndex); menu.close() } }
-                MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local && !Player.room.active; symbol: "wave"; text: Ui.t("Станция","Station"); onClicked: { Player.station(root.rowIndex); menu.close() } }
-                MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local; symbol: "player"; text: Ui.t("К артисту","View artist"); onClicked: { menu.close(); Ui.openArtist(root.rowIndex, false) } }
-                MenuEntry {
-                    Layout.fillWidth: true
-                    visible: Player.online && !!root.trackInfo.permalink
-                    symbol: "forward"; text: Ui.t("Открыть на SoundCloud", "Open on SoundCloud")
-                    onClicked: {
-                        menu.close()
-                        Player.openSoundCloudTrack(root.trackInfo.permalink)
+                    MenuEntry {
+                        Layout.fillWidth: true
+                        visible: Player.online && !root.trackInfo.local
+                        text: Ui.t("Новый в SoundCloud", "New on SoundCloud")
+                        onClicked: { menu.close(); Player.editor.begin(true, "", root.rowIndex) }
                     }
-                }
-                MenuEntry {
-                    objectName: "copyTrackLink"
-                    Layout.fillWidth: true
-                    visible: !!root.trackInfo.canCopyLink
-                    symbol: "party/copy"; text: Ui.t("Скопировать ссылку", "Copy link")
-                    onClicked: { Player.copyLink(root.rowIndex); menu.close() }
-                }
-                MenuEntry {
-                    objectName: "downloadOriginal"
-                    Layout.fillWidth: true
-                    visible: Player.online && !root.trackInfo.local
-                    symbol: "local"; text: Ui.t("Скачать оригинал","Download original")
-                    onClicked: {
-                        download.selection = root.trackInfo
-                        menu.close()
-                        download.active = true
+                    MenuEntry {
+                        Layout.fillWidth: true
+                        visible: Player.online && !root.trackInfo.local && !!Player.listsStatus
+                        enabled: Player.listsStatus !== "loading"
+                        text: enabled ? Ui.t("Повторить загрузку", "Retry loading") : Ui.t("Загрузка…", "Loading…")
+                        onClicked: Player.loadPlaylists()
                     }
+                    Rectangle { visible: options.count > 0; Layout.fillWidth: true; implicitHeight: 1; Layout.margins: 3; color: Ui.fill }
                 }
-                MenuEntry {
-                    Layout.fillWidth: true
-                    text: Ui.t("Новый плейлист", "New playlist")
-                    onClicked: { menu.close(); Player.editor.begin(false, "", root.rowIndex) }
-                }
-                MenuEntry {
-                    Layout.fillWidth: true
-                    visible: Player.online && !root.trackInfo.local
-                    text: Ui.t("Новый в SoundCloud", "New on SoundCloud")
-                    onClicked: { menu.close(); Player.editor.begin(true, "", root.rowIndex) }
+                ListView {
+                    id: options
+                    x: 5; y: pickerHeader.y + pickerHeader.implicitHeight
+                    width: parent.width - 10
+                    height: Math.min(count * 36, 234)
+                    clip: true
+                    currentIndex: -1
+                    cacheBuffer: 0
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: LiquidScrollBar { view: options; width: 5; wheelStep: 72; elastic: false }
+                    model: ListModel { id: choices }
+                    function syncLists() {
+                        if (!menu.pickerOpen) { choices.clear(); return }
+                        let i = 0
+                        function add(list, cloud) {
+                            const row = { listKey: cloud ? list.id : list.title, remoteList: cloud,
+                                          listTitle: list.title, coverUrl: list.cover || "", trackCount: Number(list.count || 0) }
+                            if (i < choices.count) choices.set(i, row)
+                            else choices.append(row)
+                            ++i
+                        }
+                        if (Player.online && !root.trackInfo.local)
+                            for (const list of Player.cloudLists) if (list.own) add(list, true)
+                        for (const list of Player.localLists) add(list, false)
+                        if (choices.count > i) choices.remove(i, choices.count - i)
+                    }
+                    Connections {
+                        target: menu
+                        function onPickerOpenChanged() { options.syncLists(); options.positionViewAtBeginning() }
+                    }
+                    Connections {
+                        target: Player
+                        function onListsChanged() { if (menu.pickerOpen) options.syncLists() }
+                    }
+                    delegate: Action {
+                        id: choice
+                        required property string listKey
+                        required property bool remoteList
+                        required property string listTitle
+                        required property string coverUrl
+                        required property int trackCount
+                        property int membership: -1
+                        function refresh() {
+                            if (!menu.pickerOpen) return
+                            membership = Player.playlistMembership(remoteList, listKey, root.trackInfo.key)
+                            if (membership === -1 && remoteList) Player.requestPlaylistMembers(listKey)
+                        }
+                        Component.onCompleted: refresh()
+                        onListKeyChanged: Qt.callLater(refresh)
+                        onRemoteListChanged: Qt.callLater(refresh)
+                        Connections {
+                            target: Player
+                            function onPlaylistMembershipChanged() { choice.refresh() }
+                            function onListsChanged() { choice.refresh() }
+                        }
+                        width: options.width - (options.contentHeight > options.height ? 6 : 0)
+                        extent: 36
+                        implicitWidth: 140
+                        rounding: 7
+                        label: listTitle
+                        flatStyle: true
+                        selected: membership === 1
+                        surface: selected ? Ui.alpha(Ui.accent, .1) : "transparent"
+                        onClicked: {
+                            if (membership === -2 && remoteList) {
+                                membership = -1
+                                Player.requestPlaylistMembers(listKey)
+                            } else if (membership === 0 || membership === 1) {
+                                Player.setPlaylistMembership(remoteList, listKey, root.rowIndex, root.trackInfo.key, membership === 0)
+                            }
+                        }
+                        contentItem: RowLayout {
+                            spacing: 7
+                            Rectangle {
+                                Layout.leftMargin: 8
+                                Layout.preferredWidth: 14; Layout.preferredHeight: 14
+                                radius: 4
+                                color: choice.selected ? Ui.accent : "transparent"
+                                border.color: choice.selected ? Ui.accent : Ui.alpha(Ui.ink, .3)
+                                Glyph {
+                                    visible: choice.selected
+                                    anchors.centerIn: parent
+                                    width: 10; height: 10
+                                    name: "party/check"; ink: Ui.foreground
+                                }
+                                LabelText {
+                                    anchors.centerIn: parent
+                                    size: 10
+                                    text: choice.membership === -2 ? "↻" : choice.membership === -1 || choice.membership === 2 ? "…" : ""
+                                }
+                            }
+                            Art { Layout.preferredWidth: 26; Layout.preferredHeight: 26; radius: 6; url: choice.coverUrl }
+                            LabelText { size: 12; Layout.fillWidth: true; Layout.minimumWidth: 0; text: choice.listTitle }
+                            LabelText { size: 10; color: Ui.settingsHint; visible: choice.remoteList; text: "SC" }
+                            LabelText { size: 11; color: Ui.settingsHint; Layout.rightMargin: 8; text: choice.trackCount }
+                        }
+                    }
                 }
             }
         }

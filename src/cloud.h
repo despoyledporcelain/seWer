@@ -53,6 +53,7 @@ public:
     void setLike(const Track &track, bool liked, Json done);
     void setLikeTransport(LikeTransport transport) { likeTransport=std::move(transport); }
     void playlists(Json done);
+    void playlistMembers(const QString &id,Json done);
     static QString validateList(const QVariantMap &data,const QString &account,const QString &id,
                                 const QString &title,const Tracks &expected);
     static QVariantList trackIds(const Tracks &tracks);

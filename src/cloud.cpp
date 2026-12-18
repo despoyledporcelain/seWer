@@ -781,6 +781,42 @@ void Cloud::setLike(const Track &t,bool liked,Json done) {
           {{"operationName","ToggleTrackLike"},{"query",query},{"variables",variables}});
 }
 
+namespace {
+bool completePlaylist(const QVariantMap &data) {
+    const auto tracks=data.value("tracks");
+    bool ok=false;
+    const auto count=data.value("track_count").toString().toLongLong(&ok);
+    return tracks.typeId()==QMetaType::QVariantList && ok && count==tracks.toList().size();
+}
+
+QString editablePlaylist(const QVariantMap &data,const QString &account,const QString &id) {
+    if (!validId(account) || !validId(id) || data.value("id").toString()!=id ||
+        data.value("user_id",data.value("user").toMap().value("id")).toString()!=account ||
+        data.value("is_album").toBool() || data.value("set_type")=="album") return "denied";
+    if (!completePlaylist(data) || data.value("title").toString().trimmed().isEmpty()) return "list_incomplete";
+    for (const auto &row : data.value("tracks").toList())
+        if (!validId(row.toMap().value("id").toString())) return "list_incomplete";
+    return {};
+}
+
+QStringList memberKeys(const QVariantMap &data) {
+    QStringList keys;
+    for (const auto &row : data.value("tracks").toList())
+        keys << "sc:"+row.toMap().value("id").toString();
+    return keys;
+}
+}
+
+void Cloud::playlistMembers(const QString &id,Json done) {
+    if (!validId(id)) { done({},"unavailable"); return; }
+    fetch(QUrl(origin+"/playlists/"+id),[this,id,done](QVariant data,QString err) {
+        const auto raw=data.toMap();
+        if (err.isEmpty()) err=editablePlaylist(raw,user,id);
+        if (!err.isEmpty()) { done({},err); return; }
+        done(memberKeys(raw),{});
+    });
+}
+
 void Cloud::playlists(Json done) {
     pages(QUrl(origin+"/users/"+user+"/playlists?limit=50"),100,{},[this,done](QVariant data,QString err) {
         if (!err.isEmpty()) { done({},err); return; }
@@ -799,32 +835,15 @@ void Cloud::playlists(Json done) {
                 if (seen.contains(id) || p.value("is_album").toBool() ||
                     p.value("set_type")=="album") continue;
                 seen.insert(id);
-                result << QVariantMap{{"id",id},{"title",p.value("title")},{"own",own},
+                QVariantMap info{{"id",id},{"title",p.value("title")},{"own",own},
                                       {"owner",p.value("user").toMap().value("username")},{"count",p.value("track_count")},
                                       {"cover",cloudAsset(p.value("artwork_url").toString()).replace("-large.","-t500x500.")}};
+                if (own && editablePlaylist(p,user,id).isEmpty()) info["members"]=memberKeys(p);
+                result << info;
             }
             done(result,{});
         });
     });
-}
-
-namespace {
-bool completePlaylist(const QVariantMap &data) {
-    const auto tracks=data.value("tracks");
-    bool ok=false;
-    const auto count=data.value("track_count").toString().toLongLong(&ok);
-    return tracks.typeId()==QMetaType::QVariantList && ok && count==tracks.toList().size();
-}
-
-QString editablePlaylist(const QVariantMap &data,const QString &account,const QString &id) {
-    if (!validId(account) || !validId(id) || data.value("id").toString()!=id ||
-        data.value("user_id",data.value("user").toMap().value("id")).toString()!=account ||
-        data.value("is_album").toBool() || data.value("set_type")=="album") return "denied";
-    if (!completePlaylist(data) || data.value("title").toString().trimmed().isEmpty()) return "list_incomplete";
-    for (const auto &row : data.value("tracks").toList())
-        if (!validId(row.toMap().value("id").toString())) return "list_incomplete";
-    return {};
-}
 }
 
 void Cloud::playlistTracks(const QString &id, Result done) {

@@ -450,7 +450,7 @@ Rectangle {
     Component { id: lists; PlaylistsPane {} }
     Component { id: room; RoomPane { dockMotion: swipe } }
     Overlays { id: overlays; anchors.fill: parent; z: 4 }
-    WindowActions { anchors.fill: parent; shell: root.shell; z: 3; blocked: overlays.downloadOpen }
+    WindowActions { anchors.fill: parent; shell: root.shell; z: 3; blocked: overlays.downloadOpen || overlays.menuOpen }
     Connections {
         target: Player
         function onShowPlayer() { Ui.navigate("player") }
