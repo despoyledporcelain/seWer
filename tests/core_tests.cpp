@@ -874,7 +874,7 @@ private slots:
         cloud.requestAccountAvatar();
         QCOMPARE(net->hits("/users/91"),1);
         QVERIFY(net->pending("/users/91"));
-        net->pending("/users/91")->complete(R"({"id":91,"username":"Test","avatar_url":"https://i1.sndcdn.com/avatar-large.jpg"})");
+        net->pending("/users/91")->complete("{\"id\":91,\"username\":\"Test\",\"avatar_url\":\"https://i1.sndcdn.com/avatar-large.jpg\"}");
         QCOMPARE(cloud.accountAvatar(),"https://i1.sndcdn.com/avatar-large.jpg");
         cloud.setSession();
         QVERIFY(cloud.accountAvatar().isEmpty());

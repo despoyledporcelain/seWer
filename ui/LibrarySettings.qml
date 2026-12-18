@@ -70,8 +70,8 @@ ColumnLayout {
                         size: 12
                         text: Player.sessionState === "expired" || Player.sessionState === "denied"
                               ? Ui.t("Войди снова для синхронизации", "Sign in again to sync")
-                              : Player.sessionState === "checking" ? Ui.t("Проверяю подключение…", "Checking connection…")
-                              : Player.sessionState === "network" ? Ui.t("Нет связи. Повторю автоматически", "Offline. Will retry automatically")
+                              : Player.sessionState === "checking" ? Ui.t("Подключение…", "Checking connection…")
+                              : Player.sessionState === "network" ? Ui.t("Нет связи. Подключение возобновится автоматически.", "Offline. Will retry automatically")
                               : Player.sessionState === "limited" ? Ui.t("SoundCloud ограничил запросы", "SoundCloud rate limit reached") : ""
                     }
                 }
@@ -96,7 +96,7 @@ ColumnLayout {
                         enabled: !Player.signingIn
                         Layout.preferredWidth: clearButton.implicitWidth
                         text: Player.online ? Ui.t("Выйти", "Sign out") :
-                              Player.signingIn ? Ui.t("Подожди…", "Please wait…") : Ui.t("Войти", "Sign in")
+                              Player.signingIn ? Ui.t("Вход…", "Please wait…") : Ui.t("Войти", "Sign in")
                         label: text + " · SoundCloud"
                         primary: !Player.online
                         onClicked: {
@@ -151,7 +151,7 @@ ColumnLayout {
             color: Ui.settingsHint
             size: 12
             wrapMode: Text.Wrap
-            text: Ui.t("Лайки в очереди на синхронизацию · ", "Likes waiting to sync · ") + Player.pendingLikes
+            text: Ui.t("Лайки ждут синхронизации · ", "Likes waiting to sync · ") + Player.pendingLikes
         }
         SettingChoice {
             objectName: "librarySource"
@@ -202,7 +202,7 @@ ColumnLayout {
             }
         }
         SettingButton {
-            text: Ui.t("Отвязать","Unlink")
+            text: Ui.t("Убрать папку из библиотеки","Unlink")
             Layout.fillWidth: true
             visible: !!Ui.prefs.musicFolder
             onClicked: Player.setFolder("")
@@ -246,7 +246,7 @@ ColumnLayout {
             SettingButton {
                 extent: 32
                 enabled: Player.happStatus !== "checking"
-                text: enabled ? Ui.t("Найти Happ", "Find Happ") : Ui.t("Проверяю…", "Checking…")
+                text: enabled ? Ui.t("Найти Happ", "Find Happ") : Ui.t("Поиск…", "Checking…")
                 onClicked: Player.findHapp()
             }
             LabelText {
@@ -260,7 +260,7 @@ ColumnLayout {
         }
         SwitchRow {
             enabled: Player.happStatus !== "checking"
-            label: Ui.t("Локальный HTTP-прокси для SoundCloud", "Local HTTP proxy for SoundCloud")
+            label: Ui.t("Подключаться к SoundCloud через локальный прокси", "Local HTTP proxy for SoundCloud")
             checked: Ui.prefs.scLocalProxy
             onToggle: Player.setOption("scLocalProxy", !checked)
         }
@@ -288,7 +288,7 @@ ColumnLayout {
             visible: Ui.prefs.scLocalProxy
             size: 12
             color: Ui.settingsHint
-            text: Ui.t("Прокси применяется сразу. Открой окно входа заново.", "Proxy applied immediately. Reopen the sign-in window.")
+            text: Ui.t("Если окно входа уже открыто, закрой его и войди снова.", "Proxy applied immediately. Reopen the sign-in window.")
         }
     }
 }

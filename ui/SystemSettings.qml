@@ -21,7 +21,7 @@ ColumnLayout {
             onToggle: Player.setOption("startWithWindows", !checked)
         }
         SwitchRow {
-            label: Ui.t("Сворачивать в трей при закрытии","Minimize to tray on close")
+            label: Ui.t("При закрытии сворачивать в трей","Minimize to tray on close")
             checked: Ui.prefs.minimizeToTray
             onToggle: Player.setOption("minimizeToTray", !checked)
         }
@@ -29,7 +29,7 @@ ColumnLayout {
     SettingGroup {
         objectName: "motion"
         SwitchRow {
-            label: Ui.t("Уменьшить движение","Reduce motion")
+            label: Ui.t("Меньше анимаций","Reduce motion")
             checked: Ui.reduced
             onToggle: Player.setOption("reduceMotion", !checked)
         }

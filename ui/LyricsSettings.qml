@@ -7,7 +7,7 @@ ColumnLayout {
     SettingGroup {
         objectName: "words"
         SettingChoice {
-            labels: [Ui.t("Встроенная","Sidebar"),Ui.t("В окне","Window")]
+            labels: [Ui.t("Встроенный","Sidebar"),Ui.t("В окне","Window")]
             selected: ["sidebar","window"].indexOf(Ui.prefs.lyricsPlacement)
             onChosen: i => Ui.setPlacement("lyrics",["sidebar","window"][i])
         }
@@ -17,7 +17,7 @@ ColumnLayout {
             onToggle: Player.setOption("lyricsCentered", !checked)
         }
         SwitchRow {
-            label: Ui.t("Клавиша F для полного экрана","F for fullscreen")
+            label: Ui.t("Открывать текст на весь экран по клавише F","F for fullscreen")
             checked: Ui.prefs.lyricsShortcut
             onToggle: Player.setOption("lyricsShortcut", !checked)
         }
@@ -32,7 +32,7 @@ ColumnLayout {
         objectName: "sync"
         SwitchRow {
             objectName: "lyricsFollow"
-            label: Ui.t("Следовать за песней","Follow playback")
+            label: Ui.t("Прокручивать текст вслед за музыкой","Follow playback")
             checked: Ui.prefs.lyricsFollow
             onToggle: Player.setOption("lyricsFollow", !checked)
         }
@@ -50,7 +50,7 @@ ColumnLayout {
         }
         SettingRail {
             defaultValue: 0
-            label: Ui.t("Смещение текста","Lyrics offset"); number: Ui.prefs.lyricOffset
+            label: Ui.t("Сдвиг текста по времени","Lyrics offset"); number: Ui.prefs.lyricOffset
             start: -500; end: 500; step: 50; unit: Ui.t(" мс"," ms")
             onChange: v => Player.setOption("lyricOffset", v)
         }
@@ -63,7 +63,7 @@ ColumnLayout {
             color: Ui.settingsHint
             text: !Ui.prefs.lyricsOnline || !Ui.prefs.lyricsSources.length
                 ? Ui.t("Только локальные файлы и сохранённые тексты.", "Local files and cached lyrics only.")
-                : Ui.t("Перетащи нужный источник наверх. Отключи оба, чтобы оставить только сохранённые тексты и файлы рядом с треком.",
+                : Ui.t("Перетащи источник за полоски. Верхний имеет приоритет. Если выключить оба, останутся только сохранённые тексты и локальные файлы.",
                        "Drag your preferred source to the top. Turn both off to use only cached lyrics and local files.")
         }
         Item {

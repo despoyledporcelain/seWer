@@ -82,8 +82,8 @@ ColumnLayout {
             case "ready": return Ui.t("Версия %1 проверена и готова", "Version %1 verified and ready").arg(Updates.version)
             case "started": return Ui.t("Установщик запущен", "Installer opened")
             case "invalid": return Ui.t("Проверка подлинности не пройдена. Установка заблокирована.", "Verification failed. Installation blocked.")
-            case "disk": return Ui.t("Не удалось сохранить файл. Проверьте место на диске.", "Couldn’t save the update. Check your disk space.")
-            case "network": return Ui.t("Нет связи с GitHub. Повторите позже.", "Can’t reach GitHub. Try again later.")
+            case "disk": return Ui.t("Не удалось сохранить файл. Проверь свободное место на диске.", "Couldn’t save the update. Check your disk space.")
+            case "network": return Ui.t("Нет связи с GitHub. Попробуй ещё раз позже.", "Can’t reach GitHub. Try again later.")
             case "launch": return Ui.t("Не удалось запустить установщик", "Couldn’t start the installer")
             default: return Ui.t("Стабильный канал · Windows x64", "Stable channel · Windows x64")
             }
@@ -136,7 +136,7 @@ ColumnLayout {
             size: 12
             color: Ui.settingsHint
             visible: Updates.installed
-            text: Ui.t("Перезапуск только по вашей команде.", "Restart only when you choose.")
+            text: Ui.t("После загрузки можно выбрать, когда перезапустить плеер.", "Restart only when you choose.")
         }
         SettingButton {
             objectName: "updateAction"

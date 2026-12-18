@@ -15,7 +15,7 @@ ColumnLayout {
         LabelText {
             visible: Ui.prefs.discordRpc
             color: Ui.settingsHint
-            text: Player.discordConnected ? Ui.t("Подключено","Connected") : Ui.t("Ожидание Discord или трека","Waiting for Discord or a track")
+            text: Player.discordConnected ? Ui.t("Подключено","Connected") : Ui.t("Запусти Discord и включи музыку","Waiting for Discord or a track")
         }
     }
     SettingGroup {
@@ -26,8 +26,8 @@ ColumnLayout {
             onToggle: Player.setOption("discordPause", checked ? "show" : "hide")
         }
         SettingChoice {
-            label: Ui.t("Время воспроизведения","Playback time")
-            labels: [Ui.t("Прогресс","Progress"),Ui.t("С начала","Elapsed"),Ui.t("Без времени","No time")]
+            label: Ui.t("Время в статусе","Playback time")
+            labels: [Ui.t("Прогресс","Progress"),Ui.t("Прошло","Elapsed"),Ui.t("Скрыть","No time")]
             selected: ["progress","elapsed","none"].indexOf(Ui.prefs.discordTimestamp)
             onChosen: i => Player.setOption("discordTimestamp", ["progress","elapsed","none"][i])
         }

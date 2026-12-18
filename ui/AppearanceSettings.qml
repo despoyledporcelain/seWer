@@ -58,13 +58,13 @@ ColumnLayout {
             onPicked: hex => { Player.setOption("accentMode","color"); Player.setThemeField("accent",hex) }
         }
         SwitchRow {
-            label: Ui.t("Второй акцент","Second accent")
+            label: Ui.t("Градиент акцентного цвета","Second accent")
             checked: Ui.prefs.theme.accentGrad
             onToggle: Player.setThemeField("accentGrad",!checked)
         }
         ColorField {
             visible: Ui.prefs.theme.accentGrad
-            label: Ui.t("Конец градиента","Gradient end")
+            label: Ui.t("Второй цвет градиента","Gradient end")
             value: Ui.prefs.theme.accent2
             onPicked: hex => Player.setThemeField("accent2",hex)
         }
@@ -203,7 +203,7 @@ ColumnLayout {
         }
         SettingRail {
             defaultValue: 90
-            label: Ui.t("Сила движения", "Intensity")
+            label: Ui.t("Интенсивность движения", "Intensity")
             number: Math.round(Ui.discoStrength * 100)
             start: 10; end: 100; step: 5; unit: "%"
             onChange: v => {
@@ -213,7 +213,7 @@ ColumnLayout {
         }
         SettingRail {
             defaultValue: 100
-            label: Ui.t("Дальность волн", "Wave reach")
+            label: Ui.t("Размах волн", "Wave reach")
             number: Ui.discoReach
             start: 40; end: 140; step: 5; unit: " px"
             onChange: v => {
@@ -227,27 +227,15 @@ ColumnLayout {
         objectName: "artwork"
         SwitchRow {
             id: decorations
-            label: Ui.t("Декор вокруг обложки", "Artwork decorations")
+            label: Ui.t("Звёзды и ленты вокруг обложки", "Artwork decorations")
             checked: Ui.ornaments
             onToggle: {
                 if (Ui.prefs.playerOrnaments === undefined) Ui.ornamentPreview = !checked
                 else Player.setOption("playerOrnaments", !checked)
             }
-            contentItem: RowLayout {
-                spacing: 10
-                LabelText { text: decorations.label; Layout.maximumWidth: Math.max(50, decorations.width - 136) }
-                Rectangle {
-                    implicitWidth: badge.implicitWidth + 18
-                    implicitHeight: 22
-                    radius: 11
-                    color: Ui.bright
-                    LabelText { id: badge; anchors.centerIn: parent; text: "Try it"; color: "#17171b"; size: 11; font.bold: true }
-                }
-                Item { Layout.fillWidth: true }
-            }
         }
         SwitchRow {
-            label: Ui.t("Мягкое свечение за обложкой","Soft glow behind artwork")
+            label: Ui.t("Подсветка за обложкой","Soft glow behind artwork")
             checked: Ui.prefs.ambientGlow
             onToggle: Player.setOption("ambientGlow", !checked)
         }
@@ -263,7 +251,7 @@ ColumnLayout {
         objectName: "tint"
         SettingChoice {
             Layout.fillWidth: true
-            labels: [Ui.t("Без окраски","No tint"),Ui.t("Цвет","Color"),"Windows"]
+            labels: [Ui.t("Без тонировки","No tint"),Ui.t("Цвет","Color"),"Windows"]
             selected: ["off","color","accent"].indexOf(Ui.prefs.coverTintMode)
             onChosen: i => Player.setOption("coverTintMode",["off","color","accent"][i])
         }
@@ -351,13 +339,13 @@ ColumnLayout {
             visible: Ui.reduced && Ui.liquidScroll
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
-            text: Ui.t("Эффект приостановлен, пока включено «Уменьшить движение».",
+            text: Ui.t("Чтобы вернуть эффект, отключи «Меньше анимаций» в разделе «Система».",
                        "The effect is paused while Reduce motion is on.")
         }
         SettingRail {
             defaultValue: 40
             enabled: Ui.liquidActive
-            label: Ui.t("Сила расхождения","Spread strength")
+            label: Ui.t("Раздвигать строки при прокрутке","Spread strength")
             start: 10; end: 200; step: 5; unit: "%"
             number: Ui.liquidStrength
             onChange: v => Ui.setScrollOption("liquidStrength", v)
@@ -365,7 +353,7 @@ ColumnLayout {
         SettingRail {
             defaultValue: 200
             enabled: Ui.liquidActive
-            label: Ui.t("Скорость схождения","Return speed")
+            label: Ui.t("Скорость возврата строк","Return speed")
             start: 50; end: 200; step: 5; unit: "%"
             number: Ui.liquidReturnSpeed
             onChange: v => Ui.setScrollOption("liquidReturnSpeed", v)
@@ -402,9 +390,9 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 extent: 36
-                label: Ui.t("Импорт TTF","Import TTF")
+                label: Ui.t("Добавить шрифт TTF","Import TTF")
                 contentItem: LabelText {
-                    text: Ui.t("+ Импорт TTF","+ Import TTF")
+                    text: Ui.t("+ Добавить шрифт","+ Import TTF")
                     horizontalAlignment: Text.AlignHCenter
                     fontSizeMode: Text.HorizontalFit
                     minimumPixelSize: 10
@@ -441,7 +429,7 @@ ColumnLayout {
                 SettingChoice {
                     label: placement.modelData[1]
                     Layout.fillWidth: true
-                    labels: [Ui.t("Встроенная","Sidebar"), Ui.t("В окне","Window")]
+                    labels: [Ui.t("На панели","Sidebar"), Ui.t("В окне","Window")]
                     selected: placement.options.indexOf(Ui.placement(placement.kind))
                     onChosen: i => Ui.setPlacement(placement.kind,placement.options[i])
                 }
@@ -453,7 +441,7 @@ ColumnLayout {
         objectName: "controls"
         SettingRail {
             defaultValue: ["default","mica","acrylic","hyperglass"].includes(Ui.prefs.theme.preset) ? 12 : 20
-            label: Ui.t("Скругление","Corner radius")
+            label: Ui.t("Радиус углов","Corner radius")
             number: Ui.radius; end: 28; unit: " px"
             onChange: v => Player.setThemeField("radius",v)
         }
@@ -477,7 +465,7 @@ ColumnLayout {
         }
         SettingButton {
             visible: ["miniPlayer", "history", "playlists"].some(key => Ui.prefs.uiHidden[key])
-            text: Ui.t("Вернуть всё", "Show everything")
+            text: Ui.t("Показать все элементы", "Show everything")
             extent: 32
             onClicked: Player.setOption("uiHidden", {})
         }

@@ -28,7 +28,7 @@ ColumnLayout {
             columns: 3
             rowSpacing: 7; columnSpacing: 7
             Repeater {
-                model: [Ui.t("Срез","Cut"),Ui.t("Короткий","Short"),Ui.t("Радио","Radio"),"Flow",Ui.t("Микс","Mix"),"DJ"]
+                model: [Ui.t("Быстрый","Cut"),Ui.t("Короткий","Short"),Ui.t("Радио","Radio"),Ui.t("Плавный","Flow"),Ui.t("Микс","Mix"),"DJ"]
                 delegate: SettingButton {
                     id: preset
                     required property int index
@@ -60,13 +60,13 @@ ColumnLayout {
             }
         }
         SettingChoice {
-            label: Ui.t("Кривая громкости", "Volume curve")
+            label: Ui.t("Как меняется громкость", "Volume curve")
             labels: [Ui.t("Равная мощность","Equal power"),Ui.t("Плавно","Smooth"),Ui.t("Линейно","Linear")]
             selected: ["power","smooth","linear"].indexOf(Ui.prefs.crossfadeCurve)
             onChosen: i => Player.setOption("crossfadeCurve", ["power","smooth","linear"][i])
         }
         SwitchRow {
-            label: Ui.t("Сокращать переход для коротких треков","Shorten transition for short tracks")
+            label: Ui.t("Сокращать переход на коротких треках","Shorten transition for short tracks")
             checked: Ui.prefs.crossfadeSmart
             onToggle: Player.setOption("crossfadeSmart", !checked)
         }
@@ -115,7 +115,7 @@ ColumnLayout {
     SettingGroup {
         objectName: "sound"
         SwitchRow {
-            label: Ui.t("При запуске продолжать последний трек с места остановки","Resume the last track on launch")
+            label: Ui.t("При запуске продолжать трек с места остановки","Resume the last track on launch")
             checked: Ui.prefs.autoplay
             onToggle: Player.setOption("autoplay", !checked)
         }

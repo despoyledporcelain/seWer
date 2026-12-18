@@ -3,7 +3,6 @@ import SeWer
 
 Field {
     id: field
-    readonly property bool searchInput: true
     property real focusAmount: activeFocus ? 1 : 0
     Behavior on focusAmount { NumberAnimation { duration: Ui.reduced ? 0 : 210; easing.type: Easing.OutCubic } }
     onVisibleChanged: if (!visible) focus = false
