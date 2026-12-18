@@ -79,6 +79,7 @@ ColumnLayout {
             onChosen: i => Player.setOption("windowEffect",["off","mica","acrylic","hyperglass"][i])
         }
         SettingRail {
+            defaultValue: 0
             visible: Ui.prefs.windowEffect === "hyperglass"
             label: Ui.t("Матовость стекла", "Glass frost")
             number: Ui.prefs.hyperglassFrost
@@ -86,6 +87,7 @@ ColumnLayout {
             onChange: v => Player.setOption("hyperglassFrost", v)
         }
         SettingRail {
+            defaultValue: Ui.prefs.theme.preset === "hyperglass" ? 70 : 0
             visible: Ui.prefs.windowEffect === "hyperglass"
             label: Ui.t("Затемнение стекла", "Glass tint")
             number: Ui.prefs.hyperglassTint
@@ -93,6 +95,7 @@ ColumnLayout {
             onChange: v => Player.setOption("hyperglassTint", v)
         }
         SettingRail {
+            defaultValue: 45
             visible: Ui.prefs.windowEffect === "acrylic"
             label: Ui.t("Прозрачность окна","Window transparency")
             end: 60; number: Ui.prefs.acrylicTransparency; unit: "%"
@@ -124,6 +127,7 @@ ColumnLayout {
             onPicked: hex => Player.setThemeField("bgColor2",hex)
         }
         SettingRail {
+            defaultValue: 145
             visible: Ui.prefs.theme.bgMode === "gradient"
             label: Ui.t("Угол градиента","Gradient angle")
             number: Ui.prefs.theme.bgAngle; end: 360; unit: "°"
@@ -182,6 +186,7 @@ ColumnLayout {
             onToggle: Ui.discoEnabled = !Ui.discoEnabled
         }
         SettingRail {
+            defaultValue: 90
             label: Ui.t("Сила движения", "Intensity")
             number: Math.round(Ui.discoStrength * 100)
             start: 10; end: 100; step: 5; unit: "%"
@@ -191,6 +196,7 @@ ColumnLayout {
             }
         }
         SettingRail {
+            defaultValue: 100
             label: Ui.t("Дальность волн", "Wave reach")
             number: Ui.discoReach
             start: 40; end: 140; step: 5; unit: " px"
@@ -265,6 +271,7 @@ ColumnLayout {
             }
         }
         SettingRail {
+            defaultValue: 45
             visible: Ui.prefs.coverTintMode !== "off"
             label: Ui.prefs.coverTintMode === "color" && Ui.prefs.coverTintColor === "#000000"
                 ? Ui.t("Обесцвечивание","Desaturation") : Ui.t("Тонировка","Tint")
@@ -299,6 +306,7 @@ ColumnLayout {
         objectName: "transparency"
         SwitchRow { label: Ui.t("Прозрачные обложки","Translucent artwork"); checked: Ui.prefs.coverEffect === "acrylic"; onToggle: Player.setOption("coverEffect", checked ? "off" : "acrylic") }
         SettingRail {
+            defaultValue: Ui.prefs.theme.preset === "acrylic" ? 40 : 35
             visible: Ui.prefs.coverEffect === "acrylic"
             label: Ui.t("Прозрачность обложек","Artwork transparency")
             number: Ui.prefs.coverTransparency; end: 60; unit: "%"
@@ -331,6 +339,7 @@ ColumnLayout {
                        "The effect is paused while Reduce motion is on.")
         }
         SettingRail {
+            defaultValue: 40
             enabled: Ui.liquidActive
             label: Ui.t("Сила расхождения","Spread strength")
             start: 10; end: 200; step: 5; unit: "%"
@@ -338,6 +347,7 @@ ColumnLayout {
             onChange: v => Ui.setScrollOption("liquidStrength", v)
         }
         SettingRail {
+            defaultValue: 200
             enabled: Ui.liquidActive
             label: Ui.t("Скорость схождения","Return speed")
             start: 50; end: 200; step: 5; unit: "%"
@@ -395,6 +405,7 @@ ColumnLayout {
             onClicked: Player.setOption("interfaceFont",Player.customFont)
         }
         SettingRail {
+            defaultValue: 100
             label: Ui.t("Размер текста","Font size")
             number: Ui.prefs.interfaceFontSize; start: 90; end: 110; unit: "%"
             onChange: v => Player.setOption("interfaceFontSize", v)
@@ -425,6 +436,7 @@ ColumnLayout {
         visible: Ui.appearanceTab === 1
         objectName: "controls"
         SettingRail {
+            defaultValue: ["default","mica","acrylic","hyperglass"].includes(Ui.prefs.theme.preset) ? 12 : 20
             label: Ui.t("Скругление","Corner radius")
             number: Ui.radius; end: 28; unit: " px"
             onChange: v => Player.setThemeField("radius",v)

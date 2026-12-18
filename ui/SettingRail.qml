@@ -6,6 +6,7 @@ ColumnLayout {
     id: root
     required property string label
     required property real number
+    required property real defaultValue
     property real start: 0
     property real end: 100
     property real step: 1
@@ -17,6 +18,16 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         LabelText { text: root.label; Layout.fillWidth: true }
+        Action {
+            extent: 26
+            iconSize: 15
+            symbol: "lyrics/refresh"
+            flatStyle: true
+            paint: hovered ? Ui.bright : Ui.settingsHint
+            visible: Math.abs(root.number - root.defaultValue) > 0.0001
+            label: Ui.t("Сбросить", "Reset") + " · " + root.label + " · " + root.defaultValue + root.unit
+            onClicked: root.change(root.defaultValue)
+        }
         LabelText {
             text: root.number + root.unit
             color: Ui.bright

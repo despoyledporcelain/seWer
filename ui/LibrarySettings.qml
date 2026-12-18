@@ -208,6 +208,7 @@ ColumnLayout {
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; Layout.topMargin: 5; color: "#15ffffff" }
         SettingRail {
+            defaultValue: 30
             label: Ui.t("Минимальная длительность трека","Minimum track duration")
             number: Ui.prefs.minDuration
             start: 0; end: 180; unit: Ui.t(" с"," s")

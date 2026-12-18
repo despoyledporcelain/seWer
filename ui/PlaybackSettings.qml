@@ -8,6 +8,7 @@ ColumnLayout {
         objectName: "fade"
         icon: "equalizer/open-crossfade"
         SettingRail {
+            defaultValue: 0
             label: Ui.t("Длительность","Duration")
             start: 0; end: 12; step: 0.5
             number: Ui.prefs.crossfade
@@ -64,6 +65,7 @@ ColumnLayout {
             onToggle: Player.setOption("crossfadeSmart", !checked)
         }
         SettingRail {
+            defaultValue: 0
             label: Ui.t("Пропустить вступление","Skip intro")
             start: 0; end: 10; step: 0.5
             number: Ui.prefs.crossfadeIntro

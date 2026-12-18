@@ -22,6 +22,7 @@ ColumnLayout {
             onToggle: Player.setOption("lyricsShortcut", !checked)
         }
         SettingRail {
+            defaultValue: 22
             label: Ui.t("Размер текста","Lyrics size"); number: Ui.prefs.lyricsSize
             start: 15; end: 36; unit: " px"
             onChange: v => Player.setOption("lyricsSize", v)
@@ -48,6 +49,7 @@ ColumnLayout {
             onChosen: i => Player.setOption("lyricsEffect", ["plain","glow","lift"][i])
         }
         SettingRail {
+            defaultValue: 0
             label: Ui.t("Смещение текста","Lyrics offset"); number: Ui.prefs.lyricOffset
             start: -500; end: 500; step: 50; unit: Ui.t(" мс"," ms")
             onChange: v => Player.setOption("lyricOffset", v)
