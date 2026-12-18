@@ -110,7 +110,7 @@ Item {
             Player.source === "history" ? "history" :
             ["search", "artist"].includes(Player.source) ? "search" : "tracks"
         property string lastTab: "player"
-        onCurrentChanged: if (current !== "settings") lastTab = current
+        onCurrentChanged: if (current !== "settings" && current !== "messages") lastTab = current
         readonly property Item activeSlot: nav.count ? nav.itemAt(nav.model.indexOf(lastTab)) : null
         Rectangle {
             id: highlight
@@ -126,7 +126,7 @@ Item {
             radius: settingsButton.rounding
             color: Ui.alpha(Ui.accent, 0.24)
             border.color: Ui.alpha(Ui.accent, 0.28)
-            opacity: tabs.current !== "settings" && tabs.activeSlot ? tabs.activeSlot.phase : 0
+            opacity: tabs.current === tabs.lastTab && tabs.activeSlot ? tabs.activeSlot.phase : 0
             Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
             Behavior on leading {
                 NumberAnimation { duration: Ui.reduced ? 0 : 160; easing.type: Easing.OutCubic }
@@ -196,14 +196,41 @@ Item {
         anchors.right: parent.right
         y: -12 * (1 - root.reveal)
         Slot {
-            shown: !Ui.prefs.uiHidden.party
             BarAction {
-                symbol: "topbar/party"
-                iconSize: 24
-                label: Ui.room
-                objectName: "toggleParty"
-                selected: Ui.roomOpen || Ui.externalOpen("party") || Player.room.active
-                onClicked: Ui.togglePanel("party")
+                id: messages
+                label: Ui.t("Сообщения", "Messages")
+                objectName: "toggleMessages"
+                selected: Ui.page === "messages"
+                onClicked: Ui.toggleMessages()
+                contentItem: Item {
+                    Item {
+                        anchors.centerIn: parent
+                        width: 22; height: 22
+                        scale: messages.down && !Ui.reduced ? 0.91 : messages.iconScale
+                        rotation: -7 * messages.lift
+                        Rectangle {
+                            x: 3; y: 13; width: 7; height: 8
+                            rotation: 20; radius: 2; color: messages.paint
+                        }
+                        Rectangle {
+                            y: 1; width: 22; height: 18; radius: 9
+                            color: messages.paint
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 2
+                                Repeater {
+                                    model: 3
+                                    Rectangle {
+                                        required property int index
+                                        width: 3; height: 3; radius: 1.5
+                                        color: "#222228"
+                                        y: -2 * Math.sin(Math.PI * messages.motion) * (index === 1 ? 1 : -0.5)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         Slot {

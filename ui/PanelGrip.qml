@@ -17,8 +17,12 @@ FocusScope {
     visible: !Ui.classic
     Accessible.role: Accessible.Grip
     Accessible.name: room ? Ui.t("Переместить комнату", "Move room") : Ui.t("Переместить список", "Move library")
-    Keys.onLeftPressed: Ui.dock(room ? "right" : "left")
-    Keys.onRightPressed: Ui.dock(room ? "left" : "right")
+    function moveTo(side: string) {
+        if (motion) motion.dockRequested(side)
+        else Ui.dock(side)
+    }
+    Keys.onLeftPressed: moveTo(room ? "right" : "left")
+    Keys.onRightPressed: moveTo(room ? "left" : "right")
     Keys.onDownPressed: if (allowBottom) Ui.dock("bottom")
     Keys.onUpPressed: if (belowPlayer) Ui.dock(Ui.prefs.playerLibrarySide)
     Item {

@@ -108,8 +108,8 @@ ColumnLayout {
             wrapMode: Text.Wrap
             size: 12
             color: Ui.settingsHint
-            text: Updates.installed ? Ui.t("Перезапуск только по вашей команде.", "Restart only when you choose.")
-                                    : Ui.t("Установщик создаст отдельную копию. Папка portable останется без изменений.", "Setup installs a separate copy and keeps the portable folder intact.")
+            visible: Updates.installed
+            text: Ui.t("Перезапуск только по вашей команде.", "Restart only when you choose.")
         }
         SettingButton {
             objectName: "updateAction"

@@ -175,9 +175,14 @@ ColumnLayout {
     }
     SettingGroup {
         visible: Ui.appearanceTab === 2
-        objectName: "artwork"
+        objectName: "disco"
+        SwitchRow {
+            label: Ui.t("Включить диско", "Enable disco")
+            checked: Ui.discoEnabled
+            onToggle: Ui.discoEnabled = !Ui.discoEnabled
+        }
         SettingRail {
-            label: Ui.t("Диско · сила движения", "Disco · intensity")
+            label: Ui.t("Сила движения", "Intensity")
             number: Math.round(Ui.discoStrength * 100)
             start: 10; end: 100; step: 5; unit: "%"
             onChange: v => {
@@ -186,7 +191,7 @@ ColumnLayout {
             }
         }
         SettingRail {
-            label: Ui.t("Диско · дальность волн", "Disco · wave reach")
+            label: Ui.t("Дальность волн", "Wave reach")
             number: Ui.discoReach
             start: 40; end: 140; step: 5; unit: " px"
             onChange: v => {
@@ -194,6 +199,10 @@ ColumnLayout {
                 else Player.setOption("discoReach", v)
             }
         }
+    }
+    SettingGroup {
+        visible: Ui.appearanceTab === 2
+        objectName: "artwork"
         SwitchRow {
             id: decorations
             label: Ui.t("Декор вокруг обложки", "Artwork decorations")
@@ -232,9 +241,9 @@ ColumnLayout {
         objectName: "tint"
         SettingChoice {
             Layout.fillWidth: true
-            labels: [Ui.t("Без окраски","No tint"),Ui.t("Обложка","Cover"),Ui.t("Цвет","Color"),"Windows"]
-            selected: ["off","cover","color","accent"].indexOf(Ui.prefs.coverTintMode)
-            onChosen: i => Player.setOption("coverTintMode",["off","cover","color","accent"][i])
+            labels: [Ui.t("Без окраски","No tint"),Ui.t("Цвет","Color"),"Windows"]
+            selected: ["off","color","accent"].indexOf(Ui.prefs.coverTintMode)
+            onChosen: i => Player.setOption("coverTintMode",["off","color","accent"][i])
         }
         RowLayout {
             visible: Ui.prefs.coverTintMode === "color"
@@ -300,20 +309,6 @@ ColumnLayout {
         visible: Ui.appearanceTab === 1
         objectName: "layout"
         SettingChoice {
-            Layout.fillWidth: true
-            labels: [Ui.t("Классика","Classic"),Ui.t("Студия V2","Studio V2")]
-            selected: Ui.classic ? 0 : 1
-            onChosen: i => Player.setOption("playerLayout", i ? "v2" : "v1")
-        }
-        SettingChoice {
-            Layout.fillWidth: true
-            visible: !Ui.classic
-            labels: [Ui.t("Список слева","Library on left"),Ui.t("Список справа","Library on right")]
-            selected: Ui.prefs.playerLibrarySide === "left" ? 0 : 1
-            onChosen: i => Ui.dock(i ? "right" : "left")
-        }
-        SettingChoice {
-            label: Ui.t("Шкала воспроизведения","Progress bar")
             Layout.fillWidth: true
             labels: [Ui.t("Классика","Classic"),Ui.t("Волна SoundCloud","SoundCloud wave"),Ui.t("Живая волна","Live wave")]
             selected: ["classic","waveform","live"].indexOf(Ui.prefs.progressBarStyle)
@@ -409,18 +404,17 @@ ColumnLayout {
         visible: Ui.appearanceTab === 1
         objectName: "panels"
         Repeater {
-            model: [["effects",Ui.eq],["lyrics",Ui.lyrics],["party",Ui.room]]
+            model: [["effects",Ui.eq],["lyrics",Ui.lyrics]]
             delegate: ColumnLayout {
                 id: placement
                 required property var modelData
                 readonly property string kind: modelData[0]
-                readonly property var options: kind === "lyrics" ? ["sidebar","player","window"] : ["sidebar","window"]
+                readonly property var options: ["sidebar","window"]
                 Layout.fillWidth: true
                 SettingChoice {
                     label: placement.modelData[1]
                     Layout.fillWidth: true
-                    labels: placement.options.map(item => item === "window" ? Ui.t("В окне","Window") :
-                        item === "player" ? Ui.t("В плеере","In player") : Ui.t("Встроенная","Sidebar"))
+                    labels: [Ui.t("Встроенная","Sidebar"), Ui.t("В окне","Window")]
                     selected: placement.options.indexOf(Ui.placement(placement.kind))
                     onChosen: i => Ui.setPlacement(placement.kind,placement.options[i])
                 }
@@ -441,7 +435,7 @@ ColumnLayout {
             onToggle: Player.setOption("autoHideTopbar", !checked)
         }
         Repeater {
-            model: [["miniPlayer",Ui.t("Мини-плеер","Mini player")],["history",Ui.history],["playlists",Ui.playlists],["party",Ui.room]]
+            model: [["miniPlayer",Ui.t("Мини-плеер","Mini player")],["history",Ui.history],["playlists",Ui.playlists]]
             delegate: SwitchRow {
                 required property var modelData
                 label: modelData[1]
@@ -454,7 +448,7 @@ ColumnLayout {
             }
         }
         SettingButton {
-            visible: ["miniPlayer", "history", "playlists", "party"].some(key => Ui.prefs.uiHidden[key])
+            visible: ["miniPlayer", "history", "playlists"].some(key => Ui.prefs.uiHidden[key])
             text: Ui.t("Вернуть всё", "Show everything")
             extent: 32
             onClicked: Player.setOption("uiHidden", {})

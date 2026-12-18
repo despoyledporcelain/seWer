@@ -20,13 +20,15 @@ public:
     void invalidateStream(const QString &id) { recent.remove(id); }
     bool connected() const { return !user.isEmpty(); }
     QString accountId() const { return user; }
+    QString accountAvatar() const { return avatarUrl; }
+    void requestAccountAvatar();
     QString username() const { return displayName; }
     bool usesToken(const QString &value) const { return token==value; }
     void verifySession(const QString &token,const QString &client,Json done);
-    void setSession(QString token={},QString client={},QString user={},QString name={});
+    void setSession(QString token={},QString client={},QString user={},QString name={},QString avatar={});
     QString sessionState() const { return sessionStatus; }
     void checkSession();
-    bool renewSession(const QString &value,const QString &id,const QString &account);
+    bool renewSession(const QString &value,const QString &id,const QString &account,const QString &avatar={});
     void recoveryFailed(const QString &error);
     int writeDelay() const;
     void likes(Result done);
@@ -38,6 +40,12 @@ public:
     void artistTracks(const QString &id,bool popular,QUrl next,ArtistResult done);
     void checkFollowing(const QString &id,Json done);
     void follow(const QString &id,bool enabled,Json done);
+    using ChatPage = std::function<void(QVariantList,int,QString)>;
+    void chatPage(const QString &peer,int offset,ChatPage done);
+    void chatPeople(const QString &query,Json done);
+    void sendChatMessage(const QString &peer,const QString &text,Json done);
+    void markChatRead(const QString &peer,Json done);
+    QUrl chatSiteUrl(const QString &peer,const QString &handle,bool newChat) const;
     static int nextOffset(const QVariantMap &response,int offset);
     void related(const Track &track, Result done);
     void resolve(const Track &track, Url done, Probe probe={}, std::function<bool()> current={});
@@ -65,6 +73,7 @@ public:
     static Tracks mapTracks(const QVariantList &items);
 signals:
     void recoveryRequested();
+    void avatarChanged();
     void sessionStateChanged();
 private:
     void finishCheck(const QString &error);
@@ -72,11 +81,13 @@ private:
     void fetch(QUrl url, Json done, const QByteArray &method="GET", const QVariantMap &body={},int timeout=15000,
                bool retried=false);
     void request(QUrl url,const QString &token,const QString &client,Json done,
-                 const QByteArray &method="GET",const QVariantMap &body={},int timeout=15000);
+                 const QByteArray &method="GET",const QVariantMap &body={},int timeout=15000,
+                 bool formEncoded=false);
     void pages(const QUrl &url, int count, QVariantList accumulated, Json done,QSet<QUrl> visited={});
+    void searchUsers(const QString &query,int limit,Json done);
     void hydrate(QVariantList rows, int start, Result done);
     void resetStreams() { recent.clear(); resolving.clear(); }
-    void fetchStream(const QUrl &url,Json done,int timeout=15000);
+    void fetchStream(const QUrl &url,Json done,int timeout=15000,bool rerouted=false);
     void tryStream(QList<QUrl> urls, Url done, Probe probe, std::function<bool()> current,
                    QString previousFailure={});
     friend class FixtureNetwork;
@@ -84,7 +95,8 @@ private:
     struct Recent { QUrl url; qint64 expires=0; };
     QHash<QString,Recent> recent;
     QHash<QUrl,std::shared_ptr<QList<Json>>> resolving;
-    QString token,client,user,displayName;
+    QString token,client,user,displayName,avatarUrl;
+    bool avatarPending=false;
     int serial=0;
     int followSerial=0;
     QString sessionStatus;

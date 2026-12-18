@@ -115,7 +115,7 @@ private slots:
         auto prefs=player.options();
         QCOMPARE(prefs["fxPlacement"],"window");
         QCOMPARE(prefs["partyPlacement"],"window");
-        QCOMPARE(prefs["lyricsPlacement"],"player");
+        QCOMPARE(prefs["lyricsPlacement"],"sidebar");
         QCOMPARE(prefs["theme"].toMap()["bgAngle"],360);
         QCOMPARE(prefs["theme"].toMap()["radius"],28);
         QCOMPARE(prefs["theme"].toMap()["accent"],"#aabbcc");
@@ -901,6 +901,25 @@ private slots:
         QVERIFY(player.isLiked("sc:7"));
     }
 
+    void rejectPartialCloudDownload() {
+        QTemporaryDir tmp;
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        const auto target=tmp.filePath("file.flac");
+        QString error="pending";
+        cloud.download("7",target,[&](QVariant,QString err){error=err;},[](qint64,qint64){});
+        net->delayed.last()->complete(net->response(net->requests.last()));
+        QCOMPARE(net->hits("/original.flac"),1);
+        const auto req=net->delayed.last()->request();
+        QVERIFY(!req.hasRawHeader("Authorization"));
+        QCOMPARE(req.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+                 int(QNetworkRequest::UserVerifiedRedirectPolicy));
+        net->delayed.last()->complete("fLaC-test",206);
+        QCOMPARE(error,"network");
+        QVERIFY(!QFile::exists(target));
+    }
+
     void simultaneousSessionRecovery() {
         Cloud cloud;
         auto *net=FixtureNetwork::attach(cloud);
@@ -1150,6 +1169,51 @@ private slots:
         QCOMPARE(player.pendingLikes(),0);
     }
 
+    void followWhileChangingPage() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        FixtureNetwork::showArtist(player);
+        auto *check=net->pending("/users/91/followings");
+        QVERIFY(check);
+        check->complete(R"({"collection":[]})");
+        player.toggleFollow();
+        player.backFromArtist();
+        FixtureNetwork::showArtist(player);
+        QVERIFY(player.artist().value("followBusy").toBool());
+        QCOMPARE(net->hits("/users/91/followings"),1);
+        auto *follow=net->pending("/me/followings/42");
+        QVERIFY(follow);
+        follow->complete({},204);
+        for (auto r : net->delayed)
+            if (r->url().path()=="/users/42") r->complete(net->response(r->url()));
+        QVERIFY(player.artist().value("following").toBool());
+        QCOMPARE(player.artist().value("followers").toInt(),11);
+        QVERIFY(!player.artist().value("followBusy").toBool());
+    }
+
+    void streamRouteAndInvalidData() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        auto track=Track::fromCloud({{"id",4},{"title","Echo"}});
+        QString reason="pending";
+        auto done=[&](QUrl,QString error){reason=error;};
+        cloud.resolve(track,done);
+        net->delayed.last()->complete("{}");
+        QCOMPARE(reason,"network");
+        reason="pending";
+        track.streamEndpoints={QUrl("https://api-v2.soundcloud.com/stream/a")};
+        cloud.resolve(track,done);
+        cloud.reconnectProxy();
+        net->delayed.last()->complete(net->response(net->requests.last()));
+        QCOMPARE(reason,"pending");
+        QCOMPARE(net->hits("/stream/a"),2);
+        net->delayed.last()->complete("{}");
+        QCOMPARE(reason,"network");
+    }
+
     void soundCloudLikePages() {
         Cloud cloud;
         auto *net=FixtureNetwork::attach(cloud);
@@ -1202,6 +1266,91 @@ private slots:
             net->delayed.last()->complete(body.toUtf8());
         }
         QCOMPARE(error,"network");
+
+        error.clear();
+        cloud.search("abc",0,[&](Tracks rows,int next,QString err) { QCOMPARE(next,-1); receive(rows,err); });
+        net->delayed.last()->complete(R"({"collection":{}})");
+        QCOMPARE(error,"network");
+        error="pending";
+        cloud.artists("abc",[&](QVariant rows,QString err) { QCOMPARE(rows.toList().size(),1); error=err; });
+        net->delayed.last()->complete(R"({"collection":[{"id":32,"username":"Band"}],"next_href":"?offset=1"})");
+        QVERIFY(error.isEmpty());
+    }
+
+    void soundCloudFollowingPages() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        QVariant following;
+        QString error;
+        auto receive=[&](QVariant value,QString err) { following=value; error=err; };
+        cloud.checkFollowing("45",receive);
+        net->delayed.last()->complete(R"({"collection":[{"id":3}],"next_href":"/users/91/followings?offset=1"})");
+        QCOMPARE(net->hits("/users/91/followings"),2);
+        net->delayed.last()->complete(R"({"collection":[{"urn":"soundcloud:users:45"}]})");
+        QVERIFY(error.isEmpty());
+        QCOMPARE(following,QVariant(true));
+        cloud.checkFollowing("45",receive);
+        net->delayed.last()->complete(R"({"collection":[],"next_href":{}})");
+        QCOMPARE(error,"network");
+        QVERIFY(!following.isValid());
+        cloud.checkFollowing("45",receive);
+        net->delayed.last()->complete(R"({"collection":[],"next_href":null})");
+        QVERIFY(error.isEmpty());
+        QCOMPARE(following,QVariant(false));
+    }
+
+    void soundCloudPlaylistSnapshot() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        QString error;
+        cloud.playlists([&](QVariant rows,QString err) { QVERIFY(rows.toList().isEmpty()); error=err; });
+        net->delayed.last()->complete(R"({"collection":[{"id":40,"user_id":91,"title":"Mine"}]})");
+        QCOMPARE(net->hits("/users/91/playlist_likes"),1);
+        net->delayed.last()->complete({},503);
+        QCOMPARE(error,"network");
+
+        auto edit=[&](QVariantMap,Tracks rows,QString err) { QVERIFY(rows.isEmpty()); error=err; };
+        cloud.editList("40",edit);
+        net->delayed.last()->complete(R"({"id":40,"user_id":92,"title":"Other","track_count":1,"tracks":[{"id":8}]})");
+        QCOMPARE(error,"denied");
+        cloud.editList("40",edit);
+        net->delayed.last()->complete(R"({"id":40,"user_id":91,"title":"Mine","track_count":2,"tracks":[{"id":8}]})");
+        QCOMPARE(error,"list_incomplete");
+        QCOMPARE(net->hits("/tracks"),0);
+    }
+
+    void soundCloudPlaylistHydration() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        Tracks tracks;
+        QString error="pending";
+        cloud.playlistTracks("40",[&](Tracks rows,QString err) { tracks=rows; error=err; });
+        net->delayed.last()->complete(R"([{"id":8},{"id":9},{"id":10},{"id":8}])");
+        QCOMPARE(net->hits("/tracks"),1);
+        const auto batch=R"({"collection":[{"id":10,"title":"Third"},{"id":8,"title":"First"}]})";
+        net->delayed.last()->complete(batch);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(tracks.size(),3);
+        QCOMPARE(tracks.at(0).id,"8");
+        QCOMPARE(tracks.at(1).id,"10");
+        QCOMPARE(tracks.at(2).id,"8");
+
+        cloud.playlistTracks("40",[&](Tracks rows,QString err) { tracks=rows; error=err; });
+        net->delayed.last()->complete({},404);
+        net->delayed.last()->complete(R"({"id":40,"track_count":2,"tracks":[{"id":10,"title":"Available"}]})");
+        QVERIFY(error.isEmpty());
+        QCOMPARE(tracks.size(),1);
+        QCOMPARE(tracks.first().id,"10");
+
+        cloud.editList("40",[&](QVariantMap,Tracks rows,QString err) { tracks=rows; error=err; });
+        net->delayed.last()->complete(R"({"id":40,"user_id":91,"title":"Mine","track_count":4,
+                                         "tracks":[{"id":8},{"id":9},{"id":10},{"id":8}]})");
+        net->delayed.last()->complete(batch);
+        QCOMPARE(error,"list_incomplete");
+        QVERIFY(tracks.isEmpty());
     }
 
     void searchPage() {

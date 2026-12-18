@@ -114,15 +114,15 @@ QtObject {
     readonly property string library: t("Треки", "Tracks")
     readonly property SettingsCatalog settingsCatalog: SettingsCatalog {}
     readonly property var windowPresets: [
-        { key: "legacy", label: t("Легаси", "Legacy"), w: 900, h: 700 },
-        { key: "standard", label: t("Стандартный", "Standard"), w: 900, h: 900 }
+        { key: "legacy", label: t("Стандарт", "Standard"), w: 900, h: 700 },
+        { key: "standard", label: t("Высокий", "Tall"), w: 900, h: 900 }
     ]
     // Hot reload can still be connected to a player built before this option existed.
-    property string previewPreset: "standard"
+    property string previewPreset: "legacy"
     readonly property string windowPreset: prefs.windowPreset ?? previewPreset
     readonly property int windowPresetIndex: {
         const index = windowPresets.findIndex(preset => preset.key === windowPreset)
-        return index >= 0 ? index : windowPresets.findIndex(preset => preset.key === "standard")
+        return index >= 0 ? index : windowPresets.findIndex(preset => preset.key === "legacy")
     }
     signal windowSizeRequested()
     function chooseWindowSize(index: int) {
@@ -150,6 +150,19 @@ QtObject {
     property int appearanceTab: 0
     property Item libraryView
     property string page: "player"
+    property string beforeMessages: "player"
+    readonly property ChatSession chats: ChatSession {
+        active: root.page === "messages"
+        account: Player.soundCloudAccount
+    }
+    function toggleMessages() {
+        if (page === "messages") {
+            page = beforeMessages
+            return
+        }
+        beforeMessages = page
+        navigate("messages")
+    }
     property bool playlistCloud: false
     function openPlaylist(cloud: bool, key: string, play: bool) {
         root.playlistCloud = cloud
@@ -349,7 +362,6 @@ QtObject {
         root.page = "player"
         root.fullText = false
         if (id === "party") { root.roomOpen = true; return }
-        if (id === "lyrics" && placement(id) === "player") { root.inlineText = true; return }
         if (["tracks", "queue", ""].includes(root.panelName)) root.returnPanel = root.panelName
         root.panelName = id
     }
@@ -377,7 +389,7 @@ QtObject {
         } else Player.setOption("playerLibrarySide", side)
     }
     function showSearch() {
-        if (root.page === "settings") {
+        if (root.page === "settings" || root.page === "messages") {
             root.searchRequested()
             return
         }

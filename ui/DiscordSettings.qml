@@ -21,11 +21,6 @@ ColumnLayout {
     SettingGroup {
         objectName: "activity"
         SwitchRow {
-            label: Ui.t("Показывать обложки SoundCloud","Show SoundCloud covers")
-            checked: Ui.prefs.discordCover
-            onToggle: Player.setOption("discordCover", !checked)
-        }
-        SwitchRow {
             label: Ui.t("Скрывать статус на паузе","Hide activity when paused")
             checked: Ui.prefs.discordPause === "hide"
             onToggle: Player.setOption("discordPause", checked ? "show" : "hide")

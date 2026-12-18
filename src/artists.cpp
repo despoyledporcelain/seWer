@@ -61,9 +61,11 @@ void Player::showArtist(QVariantMap profile) {
     const auto request=++artistSerial;
     applyFilter();
     fetchArtistTracks(false);
-    cloud.artist(id,[this,request](QVariant profile,QString err) {
+    cloud.artist(id,[this,request,revision=followRevision](QVariant profile,QString err) {
         if (request!=artistSerial || !err.isEmpty()) return;
-        artistInfo.insert(profile.toMap());
+        auto details=profile.toMap();
+        if (revision!=followRevision && artistInfo.contains("followers")) details.remove("followers");
+        artistInfo.insert(details);
         emit libraryChanged();
     });
     checkFollow();
@@ -71,12 +73,17 @@ void Player::showArtist(QVariantMap profile) {
 
 void Player::checkFollow() {
     artistInfo["followBusy"]=true;
+    if (followWrites.contains(selected)) {
+        artistInfo["following"]=!followWrites.value(selected);
+        emit libraryChanged();
+        return;
+    }
     emit libraryChanged();
     cloud.checkFollowing(selected,[this,request=artistSerial](QVariant following,QString err) {
         if (request!=artistSerial) return;
         artistInfo["followBusy"]=false;
         if (err.isEmpty()) artistInfo["following"]=following;
-        else if (err=="unavailable") artistInfo["hideFollow"]=true;
+        else if (selected==cloud.accountId()) artistInfo["hideFollow"]=true;
         emit libraryChanged();
     });
 }
@@ -86,16 +93,34 @@ void Player::toggleFollow() {
         artistInfo.value("hideFollow").toBool()) return;
     if (!artistInfo.contains("following")) { checkFollow(); return; }
     const bool target=!artistInfo.value("following").toBool();
+    const auto id=selected;
+    followWrites.insert(id,target);
     artistInfo["followBusy"]=true;
     emit libraryChanged();
-    cloud.follow(selected,target,[this,target,request=artistSerial](QVariant,QString err) {
-        if (request!=artistSerial) return;
+    cloud.follow(id,target,[this,target,id](QVariant,QString err) {
+        followWrites.remove(id);
+        if (view!="artist" || id!=selected) {
+            if (!err.isEmpty()) emit notice(err);
+            return;
+        }
         artistInfo["followBusy"]=false;
         if (err.isEmpty()) {
+            ++followRevision;
             artistInfo["following"]=target;
             if (artistInfo.contains("followers"))
                 artistInfo["followers"]=qMax(0LL,artistInfo.value("followers").toLongLong()+(target ? 1 : -1));
-        } else emit notice(err);
+            else cloud.artist(id,[this,request=artistSerial,revision=followRevision](QVariant row,QString error) {
+                if (request!=artistSerial || revision!=followRevision || !error.isEmpty()) return;
+                artistInfo.insert(row.toMap());
+                emit libraryChanged();
+            });
+        } else {
+            emit notice(err);
+            if (err=="network" || err=="unverified") {
+                artistInfo.remove("following");
+                checkFollow();
+            }
+        }
         emit libraryChanged();
     });
 }

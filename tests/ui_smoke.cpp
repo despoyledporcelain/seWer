@@ -96,6 +96,125 @@ int main(int argc,char **argv) {
                            <<"controls"<<controls<<"cover"<<cover<<"side"<<side<<"room"<<room;
         return ok;
     };
+    auto findVisible=[&](auto &self,QQuickItem *parent,const QString &name)->QQuickItem * {
+        if (!parent->isVisible()) return nullptr;
+        if (parent->objectName()==name) return parent;
+        for (auto *child : parent->childItems())
+            if (auto *found=self(self,child,name)) return found;
+        return nullptr;
+    };
+    auto locateItem=[&](const QString &name) {return findVisible(findVisible,shell->contentItem(),name);};
+    auto clickItem=[&](const QString &name) {
+        auto *item=locateItem(name);
+        if (!item) { qWarning()<<"Not visible"<<name; return false; }
+        const auto point=item->mapToScene(item->boundingRect().center()).toPoint();
+        if (!shell->contentItem()->boundingRect().contains(point)) { qWarning()<<name<<point; return false; }
+        QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,point);
+        QTest::qWait(100);
+        return true;
+    };
+    const bool autoHide=player.options()["autoHideTopbar"].toBool();
+    player.setOption("autoHideTopbar",false);
+    QTest::qWait(400);
+    auto *chatApi=FixtureNetwork::attach(player);
+    chatApi->seedChats();
+    if (locateItem("toggleParty") || !clickItem("toggleMessages")) return 200;
+    QTest::qWait(300);
+    if (!clickItem("chatContact100")) return 201;
+    auto *chatHistory=locateItem("chatHistory");
+    auto *chatInput=locateItem("chatInput");
+    if (!chatHistory || !chatInput || !bounds("sidePanel").isEmpty() ||
+        bounds("chatPeople").intersects(bounds("messageThread")) || !locateItem("miniTrack")) return 201;
+    frame("messages");
+    const int initial=chatHistory->property("count").toInt();
+    if (!clickItem("chatInput")) return 202;
+    QTest::keyClick(shell,Qt::Key_Space);
+    QTest::keyClick(shell,Qt::Key_Return);
+    if (chatHistory->property("count").toInt()!=initial) return 203;
+    QTest::keyClick(shell,Qt::Key_A);
+    QTest::keyClick(shell,Qt::Key_Return,Qt::ShiftModifier);
+    QTest::keyClick(shell,Qt::Key_B);
+    if (!chatInput->property("text").toString().contains('\n')) return 204;
+    QTest::keyClick(shell,Qt::Key_Return);
+    QTest::qWait(130);
+    frame("messages-send");
+    if (chatHistory->property("count").toInt()!=initial+1 || !chatInput->property("text").toString().isEmpty()) return 205;
+    if (!clickItem("chatContact101")) return 206;
+    QTest::keyClick(shell,Qt::Key_C);
+    QTest::qWait(350);
+    if (chatHistory->property("count").toInt()!=1 || !clickItem("chatContact100") ||
+        chatHistory->property("count").toInt()!=initial+1 || !clickItem("chatContact101") ||
+        chatInput->property("text").toString()!="c" || !clickItem("chatSend")) return 207;
+    QTest::qWait(440);
+    frame("messages-second");
+    if (chatHistory->property("count").toInt()!=2) return 208;
+    shell->resize(740,540);
+    QTest::qWait(80);
+    auto chatDrag=[&](const char *id,int dx) {
+        const auto start=bounds(id).center().toPoint();
+        QTest::mousePress(shell,Qt::LeftButton,Qt::NoModifier,start);
+        QTest::mouseMove(shell,start+QPoint(dx/3,0),20);
+        QTest::mouseMove(shell,start+QPoint(dx,0),20);
+        QTest::mouseRelease(shell,Qt::LeftButton,Qt::NoModifier,start+QPoint(dx,0));
+        QTest::qWait(500);
+    };
+    const auto librarySide=player.options()["playerLibrarySide"];
+    chatDrag("chatResize",32);
+    if (bounds("chatPeople").width()!=292) return 209;
+    chatDrag("chatGrip",310);
+    frame("messages-small");
+    if (bounds("chatPeople").left()<bounds("messageThread").right() ||
+        player.options()["playerLibrarySide"]!=librarySide) return 210;
+    const auto longMessage=QStringLiteral("no spaces\n")+QString(160,'w')+QStringLiteral("\n<em>plain text</em>");
+    chatInput->setProperty("text",longMessage);
+    QTest::qWait(70);
+    frame("messages-compose");
+    if (!clickItem("chatSend")) return 213;
+    QTest::qWait(950);
+    frame("messages-long");
+    if (chatHistory->property("count").toInt()!=3 || !chatHistory->property("atYEnd").toBool()) return 214;
+    QTest::keyClick(shell,Qt::Key_F,Qt::ControlModifier);
+    QTest::keyClick(shell,Qt::Key_M);
+    QTest::keyClick(shell,Qt::Key_I);
+    auto *contacts=locateItem("chatContacts");
+    if (!contacts || contacts->property("count").toInt()!=3) return 215;
+    QTest::keyClick(shell,Qt::Key_Escape);
+    if (contacts->property("count").toInt()!=14) return 216;
+    shell->resize(900,900);
+    if (!clickItem("chatContact100")) return 211;
+    QTest::qWait(160);
+    frame("messages-tall");
+    QTest::keyClick(shell,Qt::Key_D);
+    QTest::keyClick(shell,Qt::Key_Return);
+    QTest::qWait(70);
+    QTest::keyClick(shell,Qt::Key_E);
+    QTest::keyClick(shell,Qt::Key_Return);
+    QTest::qWait(280);
+    if (!QMetaObject::invokeMethod(chatHistory,"positionViewAtEnd")) return 217;
+    QTest::qWait(800);
+    frame("messages-reading");
+    if (chatHistory->property("count").toInt()!=initial+3 ||
+        !chatHistory->property("atYBeginning").toBool() || !clickItem("chatLatest") ||
+        !chatHistory->property("atYEnd").toBool()) return 218;
+    if (!clickItem("chatNew")) return 219;
+    QTest::keyClick(shell,Qt::Key_B);
+    QTest::keyClick(shell,Qt::Key_A);
+    QTest::keyClick(shell,Qt::Key_N);
+    QTest::keyClick(shell,Qt::Key_D);
+    if (!QTest::qWaitFor([&] { return locateItem("chatPerson42")!=nullptr; },1000) ||
+        !clickItem("chatPerson42") || chatHistory->property("count").toInt()!=0) return 220;
+    QTest::keyClick(shell,Qt::Key_A);
+    QTest::keyClick(shell,Qt::Key_Return);
+    if (!QTest::qWaitFor([&] { return chatHistory->property("count").toInt()==1; },500) ||
+        !chatInput->property("text").toString().isEmpty() ||
+        chatApi->hits("/users/91/conversations/42")!=1) return 221;
+    QTest::keyClick(shell,Qt::Key_Escape);
+    shell->resize(900,700);
+    QTest::qWait(730);
+    if (ui->property("page")!="player" || !separate()) return 212;
+    FixtureNetwork::detach(player);
+    player.setOption("autoHideTopbar",autoHide);
+    QTest::qWait(450);
     if (!separate()) return 45;
     if (bounds("sidePanel").width()!=252 || bounds("center").width()!=612 ||
         !bounds("sidePanel").contains(bounds("trackList"))) return 50;
@@ -252,23 +371,6 @@ int main(int argc,char **argv) {
     if (recents->property("count").toInt()!=1) return 42;
     player.forgetSearch();
     FixtureNetwork::attach(player);
-    auto findVisible=[&](auto &self,QQuickItem *parent,const QString &name)->QQuickItem * {
-        if (!parent->isVisible()) return nullptr;
-        if (parent->objectName()==name) return parent;
-        for (auto *child : parent->childItems())
-            if (auto *found=self(self,child,name)) return found;
-        return nullptr;
-    };
-    auto locateItem=[&](const QString &name) {return findVisible(findVisible,shell->contentItem(),name);};
-    auto clickItem=[&](const QString &name) {
-        auto *item=locateItem(name);
-        if (!item) { qWarning()<<"Not visible"<<name; return false; }
-        const auto point=item->mapToScene(item->boundingRect().center()).toPoint();
-        if (!shell->contentItem()->boundingRect().contains(point)) { qWarning()<<name<<point; return false; }
-        QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,point);
-        QTest::qWait(100);
-        return true;
-    };
     player.search("Band");
     player.refresh();
     QTest::qWait(150);
@@ -373,7 +475,13 @@ int main(int argc,char **argv) {
                 QTest::qWait(35);
                 if (player.online() || player.signingIn() || app.allWindows().size()!=windows ||
                     notices.size()!=1 || notices.first().value(0)!="webview_failed") return 70;
-                if (!forget || !QMetaObject::invokeMethod(forget,"clicked") ||
+                auto *yes=root->findChild<QObject *>("confirmForgetSession");
+                auto *no=root->findChild<QObject *>("cancelForgetSession");
+                if (!forget || !yes || !no || !QMetaObject::invokeMethod(forget,"clicked") ||
+                    !yes->property("visible").toBool() || !no->property("visible").toBool() ||
+                    !QMetaObject::invokeMethod(no,"clicked") || yes->property("visible").toBool() ||
+                    notices.size()!=1 || !QMetaObject::invokeMethod(forget,"clicked") ||
+                    !QMetaObject::invokeMethod(yes,"clicked") ||
                     notices.size()!=2 || notices.last().value(0)!="session_deleted") return 110;
                 if (!qEnvironmentVariableIsEmpty("SEWER_FRAME_DIR")) QTest::qWait(3100);
             }
@@ -588,7 +696,13 @@ int main(int argc,char **argv) {
     ed->discard();
     QTest::qWait(50);
     if (popup->property("visible").toBool()) return 65;
-    if (!action("toggleParty") || !ui->property("roomOpen").toBool()) return 23;
+    // The party UI is hidden, but retain coverage of room panel placement.
+    auto toggleRoom=[&] {
+        const bool ok=QMetaObject::invokeMethod(ui,"togglePanel",Q_ARG(QString,QStringLiteral("party")));
+        QTest::qWait(40);
+        return ok;
+    };
+    if (!toggleRoom() || !ui->property("roomOpen").toBool()) return 23;
     if (!separate(true)) return 48;
     shell->resize(740,540);
     if (!separate(true)) return 51;
@@ -597,7 +711,7 @@ int main(int argc,char **argv) {
     if (!action("togglePanels") || !ui->property("roomOpen").toBool() ||
         ui->property("panelName").toString()!="tracks") return 25;
     QTest::qWait(640);
-    if (!action("toggleParty") || ui->property("roomOpen").toBool()) return 26;
+    if (!toggleRoom() || ui->property("roomOpen").toBool()) return 26;
     auto dock=[&](QString side) {
         const auto ok=QMetaObject::invokeMethod(ui,"dock",Q_ARG(QString,side));
         QTest::qWait(45);
@@ -634,7 +748,7 @@ int main(int argc,char **argv) {
     auto *left=root->findChild<QQuickWindow *>("attachedPanel-left");
     auto *right=root->findChild<QQuickWindow *>("attachedPanel-right");
     if (!left || !right || !left->isVisible() || !right->isVisible() || player.lines().size()!=3) return 32;
-    if (!action("toggleParty") || ui->property("leftWindow")!="party" || ui->property("rightWindow")!="lyrics") return 33;
+    if (!toggleRoom() || ui->property("leftWindow")!="party" || ui->property("rightWindow")!="lyrics") return 33;
     // PanelSwitch keeps the outgoing window alive until its animation finishes.
     auto windowsVisible=[&](bool visible) {
         return QTest::qWaitFor([&] {
@@ -644,7 +758,7 @@ int main(int argc,char **argv) {
     };
     if (!action("togglePanels") || !windowsVisible(false)) return 34;
     if (!action("togglePanels") || !windowsVisible(true)) return 35;
-    if (!action("toggleLyrics") || !action("toggleParty")) return 36;
+    if (!action("toggleLyrics") || !toggleRoom()) return 36;
     if (!windowsVisible(false)) return 37;
     for (auto key : {"fxPlacement","lyricsPlacement","partyPlacement"}) player.setOption(key,"sidebar");
     player.setOption("progressBarStyle","live");
@@ -702,7 +816,6 @@ int main(int argc,char **argv) {
         }
     }
     player.setOption("language","EN");
-    player.setOption("playerLayout","v1");
     ui->setProperty("panelName",QString("tracks"));
     QTest::qWait(80);
     if (!root->findChild<QObject *>("playerPane")) return 5;

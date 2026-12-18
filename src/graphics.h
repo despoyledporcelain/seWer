@@ -51,6 +51,7 @@ signals:
     void appearanceChanged();
     void pixelsChanged();
     void readyChanged();
+    void loadFailed();
 private:
     void load(bool resizing=false);
     bool deferred=false;

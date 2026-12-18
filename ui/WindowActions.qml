@@ -22,6 +22,7 @@ Item {
         enabled: !root.blocked && !root.editing && !Player.editor.active
         onActivated: {
             if (Ui.fullText) Ui.fullText = false
+            else if (Ui.page === "messages") Ui.toggleMessages()
             else if (Ui.page !== "player") Ui.navigate("player")
             else if (Ui.panelName === "effects" || Ui.panelName === "lyrics") Ui.closePanel(Ui.panelName)
             else if (Ui.roomOpen) Ui.closePanel("party")

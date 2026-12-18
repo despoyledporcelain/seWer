@@ -59,21 +59,17 @@ void Player::applyTheme(const QString &id) {
     QVariantMap v;
     QVariantMap saved;
     QString effect="off",accent="color";
-    if (id=="default") {
+    if (id=="default" || id=="mica" || id=="acrylic" || id=="hyperglass") {
         v["surfaceStyle"]="flat";
         accent="off";
+        if (id!="default") effect=id;
+        if (id=="hyperglass") {
+            m["hyperglassFrost"]=0;
+            m["hyperglassTint"]=70;
+        }
     } else if (id=="cover") {
         v={{"bgMode","cover"},{"accent","#7cf7ff"},{"radius",20}};
         accent="cover";
-    } else if (id=="hyperglass") {
-        effect=id;
-        m["hyperglassFrost"]=0;
-        m["hyperglassTint"]=0;
-        accent="cover";
-        v={{"radius",18},{"surfaceStyle","flat"}};
-    } else if (id=="mica" || id=="acrylic") {
-        effect=id;
-        accent="off";
     } else {
         const auto all=m.value("userThemes").toList();
         for (const auto &item : all) if (item.toMap().value("id")==id) {

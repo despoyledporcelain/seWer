@@ -7,9 +7,9 @@ ColumnLayout {
     SettingGroup {
         objectName: "words"
         SettingChoice {
-            labels: [Ui.t("Боковая панель","Sidebar"),Ui.t("В плеере","In player"),Ui.t("В окне","Window")]
-            selected: ["sidebar","player","window"].indexOf(Ui.prefs.lyricsPlacement)
-            onChosen: i => Ui.setPlacement("lyrics",["sidebar","player","window"][i])
+            labels: [Ui.t("Встроенная","Sidebar"),Ui.t("В окне","Window")]
+            selected: ["sidebar","window"].indexOf(Ui.prefs.lyricsPlacement)
+            onChosen: i => Ui.setPlacement("lyrics",["sidebar","window"][i])
         }
         SwitchRow {
             label: Ui.t("Выравнивать по центру","Center lyrics")
@@ -49,7 +49,7 @@ ColumnLayout {
         }
         SettingRail {
             label: Ui.t("Смещение текста","Lyrics offset"); number: Ui.prefs.lyricOffset
-            start: -5000; end: 5000; step: 50; unit: Ui.t(" мс"," ms")
+            start: -500; end: 500; step: 50; unit: Ui.t(" мс"," ms")
             onChange: v => Player.setOption("lyricOffset", v)
         }
     }

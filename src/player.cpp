@@ -119,6 +119,7 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         else restoreSoundCloud();
     });
     connect(&cloud,&Cloud::recoveryRequested,this,[this] { startSoundCloudLogin(true); });
+    connect(&cloud,&Cloud::avatarChanged,this,&Player::accountAvatarChanged);
     connect(&cloud,&Cloud::sessionStateChanged,this,&Player::sessionChanged);
     connect(&audio,&Audio::finished,this,[this]{advance(true);});
     connect(&audio,&Audio::transitioned,this,[this] {
@@ -314,6 +315,9 @@ void Player::setOption(const QString &name,const QVariant &value) {
     auto &m=state.prefs;
     if (!m.contains(name) || !value.isValid()) return;
     QVariant v=value;
+    if (name=="playerLayout" || name=="discordCover") return;
+    if (name=="lyricsPlacement" && v!="window") v="sidebar";
+    if (name=="coverTintMode" && v=="cover") v="off";
     if (name=="scLocalProxyPort") {
         if (v.toInt()<1 || v.toInt()>65535) return;
         v=v.toInt();
@@ -340,7 +344,7 @@ void Player::setOption(const QString &name,const QVariant &value) {
     else if (name=="theme") v=Profile::theme(v.toMap());
     else if (name=="userThemes") v=Profile::themes(v.toList());
     else if (name=="progressBarStyle" && !QStringList{"classic","waveform","live"}.contains(v.toString())) return;
-    else if (name=="lyricOffset") v=qBound(-5000,v.toInt(),5000);
+    else if (name=="lyricOffset") v=qBound(-500,v.toInt(),500);
     else if (name=="language") v=v.toString()=="EN" ? "EN" : "RU";
     if (m.value(name)==v) return;
     m.insert(name,v);
@@ -535,7 +539,7 @@ void Player::updateArt() {
     emit colorChanged();
     if (known || inBackground || url.isEmpty()) return;
     requestCover(url,900,this,[this,url](const QImage &,QColor color) {
-        if (url!=QUrl(state.current.art)) return;
+        if (url!=QUrl(state.current.art) || !color.isValid()) return;
         accent=color;
         emit colorChanged();
     });
@@ -554,7 +558,12 @@ void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallbac
     if (subscribers.size()>1) return;
     auto decode=[this,url,key,pixels,generation=artGeneration](QByteArray data,QString path) {
         if (generation!=artGeneration) return;
-        if (path.isEmpty() && data.isEmpty()) { coverRequests.remove(key); return; }
+        if (path.isEmpty() && data.isEmpty()) {
+            const auto callbacks=coverRequests.take(key);
+            for (const auto &[owner,callback] : callbacks)
+                if (owner) callback({},{});
+            return;
+        }
         auto *watch=new QFutureWatcher<CoverImage>(this);
         artJobs.insert(watch);
         connect(watch,&QFutureWatcher<CoverImage>::finished,this,[this,watch,key,url,generation] {
@@ -564,9 +573,10 @@ void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallbac
             const auto callbacks=coverRequests.take(key);
             if (watch->isCanceled()) return;
             const auto result=watch->result();
-            if (result.image.isNull()) return;
-            covers.insert(key,new CoverImage(result),int(result.image.sizeInBytes()/1024)+1);
-            if (result.accent.isValid()) coverColors.insert(url,new QColor(result.accent));
+            if (!result.image.isNull()) {
+                covers.insert(key,new CoverImage(result),int(result.image.sizeInBytes()/1024)+1);
+                if (result.accent.isValid()) coverColors.insert(url,new QColor(result.accent));
+            }
             for (const auto &[owner,callback] : callbacks)
                 if (owner) callback(result.image,result.accent);
         });
@@ -585,6 +595,7 @@ void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallbac
             if (pixels>0 && size.width()>pixels && size.height()>pixels)
                 reader.setScaledSize(size.scaled(pixels,pixels,Qt::KeepAspectRatioByExpanding));
             auto image=reader.read();
+            if (image.isNull()) return CoverImage{};
             return CoverImage{image,known.isValid() ? known : Media::accent(image)};
         }));
     };
@@ -600,13 +611,23 @@ void Player::loadArtwork(const QUrl &url,QObject *owner,ArtworkCallback callback
     if (waiting.size()>1) return;
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::CacheLoadControlAttribute,QNetworkRequest::PreferCache);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::UserVerifiedRedirectPolicy);
+    req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
+    req.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
+    req.setMaximumRedirectsAllowed(3);
     req.setTransferTimeout(10000);
     auto *r=artwork.get(req);
+    connect(r,&QNetworkReply::redirected,r,[r](const QUrl &target) {
+        if (!cloudAsset(r->url().resolved(target).toString()).isEmpty()) r->redirectAllowed();
+        else r->abort();
+    });
     connect(r,&QNetworkReply::readyRead,r,[r]{if (r->bytesAvailable()>8*1024*1024) r->abort();});
     connect(r,&QNetworkReply::finished,this,[this,url,r] {
         r->deleteLater();
         const auto waiting=artRequests.take(url);
-        const auto data=r->error()==QNetworkReply::NoError && r->bytesAvailable()<=8*1024*1024
+        const auto data=r->error()==QNetworkReply::NoError && r->bytesAvailable()<=8*1024*1024 &&
+            (r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200 ||
+             r->attribute(QNetworkRequest::SourceIsFromCacheAttribute).toBool())
             ? r->readAll() : QByteArray{};
         for (const auto &[owner,callback] : waiting) if (owner) callback(data);
     });

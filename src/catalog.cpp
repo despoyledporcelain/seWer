@@ -613,6 +613,8 @@ void Player::download(const QString &id,const QString &name) {
 void Player::station(int index) {
     auto t=item(index);
     if (!t.valid() || t.local() || party.active()) return;
+    searchDelay.stop();
+    artistsPending=false;
     const auto id=++viewSerial;
     busy=true;
     emit libraryChanged();

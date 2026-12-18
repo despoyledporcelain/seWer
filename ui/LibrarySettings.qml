@@ -7,56 +7,140 @@ ColumnLayout {
     SettingGroup {
         objectName: "account"
         heading: ""
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
-            spacing: 12
-            ColumnLayout {
+            columns: width >= accountButtons.implicitWidth + (Player.online ? 270 : 170) ? 2 : 1
+            columnSpacing: 14
+            rowSpacing: 12
+            RowLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                spacing: 3
-                LabelText {
-                    text: qsTr("SoundCloud")
-                    size: 18
-                    font.weight: Font.Bold
+                spacing: 16
+                ChatAvatar {
+                    id: accountPortrait
+                    visible: Player.online
+                    nickname: Player.username
+                    color: Ui.tint("#1c1c24", Ui.accent, 0.18)
+                    readonly property string original: Player.accountAvatar
+                    readonly property string large: original.replace("-large.", "-t500x500.")
+                    property bool useOriginal: false
+                    avatarUrl: useOriginal ? original : large
+                    onOriginalChanged: useOriginal = false
+                    onLoadFailed: if (!useOriginal && large !== original) useOriginal = true
+
+                    readonly property bool needsProfile: visible && !original && !Player.sessionState
+                    onNeedsProfileChanged: if (needsProfile) Player.requestAccountAvatar()
+                    implicitWidth: 96
+                    implicitHeight: implicitWidth
+                    radius: Math.min(20, Ui.radius * 1.4)
+                    Layout.alignment: Qt.AlignVCenter
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: accountPortrait.radius
+                        color: "transparent"
+                        border.color: "#24ffffff"
+                    }
                 }
-                LabelText {
+                ColumnLayout {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    text: Player.online ? Player.username : Ui.t("Аккаунт не подключён", "Not connected")
-                    color: Ui.settingsHint
-                }
-                LabelText {
-                    Layout.fillWidth: true
-                    visible: !!text
-                    wrapMode: Text.Wrap
-                    color: Ui.settingsHint
-                    size: 12
-                    text: Player.sessionState === "expired" || Player.sessionState === "denied"
-                          ? Ui.t("Войди снова для синхронизации", "Sign in again to sync")
-                          : Player.sessionState === "checking" ? Ui.t("Проверяю подключение…", "Checking connection…")
-                          : Player.sessionState === "network" ? Ui.t("Нет связи. Повторю автоматически", "Offline. Will retry automatically")
-                          : Player.sessionState === "limited" ? Ui.t("SoundCloud ограничил запросы", "SoundCloud rate limit reached") : ""
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 4
+                    LabelText {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: qsTr("SoundCloud")
+                        size: 18
+                        font.weight: Font.Bold
+                    }
+                    LabelText {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: Player.online ? Player.username : Ui.t("Аккаунт не подключён", "Not connected")
+                        size: Player.online ? 15 : 13
+                        color: Ui.settingsHint
+                    }
+                    LabelText {
+                        Layout.fillWidth: true
+                        visible: !!text
+                        wrapMode: Text.Wrap
+                        color: Ui.settingsHint
+                        size: 12
+                        text: Player.sessionState === "expired" || Player.sessionState === "denied"
+                              ? Ui.t("Войди снова для синхронизации", "Sign in again to sync")
+                              : Player.sessionState === "checking" ? Ui.t("Проверяю подключение…", "Checking connection…")
+                              : Player.sessionState === "network" ? Ui.t("Нет связи. Повторю автоматически", "Offline. Will retry automatically")
+                              : Player.sessionState === "limited" ? Ui.t("SoundCloud ограничил запросы", "SoundCloud rate limit reached") : ""
+                    }
                 }
             }
-            SettingButton {
-                visible: Player.online && !!Player.sessionState && Player.sessionState !== "checking"
-                enabled: !Player.signingIn && Player.sessionState !== "limited"
-                text: Player.sessionState === "network" || Player.sessionState === "limited"
-                      ? Ui.t("Повторить", "Retry") : Ui.t("Войти", "Sign in")
-                primary: true
-                onClicked: Player.signInSoundCloud()
-            }
-            SettingButton {
-                objectName: "soundCloudSignIn"
-                enabled: !Player.signingIn
-                Layout.minimumWidth: 94
-                text: Player.online ? Ui.t("Выйти", "Sign out") :
-                      Player.signingIn ? Ui.t("Подожди…", "Please wait…") : Ui.t("Войти", "Sign in")
-                label: text + " · SoundCloud"
-                primary: !Player.online
-                onClicked: {
-                    if (Player.online) Player.signOutSoundCloud()
-                    else Player.signInSoundCloud()
+            ColumnLayout {
+                id: accountButtons
+                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                spacing: 8
+                RowLayout {
+                    Layout.alignment: Qt.AlignRight
+                    spacing: 8
+                    SettingButton {
+                        visible: Player.online && !!Player.sessionState && Player.sessionState !== "checking"
+                        enabled: !Player.signingIn && Player.sessionState !== "limited"
+                        text: Player.sessionState === "network" || Player.sessionState === "limited"
+                              ? Ui.t("Повторить", "Retry") : Ui.t("Войти", "Sign in")
+                        primary: true
+                        onClicked: Player.signInSoundCloud()
+                    }
+                    SettingButton {
+                        objectName: "soundCloudSignIn"
+                        enabled: !Player.signingIn
+                        Layout.preferredWidth: clearButton.implicitWidth
+                        text: Player.online ? Ui.t("Выйти", "Sign out") :
+                              Player.signingIn ? Ui.t("Подожди…", "Please wait…") : Ui.t("Войти", "Sign in")
+                        label: text + " · SoundCloud"
+                        primary: !Player.online
+                        onClicked: {
+                            if (Player.online) Player.signOutSoundCloud()
+                            else Player.signInSoundCloud()
+                        }
+                    }
+                }
+                RowLayout {
+                    id: sessionActions
+                    property bool confirming: false
+                    Layout.alignment: Qt.AlignRight
+                    spacing: 8
+                    enabled: !Player.signingIn
+                    onEnabledChanged: if (!enabled) confirming = false
+                    onVisibleChanged: if (!visible) confirming = false
+                    Connections {
+                        target: Player
+                        function onAccountChanged() { sessionActions.confirming = false }
+                    }
+                    SettingButton {
+                        objectName: "confirmForgetSession"
+                        visible: sessionActions.confirming
+                        text: Ui.t("Да", "Yes")
+                        paint: "#ff8088"
+                        surface: "#40ff3045"
+                        onClicked: {
+                            if (!sessionActions.confirming) return
+                            sessionActions.confirming = false
+                            Player.forgetSoundCloudSession()
+                        }
+                    }
+                    SettingButton {
+                        objectName: "cancelForgetSession"
+                        visible: sessionActions.confirming
+                        text: Ui.t("Нет", "No")
+                        onClicked: sessionActions.confirming = false
+                    }
+                    SettingButton {
+                        id: clearButton
+                        objectName: "forgetSoundCloudSession"
+                        text: Ui.t("Удалить сессию", "Clear session")
+                        label: text + " · SoundCloud"
+                        onClicked: sessionActions.confirming = !sessionActions.confirming
+                    }
                 }
             }
         }
@@ -67,13 +151,6 @@ ColumnLayout {
             size: 12
             wrapMode: Text.Wrap
             text: Ui.t("Лайки в очереди на синхронизацию · ", "Likes waiting to sync · ") + Player.pendingLikes
-        }
-        SettingButton {
-            objectName: "forgetSoundCloudSession"
-            enabled: !Player.signingIn
-            text: Ui.t("Удалить сессию", "Clear session")
-            label: text + " · SoundCloud"
-            onClicked: Player.forgetSoundCloudSession()
         }
         SettingChoice {
             objectName: "librarySource"
@@ -123,29 +200,11 @@ ColumnLayout {
                 onClicked: Ui.filesRequested()
             }
         }
-        RowLayout {
+        SettingButton {
+            text: Ui.t("Отвязать","Unlink")
             Layout.fillWidth: true
-            spacing: 8
-            uniformCellSizes: true
-            SettingButton {
-                text: Ui.t("Обновить","Rescan")
-                symbol: "lyrics/refresh"
-                Layout.fillWidth: true
-                enabled: !Player.scanning
-                onClicked: Player.scan()
-            }
-            SettingButton {
-                text: Ui.t("Отвязать","Unlink")
-                Layout.fillWidth: true
-                visible: !!Ui.prefs.musicFolder
-                onClicked: Player.setFolder("")
-            }
-            SettingButton {
-                text: Ui.t("Избранное", "Favorites")
-                symbol: "player/diamond-heart"
-                Layout.fillWidth: true
-                onClicked: { Player.selectSource("favorites"); Ui.navigate("tracks") }
-            }
+            visible: !!Ui.prefs.musicFolder
+            onClicked: Player.setFolder("")
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; Layout.topMargin: 5; color: "#15ffffff" }
         SettingRail {

@@ -120,6 +120,11 @@ set(qml_files
     ui/LyricInk.qml
     ui/LyricsSettings.qml
     ui/Main.qml
+    ui/ChatAvatar.qml
+    ui/ChatBubble.qml
+    ui/ChatSession.qml
+    ui/MessagesPane.qml
+    ui/MessageThread.qml
     ui/Overlays.qml
     ui/PanelGrip.qml
     ui/PanelWindow.qml

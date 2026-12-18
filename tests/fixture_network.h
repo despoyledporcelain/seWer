@@ -64,6 +64,9 @@ public:
         emit player.accountChanged();
     }
     static Cloud &session(Player &player) { return player.cloud; }
+    static void showArtist(Player &player) {
+        player.showArtist({{"id","42"},{"name","Band"},{"followers",10}});
+    }
     FixtureReply *pending(const QString &path) const {
         for (auto reply : delayed)
             if (reply && !reply->isFinished() && reply->url().path()==path) return reply;
@@ -90,6 +93,15 @@ public:
     QList<QVariantMap> likeVariables;
     QList<QPointer<FixtureReply>> delayed;
     bool delay=false,failTracks=false,stallFirst=false;
+    void seedChats() {
+        chatNames={"mira","sora.wav","polaroid","niko","lumi","lowkey","vesna","yun",
+                   "oatmilk","shiro","aiko","sunday","toma","blur"};
+        for (int i=0;i<chatNames.size();++i) {
+            const auto peer=QString::number(100+i);
+            for (int j=0;j<(i==0 ? 13 : 1);++j)
+                addChat(peer,(j%2) ? "91" : peer,"A message from the fixture");
+        }
+    }
     int hits(QString path) const {
         return std::count_if(requests.begin(),requests.end(),[&](const QUrl &url){return url.path()==path;});
     }
@@ -120,7 +132,8 @@ public:
         if (path=="/api/search") return R"([{"trackName":"Echo","artistName":"Band","plainLyrics":"Alternate"}])";
         if (path=="/api/search/multi") return R"({"response":{"sections":[{"type":"song","hits":[{"result":{"id":2,"title":"Echo","primary_artist_names":"Other"}},{"result":{"id":3,"title":"Echo","primary_artist_names":"Band"}}]}]}})";
         if (path=="/songs/3") return R"(<div data-lyrics-container="true"><div data-exclude-from-selection="true"><div>Hidden</div></div>[A]<br/>One &amp; two</div><div data-lyrics-container="true">Three&#x21;</div>)";
-        if (path=="/search/users") return R"json({"collection":[{"id":42,"username":"Band (archive)","followers_count":12345}]})json";
+        if (path=="/search/users")
+            return R"json({"collection":[{"id":42,"username":"Band (archive)","permalink":"band","followers_count":12345}]})json";
         if (path=="/search/tracks") {
             if (q.queryItemValue("q")=="nobody") return R"({"collection":[]})";
             if (q.queryItemValue("offset")=="2") return R"({"collection":[{"id":9,"title":"Third"}]})";
@@ -141,6 +154,14 @@ protected:
         if (like) likeVariables.append(QJsonDocument::fromJson(outgoing->readAll()).toVariant().toMap()
                                       .value("variables").toMap());
         auto *reply=new FixtureReply(req,this);
+        if (!chatNames.isEmpty() && req.url().path().startsWith("/users/91/conversations")) {
+            const auto method=req.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray();
+            const auto payload=outgoing ? outgoing->readAll() : QByteArray{};
+            QTimer::singleShot(0,reply,[this,reply,method,payload] {
+                reply->complete(chatResponse(reply->url(),method,payload));
+            });
+            return reply;
+        }
         if (delay || (stallFirst && req.url().path()=="/stream/a")) delayed.append(reply);
         else QTimer::singleShot(0,reply,[this,reply,like,liked=like && likeVariables.last().value("like").toBool()]{
             const auto url=reply->url();
@@ -148,5 +169,50 @@ protected:
             reply->complete(like ? likeSuccess(liked) : response(url),failed ? 503 : 200);
         });
         return reply;
+    }
+private:
+    QStringList chatNames;
+    QHash<QString,QVariantList> chatMessages;
+    QSet<QString> readChats;
+    int lastMessage=0;
+
+    void addChat(const QString &peer,const QString &sender,const QString &contents) {
+        const auto stamp=QDateTime::fromMSecsSinceEpoch(1700000000000+1000LL*++lastMessage,Qt::UTC);
+        QVariantMap message={{"conversation_id","91:"+peer},{"content",contents},
+            {"sent_at",stamp.toString(Qt::ISODate)},{"sender_urn","soundcloud:users:"+sender}};
+        if (lastMessage%2) message["id"]=lastMessage;
+        chatMessages[peer].prepend(message);
+    }
+
+    QByteArray chatResponse(const QUrl &url,const QByteArray &method,const QByteArray &payload) {
+        const auto peer=url.path().section('/',4,4);
+        if (method=="PUT") {
+            if (payload!="read=true") return R"({"error":"unexpected form"})";
+            readChats.insert(peer);
+            return "true";
+        }
+        if (method=="POST") {
+            const auto contents=QJsonDocument::fromJson(payload).toVariant().toMap().value("contents").toString();
+            if (contents.isEmpty()) return R"({"error":"missing contents"})";
+            addChat(peer,"91",contents);
+            return QJsonDocument::fromVariant(QVariantMap{{"id","91:"+peer},
+                {"last_message",chatMessages.value(peer).value(0)}}).toJson(QJsonDocument::Compact);
+        }
+        QVariantList rows;
+        if (!peer.isEmpty()) {
+            rows=chatMessages.value(peer);
+        } else {
+            if (chatMessages.contains("42"))
+                rows.append(QVariantMap{{"id","91:42"},{"read",true},{"last_message",chatMessages.value("42").value(0)},
+                    {"users",QVariantList{QVariantMap{{"id",42},{"username","Band (archive)"},{"permalink","band"}}}}});
+            for (int i=0;i<chatNames.size();++i) {
+                const auto participant=QString::number(100+i);
+                const auto conversationId=i%2 ? participant+":91" : "91:"+participant;
+                rows.append(QVariantMap{{"id",conversationId},{"read",readChats.contains(participant)},
+                    {"last_message",chatMessages.value(participant).value(0)},
+                    {"users",QVariantList{QVariantMap{{"id",participant},{"username",chatNames.at(i)}}}}});
+            }
+        }
+        return QJsonDocument::fromVariant(QVariantMap{{"collection",rows}}).toJson(QJsonDocument::Compact);
     }
 };

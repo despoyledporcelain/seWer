@@ -1,4 +1,5 @@
 #include "soundcloudlogin.h"
+#include "soundcloudloginstyle.h"
 #include "cloud.h"
 #include <QCoreApplication>
 #include <QDebug>
@@ -22,6 +23,8 @@
 __CRT_UUID_DECL(ICoreWebView2_2,0x9e8f0cf8,0xe670,0x4b5e,0xb2,0xbc,0x73,0xe0,0x61,0xe3,0x18,0x4c)
 __CRT_UUID_DECL(ICoreWebView2_13,0xf75f09a8,0x667e,0x4983,0x88,0xd6,0xc8,0x77,0x3f,0x31,0x5e,0x84)
 __CRT_UUID_DECL(ICoreWebView2_18,0x7a626017,0x28be,0x49b2,0xb8,0x65,0x3b,0xa2,0xb3,0x52,0x2d,0x90)
+__CRT_UUID_DECL(ICoreWebView2Controller2,0xc979903e,0xd4ca,0x4228,0x92,0xeb,0x47,0xee,0x3f,0xa9,0x6e,0xab)
+__CRT_UUID_DECL(ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler,0xb99369f3,0x9b11,0x47b5,0xbc,0x6f,0x8e,0x78,0x95,0xfc,0xea,0x17)
 __CRT_UUID_DECL(ICoreWebView2NewWindowRequestedEventHandler,0xd4c185fe,0xc81c,0x4989,0x97,0xaf,0x2d,0x3f,0xa7,0xab,0x56,0x51)
 __CRT_UUID_DECL(ICoreWebView2BasicAuthenticationRequestedEventHandler,0x58b4d6c2,0x18d4,0x497e,0xb3,0x9b,0x9a,0x96,0x53,0x3f,0xa2,0x78)
 __CRT_UUID_DECL(ICoreWebView2ClientCertificateRequestedEventHandler,0xd7175ba2,0xbcc3,0x11eb,0x85,0x29,0x02,0x42,0xac,0x13,0x00,0x03)
@@ -262,6 +265,8 @@ struct SoundCloudLogin::Browser {
             openSite();
             return;
         }
+        ComPtr<ICoreWebView2Controller2> themed;
+        if (SUCCEEDED(controller.As(&themed))) themed->put_DefaultBackgroundColor({255,7,7,10});
         auto source=handler<ICoreWebView2SourceChangedEventHandler,ICoreWebView2 *,ICoreWebView2SourceChangedEventArgs *>(
             [guard=QPointer(window)](ICoreWebView2 *sender,ICoreWebView2SourceChangedEventArgs *) {
                 if (!guard || !guard->browser->active) return;
@@ -272,7 +277,13 @@ struct SoundCloudLogin::Browser {
             });
         EventRegistrationToken sourceChange{};
         view->add_SourceChanged(source.Get(),&sourceChange);
-        openSite();
+        if (mode==Mode::TrackPage) { openSite(); return; }
+        // Wait for registration before the initial navigation. Styling is optional.
+        auto ready=handler<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler,HRESULT,LPCWSTR>(
+            [guard=QPointer(window)](HRESULT,LPCWSTR) {
+                if (guard && guard->browser->active) guard->browser->openSite();
+            });
+        if (FAILED(view->AddScriptToExecuteOnDocumentCreated(soundCloudLoginStyle,ready.Get()))) openSite();
     }
 
     void openSite() {

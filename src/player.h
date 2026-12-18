@@ -60,7 +60,9 @@ class Player : public QObject {
     Q_PROPERTY(bool liked READ liked NOTIFY likesChanged)
     Q_PROPERTY(QString happStatus READ happStatus NOTIFY proxyStatusChanged)
     Q_PROPERTY(bool online READ online NOTIFY accountChanged)
+    Q_PROPERTY(QString accountAvatar READ accountAvatar NOTIFY accountAvatarChanged)
     Q_PROPERTY(QString username READ username NOTIFY accountChanged)
+    Q_PROPERTY(QString soundCloudAccount READ soundCloudAccount NOTIFY accountChanged)
     Q_PROPERTY(bool signingIn READ signingIn NOTIFY signingInChanged)
     Q_PROPERTY(QString sessionState READ sessionState NOTIFY signingInChanged)
     Q_PROPERTY(int pendingLikes READ pendingLikes NOTIFY likesChanged)
@@ -137,7 +139,9 @@ public:
     Q_INVOKABLE void findHapp();
     QString happStatus() const { return proxyStatus; }
     bool online() const { return cloud.connected(); }
+    QString accountAvatar() const { return cloud.accountAvatar(); }
     QString username() const { return cloud.username(); }
+    QString soundCloudAccount() const { return cloud.accountId(); }
     bool signingIn() const { return loginWindow || restoringAccount; }
     QString sessionState() const { return cloud.sessionState(); }
     int pendingLikes() const { return int(likeWrites.size()); }
@@ -179,8 +183,15 @@ public:
     Q_INVOKABLE void addFiles(const QList<QUrl> &paths);
     Q_INVOKABLE void scan();
     Q_INVOKABLE void signInSoundCloud(bool reconnect=false);
+    Q_INVOKABLE void requestAccountAvatar() { cloud.requestAccountAvatar(); }
     Q_INVOKABLE void signOutSoundCloud();
     Q_INVOKABLE void forgetSoundCloudSession();
+    Q_INVOKABLE int nextChatRequest() { return ++chatRequestSerial; }
+    Q_INVOKABLE void loadChatPage(int request,const QString &peer,int offset);
+    Q_INVOKABLE void findChatPeople(int request,const QString &query);
+    Q_INVOKABLE void sendChatMessage(int request,const QString &peer,const QString &text);
+    Q_INVOKABLE void markChatRead(int request,const QString &peer);
+    Q_INVOKABLE void openChatOnSoundCloud(const QString &peer,const QString &handle,bool newChat);
     Q_INVOKABLE void selectSource(const QString &name,const QString &list={},bool play=false);
     Q_INVOKABLE void exitPlaylist();
     Q_INVOKABLE void search(const QString &term);
@@ -251,6 +262,11 @@ signals:
     void listsChanged();
     void listsStatusChanged();
     void accountChanged();
+    void chatPageLoaded(int request,const QVariantList &rows,int next,const QString &error);
+    void chatPeopleFound(int request,const QVariantList &people,const QString &error);
+    void chatMessageSent(int request,const QString &peer,const QVariantMap &message,const QString &error);
+    void chatRead(int request,const QString &peer,const QString &error);
+    void chatSiteClosed();
     void signingInChanged();
     void likesChanged();
     void colorChanged();
@@ -264,9 +280,11 @@ signals:
     void likePageAvailable(QString permalink);
     void showPlayer();
 private:
+    void openSoundCloudPage(const QUrl &url,bool chat);
     void restoreSoundCloud();
     void startSoundCloudLogin(bool recover,bool reconnect=false);
     void verifyCandidate(QString token,QString client,int attempt,int retries=0);
+    void accountAvatarChanged();
     void sessionChanged();
     void configureBrowserProxy() const;
     void finishSoundCloudLogin(const QString &error={});
@@ -336,6 +354,7 @@ private:
     PlaylistEditor playlistEditor{this};
     const QString favorites=QStringLiteral("@favorites");
     QString listStatus,proxyStatus;
+    int chatRequestSerial=0;
     std::function<void(bool)> afterHapp;
     bool manualHapp=false;
     PlaybackOrigin pendingOrigin;
@@ -392,6 +411,8 @@ private:
     QUrl artistNext;
     QUrl prefetchedArtist;
     int artistSerial=0;
+    QHash<QString,bool> followWrites;
+    int followRevision=0;
     bool artistsPending=false,pageFailed=false;
     QString failedKey;
     struct ArtistPage { Tracks rows; QUrl next; };

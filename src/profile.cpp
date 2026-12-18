@@ -35,7 +35,8 @@ QVariantMap Profile::appearance(const QVariantMap &raw) {
     choice("windowEffect",{"off","mica","acrylic","hyperglass"});
     choice("accentMode",{"off","cover","windows","color"});
     choice("coverEffect",{"off","acrylic"});
-    choice("coverTintMode",{"off","cover","accent","color"});
+    choice("coverTintMode",{"off","accent","color"});
+    if (raw.value("coverTintMode")=="cover") result["coverTintMode"]="off";
     for (const auto &key : {"hyperglassFrost","hyperglassTint"})
         if (raw.contains(key)) result[key]=qBound(0,raw.value(key).toInt(),100);
     for (const auto &key : {"coverTransparency","acrylicTransparency"})
@@ -67,12 +68,12 @@ QVariantMap Profile::defaults() {
     return {
         {"language","RU"},{"volume",.7},{"crossfade",0.0},{"crossfadeCurve","power"},
         {"crossfadeSmart",true},{"crossfadeIntro",0.0},{"defaultRepeat",false},{"repeat",0},
-        {"autoplay",false},{"autoHideTopbar",true},{"minimizeToTray",false},
+        {"autoplay",false},{"autoHideTopbar",false},{"minimizeToTray",false},
         {"musicFolder",""},{"downloadsFolder",""},{"minDuration",30},{"sourceMode","local"},
         {"customTitles",QVariantMap{}},{"scTitles",QVariantMap{}},{"playerLayout","v2"},
         {"playerLibrarySide","right"},{"playerCoverMode","square"},{"lyricsPlacement","sidebar"},
         {"interfaceFont","Nunito"},{"interfaceFontSize",100},{"uiHidden",QVariantMap{}},
-        {"windowPreset","standard"},
+        {"windowPreset","legacy"},
         {"playerOrnaments",false},{"liquidScroll",true},{"liquidStrength",40},{"liquidReturnSpeed",200},
         {"discoStrength",90},{"discoReach",100},
         {"fxPlacement","sidebar"},{"partyPlacement","sidebar"},{"userThemes",QVariantList{}},
@@ -127,7 +128,7 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     if (prefs.value("accentMode")=="off" && prefs.value("theme").toMap().value("accent")!="#b2b2b2")
         prefs["accentMode"]="color";
     for (const auto &key : {"fxPlacement","partyPlacement","lyricsPlacement"})
-        if (prefs.value(key)!="window" && !(QString(key)=="lyricsPlacement" && prefs.value(key)=="player"))
+        if (prefs.value(key)!="window")
             prefs[key]="sidebar";
     if (!QStringList{"live","waveform","classic"}.contains(prefs.value("progressBarStyle").toString()))
         prefs["progressBarStyle"]="classic";
@@ -136,10 +137,9 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     prefs["sideWidth"]=qBound(184,prefs["sideWidth"].toInt(),420);
     prefs["discoStrength"]=qBound(10,prefs["discoStrength"].toInt(),100);
     prefs["discoReach"]=qBound(40,prefs["discoReach"].toInt(),140);
-    const auto preset=prefs["theme"].toMap().value("preset").toString();
-    if (!data.contains("cleanCoverDefaults") && (preset=="cover" || preset=="acrylic") &&
-        prefs["coverTintMode"]=="cover" && prefs["coverTint"].toDouble()==.45)
-        prefs["coverTintMode"]="off";
+    prefs["playerLayout"]="v2";
+    prefs["discordCover"]=true;
+    prefs["lyricOffset"]=qBound(-500,prefs["lyricOffset"].toInt(),500);
     // Migrate the original Acrylic-backed preset once, retaining custom levels.
     if (!data.contains("clearGlassDefaults") && prefs["hyperglassFrost"].toInt()==35 &&
         prefs["hyperglassTint"].toInt()==54) {

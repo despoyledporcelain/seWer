@@ -58,7 +58,14 @@ void Player::signInSoundCloud(bool reconnect) {
 }
 
 void Player::openSoundCloudTrack(const QString &permalink) {
-    const auto address=soundCloudTrackPermalink(permalink);
+    openSoundCloudPage(QUrl(soundCloudTrackPermalink(permalink)),false);
+}
+
+void Player::openChatOnSoundCloud(const QString &peer,const QString &handle,bool newChat) {
+    openSoundCloudPage(cloud.chatSiteUrl(peer,handle,newChat),true);
+}
+
+void Player::openSoundCloudPage(const QUrl &address,bool chat) {
     if (!online() || address.isEmpty()) return;
     if (QGuiApplication::platformName()!="windows") { emit notice("webview_failed"); return; }
     if (trackPageWindow) {
@@ -66,14 +73,15 @@ void Player::openSoundCloudTrack(const QString &permalink) {
         trackPageWindow->deleteLater();
     }
     configureBrowserProxy();
-    trackPageWindow=new SoundCloudLogin({},[this](const QString &error) {
+    trackPageWindow=new SoundCloudLogin({},[this,chat](const QString &error) {
         auto *window=std::exchange(trackPageWindow,nullptr);
         window->dismiss();
         window->deleteLater();
-        if (error.isEmpty()) refreshLikes();
-        else emit notice(error);
+        if (!error.isEmpty()) emit notice(error);
+        else if (chat) emit chatSiteClosed();
+        else refreshLikes();
     });
-    trackPageWindow->startTrackPage(state.base+"/soundcloud-webview",QUrl(address));
+    trackPageWindow->startTrackPage(state.base+"/soundcloud-webview",address);
 }
 
 void Player::startSoundCloudLogin(bool recover,bool reconnect) {
@@ -130,8 +138,8 @@ void Player::verifyCandidate(QString token,QString client,int attempt,int retrie
         const bool restoring=online();
         if (restoring) {
             if (cloud.accountId()!=id) { finishSoundCloudLogin("account_mismatch"); return; }
-            if (!cloud.renewSession(token,client,id)) return;
-        } else cloud.setSession(token,client,id,name);
+            if (!cloud.renewSession(token,client,id,account.value("avatar").toString())) return;
+        } else cloud.setSession(token,client,id,name,account.value("avatar").toString());
         const auto saved=state.writable && saveSession(state.base+"/soundcloud.session",token,client,id,name);
         recoveringAccount=false;
         finishSoundCloudLogin();
@@ -210,7 +218,7 @@ void Player::restoreSoundCloud() {
             const auto account=response.toMap();
             const auto id=account.value("id").toString();
             const auto name=account.value("name").toString();
-            cloud.setSession(token,client,id,name);
+            cloud.setSession(token,client,id,name,account.value("avatar").toString());
             if (!state.writable || !saveSession(state.base+"/soundcloud.session",token,client,id,name))
                 emit notice("session_save_failed");
             emit accountChanged();
@@ -224,6 +232,30 @@ void Player::restoreSoundCloud() {
             accountBackoff=(std::min)(accountBackoff*2,120000);
         } else emit notice(error);
         emit signingInChanged();
+    });
+}
+
+void Player::loadChatPage(int request,const QString &peer,int offset) {
+    cloud.chatPage(peer,offset,[this,request](QVariantList rows,int next,QString error) {
+        emit chatPageLoaded(request,rows,next,error);
+    });
+}
+
+void Player::findChatPeople(int request,const QString &query) {
+    cloud.chatPeople(query,[this,request](QVariant rows,QString error) {
+        emit chatPeopleFound(request,rows.toList(),error);
+    });
+}
+
+void Player::sendChatMessage(int request,const QString &peer,const QString &text) {
+    cloud.sendChatMessage(peer,text,[this,request,peer](QVariant message,QString error) {
+        emit chatMessageSent(request,peer,message.toMap(),error);
+    });
+}
+
+void Player::markChatRead(int request,const QString &peer) {
+    cloud.markChatRead(peer,[this,request,peer](QVariant,QString error) {
+        emit chatRead(request,peer,error);
     });
 }
 
@@ -282,6 +314,7 @@ void Player::clearSoundCloud() {
     ++viewSerial;
     ++likeSerial;
     busy=artistsPending=readingLikes=likesSynced=false;
+    followWrites.clear();
     likeRetry.stop();
     likeBackoff=5000;
     likeOrder.clear();

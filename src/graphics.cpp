@@ -287,6 +287,10 @@ void Cover::load(bool resizing) {
     if (!player || url.isEmpty() || deferred) return;
     player->requestCover(url,pixels,this,[this,id=serial](const QImage &image,QColor color) {
         if (serial!=id) return;
+        if (image.isNull()) {
+            emit loadFailed();
+            return;
+        }
         art=image;
         glow=color;
         emit readyChanged();

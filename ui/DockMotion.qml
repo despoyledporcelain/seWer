@@ -7,6 +7,7 @@ Item {
     id: motion
     required property bool leftSide
     required property bool available
+    signal dockRequested(string side)
     property bool held: false
     property bool room: false
     property bool snapped: false
@@ -57,7 +58,7 @@ Item {
     }
     function finish(side: string) {
         if (!held) return
-        if (side && available) Ui.dock(side)
+        if (side && available) dockRequested(side)
         goal = rest
         pullY = 0
         if (available && !Ui.reduced && side !== "bottom") clock.start()
