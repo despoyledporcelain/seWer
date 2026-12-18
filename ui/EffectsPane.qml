@@ -7,6 +7,7 @@ import SeWer
 Rectangle {
     id: root
     objectName: "effectsPane"
+    property bool inSidebar: false
     radius: Ui.radius
     color: Ui.playerSurface
     readonly property var space: Ui.prefs.spatial
@@ -149,7 +150,13 @@ Rectangle {
             clip: true
             contentHeight: body.implicitHeight + 3
             contentWidth: width
-            ScrollBar.vertical: LiquidScrollBar { view: effectsScroll; wheelStep: 72; intensity: 0.65; implicitWidth: 4 }
+            ScrollBar.vertical: LiquidScrollBar {
+                view: effectsScroll
+                policy: root.inSidebar ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded
+                implicitWidth: 4
+                wheelStep: 72
+                intensity: 0.65
+            }
             ColumnLayout {
                 id: body
                 width: effectsScroll.width
@@ -320,15 +327,16 @@ Rectangle {
                         onToggle: Player.setOption("shiftPitch", !checked)
                     }
                 }
-                Rectangle { Layout.fillWidth: true; height: 1; color: Ui.alpha(Ui.ink, .1) }
+                Rectangle { visible: !root.spatial; Layout.fillWidth: true; height: 1; color: Ui.alpha(Ui.ink, .1) }
                 SettingRail {
+                    visible: !root.spatial
                     label: Ui.t("Кроссфейд", "Crossfade")
                     end: 12; step: .5; defaultValue: 0
                     unit: Ui.t(" с", " s")
                     number: Ui.prefs.crossfade
                     onChange: v => Player.setOption("crossfade", v)
                 }
-                FadePreview { Layout.fillWidth: true; implicitHeight: 90 }
+                FadePreview { visible: !root.spatial; Layout.fillWidth: true; implicitHeight: 90 }
             }
         }
     }

@@ -404,7 +404,7 @@ Rectangle {
                                           - (root.hasRoom ? root.roomWidth + workspace.spacing : 0)
         }
     }
-    Component { id: fx; EffectsPane {} }
+    Component { id: fx; EffectsPane { inSidebar: true } }
     Component {
         id: libraryGrid
         LibraryGrid { landing: root.returning && !Ui.reduced ? root.returnProgress : 1 }
