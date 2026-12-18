@@ -7,6 +7,14 @@ ColumnLayout {
     SettingGroup {
         objectName: "fade"
         icon: "equalizer/open-crossfade"
+        FadePreview { Layout.fillWidth: true }
+        LabelText {
+            Layout.fillWidth: true
+            color: Ui.settingsHint
+            size: 12
+            wrapMode: Text.Wrap
+            text: Ui.t("Потяни границу от центра, чтобы увеличить время перехода.", "Drag away from the center to increase the overlap.")
+        }
         SettingRail {
             defaultValue: 0
             label: Ui.t("Длительность","Duration")
@@ -51,10 +59,8 @@ ColumnLayout {
                 }
             }
         }
-    }
-    SettingGroup {
-        objectName: "curve"
         SettingChoice {
+            label: Ui.t("Кривая громкости", "Volume curve")
             labels: [Ui.t("Равная мощность","Equal power"),Ui.t("Плавно","Smooth"),Ui.t("Линейно","Linear")]
             selected: ["power","smooth","linear"].indexOf(Ui.prefs.crossfadeCurve)
             onChosen: i => Player.setOption("crossfadeCurve", ["power","smooth","linear"][i])
@@ -74,19 +80,68 @@ ColumnLayout {
         }
     }
     SettingGroup {
+        objectName: "equalizer"
+        SwitchRow {
+            label: Ui.t("Включить эквалайзер", "Enable equalizer")
+            checked: Ui.prefs.eqOn
+            onToggle: Player.setOption("eqOn", !checked)
+        }
+        EqualizerGraph {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 170
+            tint: Ui.bright
+            flash: 1
+            reveal: 1
+        }
+        GridLayout {
+            columns: 4
+            Layout.fillWidth: true
+            Repeater {
+                model: ["flat","bass","vocal","treble","punch","air","rock","electro"]
+                delegate: SettingButton {
+                    required property int index
+                    required property string modelData
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    text: [Ui.t("Сброс","Reset"),Ui.t("Бас","Bass"),Ui.t("Вокал","Vocal"),Ui.t("Высокие","Treble"),
+                           "Punch","Air",Ui.t("Рок","Rock"),"Electro"][index]
+                    selected: index === 0 ? !Ui.prefs.eqOn : Ui.prefs.eqOn &&
+                              Player.eqPresets[modelData].every((v,i) => v === Ui.prefs.eqGains[i])
+                    onClicked: Player.preset(modelData)
+                }
+            }
+        }
+    }
+    SettingGroup {
         objectName: "sound"
         SwitchRow {
-            label: Ui.t("Продолжать при запуске","Resume on launch")
+            label: Ui.t("При запуске продолжать последний трек с места остановки","Resume the last track on launch")
             checked: Ui.prefs.autoplay
             onToggle: Player.setOption("autoplay", !checked)
         }
-        SettingButton {
-            text: Ui.eq
-            symbol: "player/equalizer"
-            onClicked: {
-                if (Ui.panelName === "effects") Ui.navigate("player")
-                else Ui.togglePanel("effects")
-            }
+        SettingChoice {
+            label: Ui.t("Повтор", "Repeat")
+            labels: [Ui.t("Выкл.", "Off"), Ui.t("Весь список", "All tracks"), Ui.t("Один трек", "One track")]
+            selected: Ui.prefs.repeat
+            onChosen: i => Player.setOption("repeat", i)
+        }
+        SwitchRow {
+            label: Ui.t("Перемешать треки", "Shuffle tracks")
+            checked: Ui.prefs.shuffle
+            onToggle: Player.setOption("shuffle", !checked)
+        }
+        SettingRail {
+            label: Ui.t("Скорость воспроизведения", "Playback speed")
+            enabled: !Player.room.active
+            number: Player.room.active ? 100 : Math.round(Ui.prefs.speed * 100)
+            start: 75; end: 125; defaultValue: 100; unit: "%"
+            onChange: v => Player.setOption("speed", v / 100)
+        }
+        SwitchRow {
+            label: Ui.t("Сохранять высоту звука при изменении скорости", "Preserve pitch when changing speed")
+            enabled: !Player.room.active
+            checked: !Ui.prefs.shiftPitch
+            onToggle: Player.setOption("shiftPitch", checked)
         }
     }
 }

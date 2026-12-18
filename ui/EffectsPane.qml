@@ -320,13 +320,15 @@ Rectangle {
                         onToggle: Player.setOption("shiftPitch", !checked)
                     }
                 }
-                Action {
-                    Layout.fillWidth: true
-                    extent: 34
-                    text: Ui.t("Кроссфейд","Crossfade")
-                    symbol: "equalizer/open-crossfade"; iconSize: 17
-                    onClicked: { Ui.section = "playback"; Ui.navigate("settings") }
+                Rectangle { Layout.fillWidth: true; height: 1; color: Ui.alpha(Ui.ink, .1) }
+                SettingRail {
+                    label: Ui.t("Кроссфейд", "Crossfade")
+                    end: 12; step: .5; defaultValue: 0
+                    unit: Ui.t(" с", " s")
+                    number: Ui.prefs.crossfade
+                    onChange: v => Player.setOption("crossfade", v)
                 }
+                FadePreview { Layout.fillWidth: true; implicitHeight: 90 }
             }
         }
     }

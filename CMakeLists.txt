@@ -129,6 +129,7 @@ set(qml_files
     ui/PanelGrip.qml
     ui/PanelWindow.qml
     ui/PlaybackSettings.qml
+    ui/FadePreview.qml
     ui/PlayerPane.qml
     ui/PlayerOrnaments.qml
     ui/QueueCurrent.qml
