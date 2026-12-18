@@ -241,7 +241,7 @@ Item {
                 MenuEntry { Layout.fillWidth: true; visible: !!root.trackInfo.local; symbol: "topbar/source-folder"; text: Ui.t("Открыть папку","Open folder"); onClicked: { Player.reveal(root.rowIndex); menu.close() } }
                 MenuEntry { Layout.fillWidth: true; visible: Player.source === "list"; symbol: "party/close"; text: Ui.t("Убрать из плейлиста","Remove from playlist"); onClicked: { Player.removeFromList(root.rowIndex); menu.close() } }
                 MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local && !Player.room.active; symbol: "wave"; text: Ui.t("Станция","Station"); onClicked: { Player.station(root.rowIndex); menu.close() } }
-                MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local; symbol: "player"; text: Ui.t("К артисту","View artist"); onClicked: { menu.close(); Ui.openArtist(root.rowIndex) } }
+                MenuEntry { Layout.fillWidth: true; visible: Player.online && !root.trackInfo.local; symbol: "player"; text: Ui.t("К артисту","View artist"); onClicked: { menu.close(); Ui.openArtist(root.rowIndex, false) } }
                 MenuEntry {
                     Layout.fillWidth: true
                     visible: Player.online && !!root.trackInfo.permalink

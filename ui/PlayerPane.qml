@@ -375,7 +375,7 @@ Rectangle {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     anchors.fill: parent
-                    onClicked: Ui.openArtist(-1)
+                    onClicked: Ui.openArtist(-1, false)
                 }
             }
         }

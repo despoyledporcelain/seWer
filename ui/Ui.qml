@@ -176,7 +176,7 @@ QtObject {
     property var artistOrigin: null
     signal captureArtistScroll()
     signal restoreArtistScroll(real offset)
-    function openArtist(index: int, fromSearch: bool = false) {
+    function openArtist(index: int, fromSearch: bool) {
         const previous = Player.source
         if (previous !== "artist") {
             artistOrigin = { page, panel: panelName, source: previous, offset: 0 }
