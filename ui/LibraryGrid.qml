@@ -81,6 +81,16 @@ Item {
             Ui.libraryView = grid
             focusPlaying()
         }
+        Connections {
+            target: Ui
+            function onCaptureArtistScroll() {
+                if (Ui.page === "tracks") Ui.artistOrigin.offset = Math.max(0, grid.contentY - grid.originY)
+            }
+            function onRestoreArtistScroll(offset: real) {
+                grid.forceLayout()
+                grid.contentY = grid.originY + Math.max(0, Math.min(offset, grid.contentHeight - grid.height))
+            }
+        }
         Component.onDestruction: if (Ui.libraryView === grid) Ui.libraryView = null
         ScrollBar.vertical: LiquidScrollBar {
             id: gridScroll

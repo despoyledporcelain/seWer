@@ -23,6 +23,7 @@ Item {
         onActivated: {
             if (Ui.fullText) Ui.fullText = false
             else if (Ui.page === "messages") Ui.toggleMessages()
+            else if (Ui.page === "tracks" && Player.source === "artist") Ui.backFromArtist()
             else if (Ui.page !== "player") Ui.navigate("player")
             else if (Ui.panelName === "effects" || Ui.panelName === "lyrics") Ui.closePanel(Ui.panelName)
             else if (Ui.roomOpen) Ui.closePanel("party")

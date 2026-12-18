@@ -173,10 +173,36 @@ QtObject {
         }
         root.page = play ? "player" : "tracks"
     }
-    function openArtist(index: int) {
+    property var artistOrigin: null
+    signal captureArtistScroll()
+    signal restoreArtistScroll(real offset)
+    function openArtist(index: int, fromSearch: bool = false) {
+        const previous = Player.source
+        if (previous !== "artist") {
+            artistOrigin = { page, panel: panelName, source: previous, offset: 0 }
+            captureArtistScroll()
+        }
+        if (fromSearch) Player.openArtist(index)
+        else Player.trackArtist(index)
+        if (Player.source !== "artist") {
+            artistOrigin = null
+            if (previous === Player.source) return
+        }
         root.fullText = false
-        Player.trackArtist(index)
         root.page = "tracks"
+    }
+    function backFromArtist() {
+        if (Player.source !== "artist") return
+        const origin = artistOrigin
+        artistOrigin = null
+        Player.backFromArtist()
+        if (!origin) return
+        if (origin.page === "player") panelName = origin.panel
+        page = origin.page
+        Qt.callLater(() => {
+            if (root.page === origin.page && Player.source === origin.source)
+                root.restoreArtistScroll(origin.offset)
+        })
     }
     property string panelName: "tracks"
     property string returnPanel: "tracks"
@@ -313,7 +339,7 @@ QtObject {
             return
         }
         if (id === "history" || id === "search" || id === "library") {
-            if (id === "search" && Player.source === "artist") Player.backFromArtist()
+            if (id === "search" && Player.source === "artist") { artistOrigin = null; Player.backFromArtist() }
             if (id !== "search" || Player.source !== "search")
                 Player.selectSource(id === "library" ? root.prefs.sourceMode : id)
             root.page = "tracks"

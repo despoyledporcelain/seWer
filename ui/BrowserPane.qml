@@ -76,7 +76,7 @@ Rectangle {
         flatStyle: true
         symbol: "party/back"
         label: Ui.t("Назад", "Back")
-        onClicked: Player.backFromArtist()
+        onClicked: Ui.backFromArtist()
     }
     ColumnLayout {
         anchors.fill: parent
@@ -109,7 +109,7 @@ Rectangle {
                 symbol: "party/back"
                 label: Ui.t("Назад", "Back")
                 onClicked: {
-                    if (root.profile) Player.backFromArtist()
+                    if (root.profile) Ui.backFromArtist()
                     else if (root.playlist) {
                         Ui.playlistCloud = Player.source === "cloudList"
                         Ui.page = "playlists"
@@ -348,7 +348,7 @@ Rectangle {
                     Layout.minimumWidth: 32
                     extent: 48
                     label: modelData.name
-                    onClicked: Player.openArtist(index)
+                    onClicked: Ui.openArtist(index, true)
                     contentItem: RowLayout {
                         spacing: 6
                         Item { Layout.preferredWidth: root.wide ? 2 : 0 }
@@ -658,6 +658,18 @@ Rectangle {
     }
     Connections {
         target: Ui
+        function onCaptureArtistScroll() {
+            if (root.visible && (root.wide ? Ui.page === "tracks" : Ui.page === "player"))
+                Ui.artistOrigin.offset = Math.max(0, list.contentY - list.originY)
+        }
+        function onRestoreArtistScroll(offset: real) {
+            if (root.wide !== (Ui.page === "tracks")) return
+            Qt.callLater(() => {
+                if (!list || !root.visible) return
+                list.forceLayout()
+                list.contentY = list.originY + Math.max(0, Math.min(offset, list.contentHeight - list.height))
+            })
+        }
         function onSearchRequested() { if (!root.queued && query.visible && (root.wide ? Ui.page === "tracks" : Ui.page === "player")) { query.forceActiveFocus(); query.selectAll() } }
         function onLocateRequested() {
             const row = Player.locate()

@@ -59,7 +59,7 @@ Column {
                 surface: Ui.fill
                 rounding: 14
                 label: modelData.name
-                onClicked: Player.openArtist(index)
+                onClicked: Ui.openArtist(index, true)
                 contentItem: RowLayout {
                     spacing: 12
                     ChatAvatar {
