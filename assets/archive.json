@@ -1,4 +1,8 @@
 {
+  "v1.0.0": {
+    "RU": "• В компактном меню трека можно отметить сразу несколько плейлистов. Галочки показывают, где трек уже есть.\n\n• Лайки SoundCloud снова работают в плеере. При нескольких лайках подряд seWer повторно использует открытую страницу SoundCloud.\n\n• После перехода к артисту можно вернуться к прежнему списку и месту прокрутки.\n\n• Порядок источников текстов и треков в очереди можно менять перетаскиванием.\n\n• Обновили настройки эквалайзера, переходов и оформления. У отдельных ползунков появились кнопки сброса.",
+    "EN": "• Choose multiple playlists from the compact track menu. Checkmarks show where the track already appears.\n• SoundCloud likes work again and reuse the same page for consecutive changes.\n• Return from an artist page to your previous scroll position.\n• Drag to reorder the queue and lyrics providers.\n• Updated equalizer, transition and appearance settings with individual slider resets."
+  },
   "v0.5.0": {
     "RU": "Первый стабильный выпуск seWer на Qt для Windows x64.\n\n• Слушайте музыку с компьютера и из SoundCloud. Запускайте станции по треку и сохраняйте любимые песни в плейлисты.\n• Открывайте текст на весь экран, настраивайте эквалайзер и плавные переходы между треками.\n• Меняйте оформление плеера, включайте диско и сворачивайте список треков, чтобы увеличить обложку.",
     "EN": "First stable release of seWer for Windows on Qt.\n\n• Play local music and SoundCloud tracks, start stations and save playlists.\n• Follow fullscreen lyrics, tune the equalizer and blend tracks with crossfade.\n• Customize the player, turn on disco and collapse the track list for larger artwork."
