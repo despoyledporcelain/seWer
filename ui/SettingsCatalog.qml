@@ -45,7 +45,7 @@ QtObject {
         motion: ["system","Анимации","Animations","уменьшить движение эффекты reduce motion effects"],
         info: ["about","seWer","seWer","сайт github версия version website"],
         updates: ["about","Обновления","Updates","установить проверить автоматически версия download install auto update"],
-        releases: ["about","История seWer Tauri","seWer Tauri history","версии изменения релизы version changes"]
+        releases: ["about","История обновлений","Release history","версии изменения релизы version changes"]
     })
 
     function find(query: string): list<string> {

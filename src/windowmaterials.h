@@ -43,6 +43,8 @@ inline void manageWindowResources(QQuickWindow *window,Player &player,QQmlEngine
 
 #ifdef Q_OS_WIN
 #include <QAbstractNativeEventFilter>
+#include <QRegion>
+#include <QPointer>
 #include <windows.h>
 #include <dwmapi.h>
 class WindowMaterials final : public QObject, public QAbstractNativeEventFilter {
@@ -51,7 +53,10 @@ public:
         if (QGuiApplication::platformName()!="windows") return;
         qGuiApp->installEventFilter(this);
         qGuiApp->installNativeEventFilter(this);
-        auto refresh=[this,&player] { select(player.options().value("windowEffect").toString()); };
+        auto refresh=[this,&player] {
+            const auto prefs=player.options();
+            select(prefs.value("windowEffect").toString(),prefs.value("theme").toMap().value("radius").toInt());
+        };
         connect(&player,&Player::optionsChanged,this,refresh);
         refresh();
     }
@@ -76,26 +81,59 @@ private:
         return false;
     }
 
-    void select(const QString &material) {
+    void select(const QString &material,int radius) {
         const int next=material=="mica" ? 2 : material=="acrylic" ? 3 : 1;
-        if (next==type) return;
+        if (next==type && corner==radius) return;
+        corner=radius;
         type=next;
         for (auto *surface : QGuiApplication::allWindows())
             if (surface->isVisible()) apply(surface,false);
     }
     bool eventFilter(QObject *target,QEvent *event) override {
-        if (event->type()==QEvent::Show)
-            if (auto *surface=qobject_cast<QQuickWindow *>(target)) apply(surface,true);
+        if (event->type()!=QEvent::Show && event->type()!=QEvent::Resize &&
+            event->type()!=QEvent::WindowStateChange && event->type()!=QEvent::Expose) return false;
+        auto *surface=qobject_cast<QQuickWindow *>(target);
+        if (!surface || !isMaterialWindow(surface)) return false;
+        if (event->type()==QEvent::Show) {
+            surface->setProperty("_materialExposed",false);
+            apply(surface,true);
+        } else if (event->type()==QEvent::Expose && surface->isExposed() &&
+                   !surface->property("_materialExposed").toBool()) {
+            // Qt finishes creating the native surface after Show on first launch.
+            surface->setProperty("_materialExposed",true);
+            QTimer::singleShot(0,this,[this,window=QPointer<QWindow>(surface)] {
+                if (window && window->isVisible() && type!=1) apply(window,true);
+            });
+        } else if (event->type()!=QEvent::Expose && surface->handle()) {
+            clipCorners(surface);
+        }
         return false;
     }
-    int type=1;
+    int type=1,corner=0;
+    void clipCorners(QWindow *surface) const {
+        const int radius=surface->property("materialId").toInt()>1 &&
+            surface->windowState()==Qt::WindowNoState ? corner : 0;
+        const QSize size=surface->size();
+        if (size.isEmpty()) return;
+        QRegion mask;
+        if (radius>0) {
+            const int d=2*radius;
+            mask=QRegion(radius,0,size.width()-d,size.height()) |
+                 QRegion(0,radius,size.width(),size.height()-d);
+            for (int x : {0,size.width()-d})
+                for (int y : {0,size.height()-d}) mask|=QRegion(x,y,d,d,QRegion::Ellipse);
+        }
+        if (mask!=surface->mask()) surface->setMask(mask);
+    }
     void apply(QWindow *surface,bool force) const {
         if (!isMaterialWindow(surface)) return;
         const int previous=surface->property("materialId").toInt();
-        if (!force && previous==type) return;
+        if (!force && previous==type) { clipCorners(surface); return; }
         HWND hwnd=reinterpret_cast<HWND>(surface->winId());
         BOOL dark=TRUE;
         DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
+        const DWORD border=type==1 ? 0xffffffffu : 0xfffffffeu;
+        DwmSetWindowAttribute(hwnd,34,&border,sizeof(border));
         const MARGINS margins=type==1 ? MARGINS{} : MARGINS{-1,-1,-1,-1};
         const auto frame=DwmExtendFrameIntoClientArea(hwnd,&margins);
         const auto backdrop=DwmSetWindowAttribute(hwnd,38,&type,sizeof(type));
@@ -111,6 +149,7 @@ private:
             SetWindowPos(hwnd,nullptr,0,0,0,0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         surface->setProperty("materialId",ok ? type : 1);
+        clipCorners(surface);
     }
 };
 #endif
