@@ -81,7 +81,7 @@ ColumnLayout {
         SettingRail {
             defaultValue: 0
             visible: Ui.prefs.windowEffect === "hyperglass"
-            label: Ui.t("Матовость стекла", "Glass frost")
+            label: Ui.t("Матовость", "Glass frost")
             number: Ui.prefs.hyperglassFrost
             unit: "%"
             onChange: v => Player.setOption("hyperglassFrost", v)
@@ -108,30 +108,46 @@ ColumnLayout {
         SettingChoice {
             Layout.fillWidth: true
             labels: [Ui.t("Стандарт","Default"),Ui.t("Цвет","Color"),Ui.t("Градиент","Gradient"),Ui.t("Обложка","Cover")]
-            selected: ["default","color","gradient","cover"].indexOf(Ui.prefs.theme.bgMode)
+            selected: Ui.translucentSettings ? -1 : ["default","color","gradient","cover"].indexOf(Ui.prefs.theme.bgMode)
             onChosen: i => {
                 Player.setOption("windowEffect","off")
                 Player.setThemeField("bgMode",["default","color","gradient","cover"][i])
             }
         }
         ColorField {
-            visible: Ui.prefs.theme.bgMode !== "default"
+            visible: !Ui.translucentSettings && Ui.prefs.theme.bgMode !== "default"
             label: Ui.t("Цвет фона","Background")
             value: Ui.prefs.theme.bgColor
             onPicked: hex => Player.setThemeField("bgColor",hex)
         }
         ColorField {
-            visible: Ui.prefs.theme.bgMode === "gradient"
+            visible: !Ui.translucentSettings && Ui.prefs.theme.bgMode === "gradient"
             label: Ui.t("Второй цвет","Second color")
             value: Ui.prefs.theme.bgColor2
             onPicked: hex => Player.setThemeField("bgColor2",hex)
         }
         SettingRail {
             defaultValue: 145
-            visible: Ui.prefs.theme.bgMode === "gradient"
+            visible: !Ui.translucentSettings && Ui.prefs.theme.bgMode === "gradient"
             label: Ui.t("Угол градиента","Gradient angle")
             number: Ui.prefs.theme.bgAngle; end: 360; unit: "°"
             onChange: v => Player.setThemeField("bgAngle",v)
+        }
+        SettingRail {
+            visible: !Ui.translucentSettings && Ui.prefs.theme.bgMode === "cover"
+            label: Ui.t("Сила подсветки", "Glow intensity")
+            defaultValue: 100
+            number: Ui.prefs.theme.bgGlow ?? 100
+            end: 200; unit: "%"
+            onChange: v => Player.setThemeField("bgGlow",v)
+        }
+        SettingRail {
+            visible: !Ui.translucentSettings
+            label: Ui.t("Затемнение фона", "Background dimming")
+            defaultValue: 0
+            number: Ui.prefs.theme.bgShade ?? 0
+            end: 90; unit: "%"
+            onChange: v => Player.setThemeField("bgShade",v)
         }
     }
     SettingGroup {

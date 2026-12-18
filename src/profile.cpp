@@ -18,6 +18,8 @@ QVariantMap Profile::theme(const QVariantMap &raw) {
     auto mode=raw.value("bgMode").toString();
     if (!QStringList{"default","color","gradient","cover"}.contains(mode)) mode="default";
     return {{"bgMode",mode},{"bgColor",color("bgColor","#07070a")},{"bgColor2",color("bgColor2","#1b1030")},
+            {"bgShade",qBound(0,raw.value("bgShade",0).toInt(),90)},
+            {"bgGlow",qBound(0,raw.value("bgGlow",100).toInt(),200)},
             {"bgAngle",qBound(0,raw.value("bgAngle",145).toInt(),360)},
             {"accent",color("accent","#b2b2b2")},{"accent2",color("accent2","#9b7dff")},
             {"accentGrad",raw.value("accentGrad").toBool()},

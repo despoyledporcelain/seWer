@@ -39,6 +39,13 @@ Window {
         mode: panel.materialId > 1 ? "default" : Ui.prefs.theme.bgMode
         startColor: Ui.windowColor(panel.materialId)
         endColor: Ui.prefs.theme.bgColor2
+        glowStrength: (Ui.prefs.theme.bgGlow ?? 100) / 100
+        Rectangle {
+            anchors.fill: parent
+            visible: !Ui.translucentSettings
+            color: Ui.alpha("#000000", (Ui.prefs.theme.bgShade ?? 0) / 100)
+            radius: Ui.radius
+        }
         angle: Ui.prefs.theme.bgAngle
         accent: Ui.accent
         radius: Ui.radius

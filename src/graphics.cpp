@@ -231,7 +231,7 @@ void ThemeBackdrop::paint(QPainter *p) {
         p->scale(width()*sx,height()*sy);
         QRadialGradient gradient(0,0,.62);
         QColor color=accent;
-        color.setAlphaF(alpha);
+        color.setAlphaF(alpha*glowStrength);
         gradient.setColorAt(0,color);
         color.setAlpha(0);
         gradient.setColorAt(1,color);

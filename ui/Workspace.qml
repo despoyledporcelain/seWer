@@ -108,6 +108,13 @@ Rectangle {
         startColor: Ui.windowColor(root.material)
         endColor: Ui.prefs.theme.bgColor2
         accent: Ui.accent
+        glowStrength: (Ui.prefs.theme.bgGlow ?? 100) / 100
+        Rectangle {
+            anchors.fill: parent
+            visible: !Ui.translucentSettings
+            color: Ui.alpha("#000000", (Ui.prefs.theme.bgShade ?? 0) / 100)
+            radius: Ui.radius
+        }
         angle: Ui.prefs.theme.bgAngle
         radius: Ui.radius
     }

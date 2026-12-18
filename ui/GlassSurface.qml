@@ -8,6 +8,7 @@ Item {
     readonly property real darkness: Ui.prefs.hyperglassTint / 100
     readonly property color pigment: Ui.tint("#111116", Ui.accent, 0.045)
     readonly property color baseColor: Ui.alpha(pigment, darkness)
+    readonly property color matte: Qt.tint(baseColor, Ui.alpha("#292b34", frostLevel * .55))
     readonly property bool clear: frostLevel === 0 && darkness === 0
     readonly property bool hardware: GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
 
@@ -30,9 +31,9 @@ Item {
             }
         }
         gradient: Gradient {
-            GradientStop { position: 0; color: Qt.tint(glass.baseColor, Ui.alpha(Ui.accent, glass.frostLevel * 0.28)) }
-            GradientStop { position: 0.6; color: Qt.tint(glass.baseColor, Ui.alpha("#a8b7ce", glass.frostLevel * 0.12)) }
-            GradientStop { position: 1; color: Qt.tint(glass.baseColor, Ui.alpha("#080912", glass.frostLevel * 0.19)) }
+            GradientStop { position: 0; color: Qt.tint(glass.matte, Ui.alpha(Ui.accent, glass.frostLevel * 0.28)) }
+            GradientStop { position: 0.6; color: Qt.tint(glass.matte, Ui.alpha("#a8b7ce", glass.frostLevel * 0.12)) }
+            GradientStop { position: 1; color: Qt.tint(glass.matte, Ui.alpha("#080912", glass.frostLevel * 0.19)) }
         }
     }
     ShaderEffect {

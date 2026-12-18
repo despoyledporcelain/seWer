@@ -25,12 +25,16 @@ void main() {
     vec2 b = (uv - vec2(0.96, 1.05)) * vec2(1.42, 1.14);
     float bloom = max(0.0, 1.0 - dot(a,a));
     float bounce = max(0.0, 1.0 - dot(b,b));
-    float light = 0.145 * frost * (1.0 - 0.54 * shade);
+    float haze = smoothstep(0.0, 1.0, frost);
+    float light = 0.093 * haze * (1.0 - 0.45 * shade);
     float rim = bevel * (0.045 + 0.21 * (1.0 - uv.y) * (1.0 - uv.x));
+    float edgeLight = exp(-max(0.0, inside) / 4.5);
+    float reflected = 0.5 + 0.5 * cos(5.2 * (uv.x + uv.y) - 0.6);
+    rim += edgeLight * (0.024 + 0.108 * reflected) * (1.0 - 0.35 * haze);
     float grain = fract(52.982 * fract(dot(floor(p), vec2(0.06711056, 0.00583715)))) - 0.5;
     vec3 rgb = base.rgb + (accent.rgb * bloom * bloom + accent.bgr * bounce * bounce * 0.53) * light;
-    rgb += vec3(frost * (grain * 0.038 + 0.032) + rim);
-    float film = frost * (0.14 + 0.15 * bloom + 0.08 * bounce);
+    rgb += vec3(haze * (grain * 0.025 + 0.082) + rim);
+    float film = haze * (0.51 + 0.09 * bloom + 0.05 * bounce);
     float alpha = 1.0 - (1.0 - base.a) * (1.0 - film) * (1.0 - rim);
     fragColor = vec4(clamp(rgb, vec3(0.0), vec3(alpha)), alpha) * (coverage * qt_Opacity);
 }
