@@ -111,6 +111,10 @@ Item {
             id: highlight
             objectName: "navHighlight"
             x: tabs.activeSlot ? tabs.activeSlot.x + 5 : 5
+            Behavior on x {
+                enabled: !Ui.reduced && !!tabs.activeSlot
+                NumberAnimation { duration: 245; easing.type: Easing.InOutCubic }
+            }
             width: 34
             height: 34
             y: (tabs.height - height) / 2
