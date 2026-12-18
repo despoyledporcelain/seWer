@@ -262,6 +262,7 @@ signals:
     void listsChanged();
     void listsStatusChanged();
     void accountChanged();
+    void accountAvatarChanged();
     void chatPageLoaded(int request,const QVariantList &rows,int next,const QString &error);
     void chatPeopleFound(int request,const QVariantList &people,const QString &error);
     void chatMessageSent(int request,const QString &peer,const QVariantMap &message,const QString &error);
@@ -284,7 +285,6 @@ private:
     void restoreSoundCloud();
     void startSoundCloudLogin(bool recover,bool reconnect=false);
     void verifyCandidate(QString token,QString client,int attempt,int retries=0);
-    void accountAvatarChanged();
     void sessionChanged();
     void configureBrowserProxy() const;
     void finishSoundCloudLogin(const QString &error={});
