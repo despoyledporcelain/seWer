@@ -386,6 +386,7 @@ int main(int argc,char **argv) {
     player.setDownloads(QUrl::fromLocalFile(tmp.path()));
     if (!QMetaObject::invokeMethod(ui,"rowMenu",Q_ARG(int,0),Q_ARG(double,120.),Q_ARG(double,100.))) return 78;
     QTest::qWait(50);
+    if (!qEnvironmentVariableIsEmpty("SEWER_FRAME_DIR")) QTest::qWait(280);
     frame("track-actions");
     if (!clickItem("downloadOriginal")) return 79;
     auto *name=locateItem("downloadName");
@@ -512,9 +513,20 @@ int main(int argc,char **argv) {
             }
             if (QString(sec)=="lyrics") {
                 player.setOption("lyricsOnline",true);
-                auto *sources=root->findChild<QObject *>("lyricsSources");
-                if (!sources || !QMetaObject::invokeMethod(sources,"chosen",Q_ARG(int,1)) ||
-                    player.options().value("lyricsSources").toStringList()!=QStringList({"genius","lrclib"})) return 78;
+                player.setOption("lyricsSources",QStringList{"lrclib","genius"});
+                auto *sources=locateItem("lyricsSources");
+                auto *scroll=locateItem("settingsScroll");
+                if (!sources || !scroll) return 78;
+                QTest::qWait(430);
+                scroll->setProperty("contentY",scroll->property("contentHeight").toReal()-scroll->height());
+                QTest::qWait(80);
+                const auto top=sources->mapToScene(QPointF(20,25)).toPoint();
+                QTest::mousePress(shell,Qt::LeftButton,Qt::NoModifier,top);
+                QTest::mouseMove(shell,top+QPoint(0,57),40);
+                QTest::mouseRelease(shell,Qt::LeftButton,Qt::NoModifier,top+QPoint(0,57));
+                QTest::qWait(200);
+                frame("source-order");
+                if (player.options().value("lyricsSources").toStringList()!=QStringList({"genius","lrclib"})) return 239;
                 player.setOption("lyricsOnline",false);
                 auto *follow=root->findChild<QObject *>("lyricsFollow");
                 if (!follow || !QMetaObject::invokeMethod(follow,"clicked") ||

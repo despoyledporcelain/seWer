@@ -83,7 +83,7 @@ ColumnLayout {
                     if (activeKeys.length === 1) Player.setOption("lyricsOnline", false)
                     else Player.setOption("lyricsSources", [keys[1-i]])
                 } else {
-                    Player.setOption("lyricsSources", activeKeys.concat([key]))
+                    Player.setOption("lyricsSources", Array.from(activeKeys).concat([key]))
                     if (!Ui.prefs.lyricsOnline) Player.setOption("lyricsOnline", true)
                 }
             }
