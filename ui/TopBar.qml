@@ -96,11 +96,6 @@ Item {
         anchors.centerIn: parent
         width: buttons.width
         height: 38
-        HoverHandler { id: pointer; blocking: false }
-        property real cursorX: pointer.hovered ? pointer.point.position.x : width / 2
-        property real hoverAmount: pointer.hovered && !Ui.reduced ? 1 : 0
-        Behavior on cursorX { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
-        Behavior on hoverAmount { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
         Rectangle {
             anchors.fill: parent
             radius: settingsButton.rounding
@@ -115,26 +110,15 @@ Item {
         Rectangle {
             id: highlight
             objectName: "navHighlight"
-            readonly property real goal: tabs.activeSlot ? tabs.activeSlot.x + 22 : 22
-            property real leading: goal
-            property real trailing: goal
-            readonly property real stretch: Math.min(42, Math.abs(leading - trailing))
-            x: (leading + trailing - width) / 2
-            width: 34 + stretch
-            height: 34 - stretch * 0.13
+            x: tabs.activeSlot ? tabs.activeSlot.x + 5 : 5
+            width: 34
+            height: 34
             y: (tabs.height - height) / 2
             radius: settingsButton.rounding
             color: Ui.alpha(Ui.accent, 0.24)
             border.color: Ui.alpha(Ui.accent, 0.28)
             opacity: tabs.current === tabs.lastTab && tabs.activeSlot ? tabs.activeSlot.phase : 0
             Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
-            Behavior on leading {
-                NumberAnimation { duration: Ui.reduced ? 0 : 160; easing.type: Easing.OutCubic }
-            }
-            Behavior on trailing {
-                enabled: !Ui.reduced && !!tabs.activeSlot
-                NumberAnimation { duration: 340; easing.type: Easing.OutBack; easing.overshoot: 0.72 }
-            }
         }
         Row {
             id: buttons
@@ -152,8 +136,6 @@ Item {
                         width: 44
                         symbol: "topbar/" + slot.modelData
                         readonly property bool mainTab: slot.modelData === "player"
-                        readonly property real dx: tabs.cursorX - slot.x - width / 2
-                        readonly property real proximity: tabs.hoverAmount * Math.exp(-dx * dx / 1250)
                         iconSize: mainTab ? 28 : 23
                         label: [Ui.playlists, Ui.library, Ui.t("Плеер", "Player"), Ui.search, Ui.history][slot.index]
                         selected: tabs.current === slot.modelData
@@ -165,24 +147,12 @@ Item {
                             border.color: tab.visualFocus ? Ui.ink : "transparent"
                         }
                         objectName: "nav-" + slot.modelData
-                        property real emphasis: selected ? 1 : 0
-                        Behavior on emphasis {
-                            NumberAnimation { duration: Ui.reduced ? 0 : 340; easing.type: Easing.OutCubic }
-                        }
-                        Behavior on paint { ColorAnimation { duration: Ui.reduced ? 0 : 160 } }
-                        readonly property real pulse: 4 * emphasis * (1 - emphasis)
                         contentItem: Item {
                             Glyph {
+                                anchors.centerIn: parent
                                 width: tab.iconSize; height: width
                                 name: tab.symbol
-                                ink: tab.paint
-                                progress: tab.motion
-                                x: (parent.width - width) / 2 + tab.dx * tab.proximity * 0.17
-                                y: (parent.height - height) / 2
-                                   - 3 * tab.pulse - 3.5 * tab.proximity
-                                rotation: tab.dx * tab.proximity * 0.24
-                                scale: tab.down && !Ui.reduced ? 0.94 : 1 + 0.12 * tab.pulse + 0.18 * tab.proximity
-                                Behavior on scale { NumberAnimation { duration: Ui.reduced ? 0 : 110; easing.type: Easing.OutCubic } }
+                                ink: tab.hovered ? Ui.bright : tab.paint
                             }
                         }
                         y: -Math.abs(slot.index - 2) * 5 * (1 - root.reveal)
