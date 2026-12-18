@@ -11,14 +11,13 @@ Column {
     readonly property int count: Player.library.count
     component Heading: LabelText {
         height: 24
-        size: 11
-        font.capitalization: Font.AllUppercase
-        font.letterSpacing: 1.3
-        color: Ui.subtle
+        size: 15
+        font.weight: Font.Bold
+        color: Ui.ink
     }
     Heading {
         visible: root.count > 0
-        text: Ui.t("Лучшее", "Top result")
+        text: Ui.t("Лучшее совпадение", "Top result")
     }
     Loader {
         id: topResult
@@ -37,7 +36,9 @@ Column {
         visible: root.users.length > 0
         text: Ui.t("Исполнители", "Artists")
     }
-    Row {
+    Grid {
+        id: artists
+        columns: Math.max(1, Math.min(root.users.length, width > 530 ? 2 : 1))
         width: parent.width
         spacing: 10
         visible: root.users.length > 0
@@ -53,37 +54,46 @@ Column {
                 opacity: Ui.waveFade(phase)
                 transform: Translate { y: Ui.waveLift(card.phase) }
                 scale: 1 - 0.08 * Math.pow(1 - phase, 2) + 0.02 * Math.sin(Math.PI * phase)
-                width: (root.width - 30) / 4
-                height: avatar.width + 76
-                flatStyle: true
+                width: (artists.width - (artists.columns - 1) * artists.spacing) / artists.columns
+                height: 74
+                surface: Ui.fill
                 rounding: 14
                 label: modelData.name
                 onClicked: Player.openArtist(index)
-                contentItem: Column {
-                    topPadding: 10
-                    spacing: 6
-                    Art {
-                        id: avatar
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: Math.max(0, Math.min(124, card.width - 16))
-                        height: width
-                        radius: width / 2
-                        pixels: 248
-                        url: card.modelData.avatar || ""
+                contentItem: RowLayout {
+                    spacing: 12
+                    ChatAvatar {
+                        Layout.leftMargin: 11
+                        implicitWidth: 52
+                        implicitHeight: 52
+                        color: Ui.tint("#242429", Ui.accent, .18)
+                        nickname: card.label
+                        avatarUrl: card.modelData.avatar || ""
                     }
-                    LabelText {
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        text: card.label
-                        font.weight: Font.Medium
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 4
+                        LabelText {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: card.label
+                            font.weight: Font.Bold
+                            size: 15
+                        }
+                        LabelText {
+                            Layout.fillWidth: true
+                            visible: card.modelData.followers > 0
+                            text: Ui.countLabel(card.modelData.followers) + Ui.t(" подписчиков", " followers")
+                            size: 12
+                            color: Ui.settingsHint
+                        }
                     }
-                    LabelText {
-                        visible: card.modelData.followers > 0
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        text: Ui.countLabel(card.modelData.followers) + Ui.t(" подписчиков", " followers")
-                        size: 11
-                        color: Ui.subtle
+                    Glyph {
+                        Layout.rightMargin: 16
+                        Layout.preferredWidth: 16; Layout.preferredHeight: 16
+                        name: "party/back"; rotation: 180
+                        ink: card.hovered ? Ui.bright : Ui.muted
                     }
                 }
             }

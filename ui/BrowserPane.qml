@@ -189,6 +189,15 @@ Rectangle {
             }
         }
         RowLayout {
+            visible: root.idle
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: Math.max(0, root.height * .13 - 38)
+            Layout.bottomMargin: 8
+            spacing: 10
+            Glyph { name: "search"; ink: Ui.bright; Layout.preferredWidth: 25; Layout.preferredHeight: 25 }
+            LabelText { text: Ui.t("Поиск в SoundCloud", "Search SoundCloud"); size: 24; font.weight: Font.Bold }
+        }
+        RowLayout {
             visible: !root.queued && !((root.profile || root.history) && root.wide) && !root.collectionBar
             Layout.fillWidth: true
             id: searchBar
@@ -201,9 +210,9 @@ Rectangle {
                     easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
                 }
             }
-            Layout.maximumWidth: root.resultsPage ? 560 - 140 * expansion : Infinity
+            Layout.maximumWidth: root.resultsPage ? 710 - 190 * expansion : Infinity
             Layout.alignment: Qt.AlignHCenter
-            Layout.topMargin: root.resultsPage ? expansion * Math.max(0, root.height * 0.25 - 50) : 0
+            Layout.topMargin: root.resultsPage ? expansion * 4 : 0
             scale: 1 - 0.055 * Math.pow(1 - root.searchPhase, 2)
             readonly property real squeeze: root.searching && !Ui.reduced ? 4 * expansion * (1 - expansion) : 0
             transform: Scale {
@@ -213,7 +222,7 @@ Rectangle {
                 yScale: 1 - 0.075 * searchBar.squeeze
             }
             spacing: 6
-            Field {
+            SearchField {
                 id: query
                 visible: !root.history
                 objectName: "query"
@@ -223,19 +232,11 @@ Rectangle {
                 implicitHeight: root.resultsPage ? 46 + 8 * searchBar.expansion : root.sidebar ? 34 : 38
                 font.pixelSize: Math.round((root.resultsPage ? 15 + 2 * searchBar.expansion : root.sidebar ? 12 : 13) * Ui.scale)
                 horizontalAlignment: root.resultsPage ? Text.AlignHCenter : Text.AlignLeft
-                background: Rectangle {
-                    radius: root.resultsPage ? 14 + 4 * searchBar.expansion : 11
-                    color: root.resultsPage ? Ui.alpha("white", query.activeFocus ? 0.075 : 0.05 - 0.015 * searchBar.expansion)
-                                            : query.activeFocus ? Ui.hover : Ui.fill
-                    border.width: !root.resultsPage && query.activeFocus ? 1 : 0
-                    border.color: Ui.alpha(Ui.accent, 0.56)
-                    Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 200 } }
-                }
                 leftPadding: root.resultsPage ? 46 + 6 * searchBar.expansion : root.sidebar ? 27 : 13
                 Glyph {
                     visible: root.resultsPage || root.sidebar
                     name: "search"
-                    ink: Ui.muted
+                    ink: query.activeFocus ? Ui.bright : Ui.settingsHint
                     anchors.left: parent.left
                     anchors.leftMargin: root.sidebar ? 8 : 18 + 4 * searchBar.expansion
                     anchors.verticalCenter: parent.verticalCenter
@@ -246,7 +247,7 @@ Rectangle {
                 rightPadding: root.resultsPage ? query.leftPadding : clearButton.visible ? 32 : 10
                 onTextEdited: Player.search(text)
                 onAccepted: if (root.searching && Player.online) Player.refresh()
-                Keys.onEscapePressed: { Player.search(""); if (!root.searching) focus = false }
+                Keys.onEscapePressed: { Player.search(""); focus = false }
                 Action {
                     id: clearButton
                     visible: !!query.text
@@ -395,7 +396,7 @@ Rectangle {
             objectName: "recentQueries"
             ScrollBar.vertical: LiquidScrollBar { id: recentScroll; view: recentQueries; wheelStep: 82 }
             visible: root.recents
-            Layout.maximumWidth: root.resultsPage ? 420 : Infinity
+            Layout.maximumWidth: root.resultsPage ? 520 : Infinity
             Layout.alignment: Qt.AlignHCenter
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -425,8 +426,10 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 32
                     flatStyle: true
+                    surface: Ui.fill
+                    rounding: Math.min(13, Ui.radius)
                     label: recent.modelData
-                    contentItem: LabelText { text: recent.modelData; leftPadding: 8 }
+                    contentItem: LabelText { text: recent.modelData; leftPadding: 15 }
                     onClicked: {
                         const term = recent.modelData
                         Player.search(term)
@@ -655,7 +658,7 @@ Rectangle {
     }
     Connections {
         target: Ui
-        function onSearchRequested() { if (!root.queued && query.visible) { query.forceActiveFocus(); query.selectAll() } }
+        function onSearchRequested() { if (!root.queued && query.visible && (root.wide ? Ui.page === "tracks" : Ui.page === "player")) { query.forceActiveFocus(); query.selectAll() } }
         function onLocateRequested() {
             const row = Player.locate()
             if (row >= 0) list.positionViewAtIndex(row, ListView.Center)

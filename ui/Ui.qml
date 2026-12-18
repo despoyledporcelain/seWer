@@ -317,7 +317,6 @@ QtObject {
             if (id !== "search" || Player.source !== "search")
                 Player.selectSource(id === "library" ? root.prefs.sourceMode : id)
             root.page = "tracks"
-            if (id === "search") Qt.callLater(root.searchRequested)
         } else root.page = id
     }
     function placement(id: string): string {

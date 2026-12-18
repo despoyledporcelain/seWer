@@ -148,7 +148,7 @@ Rectangle {
             size: 23
             font.weight: Font.ExtraBold
         }
-        Field {
+        SearchField {
             id: search
             objectName: "settingsSearch"
             Layout.fillWidth: true
@@ -160,17 +160,12 @@ Rectangle {
             Accessible.name: Ui.t("Поиск по настройкам","Search settings")
             onAccepted: root.submit()
             Keys.onEscapePressed: root.clearSearch()
-            background: Rectangle {
-                radius: Math.min(15, Ui.radius)
-                color: Ui.translucentSettings ? Ui.settingsWell : "#40000000"
-                border.color: search.activeFocus ? Ui.bright : "transparent"
-            }
             Glyph {
                 x: 11
                 anchors.verticalCenter: parent.verticalCenter
                 width: 18; height: 18
                 name: "topbar/search"
-                ink: Ui.settingsHint
+                ink: search.activeFocus ? Ui.bright : Ui.settingsHint
             }
             Action {
                 visible: search.text.length > 0

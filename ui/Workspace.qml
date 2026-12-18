@@ -7,6 +7,15 @@ Rectangle {
     id: root
     required property Window shell
     required property int material
+    TapHandler {
+        gesturePolicy: TapHandler.DragThreshold
+        onTapped: point => {
+            const field = root.shell.activeFocusItem
+            if (!(field instanceof SearchField)) return
+            const p = field.mapFromItem(root, point.position.x, point.position.y)
+            if (!field.contains(p)) root.forceActiveFocus()
+        }
+    }
     readonly property bool lyricsShown: Ui.externalOpen("lyrics") || (Ui.page === "player" && (Ui.showLyrics || Ui.fullText))
     readonly property bool returning: !!Ui.transfer?.back || retreat.running
     readonly property bool inStudio: Ui.displayedPage === "player" || returning || (Ui.page === "player" && !!Ui.transfer)

@@ -96,6 +96,7 @@ set(qml_files
     ui/DiscoWindow.qml
     ui/PinnedTrack.qml
     ui/SearchHeader.qml
+    ui/SearchField.qml
     ui/ArtistHeader.qml
     ui/ResultRow.qml
     ui/LoadingRows.qml
