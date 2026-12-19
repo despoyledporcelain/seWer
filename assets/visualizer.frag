@@ -5,6 +5,7 @@ layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
     float lift;
+    float edgeFade;
     vec4 surface; // logical size, corner, preset
     vec4 motion;  // flow time, kick, bass travel, melodic travel
     vec4 bands;   // bass, voice, presence, brilliance
@@ -287,8 +288,10 @@ void main() {
     rgb *= 1.0-.23*smoothstep(.55,1.41,length(qt_TexCoord0*2.-1.));
     rgb = grade(1.0-exp(-rgb*1.4));
     rgb += (hash(floor(gl_FragCoord.xy))-.5)*.021;
-    float corner = min(surface.z,.5*min(surface.x,surface.y));
+    // Let the player background show through the sleeve, including its corners.
+    float corner = min(max(surface.z,edgeFade*1.65),.5*min(surface.x,surface.y));
     vec2 delta = abs(xy)-.5*surface.xy+corner;
-    float mask = corner < .5 ? 1. : 1.-smoothstep(-.78,.44,length(max(delta,0.))-corner);
+    float distanceToEdge = corner-length(max(delta,0.))-min(max(delta.x,delta.y),0.);
+    float mask = corner < .5 ? 1. : smoothstep(-.44,max(.78,edgeFade),distanceToEdge);
     fragColor = vec4(rgb,1.0)*(mask*qt_Opacity);
 }

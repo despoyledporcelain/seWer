@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import QtQuick.Layouts
 import SeWer
 
@@ -12,6 +13,24 @@ Rectangle {
     property bool dockLeft: false
     property DockMotion dockMotion
     property bool showGrip: false
+    // Fade the rows themselves so glass and artwork show through at the edges.
+    Rectangle {
+        id: listMask
+        width: list.width
+        height: list.height
+        visible: false
+        layer.enabled: list.layer.enabled
+        readonly property real band: Math.min(0.2, 32 * Ui.scale / Math.max(1, height))
+        readonly property real topOpacity: 1 - Math.min(1, Math.max(0, list.contentY - list.originY) / 24)
+        readonly property real bottomOpacity: 1 - Math.min(1, Math.max(0,
+            list.originY + list.contentHeight - list.contentY - height) / 24)
+        gradient: Gradient {
+            GradientStop { position: 0; color: Qt.rgba(1, 1, 1, listMask.topOpacity) }
+            GradientStop { position: listMask.band; color: "white" }
+            GradientStop { position: 1 - listMask.band; color: "white" }
+            GradientStop { position: 1; color: Qt.rgba(1, 1, 1, listMask.bottomOpacity) }
+        }
+    }
     PanelGrip {
         id: handle
         visible: root.showGrip
@@ -456,10 +475,18 @@ Rectangle {
             Layout.bottomMargin: -5
             sourceComponent: PinnedTrack { }
         }
-        ListView {
+        TrackListView {
             id: list
+            canLocate: root.sidebar && !Ui.stripVisible
+            pinnedTrack: pinned.item
             visible: !root.shared && !root.recents
             objectName: "trackList"
+            layer.enabled: root.sidebar && visible && contentHeight > height &&
+                           GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
+            layer.effect: MultiEffect {
+                maskEnabled: true
+                maskSource: listMask
+            }
             MouseArea {
                 id: reorder
                 objectName: "queueDrag"
@@ -571,7 +598,7 @@ Rectangle {
                 target: list; property: "resultPhase"
                 from: 0; to: 1; duration: 560
             }
-            opacity: showingResults && !Ui.reduced ? Ui.waveFade(resultPhase) : 1
+            opacity: showingResults && !Ui.reduced ? Ui.waveFade(resultPhase) : locateOpacity
 
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -776,9 +803,5 @@ Rectangle {
             })
         }
         function onSearchRequested() { if (!root.queued && query.visible && (root.wide ? Ui.page === "tracks" : Ui.page === "player")) { query.forceActiveFocus(); query.selectAll() } }
-        function onLocateRequested() {
-            const row = Player.locate()
-            if (row >= 0) list.positionViewAtIndex(row, ListView.Center)
-        }
     }
 }

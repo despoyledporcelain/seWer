@@ -60,8 +60,6 @@ QtObject {
     readonly property color accent: fromCover && Player.hasColor ? Player.coverColor :
                                     (prefs.accentMode === "windows" ? palette.highlight : prefs.accentMode === "color" ? prefs.theme.accent : "#b2b2b2")
     readonly property color endAccent: prefs.theme.accentGrad ? prefs.theme.accent2 : accent
-    // Disco is opt-in for the current session. Only its tuning is saved.
-    property bool discoEnabled: false
     readonly property VisualizerState visual: VisualizerState {
         reduced: root.reduced
         readonly property string mode: root.prefs.visualPalette ?? "theme"
@@ -78,13 +76,6 @@ QtObject {
         presented: staging || (root.page === "player" && root.hasTrack && !root.fullText &&
                                   (choosing || (cover && !root.inlineText)))
     }
-    property real discoKick: 0
-    readonly property color discoInk: prefs.theme.preset === "default" || prefs.accentMode === "off"
-        ? "#dadada" : tint(accent, "#ffffff", 0.30)
-    property int previewStrength: 90
-    property int previewReach: 100
-    readonly property real discoStrength: (prefs.discoStrength ?? previewStrength) / 100
-    readonly property int discoReach: prefs.discoReach ?? previewReach
     readonly property color bright: tint(ink, accent, 0.26)
     readonly property color selected: alpha(accent, 0.19)
     readonly property color foreground: accent.r * 0.30 + accent.g * 0.59 + accent.b * 0.11 > 0.55 ? "#111116" : "#ffffff"
@@ -240,6 +231,7 @@ QtObject {
     property Item lyricPane
     property Item lyricsStage
     property string section: "library"
+    property var settingsPosition: null
     property string displayedPage: "player"
     readonly property Item artOwner: Item {}
     property Item playerSlot
@@ -286,6 +278,7 @@ QtObject {
     signal redirectFlight(bool reverse)
     signal returningToLibrary()
     onPageChanged: {
+        locatePending = false
         if (transfer && page !== (transfer.back ? "tracks" : "player")) {
             const reverse = !reduced && !fullText && !inlineText &&
                 (page === "player" || page === "tracks") &&
@@ -314,7 +307,15 @@ QtObject {
     signal rowMenu(int index, real x, real y)
     signal editRequested(string kind, int index, string initial)
     signal searchRequested()
-    signal locateRequested()
+    property bool locatePending: false
+    onPanelNameChanged: if (panelName !== "tracks") locatePending = false
+    function locateTrack() {
+        if (!hasTrack) return
+        panelName = "tracks"
+        collapsed = null
+        // A folded sidebar only creates its ListView once it begins to open.
+        locatePending = true
+    }
     function t(r: string, e: string): string { return root.ru ? r : e }
     function syncError(state: string): string {
         switch (state) {

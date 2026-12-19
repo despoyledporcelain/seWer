@@ -42,6 +42,13 @@ ItemDelegate {
     }
     onLoadingChanged: waiting = false
     ListView.onReused: waiting = false
+    ListView.onPooled: flash.active = false
+    onCurrentChanged: if (!current) flash.active = false
+    function highlightTrack() {
+        if (!current || Ui.reduced) return
+        flash.active = false
+        flash.active = true
+    }
     readonly property bool tools: hovered || visualFocus || grip.active
     readonly property int toIndex: Math.max(firstRow, Math.min(lastRow, index + Math.round(grip.translation.y / step)))
     height: rowHeight + headingHeight
@@ -105,6 +112,36 @@ ItemDelegate {
         border.width: row.visualFocus || grip.active ? 1 : 0
         border.color: Ui.alpha(Ui.ink, 0.52)
         Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 120 } }
+        Loader {
+            id: flash
+            anchors.fill: parent
+            active: false
+            onVisibleChanged: if (!visible) active = false
+            sourceComponent: Rectangle {
+                id: glow
+                objectName: "trackHighlight"
+                property real phase: 0
+                readonly property real pulse: Math.sin(Math.PI * Math.pow(phase, 0.65))
+                radius: row.libraryRow ? 9 : 8
+                color: Ui.alpha(Ui.accent, 0.22)
+                border.color: Ui.alpha(Ui.bright, 0.62)
+                opacity: Ui.reduced ? 0 : pulse
+                Accessible.ignored: true
+                Image {
+                    source: "qrc:/sewer/assets/settings-star.png"
+                    sourceSize: Qt.size(96, 96)
+                    width: 21; height: width
+                    x: 30; y: 1
+                    scale: 0.55 + 0.45 * glow.pulse
+                    rotation: -22 + 72 * glow.phase
+                    Accessible.ignored: true
+                }
+                NumberAnimation on phase {
+                    from: 0; to: 1; duration: 620
+                    onFinished: flash.active = false
+                }
+            }
+        }
     }
     contentItem: RowLayout {
         visible: !row.lifted

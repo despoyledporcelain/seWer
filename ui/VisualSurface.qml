@@ -6,6 +6,7 @@ Item {
     id: surfaceItem
     property int preset: Ui.visual.preset
     property real corner: 0
+    property real edgeFade: 0
     property real lift: 0
     property bool preview: false
     property int previous: -1
@@ -39,6 +40,7 @@ Item {
             visible: surfaceItem.gpu && status !== ShaderEffect.Error
             property vector4d surface: Qt.vector4d(width, height, surfaceItem.corner, scene.styleIndex)
             property real lift: surfaceItem.lift
+            property real edgeFade: surfaceItem.edgeFade
             property vector4d motion: Ui.visual.movement
             property vector4d bands: Ui.visual.sound
             property vector4d pigment: Ui.visual.palette

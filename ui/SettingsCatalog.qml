@@ -33,7 +33,6 @@ QtObject {
         type: ["appearance","Шрифт и размер","Font and size","интерфейс текст импорт ttf nunito inter comfortaa rubik ibm plex sans text import interface",1],
         panels: ["appearance","Размещение панелей","Panel placement","эквалайзер текст песни окно встроенная боковая lyrics equalizer window sidebar interface интерфейс",1],
         controls: ["appearance","Элементы интерфейса","Interface elements","скругление автоматически скрывать верхнюю панель мини плеер история плейлисты вернуть radius corner auto hide top bar mini player history playlists show",1],
-        disco: ["appearance","Диско","Disco","обложки бас волны движение сила дальность artwork bass intensity waves reach",2],
         artwork: ["appearance","Обложка в плеере","Player artwork","обложки квадрат на весь блок декор звёзды ленты cover square full panel decorations stars",2],
         tint: ["appearance","Тонировка обложек","Artwork tint","обложки цвет окраска windows color cover",2],
         transparency: ["appearance","Прозрачность обложек","Artwork transparency","обложки эффект прозрачные translucent cover effect",2],

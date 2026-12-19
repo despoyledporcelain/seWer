@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Layouts
 import SeWer
 
 Rectangle {
@@ -97,8 +96,6 @@ Rectangle {
     readonly property real artLift: artPhase === 1 ? 0 : Math.pow(Math.sin(Math.PI * artPhase), 2)
     readonly property real artBounce: Math.pow(artLift, 2) * Math.sin(2 * Math.PI * artPhase)
     readonly property real artScale: 1 - 0.105 * artPull + 0.018 * artLift
-    readonly property real kick: arrival === 1 && departure === 0 && !Ui.transfer &&
-        !cover.folding ? Ui.discoKick : 0
     property real departure: 0
     // Move painted elements only. The flight target stays at its final geometry.
     function phase(start: real, end: real, exit: real): real {
@@ -184,6 +181,7 @@ Rectangle {
         z: root.full ? .5 : 1
         sourceComponent: VisualSurface {
             corner: root.radius
+            edgeFade: root.full ? 0 : width * 0.16
             lift: root.full ? Math.min(height * .2, Math.max(0, height / 2 - root.inset - below.y / 2)) : 0
             TapHandler { onDoubleTapped: Ui.visual.fullScreen = true }
         }
@@ -199,16 +197,8 @@ Rectangle {
             GradientStop { position: 1; color: "#ec08080d" }
         }
     }
-    DiscoButton {
-        id: discoButton
-        z: 2
-        anchors.left: parent.left
-        anchors.top: parent.top
-        anchors.margins: 10
-        opacity: root.captionPhase
-        enabled: opacity > 0.8
-    }
     VisualPicker {
+        id: visualPicker
         z: 2
         anchors.right: parent.right
         anchors.top: parent.top
@@ -299,15 +289,15 @@ Rectangle {
                 visible: !root.full && (flying || root.lyricMix < 1)
                 x: (parent.width - width) / 2
                 y: (parent.height - height) / 2 + 22 * root.artPull - 4 * root.artLift
-                rotation: -1.6 * root.artPull + 0.7 * root.artBounce + 0.65 * root.kick
+                rotation: -1.6 * root.artPull + 0.7 * root.artBounce
                 opacity: flying ? Ui.coverOpacity + (1 - Ui.coverOpacity) * root.sleeve.travel :
-                    root.visualization === 1 ? 0 :
-                    (1 - root.lyricMix) * (1 - root.artPull) * (Ui.hasTrack ? Ui.coverOpacity : 1)
+                    (1 - root.visualization) * (1 - root.lyricMix) * (1 - root.artPull) *
+                    (Ui.hasTrack ? Ui.coverOpacity : 1)
                 transform: Scale {
                     origin.x: cover.width / 2
                     origin.y: cover.height / 2
-                    xScale: root.artScale + 0.024 * root.artBounce + 0.027 * root.kick
-                    yScale: root.artScale - 0.024 * root.artBounce + 0.043 * root.kick
+                    xScale: root.artScale + 0.024 * root.artBounce
+                    yScale: root.artScale - 0.024 * root.artBounce
                 }
                 // Keep the painted texture stable during a fold, even at fractional DPI.
                 readonly property real side: flying ? parent.width : Math.max(0, squareHome.width)
@@ -338,12 +328,17 @@ Rectangle {
                 }
             }
         }
-        component Caption: ColumnLayout {
+        component Caption: Item {
+            id: caption
             required property real amount
             required property real referenceWidth
             width: Math.max(1, referenceWidth - 2 * root.inset)
             x: (stage.width - width) / 2
-            height: implicitHeight
+            // Reserve both lines at their nominal size, even when the title
+            // shrinks to fit or the track has no artist.
+            FontMetrics { id: titleMetrics; font: titleText.font }
+            FontMetrics { id: artistMetrics; font: artistText.font }
+            height: Math.ceil(titleMetrics.height) + 2 + Math.ceil(artistMetrics.height)
             readonly property real fade: Math.min(1, Math.max(0, (amount - 0.42) / 0.58))
             opacity: fade * fade * (3 - 2 * fade) * root.captionPhase
             transform: Translate { y: root.departure > 0 ? -12 * (1 - root.captionPhase) : root.rise(root.captionPhase) }
@@ -352,35 +347,38 @@ Rectangle {
             // Leave a gap even when only part of the caption fits.
             readonly property real space: (height + 10) * amount - 5 * (1 - amount)
             scale: Math.max(0, Math.min(1, (space - 4) / Math.max(1, height), stage.width / width))
-            id: caption
-            spacing: 2
-            Item {
-                Layout.fillWidth: true
-                implicitHeight: titleText.implicitHeight
-                LabelText {
-                    id: titleText
-                    anchors.centerIn: parent
-                    readonly property real clearance: caption === above
-                        ? Math.max(0, discoButton.x + discoButton.width + 6 - root.inset) : 0
-                    width: Math.max(1, parent.width - 2 * clearance)
-                    horizontalAlignment: Text.AlignHCenter
-                    text: Ui.title
-                    color: Ui.tint(Ui.ink, Ui.bright, 0.35)
-                    font.weight: Font.ExtraBold
-                    size: Math.max(22, Math.min(38, caption.referenceWidth * 0.053))
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Math.round(19 * Ui.scale)
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: mouse => {
-                            if (mouse.modifiers & Qt.ShiftModifier) Ui.editRequested("track", -1, Ui.title)
-                            else { Ui.panelName = "tracks"; Qt.callLater(Ui.locateRequested) }
-                        }
+            LabelText {
+                id: titleText
+                objectName: "playerTitle"
+                anchors.horizontalCenter: parent.horizontalCenter
+                readonly property real clearance: caption === above && visualPicker.visible
+                    ? Math.max(0, root.width - visualPicker.x + 6 - root.inset) : 0
+                width: Math.max(1, parent.width - 2 * clearance)
+                height: Math.ceil(titleMetrics.height)
+                maximumLineCount: 1
+                horizontalAlignment: Text.AlignHCenter
+                text: Ui.title
+                color: Ui.tint(Ui.ink, Ui.bright, 0.35)
+                font.weight: Font.ExtraBold
+                size: Math.max(22, Math.min(38, caption.referenceWidth * 0.053))
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Math.round(19 * Ui.scale)
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: Ui.hasTrack
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: mouse => {
+                        if (mouse.modifiers & Qt.ShiftModifier) Ui.editRequested("track", -1, Ui.title)
+                        else Ui.locateTrack()
                     }
                 }
             }
             LabelText {
-                Layout.fillWidth: true
+                id: artistText
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: Math.ceil(artistMetrics.height)
+                maximumLineCount: 1
                 horizontalAlignment: Text.AlignHCenter
                 visible: !!text
                 text: Ui.artist
@@ -389,7 +387,7 @@ Rectangle {
                 size: Math.max(14, Math.min(20, caption.referenceWidth * 0.029))
                 MouseArea {
                     id: artistLink
-                    enabled: Player.online && !Player.track.path && !!Player.track.id
+                    enabled: !!artistText.text && Player.online && !Player.track.path && !!Player.track.id
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     anchors.fill: parent

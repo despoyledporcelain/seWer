@@ -195,35 +195,6 @@ ColumnLayout {
     }
     SettingGroup {
         visible: Ui.appearanceTab === 2
-        objectName: "disco"
-        SwitchRow {
-            label: Ui.t("Включить диско", "Enable disco")
-            checked: Ui.discoEnabled
-            onToggle: Ui.discoEnabled = !Ui.discoEnabled
-        }
-        SettingRail {
-            defaultValue: 90
-            label: Ui.t("Интенсивность движения", "Intensity")
-            number: Math.round(Ui.discoStrength * 100)
-            start: 10; end: 100; step: 5; unit: "%"
-            onChange: v => {
-                if (Ui.prefs.discoStrength === undefined) Ui.previewStrength = v
-                else Player.setOption("discoStrength", v)
-            }
-        }
-        SettingRail {
-            defaultValue: 100
-            label: Ui.t("Размах волн", "Wave reach")
-            number: Ui.discoReach
-            start: 40; end: 140; step: 5; unit: " px"
-            onChange: v => {
-                if (Ui.prefs.discoReach === undefined) Ui.previewReach = v
-                else Player.setOption("discoReach", v)
-            }
-        }
-    }
-    SettingGroup {
-        visible: Ui.appearanceTab === 2
         objectName: "artwork"
         SwitchRow {
             id: decorations

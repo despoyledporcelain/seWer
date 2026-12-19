@@ -359,8 +359,6 @@ void Player::setOption(const QString &name,const QVariant &value) {
     else if (name=="minDuration") v=qBound(0,v.toInt(),3600);
     else if (name=="interfaceFontSize") v=qBound(90,v.toInt(),110);
     else if (name=="liquidScroll") v=v.toBool();
-    else if (name=="discoStrength") v=qBound(10,v.toInt(),100);
-    else if (name=="discoReach") v=qBound(40,v.toInt(),140);
     else if (name=="liquidStrength") v=qBound(10,v.toInt(),200);
     else if (name=="liquidReturnSpeed") v=qBound(50,v.toInt(),200);
     else if (name=="sideWidth") v=qBound(184,v.toInt(),420);

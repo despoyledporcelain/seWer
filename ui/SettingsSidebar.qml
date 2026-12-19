@@ -6,6 +6,7 @@ Rectangle {
     id: root
     readonly property bool compact: height < 540
     readonly property string query: search.text.trim()
+    property alias searchText: search.text
     signal go(string page)
     signal submit()
     function clearSearch() {

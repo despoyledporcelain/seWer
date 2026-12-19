@@ -24,6 +24,8 @@ QtObject {
     readonly property vector4d palette: Qt.vector4d(tint.r, tint.g, tint.b, amount)
     readonly property bool awake: presented && !Player.background && !reduced
     readonly property bool listening: awake && Player.playing && !Player.options.muted && Player.options.volume > 0
+    onListeningChanged: Player.monitorBass(listening)
+    Component.onCompleted: Player.monitorBass(listening)
     readonly property var levels: listening ? Player.levels : []
     property real time: 0
     property real velocity: 0

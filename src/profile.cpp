@@ -77,7 +77,6 @@ QVariantMap Profile::defaults() {
         {"interfaceFont","Nunito"},{"interfaceFontSize",100},{"uiHidden",QVariantMap{}},
         {"windowPreset","legacy"},
         {"playerOrnaments",false},{"liquidScroll",true},{"liquidStrength",40},{"liquidReturnSpeed",200},
-        {"discoStrength",90},{"discoReach",100},
         {"visualPalette","theme"},{"visualColor","#9382ff"},
         {"fxPlacement","sidebar"},{"partyPlacement","sidebar"},{"userThemes",QVariantList{}},
         {"accentMode","cover"},{"theme",theme({{"bgMode","cover"},{"radius",20},
@@ -138,8 +137,6 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     const int port=prefs["scLocalProxyPort"].toInt();
     if (port<1 || port>65535) prefs["scLocalProxyPort"]=10809;
     prefs["sideWidth"]=qBound(184,prefs["sideWidth"].toInt(),420);
-    prefs["discoStrength"]=qBound(10,prefs["discoStrength"].toInt(),100);
-    prefs["discoReach"]=qBound(40,prefs["discoReach"].toInt(),140);
     if (!QStringList{"theme","cover","color","original"}.contains(prefs["visualPalette"].toString()))
         prefs["visualPalette"]="theme";
     if (!QColor::fromString(prefs["visualColor"].toString()).isValid()) prefs["visualColor"]="#9382ff";

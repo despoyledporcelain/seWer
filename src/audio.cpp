@@ -768,9 +768,12 @@ void Audio::Output::seek(qint64 at) {
     presented=at;
     pending.clear();
     if (sink) {
-        sink->reset();
-        io=running ? sink->start() : nullptr;
-        if (running && !io) initDevice();
+        // Qt 6.8 on Windows reuses the stopped WASAPI client after reset/start.
+        // Its old queue can still be full, leaving no room for the first write
+        // that would restart playback. Drop it and reopen on the next pump so
+        // rapid seeks share one device open. A paused seek waits for resume.
+        io=nullptr;
+        sink.reset();
     }
 }
 void Audio::Output::stop() {
@@ -826,7 +829,11 @@ void Audio::Output::analyzeBass(std::span<const float> pcm) {
 }
 
 void Audio::Output::pump() {
-    if (!running || !io) return;
+    if (!running) return;
+    if (!io) {
+        initDevice();
+        if (!io) return;
+    }
     if (!pcmOut && sink->state()==QAudio::StoppedState && sink->error()!=QAudio::NoError) {
         end(QStringLiteral("audio_device"),mixer.position());
         return;

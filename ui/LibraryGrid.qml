@@ -225,7 +225,16 @@ Item {
         RowLayout {
             Layout.alignment: Qt.AlignHCenter
             Action { visible: root.welcome; text: Ui.addFolder; symbol: "topbar/source-folder"; onClicked: Ui.folderRequested() }
-            Action { visible: root.welcome; text: Ui.t("Войти в SoundCloud","Sign in to SoundCloud"); paint: Ui.orange; onClicked: { Ui.section="library"; Ui.navigate("settings") } }
+            Action {
+                visible: root.welcome
+                text: Ui.t("Войти в SoundCloud","Sign in to SoundCloud")
+                paint: Ui.orange
+                onClicked: {
+                    Ui.settingsPosition = null
+                    Ui.section = "library"
+                    Ui.navigate("settings")
+                }
+            }
             Action { visible: Player.fetchFailed; text: Ui.t("Повторить","Retry"); onClicked: Player.refresh() }
         }
     }

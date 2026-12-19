@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(SeWerNative
-    VERSION 1.0.0
+    VERSION 1.1.0
     LANGUAGES CXX
 )
 set(CMAKE_CXX_STANDARD 20)
@@ -91,9 +91,6 @@ set(qml_files
     ui/CoverFlight.qml
     ui/DownloadDialog.qml
     ui/DiscordSettings.qml
-    ui/DiscoButton.qml
-    ui/DiscoMotion.qml
-    ui/DiscoWindow.qml
     ui/PinnedTrack.qml
     ui/SearchHeader.qml
     ui/SearchField.qml
@@ -153,6 +150,7 @@ set(qml_files
     ui/ThemePresets.qml
     ui/Timeline.qml
     ui/TopBar.qml
+    ui/TrackListView.qml
     ui/TrackRow.qml
     ui/TrackStrip.qml
     ui/Transport.qml
@@ -189,7 +187,7 @@ qt_add_qml_module(sewer_ui
 qt_add_shaders(sewer_ui "glass_shader"
     PREFIX "/sewer"
     BATCHABLE
-    FILES assets/glass.frag assets/arrival.frag assets/disco.frag assets/dock.vert assets/artwork.frag
+    FILES assets/glass.frag assets/arrival.frag assets/dock.vert assets/artwork.frag
           assets/lyricink.frag assets/panelwave.frag assets/visualizer.frag
 )
 file(GLOB icons CONFIGURE_DEPENDS assets/*.png)

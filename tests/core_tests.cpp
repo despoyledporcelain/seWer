@@ -23,7 +23,7 @@
 #include "fixture_network.h"
 #include "searchtext.h"
 
-static QString createWave(const QString &dir, int seconds = 2, int rate = 44100) {
+static QString createWave(const QString &dir, int seconds = 2, int rate = 44100, int amplitude = 16800) {
     auto path = dir + "/Исполнитель - Музыка.wav";
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly)) return {};
@@ -37,7 +37,7 @@ static QString createWave(const QString &dir, int seconds = 2, int rate = 44100)
         << quint16(2) << quint16(16);
     out.writeRawData("data",4);
     out << length;
-    for (int i=0; i<seconds*rate; ++i) out << qint16(16800*std::sin(i*440*6.283185307/rate));
+    for (int i=0; i<seconds*rate; ++i) out << qint16(amplitude*std::sin(i*440*6.283185307/rate));
     return path;
 }
 
@@ -1806,6 +1806,47 @@ private slots:
         QCOMPARE(mixer.render(data),960);
         QCOMPARE(mixer.position(),20);
         QVERIFY(!mixer.takeTransition());
+    }
+
+    void seekWhilePlaying_data() {
+        QTest::addColumn<bool>("device");
+        QTest::newRow("memory") << false;
+        if (qEnvironmentVariableIsSet("SEWER_TEST_AUDIO_DEVICE"))
+            QTest::newRow("default-device") << true;
+    }
+
+    void seekWhilePlaying() {
+        QFETCH(bool,device);
+        QTemporaryDir tmp;
+        const auto url=QUrl::fromLocalFile(createWave(tmp.path(),10,48000,0));
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Audio audio(nullptr,device ? nullptr : &output);
+        QSignalSpy failures(&audio,&Audio::failed);
+        audio.play(url,0,10000);
+        QTRY_VERIFY_WITH_TIMEOUT(audio.presentationPosition()>120 || !failures.empty(),3000);
+        QVERIFY(failures.empty());
+        for (int i=0;i<24;++i) {
+            const auto target=(i%2 ? 1100 : 6500)+13*i;
+            if (i%3==0) {
+                audio.seek(4100);
+                audio.seek(200);
+            }
+            audio.seek(target);
+            QVERIFY(audio.playing());
+            QVERIFY2(QTest::qWaitFor([&] { return audio.presentationPosition()>=target+160; },1500),
+                     qPrintable(QString("seek %1 to %2, rendered %3, presented %4")
+                        .arg(i).arg(target).arg(audio.position()).arg(audio.presentationPosition())));
+            QVERIFY(failures.empty());
+        }
+        audio.pause(true);
+        audio.seek(3000);
+        QTest::qWait(160);
+        QCOMPARE(audio.presentationPosition(),3000);
+        QVERIFY(!audio.playing());
+        audio.pause(false);
+        QTRY_VERIFY_WITH_TIMEOUT(audio.presentationPosition()>=3160,1500);
+        QVERIFY(failures.empty());
     }
 
     void repeatedSeek() {

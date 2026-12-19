@@ -10,6 +10,32 @@ Item {
     readonly property var matches: Ui.settingsCatalog.find(sidebar.query)
     readonly property var page: Ui.settingsCatalog.pages[Ui.section] ?? Ui.settingsCatalog.pages.system
 
+    // The page loader releases its controls while the player is open.
+    // Capture before the exit animation can resize or unload the flickable.
+    function rememberPosition() {
+        scroll.cancelFlick()
+        const history = body.item instanceof AboutPane ? body.item : null
+        Ui.settingsPosition = {
+            section: Ui.section, tab: Ui.appearanceTab, y: scroll.contentY,
+            query: sidebar.searchText, releases: history?.open, expanded: history?.expanded
+        }
+    }
+    Component.onCompleted: {
+        const saved = Ui.settingsPosition
+        if (!saved || saved.section !== Ui.section || saved.tab !== Ui.appearanceTab) return
+        if (body.item instanceof AboutPane) {
+            body.item.open = saved.releases
+            body.item.expanded = saved.expanded
+        }
+        sidebar.searchText = saved.query
+        Qt.callLater(restorePosition, saved)
+    }
+    function restorePosition(saved: var) {
+        if (Ui.page !== "settings" || Ui.section !== saved.section ||
+            Ui.appearanceTab !== saved.tab || sidebar.searchText !== saved.query) return
+        scroll.contentY = Math.max(0, Math.min(saved.y, scroll.contentHeight - scroll.height))
+    }
+
     function openPage(page: string, key: string) {
         if (key && page === "appearance") Ui.appearanceTab = Ui.settingsCatalog.groups[key][4]
         Ui.section = page

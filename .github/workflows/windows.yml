@@ -74,6 +74,7 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $notes = "release-notes/$tag.md"
+          if (Test-Path -LiteralPath "release-notes/$tag.github.md") { $notes = "release-notes/$tag.github.md" }
           $banner = "![](https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/media/releases.png)"
           $opts = if (Test-Path -LiteralPath $notes) {
             '--notes', ($banner + "`n`n" + (Get-Content -Raw -LiteralPath $notes))

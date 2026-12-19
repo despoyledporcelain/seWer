@@ -40,14 +40,17 @@ Rectangle {
             onClicked: Ui.showSearch()
         }
         Loader {
+            id: pinned
             active: Player.pinCurrent
             visible: active
             Layout.preferredWidth: Math.min(204, strip.width * 0.36)
             Layout.preferredHeight: 50
             sourceComponent: PinnedTrack { }
         }
-        ListView {
+        TrackListView {
             id: tracks
+            canLocate: Ui.stripVisible
+            pinnedTrack: pinned.item
             objectName: "ribbonList"
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -73,15 +76,7 @@ Rectangle {
                 text: Ui.t("Здесь пока нет треков", "No tracks yet")
                 color: Ui.muted
             }
-            function locate() {
-                const row = Player.locate()
-                if (row >= 0) positionViewAtIndex(row,ListView.Center)
-            }
-            Component.onCompleted: Qt.callLater(locate)
-            Connections {
-                target: Ui
-                function onLocateRequested() { tracks.locate() }
-            }
+            Component.onCompleted: if (!Ui.locatePending) Qt.callLater(centerPlaying)
         }
     }
 }

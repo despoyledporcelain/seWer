@@ -432,6 +432,44 @@ int main(int argc,char **argv) {
     auto navigate=[&](QString page) {
         return QMetaObject::invokeMethod(ui,"navigate",Q_ARG(QString,page));
     };
+    QTest::qWait(80);
+    auto verifyLocate=[&](bool horizontal) {
+        const auto name=horizontal ? "ribbonList" : "trackList";
+        const auto axis=horizontal ? "contentX" : "contentY";
+        auto *list=locateItem(name);
+        if (!list || player.locate()!=47) return false;
+        list->setProperty(axis,0);
+        if (!clickItem("playerTitle")) return false;
+        if (!QTest::qWaitFor([&] {
+            const auto offset=list->property(axis).toReal();
+            return offset>0 && !locateItem("trackHighlight");
+        },350)) return false;
+        if (!QTest::qWaitFor([&] { return locateItem("trackHighlight")!=nullptr; },800)) return false;
+        QTest::qWait(145);
+        frame(horizontal ? "locate-strip" : "locate-side");
+        auto *highlight=locateItem("trackHighlight");
+        if (!highlight || highlight->opacity()<.3) return false;
+        const auto delta=highlight->mapToScene(highlight->boundingRect().center())-
+                         list->mapToScene(list->boundingRect().center());
+        return qAbs(horizontal ? delta.x() : delta.y())<2;
+    };
+    if (!verifyLocate(false)) { qWarning()<<"Sidebar locate failed"; return 260; }
+    ui->setProperty("bottomDock",true);
+    QTest::qWait(80);
+    if (!verifyLocate(true)) { qWarning()<<"Strip locate failed"; return 261; }
+    ui->setProperty("bottomDock",false);
+    QTest::qWait(80);
+    if (!QMetaObject::invokeMethod(ui,"collapse")) return 262;
+    QTest::qWait(450);
+    if (!clickItem("playerTitle") || !QTest::qWaitFor([&]{return locateItem("trackHighlight")!=nullptr;},1100))
+        { qWarning()<<"Folded locate failed"; return 263; }
+    player.setOption("reduceMotion",true);
+    auto *sideList=locateItem("trackList");
+    if (!sideList) return 264;
+    sideList->setProperty("contentY",0);
+    if (!clickItem("playerTitle") || sideList->property("contentY").toReal()<1000 ||
+        player.currentKey()!=fixture.current.key() || player.playing()) return 265;
+    player.setOption("reduceMotion",false);
     if (!navigate("library")) return 100;
     QTest::qWait(100);
     if (bounds("flyingArtwork").isEmpty()) return 101;
@@ -817,6 +855,18 @@ int main(int argc,char **argv) {
                 if (!scroll || scroll->property("contentY").toReal()<=0 ||
                     !bounds("settingsScroll").intersects(bounds("type"))) return 117;
                 frame("settings-fonts");
+                const auto savedY=scroll->property("contentY").toReal();
+                if (!navigate("player")) return 266;
+                QTest::qWait(100);
+                if (locateItem("settingsScroll") || !navigate("settings")) return 267;
+                QTest::qWait(120);
+                scroll=locateItem("settingsScroll");
+                search=locateItem("settingsSearch");
+                if (!search || !scroll || ui->property("section")!="appearance" ||
+                    ui->property("appearanceTab")!=1 || qAbs(scroll->property("contentY").toReal()-savedY)>1) {
+                    qWarning()<<"Settings restore failed"<<savedY<<(scroll ? scroll->property("contentY") : QVariant());
+                    return 268;
+                }
                 player.setOption("language","EN");
                 search->setProperty("text",QString::fromUtf8("прокси"));
                 QTest::qWait(50);
