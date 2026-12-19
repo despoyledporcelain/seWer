@@ -325,6 +325,10 @@ void Player::clearSoundCloud() {
     writingLike.clear();
     changedDuringRead.clear();
     remoteLists.clear();
+    openedList.clear();
+    playlistLikeWrites.clear();
+    deletedPlaylists.clear();
+    emit playlistLikesChanged();
     ++memberGeneration;
     playlistMembers.clear();
     memberReads.clear();

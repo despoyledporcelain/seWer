@@ -19,11 +19,11 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
     : QObject(parent),state(dir,legacy),audio(nullptr,pcmOut) {
     likeIdle.setSingleShot(true);
     connect(&likeIdle,&QTimer::timeout,this,&Player::closeLikeBrowser);
-    cloud.setLikeTransport([this](const QUrl &url,const QVariantMap &body,const QString &token,
+    cloud.setWriteTransport([this](const QUrl &url,const QByteArray &method,const QVariantMap &body,const QString &token,
                                   const QString &account,Cloud::LikeReply done) {
         const auto folder=state.base+"/soundcloud-webview";
         if (QGuiApplication::platformName()!="windows" || !QDir(folder).exists()) return false;
-        // flushLikes serializes writes. Never replace a live request or replay it here.
+        // Cloud serializes browser writes, including likes, follows and edits.
         if (likeWindow && !likeIdle.isActive()) {
             done(0,{},{});
             return true;
@@ -35,7 +35,7 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
             likeWindow=new SoundCloudLogin({}, {});
         }
         retireAfterLike=loginWindow || deletingSoundCloud;
-        likeWindow->startLike(folder,url,body,token,account,
+        likeWindow->startWrite(folder,url,method,body,token,account,
             [this,done=std::move(done)](int status,QByteArray retryAfter,QByteArray body) {
                 if (status>=200 && status<300 && !retireAfterLike && sessionState().isEmpty())
                     likeIdle.start(60000);

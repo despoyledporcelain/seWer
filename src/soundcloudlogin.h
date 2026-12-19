@@ -15,7 +15,7 @@ public:
     SoundCloudLogin(Candidate candidate,Ended ended);
     ~SoundCloudLogin() override;
     void start(const QString &browserData,Mode mode=Mode::Login);
-    void startLike(const QString &browserData,const QUrl &url,const QVariantMap &body,
+    void startWrite(const QString &browserData,const QUrl &url,const QByteArray &method,const QVariantMap &body,
                    const QString &token,const QString &account,LikeReply done);
     bool canReuseForLike(const QString &account) const;
     void startTrackPage(const QString &browserData,const QUrl &url);

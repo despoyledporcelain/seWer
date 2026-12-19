@@ -10,6 +10,9 @@ PlaylistEditor::PlaylistEditor(Player *owner):player(owner) {
     delay.setSingleShot(true);
     delay.setInterval(350);
     connect(&delay,&QTimer::timeout,this,&PlaylistEditor::refresh);
+    connect(player,&Player::likesChanged,this,[this] {
+        if (opened && loadedOk && !waiting && mode==0) filter();
+    });
 }
 
 bool PlaylistEditor::dirty() const {
@@ -290,6 +293,13 @@ void PlaylistEditor::finish(QString failure,bool deleted) {
         if (player->largeProfile()) player->saveInBackground();
         else player->save();
     }
+    if (online && deleted) {
+        player->deletedPlaylists.insert(key);
+        player->remoteLists.removeIf([this](const QVariant &entry){return entry.toMap().value("id")==key;});
+        player->playlistMembers.remove(key);
+        emit player->listsChanged();
+        emit player->playlistMembershipChanged();
+    }
     if (online) player->loadPlaylists();
     else emit player->listsChanged();
     if (player->view==(online ? "cloudList" : "list") && player->selected==key) {
@@ -340,7 +350,7 @@ void PlaylistEditor::artwork(const QUrl &file) {
         painter.end();
         QByteArray bytes;
         QBuffer buffer(&bytes);
-        buffer.open(QIODevice::WriteOnly);
+        if (!buffer.open(QIODevice::WriteOnly)) return {};
         if (!cover.save(&buffer,"JPEG",90)) return {};
         return bytes;
     }));

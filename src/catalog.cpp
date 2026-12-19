@@ -120,6 +120,11 @@ void Player::selectSource(const QString &name,const QString &list,bool play) {
     busy=false;
     searchDelay.stop();
     filter.clear(); selected=list; view=name;
+    openedList.clear();
+    if (name=="cloudList") {
+        for (const auto &row : std::as_const(remoteLists))
+            if (row.toMap().value("id")==list) { openedList=row.toMap(); break; }
+    }
     if (name=="local" || name=="sc") setOption("sourceMode",name);
     if (name=="search" || name=="cloudList") results.clear();
     if (name=="cloudList" || name=="list" || name=="search" || name=="station" || name=="sc") sorting=0;
@@ -338,12 +343,30 @@ void Player::loadPlaylists() {
     cloud.playlists([this,request=++listsSerial](QVariant rows,QString err) {
         if (request!=listsSerial) return;
         listStatus=err;
-        if (err.isEmpty()) {
+        if (err.isEmpty() || err=="own_failed" || err=="liked_failed") {
+            auto next=rows.toList();
+            if (!deletedPlaylists.isEmpty() && err!="own_failed") {
+                // SoundCloud can briefly list a playlist even after DELETE 204.
+                QSet<QString> stale;
+                next.removeIf([this,&stale](const QVariant &entry) {
+                    const auto id=entry.toMap().value("id").toString();
+                    if (!deletedPlaylists.contains(id)) return false;
+                    stale.insert(id);
+                    return true;
+                });
+                deletedPlaylists=std::move(stale);
+            }
+            if (!err.isEmpty()) {
+                // Preserve the last successful half of the library on a partial outage.
+                for (const auto &entry : std::as_const(remoteLists)) {
+                    if (entry.toMap().value("own").toBool()==(err=="own_failed")) next.append(entry);
+                }
+            }
             ++memberGeneration;
             memberReads.clear();
             memberErrors.clear();
-            playlistMembers.clear();
-            remoteLists=rows.toList();
+            if (err!="own_failed") playlistMembers.clear();
+            remoteLists=std::move(next);
             for (auto &row : remoteLists) {
                 auto info=row.toMap();
                 if (!info.contains("members")) continue;
@@ -355,6 +378,34 @@ void Player::loadPlaylists() {
             emit playlistMembershipChanged();
         }
         emit listsStatusChanged();
+    });
+}
+
+void Player::togglePlaylistLike(const QString &id) {
+    if (!online() || id.isEmpty() || playlistLikeWrites.contains(id) || listStatus=="loading") return;
+    if (!listStatus.isEmpty() && listStatus!="own_failed") { loadPlaylists(); return; }
+    auto find=[&id](const QVariantList &rows) {
+        for (const auto &row : rows)
+            if (row.toMap().value("id")==id) return row.toMap();
+        return QVariantMap{};
+    };
+    auto info=find(remoteLists);
+    const bool add=info.isEmpty();
+    if (add) {
+        if (info.isEmpty() && openedList.value("id")==id) info=openedList;
+    }
+    if (info.isEmpty() || info.value("own").toBool()) return;
+    playlistLikeWrites.insert(id);
+    emit playlistLikesChanged();
+    cloud.setPlaylistLike(id,add,[this,id,info,add](QVariant,QString error) {
+        playlistLikeWrites.remove(id);
+        if (error.isEmpty()) {
+            remoteLists.removeIf([&id](const QVariant &row){ return row.toMap().value("id")==id; });
+            if (add) remoteLists.append(info);
+            emit listsChanged();
+        } else emit notice(error);
+        emit playlistLikesChanged();
+        if (listStatus=="loading" || error=="unverified") loadPlaylists();
     });
 }
 

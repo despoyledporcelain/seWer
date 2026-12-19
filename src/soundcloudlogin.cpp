@@ -200,6 +200,15 @@ struct SoundCloudLogin::Browser {
                 if (!allowed.match(id).hasMatch()) return;
                 if (browser.mode==Mode::Like) {
                     if (!Cloud::validLikeEndpoint(url)) return;
+                    // A CORS preflight or a rejected request does not mean that
+                    // SoundCloud has finished loading the signed-in session.
+                    LPWSTR verb=nullptr;
+                    request->get_Method(&verb);
+                    const auto method=takeString(verb);
+                    ComPtr<ICoreWebView2WebResourceResponseView> response;
+                    int status=0;
+                    if ((method!="GET" && method!="POST") || FAILED(args->get_Response(response.GetAddressOf())) ||
+                        FAILED(response->get_StatusCode(&status)) || status<200 || status>=300) return;
                     ComPtr<ICoreWebView2HttpRequestHeaders> headers;
                     if (FAILED(request->get_Headers(headers.GetAddressOf()))) return;
                     const auto header=[&](LPCWSTR name) {
@@ -207,6 +216,10 @@ struct SoundCloudLogin::Browser {
                         headers->GetHeader(name,&value);
                         return takeString(value);
                     };
+                    static const QRegularExpression oauth("\\AOAuth ([A-Za-z0-9._-]{16,4096})\\z",
+                        QRegularExpression::CaseInsensitiveOption);
+                    const auto liveToken=oauth.match(header(L"Authorization")).captured(1);
+                    if (liveToken.isEmpty()) return;
                     browser.likeClient=id;
                     for (const auto name : {L"apollographql-client-name",L"apollographql-client-version",L"app-locale"}) {
                         const auto value=header(name);
@@ -214,10 +227,7 @@ struct SoundCloudLogin::Browser {
                         if (plain.match(value).hasMatch())
                             browser.likeClientHeaders.insert(QString::fromWCharArray(name),value);
                     }
-                    static const QRegularExpression oauth("\\AOAuth ([A-Za-z0-9._-]{16,4096})\\z",
-                        QRegularExpression::CaseInsensitiveOption);
-                    const auto liveToken=oauth.match(header(L"Authorization")).captured(1);
-                    if (!liveToken.isEmpty() && liveToken!=browser.likeToken) browser.likePageToken=liveToken;
+                    browser.likePageToken=liveToken==browser.likeToken ? QString{} : liveToken;
                     if (browser.likePageLoaded && !browser.likeStarted) browser.startLikeMutation();
                     return;
                 }
@@ -253,7 +263,7 @@ struct SoundCloudLogin::Browser {
                     if (!loaded) { browser.finishLike(0); return; }
                     browser.likePageLoaded=true;
                     if (!browser.likeClient.isEmpty()) browser.startLikeMutation();
-                    else QTimer::singleShot(2000,guard.data(),[guard,operation=browser.likeOperation] {
+                    else QTimer::singleShot(4000,guard.data(),[guard,operation=browser.likeOperation] {
                         if (guard && guard->browser->likeOperation==operation) guard->browser->startLikeMutation();
                     });
                 });
@@ -332,6 +342,12 @@ struct SoundCloudLogin::Browser {
         if (!active || likeStarted) return;
         ComPtr<ICoreWebView2> view;
         if (FAILED(controller->get_CoreWebView2(view.GetAddressOf()))) { finishLike(0); return; }
+        // The website may have refreshed its session since the player started.
+        // Check /me against the active account before using that session.
+        if (!likePageToken.isEmpty() && likePageToken!=likeToken) {
+            likeToken=likePageToken;
+            verifyAccount=true;
+        }
         sendLike(view.Get());
     }
 
@@ -380,7 +396,7 @@ struct SoundCloudLogin::Browser {
                 const auto reply=QJsonDocument::fromJson(QString::fromWCharArray(result).toUtf8()).array();
                 if (reply.size()!=3) return;
                 const auto status=reply.at(0).toInt();
-                if ((status==401 || status==0) && !browser.likeRetried) {
+                if ((status==401 || (status==0 && !browser.creatingPlaylist())) && !browser.likeRetried) {
                     browser.likeFailure=status;
                     browser.readSession();
                     QTimer::singleShot(4000,guard.data(),[guard,status,operation=browser.likeOperation] {
@@ -414,7 +430,7 @@ struct SoundCloudLogin::Browser {
             qInfo()<<"[sc-like]"<<(likeOperation==1 ? "new page" : "reused page")
                    <<"track_likes GETs during write:"<<likePageReads<<"status:"<<status;
         if ((status<200 || status>=300) && QCoreApplication::applicationName()=="seWer Dev")
-            qInfo().noquote()<<"[sc-like] webview ToggleTrackLike"<<status;
+            qInfo().noquote()<<"[sc-write] webview"<<writeMethod<<status;
         QTimer::singleShot(0,window,[this,status,retryAfter=std::move(retryAfter),body=std::move(body)] {
             if (auto callback=std::exchange(likeReply,{})) callback(status,retryAfter,body);
         });
@@ -517,13 +533,15 @@ struct SoundCloudLogin::Browser {
     LikeReply likeReply;
     QUrl likeUrl,sentLikeUrl,trackPage;
     QVariantMap likeBody;
+    QByteArray writeMethod;
+    bool creatingPlaylist() const { return writeMethod=="POST" && likeUrl.path()=="/playlists"; }
     QJsonObject likeClientHeaders,sentLikeHeaders;
     QString likeToken,likePageToken,likeClient,likeAccount;
     QTimer likeDeadline;
     quint64 likeOperation=0;
     int likePageReads=0;
     int likeFailure=-1;
-    bool likeStarted=false,likeRetried=false,likePageLoaded=false;
+    bool likeStarted=false,likeRetried=false,likePageLoaded=false,verifyAccount=false;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2CookieManager> cookies;
     QTimer poll;
@@ -568,12 +586,13 @@ void SoundCloudLogin::Browser::sendLike(ICoreWebView2 *view) {
     sentLikeUrl=currentLikeUrl();
     sentLikeHeaders=likeClientHeaders;
     QUrl profile("https://api-v2.soundcloud.com/me");
-    profile.setQuery(QUrlQuery(likeUrl));
+    profile.setQuery(QUrlQuery(sentLikeUrl));
     const auto args=QJsonDocument(QJsonArray{sentLikeUrl.toString(QUrl::FullyEncoded),profile.toString(QUrl::FullyEncoded),
-        QJsonObject::fromVariantMap(likeBody),sentLikeHeaders,likeToken,likeAccount,likeRetried})
+        QJsonObject::fromVariantMap(likeBody),sentLikeHeaders,likeToken,likeAccount,likeRetried || verifyAccount,
+        QString::fromLatin1(writeMethod),Cloud::validLikeEndpoint(sentLikeUrl)})
         .toJson(QJsonDocument::Compact);
     const auto script=QStringLiteral(R"JS(
-        (([url, profile, body, clientHeaders, token, account, verify]) => {
+        (([url, profile, body, clientHeaders, token, account, verify, method, graph]) => {
             if (location.origin !== "https://soundcloud.com" &&
                 location.origin !== "https://www.soundcloud.com") return false;
             window.seWerLikeReply = null;
@@ -593,25 +612,37 @@ void SoundCloudLogin::Browser::sendLike(ICoreWebView2 *view) {
                             return;
                         }
                     }
-                    const response = await fetch(url, {
-                        method: "POST", credentials: "include", redirect: "error",
-                        headers: {
-                            ...clientHeaders, ...auth,
-                            "Content-Type": "application/json",
-                            "Accept": "application/graphql-response+json, application/json"
-                        },
-                        body: JSON.stringify(body)
-                    });
-                    const text = response.ok ? (await response.text()).slice(0, 8000) : "";
+                    const headers = graph ? { ...clientHeaders, ...auth,
+                        "Accept": "application/graphql-response+json, application/json" } :
+                        { ...auth, "Accept": "application/json" };
+                    const options = { method, credentials: "include", redirect: "error", headers };
+                    if (Object.keys(body).length) {
+                        headers["Content-Type"] = "application/json";
+                        options.body = JSON.stringify(body);
+                    }
+                    const response = await fetch(url, options);
+                    if (graph && response.status === 403) {
+                        const message = (await response.text()).slice(0, 8192);
+                        const challenge = /captcha|verify (?:that )?you are (?:a )?human/i.test(message);
+                        // Keep the response (including any verification URL) in the page.
+                        window.seWerLikeReply = [403, "", challenge ? "verification_required" : ""];
+                        return;
+                    }
+                    let text = response.ok ? await response.text() : "";
                     let status = response.status;
                     if (text) {
                         try {
-                            const errors = JSON.parse(text).errors;
+                            const reply = JSON.parse(text);
+                            const errors = reply.errors;
+                            // Playlist replies can contain hundreds of tracks. The native
+                            // client reads the saved list again and only needs its ID here.
+                            if (!graph && reply.id && !reply.error && !errors)
+                                text = JSON.stringify({ id: reply.id });
                             if (Array.isArray(errors) && errors.some(error =>
                                 ["UNAUTHENTICATED", "UNAUTHORIZED"].includes(error?.extensions?.code))) status = 401;
                         } catch {}
                     }
-                    window.seWerLikeReply = [status, response.headers.get("Retry-After") || "", text];
+                    window.seWerLikeReply = [status, response.headers.get("Retry-After") || "", text.slice(0, 8000)];
                 } catch {
                     window.seWerLikeReply = [0, "", ""];
                 }
@@ -636,8 +667,13 @@ bool SoundCloudLogin::canReuseForLike(const QString &account) const {
     return SUCCEEDED(browser->controller->get_CoreWebView2(view.GetAddressOf())) && view && browser->onLikeOrigin(view.Get());
 }
 
-void SoundCloudLogin::startLike(const QString &browserData,const QUrl &url,const QVariantMap &body,
+void SoundCloudLogin::startWrite(const QString &browserData,const QUrl &url,const QByteArray &method,const QVariantMap &body,
                                 const QString &token,const QString &account,LikeReply done) {
+    if (!(Cloud::validLikeEndpoint(url) && method=="POST") &&
+        !(Cloud::validEndpoint(url) && (method=="PUT" || method=="POST" || method=="DELETE"))) {
+        done(403,{},{});
+        return;
+    }
     const bool reuse=browser->mode==Mode::Like;
     if (!reuse) {
         browser->likeDeadline.setSingleShot(true);
@@ -651,10 +687,12 @@ void SoundCloudLogin::startLike(const QString &browserData,const QUrl &url,const
     browser->reading=false;
     browser->likeStarted=false;
     browser->likeRetried=false;
+    browser->verifyAccount=false;
     browser->likeFailure=-1;
     browser->likeReply=std::move(done);
     browser->likeUrl=url;
     browser->likeBody=body;
+    browser->writeMethod=method;
     browser->likeToken=token;
     browser->likeAccount=account;
     browser->likeDeadline.start(25000);

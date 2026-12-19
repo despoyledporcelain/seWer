@@ -14,7 +14,7 @@ public:
     using Probe = std::function<void(QUrl,bool,std::function<void(bool)>)>;
     using SearchResult = std::function<void(Tracks,int,QString)>;
     using LikeReply = std::function<void(int,QByteArray,QByteArray)>;
-    using LikeTransport = std::function<bool(const QUrl &,const QVariantMap &,const QString &,const QString &,LikeReply)>;
+    using WriteTransport = std::function<bool(const QUrl &,const QByteArray &,const QVariantMap &,const QString &,const QString &,LikeReply)>;
     void setProxy(const QNetworkProxy &proxy) { resetStreams(); net->setProxy(proxy); }
     void reconnectProxy() { resetStreams(); net->clearConnectionCache(); }
     void invalidateStream(const QString &id) { recent.remove(id); }
@@ -51,7 +51,8 @@ public:
     void resolve(const Track &track, Url done, Probe probe={}, std::function<bool()> current={});
     void waveform(const Track &track,Url done);
     void setLike(const Track &track, bool liked, Json done);
-    void setLikeTransport(LikeTransport transport) { likeTransport=std::move(transport); }
+    void setWriteTransport(WriteTransport transport) { writeTransport=std::move(transport); }
+    void setPlaylistLike(const QString &id,bool liked,Json done);
     void playlists(Json done);
     void playlistMembers(const QString &id,Json done);
     static QString validateList(const QVariantMap &data,const QString &account,const QString &id,
@@ -105,5 +106,7 @@ private:
     int credentialVersion=0;
     qint64 checkedUntil=0;
     QHash<QString,qint64> limitedUntil;
-    LikeTransport likeTransport;
+    WriteTransport writeTransport;
+    QList<std::function<void()>> queuedWrites;
+    bool writing=false;
 };

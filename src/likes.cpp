@@ -200,7 +200,7 @@ void Player::flushLikes() {
             if (final.confirmed!=final.desired) {
                 setLiked(final.track,final.confirmed,final.position);
                 emit notice(error);
-                if ((error=="like_web_403" || error=="like_401" || error=="unverified") &&
+                if ((error=="like_web_403" || error=="like_verification" || error=="like_401" || error=="unverified") &&
                     !final.track.permalink.isEmpty())
                     emit likePageAvailable(final.track.permalink);
             } else cacheLikes();

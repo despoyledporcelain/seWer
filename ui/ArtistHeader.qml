@@ -60,12 +60,13 @@ ColumnLayout {
                 }
                 Action {
                     objectName: "artistFollow"
-                    visible: !root.profile.hideFollow && (!root.profile.followBusy || root.profile.following !== undefined)
+                    visible: !root.profile.hideFollow && root.profile.id !== Player.soundCloudAccount
                     enabled: !root.profile.followBusy
                     selected: !!root.profile.following
                     extent: 34
                     rounding: 17
-                    text: root.profile.following === undefined ? Ui.t("Проверить подписку", "Check following") :
+                    text: root.profile.followBusy ? Ui.t("Подождите…", "Please wait…") :
+                          root.profile.following === undefined ? Ui.t("Проверить подписку", "Check following") :
                           selected ? Ui.t("Вы подписаны", "Following") : Ui.t("Подписаться", "Follow")
                     label: selected ? Ui.t("Отписаться", "Unfollow") : text
                     onClicked: Player.toggleFollow()

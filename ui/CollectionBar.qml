@@ -8,7 +8,7 @@ Rectangle {
     required property bool inStrip
     readonly property bool station: Player.source === "station"
     readonly property bool remote: Player.source === "cloudList"
-    readonly property var playlist: remote ? Player.cloudLists.find(entry => entry.id === Player.listName) : null
+    readonly property var playlist: remote ? (Player.cloudLists.find(entry => entry.id === Player.listName) ?? Player.openedPlaylist) : null
     readonly property var info: Player.collection
     readonly property bool compact: width < 252
     implicitHeight: 42
@@ -85,6 +85,11 @@ Rectangle {
             selected: Ui.prefs.shuffle
             label: Ui.t("Перемешать", "Shuffle")
             onClicked: Player.setOption("shuffle", !selected)
+        }
+        PlaylistLike {
+            playlist: bar.remote ? bar.playlist : null
+            extent: bar.compact ? 23 : 26
+            flatStyle: true
         }
         Tool {
             visible: !bar.station && (!bar.remote || !!bar.playlist?.own)

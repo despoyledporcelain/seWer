@@ -31,6 +31,8 @@ Item {
         "expired": Ui.t("Сеанс SoundCloud истёк. Войди снова", "SoundCloud session expired. Sign in again"),
         "denied": Ui.t("SoundCloud отклонил запрос", "SoundCloud denied the request"),
         "like_401": Ui.t("SoundCloud не принял авторизацию для лайка (401)", "SoundCloud refused like authorization (401)"),
+        "like_verification": Ui.t("SoundCloud просит пройти проверку на сайте (403). После закрытия окна лайки обновятся.",
+                                  "SoundCloud requires verification (403). Likes will refresh when you close the window."),
         "limited": Ui.t("Слишком много запросов", "Too many requests"),
         "no_track": Ui.t("Выбери трек", "Choose a track"),
         "queued": Ui.t("Добавлено в очередь", "Added to queue"),
@@ -475,7 +477,7 @@ Item {
         }
         function onNotice(key) {
             root.likePage = ""
-            openTrack.reconnect = key === "like_401" || key === "like_web_401"
+            openTrack.reconnect = key === "like_401" || key === "like_web_401" || key === "like_verification"
             const failure = /^like_web_(\d{3})$/.exec(key)
             if (failure) {
                 const code = failure[1]
@@ -521,6 +523,6 @@ Item {
                 else if (reconnect) Player.signInSoundCloud(true)
             }
         }
-        Timer { id: timer; interval: root.likePage ? 9000 : 3000 }
+        Timer { id: timer; interval: root.likePage || openTrack.reconnect ? 15000 : 3000 }
     }
 }

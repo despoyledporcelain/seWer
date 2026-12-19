@@ -66,7 +66,7 @@ Rectangle {
     readonly property bool profile: !queued && Player.source === "artist"
     readonly property bool playlist: !queued && (Player.source === "list" || Player.source === "cloudList")
     readonly property var remoteList: playlist && Player.source === "cloudList" ?
-        Player.cloudLists.find(entry => entry.id === Player.listName) : null
+        (Player.cloudLists.find(entry => entry.id === Player.listName) ?? Player.openedPlaylist) : null
     readonly property bool currentPlaylist: playlist && Player.playingSource === Player.source && Player.playingList === Player.listName
     readonly property bool searching: !queued && Player.source === "search"
     readonly property bool sidebar: !wide && !queued
@@ -165,6 +165,10 @@ Rectangle {
                     Ui.panelName = "tracks"
                     Ui.navigate("player")
                 }
+            }
+            PlaylistLike {
+                playlist: root.remoteList
+                extent: root.wide ? 32 : 26
             }
             Action {
                 objectName: "editCurrentList"

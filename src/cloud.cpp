@@ -149,6 +149,8 @@ void Cloud::setSession(QString value,QString id,QString account,QString name,QSt
     ++followSerial;
     ++credentialVersion;
     afterCheck.clear();
+    queuedWrites.clear();
+    writing=false;
     const bool notify=!sessionStatus.isEmpty();
     sessionStatus.clear();
     checkedUntil=0;
@@ -236,6 +238,14 @@ int Cloud::writeDelay() const {
 
 void Cloud::fetch(QUrl url, Json done, const QByteArray &method, const QVariantMap &body,int timeout,bool retried) {
     if (!connected()) { done({},"login"); return; }
+    // The shared WebView has one reply slot. Recheck credentials and rate
+    // limits when the previous operation completes. setSession drops the queue.
+    if (method!="GET" && writing) {
+        queuedWrites.append([this,url,done,method,body,timeout,retried] {
+            fetch(url,done,method,body,timeout,retried);
+        });
+        return;
+    }
     if (sessionStatus=="checking") {
         afterCheck.append([this,url,done,method,body,timeout,retried](QString error) {
             if (error.isEmpty()) fetch(url,done,method,body,timeout,retried);
@@ -300,26 +310,41 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
             limitedUntil[bucket]=(std::max)(limitedUntil.value(bucket),retryDeadline(retryAfter));
         if (code<200 || code>=300) {
             if (!chatError.isEmpty()) done({},chatError);
+            else if (like && code==403 && bytes=="verification_required")
+                done({},"like_verification");
             else if (like && code>=400 && code<500 && code!=401 && code!=408 && code!=429 && code!=499)
                 done({},QStringLiteral("like_web_%1").arg(code));
             else done({},networkError(code));
             return;
         }
-        bytes=bytes.trimmed();
         const auto trimmed=bytes.trimmed();
         if (!like && method!="GET" && (trimmed.isEmpty() || trimmed=="true")) {
             done({},{});
             return;
         }
+        if (like) {
+            const auto payload=data.object().value("data").toObject().value(likeField).toObject();
+            const auto type=payload.value("__typename").toString();
+            if (type.isEmpty() || type.endsWith("Error")) { done({},"unverified"); return; }
+        }
         if (data.isNull() || data.object().contains("error") ||
-            (!errors.isUndefined() && !errors.isNull() && (!errors.isArray() || !errors.toArray().isEmpty())) ||
-            (like && !data.object().value("data").toObject().value(likeField).isObject())) {
+            (!errors.isUndefined() && !errors.isNull() && (!errors.isArray() || !errors.toArray().isEmpty()))) {
             done({},method=="GET" ? "network" : "unverified");
             return;
         }
         done(data.toVariant(),{});
     };
-    if (like && likeTransport && likeTransport(url,body,token,user,complete)) return;
+    if (!chatSend && method!="GET" && writeTransport) {
+        writing=true;
+        auto finish=[this,complete,generation=serial](int status,QByteArray retry,QByteArray response) {
+            complete(status,retry,std::move(response));
+            if (generation!=serial) return;
+            writing=false;
+            while (!writing && !queuedWrites.isEmpty()) queuedWrites.takeFirst()();
+        };
+        if (writeTransport(url,method,body,token,user,finish)) return;
+        writing=false;
+    }
 
     QNetworkRequest req(url);
     req.setTransferTimeout(timeout);
@@ -491,7 +516,8 @@ void Cloud::likes(Result done) {
         QSet<QString> seen;
         for (const auto &row : items.toList()) {
             auto item=row.toMap();
-            if (!item.value("playlist").isNull() || item.value("kind")=="playlist") continue;
+            if (item.contains("playlist") || item.value("kind")=="playlist" ||
+                (item.contains("track") && item.value("track").isNull())) continue;
             if (item.contains("track")) item=item.value("track").toMap();
             const auto id=item.value("id").toString();
             if (!validId(id) || item.value("title").toString().trimmed().isEmpty()) { done({},"network"); return; }
@@ -625,6 +651,34 @@ void Cloud::followPage(const QString &id,int request,QUrl url,QSet<QUrl> visited
 void Cloud::follow(const QString &id,bool enabled,Json done) {
     if (!validId(id) || id==user) { done({},"unavailable"); return; }
     fetch(QUrl(origin+"/me/followings/"+id),done,enabled ? "POST" : "DELETE");
+}
+
+namespace {
+Cloud::Json verifyLikeIds(QString prefix,QString id,bool liked,QString failure,Cloud::Json done) {
+    return [prefix,id,liked,failure,done](QVariant data,QString err) {
+        if (!err.isEmpty()) { done({},failure); return; }
+        bool found=false;
+        for (const auto &row : data.toList()) {
+            auto key=row.toString();
+            if (key.startsWith(prefix)) key.remove(0,prefix.size());
+            if (!validId(key)) { done({},failure); return; }
+            if (key==id) found=true;
+        }
+        if (found==liked) done(found,{});
+        else done({},failure);
+    };
+}
+}
+
+void Cloud::setPlaylistLike(const QString &id,bool liked,Json done) {
+    if (!validId(user) || !validId(id)) { done({},"unavailable"); return; }
+    fetch(QUrl(origin+"/users/"+user+"/playlist_likes/"+id),[this,id,liked,done](QVariant,QString err) {
+        // The website can return HTTP 200 with a JSON scalar for both verbs.
+        // Check the account's IDs, including on an ambiguous transport failure.
+        if (!err.isEmpty() && err!="unverified" && err!="network") { done({},err); return; }
+        pages(QUrl(origin+"/me/playlist_likes/ids?limit=200"),100,{},
+              verifyLikeIds("soundcloud:playlists:",id,liked,"unverified",done));
+    },liked ? "PUT" : "DELETE");
 }
 
 void Cloud::related(const Track &track,Result done) {
@@ -777,7 +831,17 @@ void Cloud::setLike(const Track &t,bool liked,Json done) {
         }
     )GQL");
     const QVariantMap variables{{"trackUrn","soundcloud:tracks:"+t.id},{"like",liked}};
-    fetch(QUrl("https://graph.soundcloud.com/graphql"),std::move(done),"POST",
+    auto reconcile=[this,id=t.id,liked,done=std::move(done)](QVariant result,QString error) {
+        if (error!="like_web_403" && error!="like_verification" && error!="unverified") {
+            done(result,error);
+            return;
+        }
+        // A stale local snapshot may already disagree with the account.
+        // Read back the state before rolling back. Never replay a refused write.
+        pages(QUrl(origin+"/me/track_likes/ids?limit=200"),100,{},
+              verifyLikeIds("soundcloud:tracks:",id,liked,error,done));
+    };
+    fetch(QUrl("https://graph.soundcloud.com/graphql"),std::move(reconcile),"POST",
           {{"operationName","ToggleTrackLike"},{"query",query},{"variables",variables}});
 }
 
@@ -818,10 +882,9 @@ void Cloud::playlistMembers(const QString &id,Json done) {
 }
 
 void Cloud::playlists(Json done) {
-    pages(QUrl(origin+"/users/"+user+"/playlists?limit=50"),100,{},[this,done](QVariant data,QString err) {
-        if (!err.isEmpty()) { done({},err); return; }
-        pages(QUrl(origin+"/users/"+user+"/playlist_likes?limit=50"),100,{},[this,data,done](QVariant likes,QString error) {
-            if (!error.isEmpty()) { done({},error); return; }
+    auto loadLiked=[this,done](QVariant data,QString err) {
+        auto combine=[this,data,err,done](QVariant likes,QString error) {
+            if (!err.isEmpty() && !error.isEmpty()) { done({},err); return; }
             QVariantList rows=data.toList();
             rows.append(likes.toList());
             QVariantList result;
@@ -829,35 +892,54 @@ void Cloud::playlists(Json done) {
             for (const auto &r : std::as_const(rows)) {
                 auto p=r.toMap();
                 if (p.contains("playlist")) p=p.value("playlist").toMap();
-                const bool own=p.value("user_id",p.value("user").toMap().value("id")).toString()==user;
-                const auto id=p.value("id").toString();
-                if (!validId(id) || p.value("title").toString().trimmed().isEmpty()) { done({},"network"); return; }
-                if (seen.contains(id) || p.value("is_album").toBool() ||
-                    p.value("set_type")=="album") continue;
+                const bool own=p.value("user_id",userId(p.value("user").toMap())).toString()==user;
+                auto id=p.value("id",p.value("urn")).toString();
+                if (id.startsWith("soundcloud:playlists:")) id=id.section(':',-1);
+                const bool album=p.value("is_album").toBool() || p.value("set_type")=="album";
+                if (!validId(id) || p.value("title").toString().trimmed().isEmpty() ||
+                    seen.contains(id) || (own && album)) continue;
                 seen.insert(id);
-                QVariantMap info{{"id",id},{"title",p.value("title")},{"own",own},
+                QVariantMap info{{"id",id},{"title",p.value("title")},{"own",own},{"album",album},
                                       {"owner",p.value("user").toMap().value("username")},{"count",p.value("track_count")},
                                       {"cover",cloudAsset(p.value("artwork_url").toString()).replace("-large.","-t500x500.")}};
                 if (own && editablePlaylist(p,user,id).isEmpty()) info["members"]=memberKeys(p);
                 result << info;
             }
-            done(result,{});
+            done(result,!err.isEmpty() ? "own_failed" : !error.isEmpty() ? "liked_failed" : "");
+        };
+        pages(QUrl(origin+"/users/"+user+"/playlist_likes?limit=50"),100,{},[this,combine](QVariant rows,QString error) {
+            if (error!="unavailable" && error!="denied" && error!="network") { combine(rows,error); return; }
+            pages(QUrl(origin+"/users/"+user+"/likes?limit=200"),100,{},[combine](QVariant mixed,QString err) {
+                QVariantList sets;
+                for (const auto &row : mixed.toList()) {
+                    const auto item=row.toMap();
+                    if (item.contains("playlist") || item.value("kind")=="playlist") sets.append(row);
+                }
+                combine(sets,err);
+            });
         });
+    };
+    pages(QUrl(origin+"/users/"+user+"/playlists?limit=50"),100,{},[this,loadLiked](QVariant rows,QString error) {
+        if (error=="unavailable" || error=="denied")
+            pages(QUrl(origin+"/me/playlists?limit=50"),100,{},loadLiked);
+        else loadLiked(rows,error);
     });
 }
 
 void Cloud::playlistTracks(const QString &id, Result done) {
     if (!validId(id)) { done({},"unavailable"); return; }
-    pages(QUrl(origin+"/playlists/"+id+"/tracks?limit=200"),25,{},[this,id,done](QVariant rows,QString err) {
-        if (!rows.toList().isEmpty()) { hydrate(rows.toList(),0,done); return; }
-        if (!err.isEmpty() && err!="unavailable") { done({},err); return; }
-        fetch(QUrl(origin+"/playlists/"+id),[this,id,done](QVariant row,QString error) {
-            if (!error.isEmpty()) { done({},error); return; }
-            const auto data=row.toMap();
-            const auto tracks=data.value("tracks");
-            if (data.value("id").toString()!=id || tracks.typeId()!=QMetaType::QVariantList ||
-                (tracks.toList().isEmpty() && !completePlaylist(data))) { done({},"list_incomplete"); return; }
-            hydrate(tracks.toList(),0,done);
+    fetch(QUrl(origin+"/playlists/"+id),[this,id,done](QVariant row,QString error) {
+        if (!error.isEmpty() && error!="unavailable") { done({},error); return; }
+        const auto data=row.toMap();
+        if (!data.isEmpty() && data.value("id").toString()!=id) { done({},"list_incomplete"); return; }
+        const auto tracks=data.value("tracks").toList();
+        if (completePlaylist(data)) { hydrate(tracks,0,done); return; }
+        // Some lists omit unavailable tracks. Playback may use a partial list,
+        // whereas editList always requires an exact snapshot.
+        pages(QUrl(origin+"/playlists/"+id+"/tracks?limit=200"),25,{},[this,tracks,done](QVariant rows,QString err) {
+            if (!rows.toList().isEmpty()) { hydrate(rows.toList(),0,done); return; }
+            if (!tracks.isEmpty()) { hydrate(tracks,0,done); return; }
+            done({},err.isEmpty() ? "list_incomplete" : err);
         });
     });
 }
@@ -942,6 +1024,7 @@ void Cloud::updateList(const QString &id,const QString &title,const Tracks &trac
         done({},"unavailable"); return;
     }
     auto verify=[this,id,title,tracks,done](QVariant response,QString err) {
+        if (err=="network" || err=="unverified") { done({},"list_unverified"); return; }
         if (!err.isEmpty()) { done({},err); return; }
         auto key=id.isEmpty() ? response.toMap().value("id").toString() : id;
         if (!validId(key)) { done({},"list_unverified"); return; }

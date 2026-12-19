@@ -180,6 +180,7 @@ QtObject {
         }
         root.page = play ? "player" : "tracks"
     }
+    readonly property var likedPlaylists: new Set(Player.cloudLists.filter(entry => !entry.own).map(entry => entry.id))
     property var artistOrigin: null
     signal captureArtistScroll()
     signal restoreArtistScroll(real offset)

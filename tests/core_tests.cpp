@@ -996,25 +996,68 @@ private slots:
         QCOMPARE(net->likeHits("7"),1);
         QCOMPARE(net->likeVariables.last().value("like"),QVariant(true));
         net->delayed.last()->complete({},403);
+        QCOMPARE(net->requests.last().path(),"/me/track_likes/ids");
+        net->delayed.last()->complete(R"({"collection":[]})");
         QCOMPARE(result,"like_web_403");
-        QCOMPARE(net->requests.size(),1);
+        QCOMPARE(net->requests.size(),2);
         cloud.setLike(track,true,done);
         net->delayed.last()->complete(R"({"errors":[{"extensions":{"code":"UNAUTHENTICATED"}}]})");
         QCOMPARE(net->requests.last().host(),"api-v2.soundcloud.com");
         QCOMPARE(net->requests.last().path(),"/me");
         net->delayed.last()->complete(R"({"id":91,"username":"Test"})");
         QCOMPARE(result,"like_401");
-        QCOMPARE(net->requests.size(),3);
+        QCOMPARE(net->requests.size(),4);
         cloud.setLike(track,false,done);
         QCOMPARE(net->requests.last().path(),"/graphql");
         QCOMPARE(net->likeVariables.last().value("like"),QVariant(false));
         net->delayed.last()->complete({},403);
+        net->delayed.last()->complete(R"({"collection":[7]})");
         QCOMPARE(result,"like_web_403");
         QVERIFY(cloud.renewSession(QString(24,'d'),QString(32,'b'),"91"));
         cloud.setLike(track,false,done);
         QCOMPARE(net->requests.last(),req.url());
         net->delayed.last()->complete(net->likeSuccess(false));
         QVERIFY(result.isEmpty());
+        cloud.setLike(track,true,done);
+        net->delayed.last()->complete(R"({"data":{"likeTrack":{"__typename":"LikeTrackFailedError"}}})");
+        net->delayed.last()->complete(R"({"collection":[]})");
+        QCOMPARE(result,"unverified");
+    }
+
+    void refusedTrackLikeChecksServerBeforeRollback() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        QSignalSpy notices(&player,&Player::notice);
+        const auto track=Track::fromCloud({{"id",7},{"title","Echo"}});
+        player.library()->replace({track});
+        player.toggleLike(0);
+        net->delayed.last()->complete(R"({"errors":[{"extensions":{"code":"FORBIDDEN"}}]})");
+        QCOMPARE(player.pendingLikes(),1);
+        QCOMPARE(net->requests.last().path(),"/me/track_likes/ids");
+        net->delayed.last()->complete(R"({"collection":[5],"next_href":"?offset=1"})");
+        net->delayed.last()->complete(R"({"collection":["soundcloud:tracks:7"]})");
+        QVERIFY(player.isLiked(track.key()));
+        QCOMPARE(player.pendingLikes(),0);
+        QCOMPARE(net->likeHits("7"),1);
+        player.toggleLike(0);
+        net->delayed.last()->complete({},403);
+        net->delayed.last()->complete(R"({"collection":[]})");
+        QVERIFY(!player.isLiked(track.key()));
+        QCOMPARE(net->likeHits("7"),2);
+        QVERIFY(notices.isEmpty());
+        FixtureNetwork::session(player).setWriteTransport(
+            [](QUrl,QByteArray,QVariantMap,QString,QString,Cloud::LikeReply reply) {
+                reply(403,{},"verification_required");
+                return true;
+            });
+        player.toggleLike(0);
+        net->delayed.last()->complete({},503);
+        QVERIFY(!player.isLiked(track.key()));
+        QCOMPARE(player.pendingLikes(),0);
+        QCOMPARE(notices.size(),1);
+        QCOMPARE(notices.first().first().toString(),"like_verification");
     }
 
     void likeRefusalKeepsOriginalTrack() {
@@ -1028,12 +1071,14 @@ private slots:
         player.toggleLike(0);
         player.library()->replace({Track::fromCloud({{"id",8},{"title","Different"}})});
         net->delayed.last()->complete({},403);
+        net->delayed.last()->complete(R"({"collection":[]})");
         QCOMPARE(offered.size(),1);
         QCOMPARE(offered.first().first().toString(),"https://soundcloud.com/band/echo");
         QVERIFY(!player.isLiked("sc:7"));
         QCOMPARE(player.pendingLikes(),0);
         player.toggleLike(0);
         net->delayed.last()->complete({},403);
+        net->delayed.last()->complete(R"({"collection":[]})");
         QCOMPARE(offered.size(),1);
         player.refreshLikes();
         net->delayed.last()->complete(R"({"collection":[{"track":{"id":7,"title":"Echo"}}]})");
@@ -1098,6 +1143,7 @@ private slots:
         player.toggleLike(1);
         QVERIFY(!player.isLiked("sc:987"));
         net->delayed.last()->complete({},403);
+        net->delayed.last()->complete(R"({"collection":[987]})");
         QCOMPARE(player.library()->count(),2);
         QCOMPARE(player.library()->tracks().at(1).id,"987");
         player.toggleLike(1);
@@ -1322,11 +1368,16 @@ private slots:
         auto *net=FixtureNetwork::attach(cloud);
         net->delay=true;
         QString error;
-        cloud.playlists([&](QVariant rows,QString err) { QVERIFY(rows.toList().isEmpty()); error=err; });
+        QVariantList lists;
+        cloud.playlists([&](QVariant rows,QString err) { lists=rows.toList(); error=err; });
         net->delayed.last()->complete(R"({"collection":[{"id":40,"user_id":91,"title":"Mine"}]})");
         QCOMPARE(net->hits("/users/91/playlist_likes"),1);
         net->delayed.last()->complete({},503);
-        QCOMPARE(error,"network");
+        QCOMPARE(net->hits("/users/91/likes"),1);
+        net->delayed.last()->complete({},503);
+        QCOMPARE(error,"liked_failed");
+        QCOMPARE(lists.size(),1);
+        QVERIFY(lists.first().toMap().value("own").toBool());
 
         auto edit=[&](QVariantMap,Tracks rows,QString err) { QVERIFY(rows.isEmpty()); error=err; };
         cloud.editList("40",edit);
@@ -1338,6 +1389,117 @@ private slots:
         QCOMPARE(net->hits("/tracks"),0);
     }
 
+    void playlistLikesAndPartialRefresh() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        QTRY_VERIFY(player.listsStatus().isEmpty());
+        net->delay=true;
+        player.loadPlaylists();
+        net->delayed.last()->complete(R"({"collection":[{"id":40,"user_id":91,"title":"Mine"}]})");
+        net->delayed.last()->complete({},404);
+        net->delayed.last()->complete(R"({"collection":[{"track":{"id":7,"title":"Song"}},{"playlist":null},
+            {"playlist":{"id":55,"user_id":42,"title":"Set","is_album":true}}]})");
+        QCOMPARE(player.cloudLists().size(),2);
+        QVERIFY(player.cloudLists().last().toMap().value("album").toBool());
+        player.loadPlaylists();
+        net->delayed.last()->complete(R"({"collection":[{"id":40,"user_id":91,"title":"Updated"}]})");
+        net->delayed.last()->complete({},503);
+        net->delayed.last()->complete({},503);
+        QCOMPARE(player.cloudLists().size(),2);
+        QCOMPARE(player.cloudLists().first().toMap().value("title"),"Updated");
+        QCOMPARE(player.listsStatus(),"liked_failed");
+        player.loadPlaylists();
+        net->delayed.last()->complete(R"({"collection":[{"id":40,"user_id":91,"title":"Updated"}]})");
+        net->delayed.last()->complete(R"({"collection":[{"playlist":{"id":55,"title":"Set","user_id":42}}]})");
+        player.togglePlaylistLike("40");
+        QCOMPARE(net->hits("/users/91/playlist_likes/40"),0);
+        player.selectSource("cloudList","55");
+        net->delayed.last()->complete(R"({"id":55,"track_count":0,"tracks":[]})");
+        player.togglePlaylistLike("55");
+        player.togglePlaylistLike("55");
+        QCOMPARE(net->hits("/users/91/playlist_likes/55"),1);
+        net->delayed.last()->complete("null");
+        QCOMPARE(player.cloudLists().size(),2);
+        net->delayed.last()->complete(R"({"collection":[]})");
+        QCOMPARE(player.cloudLists().size(),1);
+        QCOMPARE(player.openedPlaylist().value("title"),"Set");
+        player.togglePlaylistLike("55");
+        net->delayed.last()->complete({},204);
+        net->delayed.last()->complete(R"({"collection":[12],"next_href":"?offset=1"})");
+        net->delayed.last()->complete(R"({"collection":["soundcloud:playlists:55"]})");
+        QCOMPARE(player.cloudLists().size(),2);
+        QVERIFY(player.pendingPlaylistLikes().isEmpty());
+        player.togglePlaylistLike("55");
+        net->delayed.last()->complete({},403);
+        QCOMPARE(player.cloudLists().size(),2);
+        QVERIFY(player.pendingPlaylistLikes().isEmpty());
+    }
+
+    void deletedPlaylistStaysGoneDuringRefresh() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        QTRY_VERIFY(player.listsStatus().isEmpty());
+        net->delay=true;
+        const QByteArray set=R"({"id":40,"user_id":91,"title":"Mine","track_count":0,"tracks":[]})";
+        const auto stale=R"({"collection":[)"+set+"]}";
+        player.loadPlaylists();
+        net->delayed.last()->complete(stale);
+        net->delayed.last()->complete(R"({"collection":[]})");
+        QCOMPARE(player.cloudLists().size(),1);
+        auto *editor=player.editor();
+        editor->begin(true,"40");
+        net->delayed.last()->complete(set);
+        QVERIFY(editor->active() && !editor->busy());
+        editor->erase();
+        net->delayed.last()->complete(set);
+        QCOMPARE(net->delayed.last()->request().attribute(QNetworkRequest::CustomVerbAttribute).toByteArray(),"DELETE");
+        net->delayed.last()->complete({},204);
+        QVERIFY(!editor->active());
+        QVERIFY(player.cloudLists().isEmpty());
+        net->delayed.last()->complete(stale);
+        net->delayed.last()->complete(R"({"collection":[]})");
+        QVERIFY(player.cloudLists().isEmpty());
+    }
+
+    void serializedSoundCloudWrites() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        QList<Cloud::LikeReply> replies;
+        QStringList requests;
+        cloud.setWriteTransport([&](QUrl url,QByteArray method,QVariantMap,QString,QString,Cloud::LikeReply reply) {
+            requests.append(QString::fromLatin1(method)+" "+url.path());
+            replies.append(reply);
+            return true;
+        });
+        QStringList errors;
+        auto done=[&](QVariant,QString err){errors.append(err);};
+        Track track; track.id="7";
+        cloud.setLike(track,true,done);
+        cloud.follow("42",true,done);
+        cloud.follow("43",false,done);
+        QCOMPARE(requests,QStringList{"POST /graphql"});
+        replies.takeFirst()(200,{},net->likeSuccess(true));
+        QCOMPARE(requests.last(),"POST /me/followings/42");
+        replies.takeFirst()(429,"45",{});
+        QCOMPARE(errors,QStringList({"","limited","limited"}));
+        QCOMPARE(requests.size(),2);
+        cloud.setSession("token","client","91");
+        cloud.follow("44",true,done);
+        cloud.follow("45",true,done);
+        cloud.setSession("other","client","92");
+        cloud.follow("46",true,done);
+        cloud.follow("47",true,done);
+        replies.takeFirst()(200,{},"true");
+        QCOMPARE(requests.last(),"POST /me/followings/46");
+        replies.takeFirst()(204,{},{});
+        QCOMPARE(requests.last(),"POST /me/followings/47");
+        replies.takeFirst()(204,{},{});
+        QVERIFY(!requests.contains("POST /me/followings/45"));
+        QCOMPARE(errors.size(),5);
+    }
+
     void soundCloudPlaylistHydration() {
         Cloud cloud;
         auto *net=FixtureNetwork::attach(cloud);
@@ -1345,7 +1507,8 @@ private slots:
         Tracks tracks;
         QString error="pending";
         cloud.playlistTracks("40",[&](Tracks rows,QString err) { tracks=rows; error=err; });
-        net->delayed.last()->complete(R"([{"id":8},{"id":9},{"id":10},{"id":8}])");
+        net->delayed.last()->complete(R"({"id":40,"track_count":4,"tracks":[{"id":8},{"id":9},{"id":10},{"id":8}]})");
+        QCOMPARE(net->hits("/playlists/40/tracks"),0);
         QCOMPARE(net->hits("/tracks"),1);
         const auto batch=R"({"collection":[{"id":10,"title":"Third"},{"id":8,"title":"First"}]})";
         net->delayed.last()->complete(batch);
@@ -1356,8 +1519,8 @@ private slots:
         QCOMPARE(tracks.at(2).id,"8");
 
         cloud.playlistTracks("40",[&](Tracks rows,QString err) { tracks=rows; error=err; });
-        net->delayed.last()->complete({},404);
         net->delayed.last()->complete(R"({"id":40,"track_count":2,"tracks":[{"id":10,"title":"Available"}]})");
+        net->delayed.last()->complete({},404);
         QVERIFY(error.isEmpty());
         QCOMPARE(tracks.size(),1);
         QCOMPARE(tracks.first().id,"10");

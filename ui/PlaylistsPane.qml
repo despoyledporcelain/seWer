@@ -103,7 +103,7 @@ Rectangle {
                 readonly property string key: root.cloud ? String(modelData.id || "") : title
                 readonly property bool activeList: Player.playingList === key &&
                     Player.playingSource === (root.cloud ? "cloudList" : "list")
-                readonly property bool emptyList: !root.cloud && !modelData.count
+                readonly property bool emptyList: modelData.count === 0
                 width: lists.cellWidth
                 height: lists.cellHeight
                 function open(play: bool) {
@@ -231,6 +231,10 @@ Rectangle {
                             symbol: "settings/theme-delete"
                             label: Ui.t("Удалить","Delete")
                             onClicked: Ui.editRequested("delete",-1,tile.title)
+                        }
+                        PlaylistLike {
+                            playlist: root.cloud ? tile.modelData : null
+                            surface: "#bc08080c"
                         }
                         Action {
                             visible: !root.cloud || !!tile.modelData.own

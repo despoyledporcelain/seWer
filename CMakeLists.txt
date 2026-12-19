@@ -88,6 +88,7 @@ set(qml_files
     ui/Art.qml
     ui/BrowserPane.qml
     ui/CollectionBar.qml
+    ui/PlaylistLike.qml
     ui/CoverFlight.qml
     ui/DownloadDialog.qml
     ui/DiscordSettings.qml

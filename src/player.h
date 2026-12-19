@@ -68,6 +68,8 @@ class Player : public QObject {
     Q_PROPERTY(int pendingLikes READ pendingLikes NOTIFY likesChanged)
     Q_PROPERTY(QStringList playlists READ playlists NOTIFY listsChanged)
     Q_PROPERTY(QVariantList cloudLists READ cloudLists NOTIFY listsChanged)
+    Q_PROPERTY(QStringList pendingPlaylistLikes READ pendingPlaylistLikes NOTIFY playlistLikesChanged)
+    Q_PROPERTY(QVariantMap openedPlaylist READ openedPlaylist NOTIFY libraryChanged)
     Q_PROPERTY(QString listsStatus READ listsStatus NOTIFY listsStatusChanged)
     Q_PROPERTY(QString playingList READ playingList NOTIFY queueChanged)
     Q_PROPERTY(QString playingSource READ playingSource NOTIFY queueChanged)
@@ -147,6 +149,8 @@ public:
     int pendingLikes() const { return int(likeWrites.size()); }
     QStringList playlists() const { auto names=state.lists.keys(); names.removeAll(favorites); return names; }
     QVariantList cloudLists() const { return remoteLists; }
+    QStringList pendingPlaylistLikes() const { return playlistLikeWrites.values(); }
+    QVariantMap openedPlaylist() const { return view=="cloudList" && openedList.value("id")==selected ? openedList : QVariantMap{}; }
     QString listsStatus() const { return online() ? listStatus : QString{}; }
     QString playingList() const { return state.origin.playlist() ? state.origin.key : QString{}; }
     QString playingSource() const { return state.origin.source; }
@@ -207,6 +211,7 @@ public:
     Q_INVOKABLE QVariantMap rowInfo(int index) const;
     Q_INVOKABLE void moveInList(int from,int to);
     Q_INVOKABLE void loadPlaylists();
+    Q_INVOKABLE void togglePlaylistLike(const QString &id);
     Q_INVOKABLE void requestPlaylistMembers(const QString &id);
     Q_INVOKABLE int playlistMembership(bool remote,const QString &id,const QString &key) const;
     Q_INVOKABLE void setPlaylistMembership(bool remote,const QString &id,int index,const QString &key,bool include);
@@ -265,6 +270,7 @@ signals:
     void listsChanged();
     void playlistMembershipChanged();
     void listsStatusChanged();
+    void playlistLikesChanged();
     void accountChanged();
     void accountAvatarChanged();
     void chatPageLoaded(int request,const QVariantList &rows,int next,const QString &error);
@@ -417,6 +423,9 @@ private:
     QPersistentModelIndex pendingRow;
     QVariantList remoteLists,text;
     QVariantList matches;
+    QVariantMap openedList;
+    QSet<QString> playlistLikeWrites;
+    QSet<QString> deletedPlaylists;
     QStringList searches;
     QVariantMap artistInfo;
     QUrl artistNext;

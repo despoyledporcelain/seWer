@@ -84,6 +84,7 @@ void Player::checkFollow() {
         artistInfo["followBusy"]=false;
         if (err.isEmpty()) artistInfo["following"]=following;
         else if (selected==cloud.accountId()) artistInfo["hideFollow"]=true;
+        else emit notice(err);
         emit libraryChanged();
     });
 }
