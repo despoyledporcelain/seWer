@@ -23,7 +23,7 @@ Window {
     y: shell.y
     x: Math.max(screenLeft, Math.min(screenLeft + screenWidth - width,
         (left ? shell.x - width - 8 : shell.x + shell.width + 8) + (left ? 1 : -1) * 26 * (1 - motion.amount)))
-    visible: !!kind && shell.visible && shell.visibility !== Window.Minimized && !Ui.fullText
+    visible: !!kind && shell.visible && shell.visibility !== Window.Minimized && !Ui.fullText && !Ui.visual.staging
     onClosing: event => {
         event.accepted = false
         Ui.closeExternal(kind)

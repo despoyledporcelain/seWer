@@ -62,6 +62,22 @@ QtObject {
     readonly property color endAccent: prefs.theme.accentGrad ? prefs.theme.accent2 : accent
     // Disco is opt-in for the current session. Only its tuning is saved.
     property bool discoEnabled: false
+    readonly property VisualizerState visual: VisualizerState {
+        reduced: root.reduced
+        readonly property string mode: root.prefs.visualPalette ?? "theme"
+        readonly property bool neutral: root.acrylic || root.prefs.coverEffect === "acrylic"
+        readonly property bool tinted: root.prefs.coverTintMode !== "off" && root.prefs.coverTint > 0
+        tint: {
+            if (mode === "color") return root.prefs.visualColor ?? "#9382ff"
+            if (mode === "cover") return Player.hasColor ? Player.coverColor : root.accent
+            if (neutral) return "#c0c0c0"
+            return tinted ? root.artworkTone : root.accent
+        }
+        amount: mode === "original" ? 0 : mode !== "theme" || neutral ? 1 :
+                tinted ? root.artworkStrength : root.prefs.accentMode === "off" ? 0 : 1
+        presented: staging || (root.page === "player" && root.hasTrack && !root.fullText &&
+                                  (choosing || (cover && !root.inlineText)))
+    }
     property real discoKick: 0
     readonly property color discoInk: prefs.theme.preset === "default" || prefs.accentMode === "off"
         ? "#dadada" : tint(accent, "#ffffff", 0.30)
@@ -250,7 +266,7 @@ QtObject {
     }
     function takeArt(slot: Item, key: string, back: bool) {
         const image = slot.image
-        if (!image?.ready || reduced || inlineText || transfer) return
+        if (!image?.ready || reduced || inlineText || transfer || visual.cover) return
         const origin = image.mapToItem(null, Qt.rect(0,0,image.width,image.height))
         if (origin.width <= 0) return
         slot.image = null

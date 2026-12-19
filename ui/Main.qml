@@ -86,6 +86,95 @@ ApplicationWindow {
         shell: window
         material: window.materialId
     }
+    Connections {
+        target: Ui.visual
+        function onFullScreenChanged() { theater.move(Ui.visual.fullScreen) }
+    }
+    Shortcut {
+        sequence: "F11"
+        enabled: !Ui.visual.staging && Ui.hasTrack && Ui.page === "player" && !Ui.fullText &&
+                 !Ui.visual.choosing && !Player.editor.active && !Ui.transfer
+        onActivated: Ui.visual.fullScreen = true
+    }
+    // Never resize the material-backed player during a transition. On Windows
+    // switching its swap chain back to windowed can expose a blank frame.
+    Window {
+        id: theater
+        objectName: "visualizerWindow"
+        transientParent: window
+        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+        color: "transparent"
+        screen: window.screen
+        property rect origin
+        property real initialLift: 0
+        property bool fromScene: false
+        onClosing: event => {
+            event.accepted = false
+            Ui.visual.fullScreen = false
+        }
+        Connections {
+            target: window
+            function onVisibilityChanged() {
+                if (Ui.visual.staging && (!window.visible || window.visibility === Window.Minimized)) {
+                    travel.stop()
+                    Ui.visual.fullScreen = false
+                    theater.settle()
+                }
+            }
+        }
+        function move(opening: bool) {
+            if (!opening && !Ui.visual.staging) return
+            travel.stop()
+            if (!Ui.visual.staging) {
+                if (resizeMotion.running) resizeMotion.complete()
+                const source = Ui.visual.sourceItem
+                origin = source && source.width > 0 && source.height > 0
+                    ? source.mapToItem(null, Qt.rect(0,0,source.width,source.height))
+                    : Qt.rect(window.width*.25, window.height*.25, window.width*.5, window.height*.5)
+                fromScene = !!source?.item && source.visible && source.opacity > .98
+                initialLift = fromScene ? source.item.lift : 0
+                Ui.visual.staging = true
+                showFullScreen()
+                requestActivate()
+            }
+            travel.to = opening ? 1 : 0
+            const distance = Math.abs(travel.to - Ui.visual.reveal)
+            if (Ui.reduced || distance < .001 || !window.visible || window.visibility === Window.Minimized) {
+                Ui.visual.reveal = travel.to
+                settle()
+                return
+            }
+            travel.duration = Math.round((opening ? 540 : 420) * Math.sqrt(distance))
+            travel.start()
+        }
+        function settle() {
+            if (Ui.visual.fullScreen || !Ui.visual.staging) return
+            const restoreFocus = active && window.visible && window.visibility !== Window.Minimized
+            hide()
+            Ui.visual.staging = false
+            Ui.visual.reveal = 0
+            if (restoreFocus) window.requestActivate()
+        }
+        NumberAnimation {
+            id: travel
+            target: Ui.visual; property: "reveal"
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [.32, .04, .18, 1, 1, 1]
+            onFinished: theater.settle()
+        }
+        Loader {
+            anchors.fill: parent
+            active: Ui.visual.staging
+            focus: active
+            sourceComponent: FullVisualizer {
+                origin: Qt.rect(window.x - theater.x + theater.origin.x,
+                                window.y - theater.y + theater.origin.y,
+                                theater.origin.width, theater.origin.height)
+                fromScene: theater.fromScene
+                initialLift: theater.initialLift
+            }
+        }
+    }
     DiscoMotion { id: beat; shell: window }
     DiscoWindow {
         shell: window; motion: beat

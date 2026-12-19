@@ -7,6 +7,11 @@ Rectangle {
     id: root
     objectName: "playerPane"
     readonly property bool full: Ui.prefs.playerCoverMode === "full" && Ui.hasTrack
+    readonly property bool visualizing: Ui.visual.cover && Ui.hasTrack && !Ui.inlineText && !sleeve
+    property real visualization: visualizing ? 1 : 0
+    Behavior on visualization {
+        NumberAnimation { duration: Ui.reduced ? 0 : 390; easing.type: Easing.InOutCubic }
+    }
     property real lyricMix: Ui.inlineText ? 1 : 0
     Behavior on lyricMix {
         NumberAnimation { duration: Ui.reduced ? 0 : 440; easing.type: Easing.InOutCubic }
@@ -24,7 +29,7 @@ Rectangle {
     property bool initialized: false
     readonly property string trackKey: Player.currentKey
     readonly property string requestedUrl: Player.track.coverUrl || ""
-    readonly property bool canSwap: initialized && visible && !Player.background && !sleeve && Ui.page === "player" &&
+    readonly property bool canSwap: initialized && visible && !Player.background && !sleeve && !visualizing && Ui.page === "player" &&
         !Ui.reduced && !Ui.inlineText && !Ui.transfer && arrival === 1 && departure === 0
     property real mix: 1
     readonly property real swell: Math.sin(Math.PI * mix)
@@ -122,7 +127,7 @@ Rectangle {
         id: fullArtStack
         anchors.fill: parent
         visible: root.full
-        opacity: Ui.coverOpacity * (Ui.clearGlass ? 0.22 : 1)
+        opacity: root.visualization === 1 ? 0 : Ui.coverOpacity * (Ui.clearGlass ? 0.22 : 1)
         layer.enabled: visible && incoming.active && opacity < 1
         Art {
             id: backgroundArt
@@ -163,10 +168,30 @@ Rectangle {
             onReadyChanged: if (ready) incoming.reveal()
         }
     }
+    Loader {
+        id: visual
+        objectName: "coverVisualizer"
+        Component.onCompleted: Ui.visual.sourceItem = visual
+        parent: root.full ? root : center
+        x: root.full ? 0 : cover.x + (cover.width - width) / 2
+        y: root.full ? 0 : cover.y + (cover.height - height) / 2
+        width: root.full ? root.width : squareHome.width
+        height: root.full ? root.height : width
+        active: root.visualization > 0 && Ui.visual.reveal < 1 && !root.sleeve
+        enabled: root.visualizing
+        opacity: root.visualization * (1 - root.artPull) * (1 - root.lyricMix)
+        scale: root.full || Ui.reduced ? 1 : .94 + .06 * root.visualization
+        z: root.full ? .5 : 1
+        sourceComponent: VisualSurface {
+            corner: root.radius
+            lift: root.full ? Math.min(height * .2, Math.max(0, height / 2 - root.inset - below.y / 2)) : 0
+            TapHandler { onDoubleTapped: Ui.visual.fullScreen = true }
+        }
+    }
     Rectangle {
         z: 1
         anchors.fill: parent
-        visible: root.full && !Ui.clearGlass
+        visible: root.full && (!Ui.clearGlass || root.visualization > 0)
         radius: root.radius
         gradient: Gradient {
             GradientStop { position: 0; color: Qt.rgba(0,0,0,0.6 * root.lyricMix) }
@@ -182,6 +207,15 @@ Rectangle {
         anchors.margins: 10
         opacity: root.captionPhase
         enabled: opacity > 0.8
+    }
+    VisualPicker {
+        z: 2
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 10
+        visible: Ui.hasTrack
+        opacity: root.captionPhase
+        enabled: opacity > .8
     }
     Item {
         id: stage
@@ -220,8 +254,8 @@ Rectangle {
                 height: parent.height
                 side: cover.side
                 arrival: root.arrival
-                visible: Ui.ornaments && cover.visible && side > 120
-                opacity: 1 - root.lyricMix
+                visible: Ui.ornaments && cover.visible && side > 120 && root.visualization < 1
+                opacity: (1 - root.lyricMix) * (1 - root.visualization)
             }
             Loader {
                 anchors.fill: parent
@@ -236,8 +270,9 @@ Rectangle {
             Item {
                 id: squareHome
                 anchors.centerIn: parent
-                width: Ui.ornaments ? Math.min(root.width * 0.805, parent.height * 0.96, parent.width) :
-                                      Math.min(parent.width, parent.height)
+                readonly property real plain: Math.min(parent.width, parent.height)
+                readonly property real decorated: Math.min(root.width * 0.805, parent.height * 0.96, parent.width)
+                width: Ui.ornaments ? decorated + (plain - decorated) * root.visualization : plain
                 height: width
             }
             Item {
@@ -266,6 +301,7 @@ Rectangle {
                 y: (parent.height - height) / 2 + 22 * root.artPull - 4 * root.artLift
                 rotation: -1.6 * root.artPull + 0.7 * root.artBounce + 0.65 * root.kick
                 opacity: flying ? Ui.coverOpacity + (1 - Ui.coverOpacity) * root.sleeve.travel :
+                    root.visualization === 1 ? 0 :
                     (1 - root.lyricMix) * (1 - root.artPull) * (Ui.hasTrack ? Ui.coverOpacity : 1)
                 transform: Scale {
                     origin.x: cover.width / 2
@@ -297,7 +333,7 @@ Rectangle {
                     Accessible.ignored: true
                 }
                 TapHandler {
-                    enabled: Ui.hasTrack
+                    enabled: Ui.hasTrack && !root.visualizing
                     onDoubleTapped: Ui.collapse()
                 }
             }

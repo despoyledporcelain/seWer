@@ -78,6 +78,7 @@ QVariantMap Profile::defaults() {
         {"windowPreset","legacy"},
         {"playerOrnaments",false},{"liquidScroll",true},{"liquidStrength",40},{"liquidReturnSpeed",200},
         {"discoStrength",90},{"discoReach",100},
+        {"visualPalette","theme"},{"visualColor","#9382ff"},
         {"fxPlacement","sidebar"},{"partyPlacement","sidebar"},{"userThemes",QVariantList{}},
         {"accentMode","cover"},{"theme",theme({{"bgMode","cover"},{"radius",20},
             {"preset","cover"},{"accent","#7cf7ff"}})},
@@ -139,6 +140,9 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     prefs["sideWidth"]=qBound(184,prefs["sideWidth"].toInt(),420);
     prefs["discoStrength"]=qBound(10,prefs["discoStrength"].toInt(),100);
     prefs["discoReach"]=qBound(40,prefs["discoReach"].toInt(),140);
+    if (!QStringList{"theme","cover","color","original"}.contains(prefs["visualPalette"].toString()))
+        prefs["visualPalette"]="theme";
+    if (!QColor::fromString(prefs["visualColor"].toString()).isValid()) prefs["visualColor"]="#9382ff";
     prefs["playerLayout"]="v2";
     prefs["discordCover"]=true;
     prefs["lyricOffset"]=qBound(-500,prefs["lyricOffset"].toInt(),500);

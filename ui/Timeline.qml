@@ -4,6 +4,7 @@ import SeWer
 
 Item {
     id: timeline
+    readonly property bool seeking: seek.pressed
     readonly property bool live: Ui.prefs.progressBarStyle === "live"
     readonly property bool soundCloud: Ui.prefs.progressBarStyle === "waveform"
     readonly property bool wave: soundCloud && Player.waveform.length > 0

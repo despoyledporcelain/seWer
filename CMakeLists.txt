@@ -118,6 +118,7 @@ set(qml_files
     ui/LiquidSelection.qml
     ui/LyricsPane.qml
     ui/FullLyrics.qml
+    ui/FullVisualizer.qml
     ui/LyricInk.qml
     ui/LyricsSettings.qml
     ui/Main.qml
@@ -156,6 +157,10 @@ set(qml_files
     ui/TrackStrip.qml
     ui/Transport.qml
     ui/Ui.qml
+    ui/VisualizerState.qml
+    ui/VisualSurface.qml
+    ui/VisualFallback.qml
+    ui/VisualPicker.qml
     ui/FoldDock.qml
     ui/DockMotion.qml
     ui/BrandStar.qml
@@ -185,7 +190,7 @@ qt_add_shaders(sewer_ui "glass_shader"
     PREFIX "/sewer"
     BATCHABLE
     FILES assets/glass.frag assets/arrival.frag assets/disco.frag assets/dock.vert assets/artwork.frag
-          assets/lyricink.frag assets/panelwave.frag
+          assets/lyricink.frag assets/panelwave.frag assets/visualizer.frag
 )
 file(GLOB icons CONFIGURE_DEPENDS assets/*.png)
 list(APPEND icons assets/fonts/nunito-black.ttf)
@@ -217,6 +222,7 @@ if(BUILD_TESTING)
     qt_add_executable(ui_smoke tests/ui_smoke.cpp)
     target_link_libraries(ui_smoke PRIVATE sewer_ui sewer_uiplugin Qt6::Widgets Qt6::Test)
     add_test(NAME ui_smoke COMMAND ui_smoke)
+    add_test(NAME visualizer COMMAND ui_smoke --visualizer)
     # Keep animation timing checks isolated from audio and network stress tests.
     set_tests_properties(ui_smoke PROPERTIES RUN_SERIAL TRUE)
     qt_add_executable(audio_soak EXCLUDE_FROM_ALL tests/soak.cpp)

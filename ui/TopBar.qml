@@ -31,10 +31,9 @@ Item {
         transform: Translate { y: -8 * (1 - phase) }
     }
 
-    MouseArea {
-        anchors.fill: parent
-        onPressed: root.shell.startSystemMove()
-        onDoubleClicked: root.shell.visibility === Window.Maximized ? root.shell.showNormal() : root.shell.showMaximized()
+    DragHandler {
+        target: null
+        onActiveChanged: if (active) root.shell.startSystemMove()
     }
     Row {
         anchors.left: parent.left

@@ -5,7 +5,7 @@ import SeWer
 Item {
     id: motion
     required property Window shell
-    readonly property bool active: Ui.discoEnabled && Ui.page === "player" && !Ui.fullText &&
+    readonly property bool active: Ui.discoEnabled && Ui.page === "player" && !Ui.fullText && !Ui.visual.staging &&
         Player.playing && !Ui.prefs.muted && Ui.prefs.volume > 0 && shell.visible &&
         shell.visibility !== Window.Minimized && Qt.application.state === Qt.ApplicationActive
     readonly property bool listening: active && !Ui.reduced && !Ui.transfer && !Ui.windowMoving &&
@@ -63,11 +63,10 @@ Item {
         ring.travel.restart()
     }
     onTrackKeyChanged: if (serial) clear()
-    onListeningChanged: {
-        if (nativeMeter) Player.monitorBass(listening)
-        if (!listening) clear()
-    }
-    Component.onCompleted: if (nativeMeter) Player.monitorBass(listening)
+    readonly property bool monitoring: listening || Ui.visual.listening
+    onListeningChanged: if (!listening) clear()
+    onMonitoringChanged: if (nativeMeter) Player.monitorBass(monitoring)
+    Component.onCompleted: if (nativeMeter) Player.monitorBass(monitoring)
     Connections {
         target: Player
         enabled: motion.listening

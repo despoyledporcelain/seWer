@@ -2,6 +2,9 @@
 #include "graphics.h"
 #include "fixture_network.h"
 #include <QApplication>
+#include <QBuffer>
+#include <QVector4D>
+#include <cmath>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQuickWindow>
@@ -17,9 +20,35 @@
 #include <QtQml/QQmlExtensionPlugin>
 Q_IMPORT_QML_PLUGIN(SeWerPlugin)
 
+// Percussive low notes against a quieter sustained tone, sent only to a memory sink.
+static bool createPulseTrack(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    constexpr int rate=48000, frames=rate*18;
+    QDataStream out(&file);
+    out.setByteOrder(QDataStream::LittleEndian);
+    out.writeRawData("RIFF",4);
+    out << quint32(frames*2+36);
+    out.writeRawData("WAVEfmt ",8);
+    out << quint32(16) << quint16(1) << quint16(1) << quint32(rate) << quint32(rate*2)
+        << quint16(2) << quint16(16);
+    out.writeRawData("data",4);
+    out << quint32(frames*2);
+    for (int i=0;i<frames;++i) {
+        const double t=double(i)/rate;
+        out << qint16(24000*std::sin(6.2831853*65*t)*std::exp(-20*std::fmod(t,.4))
+                       +3800*std::sin(6.2831853*820*t));
+    }
+    return out.status()==QDataStream::Ok;
+}
+
 int main(int argc,char **argv) {
-    qputenv("QT_QPA_PLATFORM","offscreen");
-    qputenv("QT_QUICK_BACKEND","software");
+    const bool native=argc>1 && QByteArray(argv[1])=="--visualizer-gpu";
+    const bool visuals=native || (argc>1 && QByteArray(argv[1])=="--visualizer");
+    if (!native) {
+        qputenv("QT_QPA_PLATFORM","offscreen");
+        qputenv("QT_QUICK_BACKEND","software");
+    }
     QApplication app(argc,argv);
     QQuickStyle::setStyle("Basic");
     const QDir fonts(":/sewer/assets/fonts");
@@ -54,7 +83,9 @@ int main(int argc,char **argv) {
     }
     if (!fixture.save()) return 7;
     if (!Profile::write(tmp.filePath("recent-searches.json"),QJsonDocument::fromVariant(QStringList{"Echo","Waves"}))) return 40;
-    Player player(tmp.path(),{});
+    QBuffer pcm;
+    if (visuals && (!pcm.open(QIODevice::WriteOnly) || !createPulseTrack(fixture.current.path))) return 222;
+    Player player(tmp.path(),{},nullptr,visuals ? &pcm : nullptr);
     StudioPlayer::instance=&player;
     QQmlApplicationEngine engine;
     int warnings=0;
@@ -73,6 +104,8 @@ int main(int argc,char **argv) {
     if (!ui || !root->findChild<QObject *>("center")) return 4;
     QTest::qWait(100);
     auto *shell=qobject_cast<QQuickWindow *>(root);
+    auto *theater=root->findChild<QQuickWindow *>("visualizerWindow");
+    auto currentWindow=[&] { return theater && theater->isVisible() ? theater : shell; };
     auto bounds=[&](const char *id) {
         auto *item=root->findChild<QQuickItem *>(id);
         if (!item || !item->isVisible()) return QRectF{};
@@ -80,7 +113,7 @@ int main(int argc,char **argv) {
     };
     auto frame=[&](const QString &name) {
         const auto dir=qEnvironmentVariable("SEWER_FRAME_DIR");
-        if (!dir.isEmpty()) shell->grabWindow().save(dir+"/"+name+".png");
+        if (!dir.isEmpty()) currentWindow()->grabWindow().save(dir+"/"+name+".png");
     };
     auto arrival=[&] { return root->findChild<QObject *>("workspace")->property("arrival").toReal(); };
     auto separate=[&](bool withRoom=false) {
@@ -103,16 +136,129 @@ int main(int argc,char **argv) {
             if (auto *found=self(self,child,name)) return found;
         return nullptr;
     };
-    auto locateItem=[&](const QString &name) {return findVisible(findVisible,shell->contentItem(),name);};
+    auto locateItem=[&](const QString &name) {return findVisible(findVisible,currentWindow()->contentItem(),name);};
     auto clickItem=[&](const QString &name) {
         auto *item=locateItem(name);
         if (!item) { qWarning()<<"Not visible"<<name; return false; }
         const auto point=item->mapToScene(item->boundingRect().center()).toPoint();
-        if (!shell->contentItem()->boundingRect().contains(point)) { qWarning()<<name<<point; return false; }
-        QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,point);
+        if (!currentWindow()->contentItem()->boundingRect().contains(point)) { qWarning()<<name<<point; return false; }
+        QTest::mouseClick(currentWindow(),Qt::LeftButton,Qt::NoModifier,point);
         QTest::qWait(100);
         return true;
     };
+    if (visuals) {
+        player.setOption("autoHideTopbar",false);
+        QTest::qWait(550);
+        const auto initialGeometry=shell->geometry();
+        QTest::mouseDClick(shell,Qt::LeftButton,Qt::NoModifier,QPoint(210,bounds("topBar").center().toPoint().y()));
+        QTest::qWait(100);
+        if (shell->geometry()!=initialGeometry || shell->visibility()!=QWindow::Windowed) return 251;
+        auto *state=ui->property("visual").value<QObject *>();
+        if (!state || !clickItem("visualPicker")) return 223;
+        QTest::qWait(180);
+        frame("visual-picker");
+        auto selectPalette=[&](int index, const char *name) {
+            auto *bar=locateItem("visualPalette");
+            if (!bar) return false;
+            const auto pt=bar->mapToScene(QPointF(bar->width()*(index+.5)/4,bar->height()/2));
+            QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,pt.toPoint());
+            QTest::qWait(180);
+            return player.options()["visualPalette"].toString()==name;
+        };
+        if (!selectPalette(2,"color") || !locateItem("visualColor")) return 244;
+        player.setOption("visualColor","#28bda1");
+        QTest::qWait(240);
+        if (state->property("tint").value<QColor>().name()!="#28bda1") return 245;
+        frame("visual-custom");
+        if (!selectPalette(1,"cover") || !selectPalette(0,"theme")) return 246;
+        player.setOption("windowEffect","acrylic");
+        QTest::qWait(440);
+        if (state->property("tint").value<QColor>().saturation()!=0 ||
+            state->property("amount").toReal()!=1) return 247;
+        frame("visual-acrylic");
+        if (!selectPalette(3,"original")) return 248;
+        player.setOption("windowEffect","off");
+        QTest::qWait(300);
+        if (state->property("amount").toReal()!=0) return 249;
+        if (!clickItem("visualPreset0")) return 224;
+        QTest::qWait(400);
+        auto *cover=locateItem("coverVisualizer");
+        if (!cover || !cover->property("active").toBool() || bounds("squareCover")!=bounds("coverVisualizer")) {
+            qWarning()<<"Visualizer placement"<<bounds("squareCover")<<bounds("coverVisualizer")<<state->property("cover");
+            frame("visual-placement");
+            return 225;
+        }
+        QSignalSpy hits(&player,&Player::bassHit);
+        player.toggle();
+        if (!QTest::qWaitFor([&] {
+            return !hits.isEmpty() && state->property("kick").toReal()>.04 &&
+                   state->property("sound").value<QVector4D>().y()>.05 && state->property("time").toReal()>0;
+        },3500)) return 226;
+        const auto initialKick=state->property("kick").toReal();
+        emit player.bassHit(.9);
+        if (state->property("kick").toReal()!=initialKick) return 250;
+        frame("visual-liquid");
+        if (!theater) return 254;
+        auto restored=[&] {
+            return QTest::qWaitFor([&] { return !theater->isVisible() &&
+                shell->visibility()==QWindow::Windowed && shell->geometry()==initialGeometry; },1300);
+        };
+        if (!clickItem("visualPicker")) return 227;
+        QTest::qWait(160);
+        if (!clickItem("expandVisualizer")) return 227;
+        QTest::qWait(35);
+        const auto scene=bounds("travelingVisualizer");
+        if (scene.width()<=bounds("squareCover").width() || scene.width()>=theater->width()) return 252;
+        frame("visual-enter");
+        if (!QTest::qWaitFor([&] { return state->property("reveal").toReal()==1; },1200)) return 253;
+        if (!locateItem("fullVisualizer") || theater->visibility()!=QWindow::FullScreen || shell->geometry()!=initialGeometry || cover->property("active").toBool()) return 228;
+        frame("stage-liquid");
+        QTest::keyClick(currentWindow(),Qt::Key_Right);
+        QTest::qWait(600);
+        if (state->property("preset").toInt()!=1) return 229;
+        frame("stage-silk");
+        if (!clickItem("stagePreset2")) return 230;
+        QTest::qWait(600);
+        if (state->property("preset").toInt()!=2) return 231;
+        frame("stage-stars");
+        auto *stage=locateItem("fullVisualizer");
+        if (!stage) return 238;
+        if (!native) {
+            if (!QTest::qWaitFor([&] { return !stage->property("controlsShown").toBool(); },3400)) return 239;
+            QTest::qWait(320);
+            QTest::mouseMove(currentWindow(),QPoint(163,195));
+            if (!QTest::qWaitFor([&] { return stage->property("controlsShown").toBool(); },500)) return 240;
+        }
+        QTest::keyClick(currentWindow(),Qt::Key_Escape);
+        QTest::qWait(165);
+        frame("visual-return");
+        if (!restored() || !cover->property("active").toBool()) return 232;
+        frame("visual-stars");
+        player.toggle();
+        if (!QTest::qWaitFor([&] { return state->property("velocity").toReal()==0; },2000)) return 233;
+        if (!clickItem("visualPicker")) return 234;
+        QTest::qWait(160);
+        if (!clickItem("restoreArtwork")) return 234;
+        QTest::qWait(420);
+        if (cover->property("active").toBool() || state->property("awake").toBool()) return 235;
+        QTest::keyClick(currentWindow(),Qt::Key_F11);
+        QTest::qWait(155);
+        if (!locateItem("fullVisualizer")) return 236;
+        QTest::keyClick(currentWindow(),Qt::Key_F11);
+        if (!restored() || cover->property("active").toBool()) return 237;
+        player.setOption("playerCoverMode","full");
+        state->setProperty("cover",true);
+        QTest::qWait(490);
+        if (bounds("coverVisualizer")!=bounds("playerPane")) return 241;
+        frame("visual-full-panel");
+        QTest::mouseDClick(shell,Qt::LeftButton,Qt::NoModifier,bounds("playerPane").center().toPoint());
+        QTest::qWait(350);
+        if (!locateItem("fullVisualizer")) return 242;
+        QTest::keyClick(currentWindow(),Qt::Key_Escape);
+        if (!restored() || !cover->property("active").toBool()) return 243;
+        qInfo()<<"Visualizer completed. Bass hits"<<hits.size()<<"QML warnings"<<warnings;
+        return warnings ? 6 : 0;
+    }
     const bool autoHide=player.options()["autoHideTopbar"].toBool();
     player.setOption("autoHideTopbar",false);
     QTest::qWait(400);
