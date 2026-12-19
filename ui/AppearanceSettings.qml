@@ -234,11 +234,6 @@ ColumnLayout {
                 else Player.setOption("playerOrnaments", !checked)
             }
         }
-        SwitchRow {
-            label: Ui.t("Подсветка за обложкой","Soft glow behind artwork")
-            checked: Ui.prefs.ambientGlow
-            onToggle: Player.setOption("ambientGlow", !checked)
-        }
         SettingChoice {
             Layout.fillWidth: true
             labels: [Ui.t("Квадрат","Square"),Ui.t("На весь блок","Full panel")]

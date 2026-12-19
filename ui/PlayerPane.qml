@@ -118,24 +118,6 @@ Rectangle {
     readonly property real upper: full ? 0 : Ui.classic ? 1 : dockReveal
     radius: Ui.radius
     color: Ui.playerSurface
-    Loader {
-        anchors.fill: parent
-        active: !root.full && !Ui.inlineText && !Ui.clearGlass && Ui.hasTrack && Ui.prefs.ambientGlow && Ui.prefs.accentMode !== "off"
-        sourceComponent: Item {
-            clip: true
-            ThemeBackdrop {
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: center.y + center.height / 2 - height / 2 + root.inset
-                width: 192
-                height: 192
-                scale: cover.side * (root.artScale + 0.22 * root.kick) / 104
-                opacity: (0.75 + 0.23 * root.kick) * (1 - root.artPull)
-                mode: "halo"
-                startColor: "transparent"
-                accent: Ui.accent
-            }
-        }
-    }
     Item {
         id: fullArtStack
         anchors.fill: parent

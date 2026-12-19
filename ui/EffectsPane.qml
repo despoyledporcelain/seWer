@@ -315,6 +315,7 @@ Rectangle {
                         onChange: v => Player.setOption("speed", v / 100)
                     }
                     MixRail {
+                        visible: !root.inSidebar
                         label: Ui.t("Тональность","Pitch")
                         low: -12; high: 12; suffix: ""
                         number: Player.room.active ? 0 : Ui.prefs.pitch
@@ -322,6 +323,7 @@ Rectangle {
                         onChange: v => Player.setOption("pitch", v)
                     }
                     SwitchRow {
+                        visible: !root.inSidebar
                         label: Ui.t("Тон со скоростью","Pitch follows rate")
                         checked: Ui.prefs.shiftPitch
                         onToggle: Player.setOption("shiftPitch", !checked)
