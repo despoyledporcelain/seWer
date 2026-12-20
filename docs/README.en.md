@@ -1,0 +1,60 @@
+# seWer for Windows
+
+Play SoundCloud tracks and music from your PC in the same Windows x64 player. Browse your feed, build a queue, read synced lyrics and adjust the sound while the track plays.
+
+**[Download the Windows installer](https://github.com/despoyledporcelain/seWer/releases/latest/download/seWer-Setup.exe)** · [Release notes](https://github.com/despoyledporcelain/seWer/releases) · [На русском](../README.md)
+
+![seWer with the current song, waveform and track list](../media/player-en.png)
+
+## First steps
+
+- **Switch to English** under **Настройки → Система → Язык приложения → English**.
+- **Open local music** with Ctrl+O for files or Ctrl+Shift+O for a folder. The default scan skips tracks shorter than 30 seconds. Change the minimum in Settings → Library.
+- **Connect SoundCloud** under Settings → Library. Sign in through the embedded browser. The player uses Microsoft Edge WebView2 for sign-in.
+- **Browse the feed** with the broadcast icon at the top right. Click a waveform to hear a specific part of a track. Click the artwork to open the player. Esc returns from the feed to your previous screen.
+
+## Bring a Spotify playlist
+
+Sign in to SoundCloud first. Open **Settings → Library → Import from Spotify**. Paste a playlist link, sign in to Spotify or select an account export in ZIP or JSON format. Select the playlists and choose **Import in background**.
+
+seWer searches SoundCloud for matching recordings. Some tracks may be missing or have multiple versions. Open **Playlists → Versions** on an imported playlist to preview or replace a recording.
+
+## While listening
+
+| Action | Shortcut |
+| --- | --- |
+| Play or pause | Space |
+| Previous or next track | Ctrl + ← or → |
+| Adjust volume | Ctrl + ↑ or ↓ |
+| Mute or unmute | Ctrl+M |
+| Collapse or restore player panels | Ctrl+S |
+| Open the fullscreen visualizer | F11 |
+| Switch visualizer scenes | ← or → in fullscreen |
+| Exit fullscreen | Esc |
+
+Click the title above the artwork to locate the current track. Open the [equalizer](../media/equalizer.png) to adjust seven frequency bands or choose a preset. For [synced lyrics](../media/lyrics.png), place an LRC file next to the audio file with the same base name, or enable online lookup in Settings → Lyrics.
+
+## Development builds after 1.2.0
+
+- **Ctrl+K** searches actions, settings and available playlists. Select a result with the arrow keys and press Enter. Press Esc to dismiss the palette.
+- **History → Recap** ranks the top tracks and artists over the last 7 or 30 calendar days. Select a bar to explore a single day. Counts come from up to 200 recent history entries stored on this PC.
+- **Ctrl+F in History** opens the filter. Esc clears it while the input has focus.
+
+The installed app and portable build share the same Windows profile. For an isolated development profile, use the Dev launcher.
+
+## Build from source
+
+Install CMake 4, Ninja and PowerShell 7. Run these commands from the repository root on Windows x64.
+
+~~~powershell
+.\scripts\setup.ps1
+.\scripts\build.ps1 -Jobs 4 -Test
+.\scripts\portable.ps1
+.\scripts\check-portable.ps1
+~~~
+
+Run `portable\seWer.exe` or start Dev with `.\scripts\dev.ps1 -Rebuild`. The setup script installs the pinned SDK under `.tools`.
+
+[Report a bug](https://github.com/despoyledporcelain/seWer/issues/new?template=bug.yml) · [Suggest a feature](https://github.com/despoyledporcelain/seWer/issues/new?template=idea.yml)
+
+Issues are public. Keep session details, private links, Spotify archives and personal files out of reports.
