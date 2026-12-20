@@ -208,7 +208,7 @@ Rectangle {
     }
     Connections {
         target: Ui
-        function onReturningToLibrary() { retreat.restart() }
+        function onReturningToLibrary() { if (!welcome.active) retreat.restart() }
         function onPageChanged() { if (Ui.page !== "tracks" && Ui.page !== "playlists") retreat.stop() }
         function onReducedChanged() {
             if (Ui.reduced) { retreat.stop(); if (entry.running) entry.complete() }
@@ -231,7 +231,7 @@ Rectangle {
         readonly property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
         readonly property real ease: 1 - Math.pow(1 - arrival, 3)
         readonly property bool shaderActive: entry.running && !root.returning && gpu
-        visible: root.inStudio && lyricsStage.progress < 1
+        visible: root.inStudio && !welcome.active && lyricsStage.progress < 1
         enabled: !root.returning && !lyricsStage.active
         opacity: (root.returning ? Math.max(0, 1 - root.returnProgress * 2) : gpu ? 1 : ease) *
                  (1 - Math.min(1, lyricsStage.progress * 1.8))
@@ -342,8 +342,15 @@ Rectangle {
         }
     }
     Loader {
+        id: welcome
+        anchors.fill: workspace
+        active: root.inStudio && Ui.emptyLibrary && !Ui.hasTrack && !Player.queue.count &&
+                root.held === "tracks" && !root.hasRoom && !Ui.feedPanel
+        sourceComponent: WelcomePane {}
+    }
+    Loader {
         id: strip
-        active: root.inStudio && Ui.stripVisible
+        active: root.inStudio && !welcome.active && Ui.stripVisible
         enabled: !lyricsStage.active
         opacity: (root.returning ? 1 - root.returnProgress : workspace.ease) * (1 - lyricsStage.progress)
         anchors.left: parent.left
@@ -354,7 +361,7 @@ Rectangle {
         sourceComponent: Component { TrackStrip {} }
     }
     MouseArea {
-        visible: root.hasSidebar && root.aperture === 1 && !swipe.moving
+        visible: workspace.visible && root.hasSidebar && root.aperture === 1 && !swipe.moving
         x: workspace.x + sidebar.x + (root.leftSide ? sidebar.width : -width)
         y: 12 + root.reveal * 50
         width: workspace.spacing

@@ -1,4 +1,8 @@
 {
+  "v1.2.2": {
+    "RU": "На новом приветственном экране можно сразу войти в SoundCloud или выбрать папку с музыкой. Для локальных треков аккаунт не нужен.",
+    "EN": "Sign in to SoundCloud or choose a music folder directly from the new welcome screen. Local playback works without an account."
+  },
   "v1.2.1": {
     "RU": "• Плеер запоминает источник трека и восстанавливает станцию после перезапуска. Крестик возвращает библиотеку без потери очереди.\n• История → Итоги показывает топы за 7 дней, 30 дней и всё время. Карточку можно сохранить в PNG.\n• Ctrl+K ищет музыку, команды и плейлисты. T открывает текст песни, F разворачивает его на весь экран, Ctrl+F ищет строку.\n• Обновили горячие клавиши для русской раскладки и добавили анимацию подсветки кнопок.",
     "EN": "• The player remembers where you started a track and restores your station after a restart. Close the sidebar source to return to your library and keep the queue.\n• History → Recap shows your top tracks and artists for 7 days, 30 days or all time. Save your card as a PNG.\n• Ctrl+K finds music, commands and playlists. T opens lyrics, F switches to fullscreen and Ctrl+F finds a line.\n• Updated shortcuts for Russian keyboards and animated the active controls."

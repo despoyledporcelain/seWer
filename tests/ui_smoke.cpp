@@ -56,6 +56,7 @@ static bool createPulseTrack(const QString &path) {
 }
 
 static int runUi(int argc,char **argv) {
+    const bool welcome=argc>1 && QByteArray(argv[1])=="--welcome";
     const bool native=argc>1 && QByteArray(argv[1])=="--visualizer-gpu";
     const bool recap=argc>1 && QByteArray(argv[1])=="--recap";
     const bool commands=argc>1 && QByteArray(argv[1])=="--commands";
@@ -97,7 +98,7 @@ static int runUi(int argc,char **argv) {
         entry.id=QString::number(i);
         fixture.remember(entry,now-(7-i)*86400000LL);
     }
-    if (!fixture.save()) return 7;
+    if (!welcome && !fixture.save()) return 7;
     if (!Profile::write(tmp.filePath("recent-searches.json"),QJsonDocument::fromVariant(QStringList{"Echo","Waves"}))) return 40;
     QBuffer pcm;
     if (commands && !pcm.open(QIODevice::WriteOnly)) return 414;
@@ -122,8 +123,10 @@ static int runUi(int argc,char **argv) {
     player.start();
     Track t;
     t.id="45"; t.title="Song"; t.artist="Test"; t.duration=123000;
-    player.library()->append(t);
-    player.queue()->append(t);
+    if (!welcome) {
+        player.library()->append(t);
+        player.queue()->append(t);
+    }
     auto *ui=engine.singletonInstance<QObject *>("SeWer","Ui");
     if (!ui || !root->findChild<QObject *>("center")) return 4;
     QTest::qWait(100);
@@ -170,6 +173,26 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(100);
         return true;
     };
+    if (welcome) {
+        QTest::qWait(750);
+        frame("welcome");
+        if (!locateItem("welcomeLogin") || !locateItem("welcomeFolder")) return 501;
+        player.setOption("language","EN");
+        player.setOption("interfaceFontSize",110);
+        shell->resize(740,540);
+        ui->setProperty("page","tracks");
+        QTest::qWait(750);
+        frame("welcome-small");
+        if (!locateItem("welcomeFolder")) return 503;
+        // Offscreen platforms reject WebView creation before opening any browser.
+        QSignalSpy notices(&player,&Player::notice);
+        if (!clickItem("welcomeLogin") || notices.isEmpty() ||
+            notices.first().first().toString()!="webview_failed") return 502;
+        player.setFolder(QUrl::fromLocalFile(tmp.path()));
+        QTest::qWait(300);
+        if (locateItem("welcomeLogin") || !locateItem("libraryGrid")) return 504;
+        return warnings ? 6 : 0;
+    }
     if (commands) {
         auto press=[&](Qt::Key key,Qt::KeyboardModifiers mods=Qt::NoModifier) {
             QTest::keyClick(shell,key,mods);

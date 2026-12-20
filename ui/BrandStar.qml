@@ -5,7 +5,9 @@ Canvas {
     height: 48
     onPaint: {
         const c = getContext("2d")
+        c.reset()
         c.save()
+        c.scale(width / 48, height / 48)
         c.fillStyle = "#fff"
         c.shadowColor = "#ccffffff"
         c.shadowBlur = 6

@@ -34,6 +34,10 @@ seWer searches SoundCloud for matching recordings. Some tracks may be missing or
 
 Click the title above the artwork to locate the current track. Open the [equalizer](../media/equalizer.png) to adjust seven frequency bands or choose a preset. For [synced lyrics](../media/lyrics.png), place an LRC file next to the audio file with the same base name, or enable online lookup in Settings → Lyrics.
 
+## New in 1.2.2
+
+On the welcome screen, select **Sign in to SoundCloud** or **Choose a music folder**. You can play local tracks without an account.
+
 ## New in 1.2.1
 
 - The player remembers where you started a track and restores your station after a restart. Click the source title to open the full list or the × to return to your library and keep the queue.

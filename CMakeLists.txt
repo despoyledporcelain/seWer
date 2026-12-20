@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(SeWerNative
-    VERSION 1.2.1
+    VERSION 1.2.2
     LANGUAGES CXX
 )
 set(CMAKE_CXX_STANDARD 20)
@@ -124,6 +124,7 @@ set(qml_files
     ui/RecapDialog.qml
     ui/LabelText.qml
     ui/LibraryGrid.qml
+    ui/WelcomePane.qml
     ui/LibraryCard.qml
     ui/LibrarySettings.qml
     ui/SpotifyDialog.qml
@@ -245,13 +246,14 @@ if(BUILD_TESTING)
     qt_add_executable(ui_smoke tests/ui_smoke.cpp)
     target_link_libraries(ui_smoke PRIVATE sewer_ui sewer_uiplugin Qt6::Widgets Qt6::Test)
     add_test(NAME ui_smoke COMMAND ui_smoke)
+    add_test(NAME welcome COMMAND ui_smoke --welcome)
     add_test(NAME history_recap COMMAND ui_smoke --recap)
     add_test(NAME commands COMMAND ui_smoke --commands)
     add_test(NAME spotify_ui COMMAND ui_smoke --spotify)
     add_test(NAME visualizer COMMAND ui_smoke --visualizer)
     # Keep animation timing checks isolated from audio and network stress tests.
-    set_tests_properties(ui_smoke history_recap commands spotify_ui visualizer qml_components PROPERTIES RUN_SERIAL TRUE)
-    set_tests_properties(core ui_smoke history_recap commands spotify_ui visualizer qml_components PROPERTIES
+    set_tests_properties(ui_smoke welcome history_recap commands spotify_ui visualizer qml_components PROPERTIES RUN_SERIAL TRUE)
+    set_tests_properties(core ui_smoke welcome history_recap commands spotify_ui visualizer qml_components PROPERTIES
         ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     qt_add_executable(audio_soak tests/soak.cpp)
     target_link_libraries(audio_soak PRIVATE sewer_core)

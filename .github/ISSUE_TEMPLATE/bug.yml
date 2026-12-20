@@ -11,7 +11,7 @@ body:
     attributes:
       label: Версия seWer
       description: Её можно найти в настройках в разделе «О приложении».
-      placeholder: 1.2.1
+      placeholder: 1.2.2
     validations:
       required: true
   - type: dropdown

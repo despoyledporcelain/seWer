@@ -112,6 +112,8 @@ QtObject {
     readonly property color coverTint: artworkStrength > 0 ? alpha(artworkTone, artworkStrength) : "transparent"
     readonly property color popup: tint("#202025", accent, 0.08)
     readonly property bool hasTrack: Player.currentKey.length > 0
+    readonly property bool emptyLibrary: Player.source === "local" && !Player.online &&
+        !prefs.musicFolder && !Player.libraryTotal && !Player.scanning
     readonly property string title: hasTrack ? Player.track.title : qsTr("seWer")
     readonly property string artist: hasTrack ? Player.track.artist || t("Неизвестно", "Unknown") : ""
     readonly property string play: Player.playing ? t("Пауза", "Pause") : t("Воспроизвести", "Play")

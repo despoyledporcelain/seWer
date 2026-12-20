@@ -17,14 +17,19 @@ Item {
     onCountReadyChanged: if (countReady && !Ui.reduced && landing === 1 && Ui.libraryView === grid) enter.restart()
     readonly property bool cloud: Player.source === "sc"
     readonly property bool loading: cloud ? Player.fetching : Player.scanning
-    readonly property bool welcome: Player.source === "local" && !Player.online && !Ui.prefs.musicFolder && !Player.libraryTotal && !loading
+    Loader {
+        id: welcome
+        anchors.fill: parent
+        active: Ui.emptyLibrary
+        sourceComponent: WelcomePane {}
+    }
     GridView {
         id: grid
         objectName: "libraryGrid"
         anchors.fill: parent
         anchors.leftMargin: 15
         anchors.rightMargin: 15
-        visible: !root.welcome
+        visible: !welcome.active
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         reuseItems: true
@@ -206,37 +211,20 @@ Item {
     }
     ColumnLayout {
         anchors.centerIn: parent
-        visible: !grid.count
+        visible: !grid.count && !welcome.active
         spacing: 18
-        Glyph {
-            visible: root.welcome
-            Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: 48; Layout.preferredHeight: 48
-            name: "examples/note-placeholder"; ink: Ui.muted
-        }
         LabelText {
             Layout.alignment: Qt.AlignHCenter
-            size: root.welcome ? 22 : 14
-            color: root.welcome ? Ui.ink : Ui.muted
-            text: root.welcome ? Ui.t("добро пожаловать в seWer","welcome to seWer") :
-                  root.loading ? Ui.t("Загрузка…","Loading…") : Player.fetchFailed ? Ui.t("Не удалось загрузить","Could not load") :
+            size: 14
+            color: Ui.muted
+            text: root.loading ? Ui.t("Загрузка…","Loading…") : Player.fetchFailed ? Ui.t("Не удалось загрузить","Could not load") :
                   Player.query ? Ui.t("ничего не найдено","nothing found") : root.cloud ? Ui.t("лайков нет","no likes") : Ui.t("Треков пока нет","No tracks yet")
         }
-        RowLayout {
+        Action {
             Layout.alignment: Qt.AlignHCenter
-            Action { visible: root.welcome; text: Ui.addFolder; symbol: "topbar/source-folder"; onClicked: Ui.folderRequested() }
-            Action {
-                visible: root.welcome
-                text: Ui.t("Войти в SoundCloud","Sign in to SoundCloud")
-                paint: Ui.orange
-                onClicked: {
-                    Ui.settingsPosition = null
-                    Ui.section = "library"
-                    Ui.navigate("settings")
-                }
-            }
-            Action { visible: Player.fetchFailed; text: Ui.t("Повторить","Retry"); onClicked: Player.refresh() }
+            visible: Player.fetchFailed
+            text: Ui.t("Повторить","Retry")
+            onClicked: Player.refresh()
         }
     }
 }
-
