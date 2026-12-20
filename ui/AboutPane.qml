@@ -156,6 +156,38 @@ ColumnLayout {
         }
     }
     SettingGroup {
+        id: feedback
+        objectName: "feedback"
+        readonly property string form: "https://github.com/despoyledporcelain/seWer/issues/new?template="
+        LabelText {
+            Layout.fillWidth: true
+            color: Ui.settingsHint
+            wrapMode: Text.Wrap
+            text: Ui.t("Откроется форма на GitHub. В отчёт об ошибке подставится версия плеера. Проверь текст перед публикацией — он будет виден всем.",
+                       "Opens a form on GitHub. Bug reports include the player version. Review your text before posting it publicly.")
+        }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: width < 380 * Ui.scale ? 1 : 2
+            columnSpacing: 8
+            rowSpacing: 8
+            SettingButton {
+                objectName: "reportBug"
+                Layout.fillWidth: true
+                readonly property string destination: feedback.form + "bug.yml&version=" + encodeURIComponent(Player.version)
+                text: Ui.t("Сообщить об ошибке", "Report a bug")
+                onClicked: Qt.openUrlExternally(destination)
+            }
+            SettingButton {
+                objectName: "suggestFeature"
+                Layout.fillWidth: true
+                readonly property string destination: feedback.form + "idea.yml"
+                text: Ui.t("Предложить идею", "Suggest a feature")
+                onClicked: Qt.openUrlExternally(destination)
+            }
+        }
+    }
+    SettingGroup {
         objectName: "releases"
         heading: ""
         SettingButton {

@@ -1,0 +1,52 @@
+name: Ошибка в seWer
+description: Сообщить о сбое, проблеме со звуком, интерфейсом или импортом.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Заявка будет видна всем. Уберите со скриншотов имена аккаунтов и пути к файлам.
+        Не прикладывайте профиль плеера, cookies, токены, архив Spotify и приватные ссылки.
+  - type: input
+    id: version
+    attributes:
+      label: Версия seWer
+      description: Её можно найти в настройках в разделе «О приложении».
+      placeholder: 1.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Как запущен плеер
+      options:
+        - Через установщик
+        - Portable
+        - Dev или своя сборка
+        - Не знаю
+  - type: input
+    id: windows
+    attributes:
+      label: Версия Windows
+      placeholder: Windows 11
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить
+      description: Укажите источник музыки и действия по порядку. Если сбой бывает редко, напишите, как часто.
+      placeholder: |
+        1. Открываю локальный плейлист.
+        2. Ставлю трек на паузу.
+        3. Перетаскиваю ползунок в конец.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Что произошло
+      description: Если плеер показал ошибку, приведите её текст.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Как должно было быть

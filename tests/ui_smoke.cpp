@@ -63,6 +63,7 @@ static int runUi(int argc,char **argv) {
         qputenv("QT_QUICK_BACKEND","software");
     }
     QApplication app(argc,argv);
+    app.setApplicationVersion("1.2.3");
     QQuickStyle::setStyle("Basic");
     const QDir fonts(":/sewer/assets/fonts");
     for (const auto &file:fonts.entryList({"*.ttf"})) QFontDatabase::addApplicationFont(fonts.filePath(file));
@@ -215,6 +216,14 @@ static int runUi(int argc,char **argv) {
         if (!open() || !query("обновления") || !locateItem("command-setting-updates")) return 392;
         press(Qt::Key_Return);
         if (!bounds("settingsScroll").intersects(bounds("updates"))) return 393;
+        if (!open() || !query("bug report")) return 400;
+        press(Qt::Key_Return);
+        auto *report=locateItem("reportBug"),*idea=locateItem("suggestFeature");
+        const QString form="https://github.com/despoyledporcelain/seWer/issues/new?template=";
+        if (!report || !idea || !bounds("settingsScroll").contains(bounds("reportBug")) ||
+            report->property("destination").toString()!=form+"bug.yml&version=1.2.3" ||
+            idea->property("destination").toString()!=form+"idea.yml") return 401;
+        frame("commands-feedback");
         if (!open() || !query("итоги")) return 395;
         press(Qt::Key_Return);
         if (!locateItem("historyRecap")) return 396;

@@ -1,0 +1,24 @@
+name: Предложение для seWer
+description: Предложить новую возможность или улучшение плеера.
+body:
+  - type: markdown
+    attributes:
+      value: Заявка будет видна всем. Уберите личные данные со скриншотов и из примеров.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Что хочется сделать в плеере
+      description: Опишите ситуацию, в которой пригодится эта возможность.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Как это могло бы работать
+      description: Где искать действие, что нажимать и какой результат ожидаете?
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Как решаете задачу сейчас

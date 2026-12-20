@@ -45,6 +45,7 @@ QtObject {
         motion: ["system","Анимации","Animations","меньше уменьшить движение эффекты reduce motion effects"],
         info: ["about","seWer","seWer","сайт github версия version website"],
         updates: ["about","Обновления","Updates","установить проверить автоматически версия download install auto update"],
+        feedback: ["about","Обратная связь","Feedback","ошибка баг проблема сообщить предложить идею github issue bug report idea feature request"],
         releases: ["about","История обновлений","Release history","версии изменения релизы version changes"]
     })
 
