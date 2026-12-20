@@ -3,6 +3,7 @@
 #include "fixture_network.h"
 #include <QApplication>
 #include <QBuffer>
+#include <QClipboard>
 #include <QVector2D>
 #include <QVector4D>
 #include <cmath>
@@ -337,11 +338,38 @@ static int runUi(int argc,char **argv) {
         };
         frame("recap-week");
         if (!spaced()) return 370;
+        auto exportCard=[&](const QString &name) {
+            if (!clickItem("recapCardOpen") || !locateItem("recapCard")) return false;
+            auto *dialog=root->findChild<QObject *>("recapDialog");
+            auto *status=locateItem("recapExportStatus");
+            if (!dialog || !status || !clickItem("recapSwatch2")) return false;
+            QTest::qWait(160);
+            frame(name+"-preview");
+            const auto path=tmp.filePath(name+".png");
+            if (!QMetaObject::invokeMethod(dialog,"save",Q_ARG(QUrl,QUrl::fromLocalFile(path)))) return false;
+            if (!QTest::qWaitFor([&]{return QFile::exists(path) && !status->property("text").toString().isEmpty();},3000)) return false;
+            const QImage image(path);
+            if (image.size()!=QSize(1080,1350) || image.pixelColor(10,10).alpha()!=255 ||
+                image.pixelColor(868,174).lightness()<238) return false;
+            if (app.platformName()=="offscreen") {
+                // This platform uses a process-local clipboard.
+                app.clipboard()->clear();
+                if (!clickItem("recapCopy") ||
+                    !QTest::qWaitFor([&]{return app.clipboard()->image().size()==image.size();},3000)) return false;
+            }
+            const auto dir=qEnvironmentVariable("SEWER_FRAME_DIR");
+            if (!dir.isEmpty()) image.save(dir+"/"+name+".png");
+            QTest::keyClick(shell,Qt::Key_Escape);
+            QTest::qWait(110);
+            return !locateItem("recapCard");
+        };
+        if (!exportCard("poster-week")) return 372;
         if (!clickItem("recapPeriod30") || metric(0)!=9 || metric(1)!=8 || metric(2)!=2) return 361;
         frame("recap-month");
-        if (!clickItem("recapDay0") || metric(0)!=0 || locateItem("recapTrack0")) return 362;
+        if (!clickItem("recapDay0") || metric(0)!=0 || locateItem("recapTrack0") || locateItem("recapCardOpen")) return 362;
         if (!clickItem("recapDay20") || metric(0)!=1 || !locateItem("recapTrack0")) return 363;
         frame("recap-day");
+        if (!exportCard("poster-day")) return 374;
         if (!clickItem("recapReset") || metric(0)!=9 || !clickItem("recapTrack0")) return 364;
         if (!QTest::qWaitFor([&]{return player.playing() && !pcm.data().isEmpty();},3000)) return 365;
         player.toggle();
@@ -352,6 +380,7 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(260);
         frame("recap-compact");
         if (!spaced()) return 371;
+        if (!exportCard("poster-small")) return 373;
         if (!clickItem("historyRecapToggle") || !locateItem("historyStrip") || locateItem("historyRecap")) return 366;
         if (!clickItem("historyRecapToggle")) return 367;
         player.clearHistory();

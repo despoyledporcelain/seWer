@@ -22,6 +22,16 @@ Flickable {
         if (date.toDateString() !== now.toDateString()) selectedDay = -1
         now = date
     }
+    function showCard() {
+        const format = Ui.ru ? "d MMMM yyyy" : "MMMM d, yyyy"
+        const first = chart.dayLabel(0, Ui.ru ? "d MMM" : "MMM d")
+        const last = chart.dayLabel(days - 1, Ui.ru ? "d MMM yyyy" : "MMM d, yyyy")
+        Ui.recapCardRequested({
+            date: selectedDay < 0 ? first + " – " + last : chart.dayLabel(selectedDay, format),
+            plays: stats.plays, trackCount: stats.trackCount, artistCount: stats.artistCount,
+            tracks: stats.tracks.map(t => ({ title: t.title, artist: t.artist, plays: t.plays }))
+        })
+    }
     Connections {
         target: Player.library
         function onCountChanged() { root.refresh() }
@@ -48,6 +58,14 @@ Flickable {
                     chart.dayLabel(0, Ui.ru ? "d MMM" : "MMM d") + " – " + chart.dayLabel(root.days - 1, Ui.ru ? "d MMM" : "MMM d")
                 font.weight: Font.Bold
                 size: 16
+            }
+            Action {
+                objectName: "recapCardOpen"
+                visible: root.stats.plays > 0
+                text: Ui.t("Карточка", "Card")
+                label: Ui.t("Сохранить итоги картинкой", "Save recap as image")
+                extent: 30
+                onClicked: root.showCard()
             }
             Action {
                 visible: root.selectedDay >= 0

@@ -10,7 +10,7 @@ Item {
     property int rowIndex: -1
     readonly property bool menuOpen: menu.visible
     readonly property bool downloadOpen: download.active
-    readonly property bool dialogOpen: menuOpen || downloadOpen || edit.visible || spotifyDialog.active || commands.active
+    readonly property bool dialogOpen: menuOpen || downloadOpen || edit.visible || spotifyDialog.active || commands.active || recapCard.active
     property var trackInfo: ({})
     property string likePage: ""
     property string mode: ""
@@ -75,6 +75,11 @@ Item {
     })
     Connections {
         target: Ui
+        function onRecapCardRequested(snapshot) {
+            if (root.dialogOpen) return
+            recapCard.snapshot = snapshot
+            recapCard.active = true
+        }
         function onCommandsRequested() {
             if (!root.dialogOpen && !Player.editor.active && !Ui.visual.staging && !Ui.visual.choosing)
                 commands.active = true
@@ -106,6 +111,19 @@ Item {
         }
     }
     ListEditor { messages: root.messages }
+    Loader {
+        id: recapCard
+        active: false
+        property var snapshot
+        sourceComponent: RecapDialog {
+            snapshot: recapCard.snapshot
+            onClosed: {
+                recapCard.active = false
+                recapCard.snapshot = null
+            }
+        }
+        onLoaded: (item as RecapDialog)?.open()
+    }
     Loader {
         id: commands
         active: false

@@ -381,6 +381,7 @@ QtObject {
     signal searchRequested()
     signal commandsRequested()
     signal recapRequested()
+    signal recapCardRequested(var snapshot)
     signal settingsGroupRequested(string key)
     property bool locatePending: false
     onPanelNameChanged: if (panelName !== "tracks") locatePending = false

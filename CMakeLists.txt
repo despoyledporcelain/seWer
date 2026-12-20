@@ -119,6 +119,8 @@ set(qml_files
     ui/HistoryStrip.qml
     ui/HistoryRecap.qml
     ui/HistoryChart.qml
+    ui/RecapCard.qml
+    ui/RecapDialog.qml
     ui/LabelText.qml
     ui/LibraryGrid.qml
     ui/LibraryCard.qml
@@ -196,6 +198,7 @@ qt_add_qml_module(sewer_ui
     NO_CACHEGEN
     SOURCES
         src/qmltypes.h
+        src/recapexport.h src/recapexport.cpp
         src/graphics.h
         src/graphics.cpp
         src/visualdynamics.h
