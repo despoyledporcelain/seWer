@@ -379,6 +379,9 @@ QtObject {
     signal rowMenu(int index, real x, real y)
     signal editRequested(string kind, int index, string initial)
     signal searchRequested()
+    signal commandsRequested()
+    signal recapRequested()
+    signal settingsGroupRequested(string key)
     property bool locatePending: false
     onPanelNameChanged: if (panelName !== "tracks") locatePending = false
     function locateTrack() {

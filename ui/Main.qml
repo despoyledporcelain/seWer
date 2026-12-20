@@ -82,6 +82,7 @@ ApplicationWindow {
     }
 
     Workspace {
+        id: studio
         anchors.fill: parent
         shell: window
         material: window.materialId
@@ -92,8 +93,8 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "F11"
-        enabled: !Ui.visual.staging && Ui.hasTrack && Ui.page === "player" && !Ui.fullText &&
-                 !Ui.visual.choosing && !Player.editor.active && !Ui.transfer
+        enabled: !studio.shortcutsBlocked && Ui.hasTrack && Ui.page === "player" && !Ui.fullText &&
+                 !Player.editor.active && !Ui.transfer
         onActivated: Ui.visual.fullScreen = true
     }
     // Never resize the material-backed player during a transition. On Windows

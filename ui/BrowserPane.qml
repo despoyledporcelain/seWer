@@ -46,7 +46,10 @@ Rectangle {
         target: root; property: "pageEntry"
         from: 0.29; to: 1; duration: 560
     }
-    onHistoryChanged: if (wide && history && !Ui.reduced) showPage.restart()
+    onHistoryChanged: {
+        historySearch = false
+        if (wide && history && !Ui.reduced) showPage.restart()
+    }
     onSearchingChanged: if (wide && searching && !Ui.reduced) showPage.restart()
     Component.onCompleted: if (wide && (history || searching) && !Ui.reduced) showPage.restart()
     readonly property real searchPhase: wide && searching && !Ui.reduced ? Math.max(0, (pageEntry - 0.29) / 0.71) : 1
@@ -65,6 +68,8 @@ Rectangle {
     readonly property bool feed: sidebar && Ui.feedPanel
     readonly property bool history: !queued && !feed && Player.source === "history"
     property bool showingRecap: false
+    property bool historySearch: false
+    onShowingRecapChanged: if (showingRecap) historySearch = false
     readonly property bool canRecap: wide && history && !Player.query && Player.library.count > 0
     onCanRecapChanged: if (!canRecap) showingRecap = false
     readonly property bool cloud: feed || ["sc", "search", "artist", "cloudList", "station"].includes(Player.source)
@@ -244,7 +249,7 @@ Rectangle {
         }
         RowLayout {
             visible: !root.queued && !root.feed && !root.collectionBar &&
-                     !(root.wide && (root.profile || (root.history && !Player.query)))
+                     !(root.wide && (root.profile || (root.history && !Player.query && !root.historySearch)))
             Layout.fillWidth: true
             id: searchBar
             property real expansion: root.idle ? 1 : 0
@@ -289,12 +294,13 @@ Rectangle {
                     height: width
                 }
                 placeholderText: root.sidebar && root.searching ? Ui.t("Поиск в SoundCloud", "Search SoundCloud") :
-                                 root.sidebar && root.history ? Ui.t("Поиск в истории", "Search history") :
+                                 root.history ? Ui.t("Поиск в истории", "Search history") :
                                  root.sidebar ? Ui.t("поиск  (Ctrl+F)", "search  (Ctrl+F)") : root.searching ? Ui.t("Трек, плейлист или артист", "Track, playlist or artist") : Ui.search
                 rightPadding: root.resultsPage ? query.leftPadding : clearButton.visible ? 32 : 10
                 onTextEdited: Player.search(text)
                 onAccepted: if (root.searching && Player.online) Player.refresh()
-                Keys.onEscapePressed: { Player.search(""); focus = false }
+                Keys.onEscapePressed: { Player.search(""); root.historySearch = false; focus = false }
+                onActiveFocusChanged: if (!activeFocus && root.history) root.historySearch = false
                 Action {
                     id: clearButton
                     visible: !!query.text
@@ -860,6 +866,16 @@ Rectangle {
                 list.contentY = list.originY + Math.max(0, Math.min(offset, list.contentHeight - list.height))
             })
         }
-        function onSearchRequested() { if (!root.queued && query.visible && (root.wide ? Ui.page === "tracks" : Ui.page === "player")) { query.forceActiveFocus(); query.selectAll() } }
+        function onRecapRequested() {
+            if (root.canRecap && Ui.page === "tracks") root.showingRecap = true
+        }
+        function onSearchRequested() {
+            if (root.queued || Ui.page !== (root.wide ? "tracks" : "player")) return
+            if (root.wide && root.history) {
+                root.showingRecap = false
+                root.historySearch = true
+            }
+            if (query.visible) { query.forceActiveFocus(); query.selectAll() }
+        }
     }
 }

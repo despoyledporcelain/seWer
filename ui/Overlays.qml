@@ -10,6 +10,7 @@ Item {
     property int rowIndex: -1
     readonly property bool menuOpen: menu.visible
     readonly property bool downloadOpen: download.active
+    readonly property bool dialogOpen: menuOpen || downloadOpen || edit.visible || spotifyDialog.active || commands.active
     property var trackInfo: ({})
     property string likePage: ""
     property string mode: ""
@@ -74,6 +75,10 @@ Item {
     })
     Connections {
         target: Ui
+        function onCommandsRequested() {
+            if (!root.dialogOpen && !Player.editor.active && !Ui.visual.staging && !Ui.visual.choosing)
+                commands.active = true
+        }
         function onFolderRequested() { folder.open() }
         function onDownloadsRequested() { downloads.open() }
         function onFilesRequested() { files.open() }
@@ -101,6 +106,17 @@ Item {
         }
     }
     ListEditor { messages: root.messages }
+    Loader {
+        id: commands
+        active: false
+        sourceComponent: CommandPalette {
+            onClosed: {
+                execute()
+                commands.active = false
+            }
+        }
+        onLoaded: (item as CommandPalette)?.open()
+    }
     Loader {
         id: spotifyDialog
         active: false

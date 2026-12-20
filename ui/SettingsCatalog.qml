@@ -48,14 +48,28 @@ QtObject {
         releases: ["about","История обновлений","Release history","версии изменения релизы version changes"]
     })
 
-    function find(query: string): list<string> {
-        const normalize = s => s.toLowerCase().replace(/ё/g,"е").replace(/[-–]/g," ")
-        const terms = normalize(query).trim().split(/\s+/).filter(Boolean)
-        if (!terms.length) return []
+    function normalize(text: string): string {
+        return text.toLowerCase().replace(/ё/g,"е").replace(/[-–]/g," ").trim().replace(/\s+/g," ")
+    }
+    function alternative(query: string): string {
+        const en = "qwertyuiop[]asdfghjkl;'zxcvbnm,."
+        const ru = "йцукенгшщзхъфывапролджэячсмитьбю"
+        return query.toLowerCase().split("").map(c => {
+            const a = en.indexOf(c), b = ru.indexOf(c)
+            return a >= 0 ? ru[a] : b >= 0 ? en[b] : c
+        }).join("")
+    }
+    function matchGroups(terms: list<string>): list<string> {
         return Object.keys(groups).filter(key => {
             const g = groups[key]
             const text = normalize(pages[g[0]].slice(0,2).concat(g.slice(1,4)).join(" "))
             return terms.every(term => text.includes(term))
         })
+    }
+    function find(query: string): list<string> {
+        const text = normalize(query)
+        if (!text) return []
+        const direct = matchGroups(text.split(" "))
+        return direct.length || text.length < 3 ? direct : matchGroups(alternative(text).split(" "))
     }
 }

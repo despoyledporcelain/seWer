@@ -31,6 +31,7 @@ Item {
             else if (Ui.panelName !== "tracks") Ui.panelName = "tracks"
         }
     }
+    Shortcut { sequences: ["Ctrl+K", "Ctrl+Л"]; autoRepeat: false; enabled: !root.blocked && !Player.editor.active; onActivated: Ui.commandsRequested() }
     Shortcut { sequence: "Ctrl+O"; enabled: !root.blocked && !Player.editor.active; onActivated: Ui.filesRequested() }
     Shortcut { sequence: "Ctrl+Shift+O"; enabled: !root.blocked && !Player.editor.active; onActivated: Ui.folderRequested() }
     Shortcut { sequence: "Ctrl+F"; enabled: !root.blocked && !Player.editor.active; onActivated: Ui.showSearch() }

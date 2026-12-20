@@ -17,7 +17,9 @@ Item {
             compare(catalog.find("шрифт TTF").join(), "type")
             compare(catalog.find("подъем").join(), "sync")
             compare(catalog.find("SoundCloud likes").join(), "account")
-            compare(catalog.find("studio v2").join(), "layout")
+            compare(catalog.find("live wave").join(), "layout")
+            compare(catalog.find("ызщешан").join(), "spotify")
+            compare(catalog.find("ghjrcb").join(), "connection")
         }
 
         function test_blankAndMissing() {

@@ -164,6 +164,69 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(100);
         return true;
     };
+    if (argc>1 && QByteArray(argv[1])=="--commands") {
+        auto press=[&](Qt::Key key,Qt::KeyboardModifiers mods=Qt::NoModifier) {
+            QTest::keyClick(shell,key,mods);
+            QTest::qWait(70);
+        };
+        auto open=[&]() {
+            press(Qt::Key_K,Qt::ControlModifier);
+            auto *field=locateItem("commandInput");
+            return field && field->hasActiveFocus();
+        };
+        auto query=[&](const QString &text) {
+            auto *field=locateItem("commandInput");
+            if (!field || !field->setProperty("text",text)) return false;
+            QTest::qWait(100);
+            return true;
+        };
+        QTest::qWait(450);
+        if (!open()) return 380;
+        press(Qt::Key_F11);
+        press(Qt::Key_M,Qt::ControlModifier);
+        if (theater->isVisible() || player.options()["muted"].toBool()) return 381;
+        frame("commands");
+        press(Qt::Key_Down);
+        press(Qt::Key_Return);
+        if (locateItem("commandInput") || ui->property("panelName")!="queue") return 382;
+        if (!open() || !query("not_a_command")) return 383;
+        press(Qt::Key_Return);
+        if (!locateItem("commandInput")) return 384;
+        press(Qt::Key_Escape);
+        if (locateItem("commandInput") || ui->property("panelName")!="queue") return 385;
+        if (!open() || !query("TTF") || !locateItem("command-setting-type")) return 386;
+        press(Qt::Key_Return);
+        QTest::qWait(550);
+        if (ui->property("section")!="appearance" || ui->property("appearanceTab")!=1 ||
+            !bounds("settingsScroll").intersects(bounds("type"))) return 387;
+        frame("commands-font");
+        if (!clickItem("settingsCommands") || !query("ызщешан") || !clickItem("command-setting-spotify")) return 388;
+        QTest::qWait(450);
+        if (ui->property("section")!="library" || !bounds("settingsScroll").intersects(bounds("spotify"))) return 389;
+        player.setOption("reduceMotion",true);
+        player.setOption("language","EN");
+        shell->resize(740,540);
+        player.saveList("Midnight Ride");
+        if (!open() || !query("ride mid") || !locateItem("command-playlist-Midnight Ride")) return 390;
+        frame("commands-list");
+        press(Qt::Key_Return);
+        if (player.source()!="list" || player.listName()!="Midnight Ride" ||
+            player.playing() || ui->property("page")!="tracks") return 391;
+        if (!open() || !query("обновления") || !locateItem("command-setting-updates")) return 392;
+        press(Qt::Key_Return);
+        if (!bounds("settingsScroll").intersects(bounds("updates"))) return 393;
+        if (!open() || !query("итоги")) return 395;
+        press(Qt::Key_Return);
+        if (!locateItem("historyRecap")) return 396;
+        press(Qt::Key_F, Qt::ControlModifier);
+        auto *historySearch=locateItem("query");
+        if (locateItem("historyRecap") || !historySearch || !historySearch->hasActiveFocus()) return 397;
+        press(Qt::Key_4);
+        if (player.library()->count()!=1 || player.query()!="4") return 398;
+        press(Qt::Key_Escape);
+        if (locateItem("query") || player.library()->count()!=7 || ui->property("page")!="tracks") return 399;
+        return warnings ? 394 : 0;
+    }
     if (recap) {
         player.selectSource("history");
         ui->setProperty("page","tracks");

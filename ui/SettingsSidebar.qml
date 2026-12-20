@@ -141,13 +141,28 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: root.compact ? 10 : 13
         spacing: root.compact ? 2 : 4
-        LabelText {
+        RowLayout {
+            Layout.fillWidth: true
             Layout.leftMargin: 10
             Layout.topMargin: root.compact ? 1 : 7
             Layout.bottomMargin: root.compact ? 6 : 12
-            text: Ui.settings
-            size: 23
-            font.weight: Font.ExtraBold
+            LabelText {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: Ui.settings
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 16
+                size: 23
+                font.weight: Font.ExtraBold
+            }
+            Action {
+                objectName: "settingsCommands"
+                text: "Ctrl+K"
+                textSize: 11
+                extent: 26
+                label: Ui.t("Быстрые команды", "Quick commands")
+                onClicked: Ui.commandsRequested()
+            }
         }
         SearchField {
             id: search

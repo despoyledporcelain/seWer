@@ -5,6 +5,7 @@ import SeWer
 
 Rectangle {
     id: root
+    readonly property bool shortcutsBlocked: overlays.dialogOpen || Ui.visual.staging || Ui.visual.choosing
     required property Window shell
     required property int material
     TapHandler {
@@ -437,9 +438,19 @@ Rectangle {
     Component { id: lists; PlaylistsPane {} }
     Component { id: room; RoomPane { dockMotion: swipe } }
     Overlays { id: overlays; anchors.fill: parent; z: 4 }
+    Connections {
+        target: Ui
+        function onSettingsGroupRequested(key) {
+            const group = Ui.settingsCatalog.groups[key]
+            if (!group) return
+            Ui.settingsPosition = null
+            Ui.navigate("settings")
+            if (pages.item instanceof SettingsPane) pages.item.openPage(group[0], key)
+        }
+    }
     WindowActions {
         anchors.fill: parent; shell: root.shell; z: 3
-        blocked: overlays.downloadOpen || overlays.menuOpen || Ui.visual.staging || Ui.visual.choosing
+        blocked: root.shortcutsBlocked
     }
     Connections {
         target: Player
