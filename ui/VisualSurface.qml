@@ -9,6 +9,7 @@ Item {
     property real edgeFade: 0
     property real lift: 0
     property bool preview: false
+    property real glass: 0
     property int previous: -1
     property int current: -1
     property real dissolve: 1
@@ -41,11 +42,18 @@ Item {
             property vector4d surface: Qt.vector4d(width, height, surfaceItem.corner, scene.styleIndex)
             property real lift: surfaceItem.lift
             property real edgeFade: surfaceItem.edgeFade
+            property real glass: surfaceItem.glass
             property vector4d motion: Ui.visual.movement
             property vector4d bands: Ui.visual.sound
             property vector4d pigment: Ui.visual.palette
             property vector4d ripples: Ui.visual.ripples
             property vector2d currents: Qt.vector2d(Ui.visual.flow.z, Ui.visual.flow.w)
+            property vector2d drums: Ui.visual.drums
+            property vector4d camera: Ui.visual.camera
+            property vector4d accent: Ui.visual.accent
+            property vector4d response: Ui.visual.character
+            property matrix4x4 dropsA: Ui.visual.physics.dropsA
+            property matrix4x4 dropsB: Ui.visual.physics.dropsB
             fragmentShader: surfaceItem.gpu ? Ui.motionShader("visualizer.frag.qsb") : ""
             // Bound shader cost on high-DPI and UHD displays.
             layer.enabled: visible && scene.resolution < Screen.devicePixelRatio - .01
@@ -57,6 +65,7 @@ Item {
             anchors.fill: parent
             active: !effect.visible && surfaceItem.visible
             sourceComponent: VisualFallback {
+                glass: surfaceItem.glass
                 preset: scene.styleIndex
                 corner: surfaceItem.corner
                 lift: surfaceItem.lift

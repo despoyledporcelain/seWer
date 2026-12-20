@@ -5,6 +5,7 @@
 #include <QImageReader>
 #include <QPainter>
 #include <QtConcurrentRun>
+#include <algorithm>
 
 PlaylistEditor::PlaylistEditor(Player *owner):player(owner) {
     delay.setSingleShot(true);
@@ -39,7 +40,7 @@ void PlaylistEditor::begin(bool cloud,const QString &id,int sourceRow) {
     }
     if (!id.isEmpty()) {
         if (cloud) {
-            bool own=false;
+            bool own=player->openedHit.value("id")==id && player->openedHit.value("own").toBool();
             for (const auto &row : std::as_const(player->remoteLists)) {
                 const auto entry=row.toMap();
                 if (entry.value("id")==id && entry.value("own").toBool()) { own=true; break; }
@@ -232,10 +233,31 @@ void PlaylistEditor::save() {
     if (!online) {
         auto &state=player->state;
         const auto previous=state.lists.value(key);
+        if (!key.isEmpty() && (!state.lists.contains(key) ||
+            !std::equal(previous.cbegin(),previous.cend(),original.cbegin(),original.cend(),
+                        [](const Track &a,const Track &b) { return a.key()==b.key(); }))) {
+            finish("list_changed");
+            return;
+        }
+        // A rescan or a rename can update metadata while the draft is open.
+        // Apply the user's new order to the latest copies of those tracks.
+        if (previous!=original) {
+            QHash<QString,Track> updated;
+            for (const auto &track : previous) updated.insert(track.key(),track);
+            auto rows=draft.tracks();
+            for (auto &row : rows) row=updated.value(row.key(),row);
+            draft.replace(std::move(rows));
+        }
         if (!key.isEmpty()) state.lists.remove(key);
+        const auto spotify=state.spotifyLists.take(key);
+        if (spotify.isValid()) state.spotifyLists.insert(name,spotify);
         state.lists[name]=draft.tracks();
-        auto complete=[this,previous](bool ok) {
+        auto complete=[this,previous,spotify](bool ok) {
             if (!ok) {
+                if (spotify.isValid()) {
+                    player->state.spotifyLists.remove(name);
+                    player->state.spotifyLists.insert(key,spotify);
+                }
                 player->state.lists.remove(name);
                 if (!key.isEmpty()) player->state.lists[key]=previous;
                 finish("profile");

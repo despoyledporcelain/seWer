@@ -27,68 +27,6 @@ bool validId(const QString &id) {
     return digits.match(id).hasMatch();
 }
 
-QString chatUserId(QString value) {
-    static const auto prefix=QStringLiteral("soundcloud:users:");
-    if (value.startsWith(prefix)) value.remove(0,prefix.size());
-    return validId(value) ? value : QString{};
-}
-
-QString chatHandle(const QString &handle) {
-    static const QRegularExpression slug("\\A[A-Za-z0-9_-]{1,120}\\z");
-    return slug.match(handle).hasMatch() ? handle : QString{};
-}
-
-QVariantMap chatPerson(const QVariantMap &person,const QString &peer) {
-    return {{"peer",peer},{"nickname",person.value("username").toString().left(160)},
-            {"avatar",cloudAsset(person.value("avatar_url").toString())},
-            {"handle",chatHandle(person.value("permalink").toString())}};
-}
-
-QVariantMap chatMessage(const QVariantMap &data,const QString &account) {
-    auto id=data.value("id",data.value("urn")).toString();
-    const auto sender=chatUserId(data.value("sender_urn",data.value("sender").toMap().value("id")).toString());
-    const auto sentAt=data.value("sent_at").toString();
-    auto stamp=QDateTime::fromString(sentAt,Qt::ISODate);
-    if (!stamp.isValid()) stamp=QDateTime::fromString(sentAt,"yyyy/MM/dd HH:mm:ss t");
-    if (!stamp.isValid()) return {};
-    const auto conversationId=data.value("conversation_id").toString();
-    if (id.isEmpty() && !conversationId.isEmpty()) id=conversationId+"_"+sentAt;
-    if (id.isEmpty()) return {};
-    return {{"messageId",id},{"mine",sender==account},{"stamp",stamp.toMSecsSinceEpoch()},
-            {"body",data.value("content",data.value("contents")).toString()}};
-}
-
-QVariantMap chatConversation(const QVariantMap &data,const QString &account) {
-    const auto conversationId=data.value("id").toString();
-    auto peer=chatUserId(conversationId);
-    if (peer.isEmpty()) {
-        const auto participants=conversationId.split(':');
-        if (participants.size()!=2) return {};
-        if (participants[0]==account) peer=chatUserId(participants[1]);
-        else if (participants[1]==account) peer=chatUserId(participants[0]);
-    }
-    if (peer.isEmpty() || peer==account) return {};
-    QVariantMap person;
-    for (const auto &entry : data.value("users").toList()) {
-        const auto candidate=entry.toMap();
-        if (chatUserId(candidate.value("id",candidate.value("urn")).toString())==peer) {
-            person=candidate;
-            break;
-        }
-    }
-    auto chat=chatPerson(person,peer);
-    chat["unread"]=!data.value("read",true).toBool();
-    chat["latest"]=chatMessage(data.value("last_message").toMap(),account);
-    return chat;
-}
-
-QString chatRejection(int status,const QByteArray &reply) {
-    if (reply.contains("confirmed their address")) return "chat_email";
-    if (reply.contains("sender must be followed")) return "chat_privacy";
-    if (reply.contains("receiver does not exist")) return "chat_recipient";
-    if (status==429 || reply.contains("rate limit")) return "limited";
-    return status==403 ? QStringLiteral("chat_web") : QString{};
-}
 QString networkError(int status) {
     if (status==401) return "expired";
     if (status==403) return "denied";
@@ -236,6 +174,10 @@ int Cloud::writeDelay() const {
     return int(std::clamp<qint64>(limitedUntil.value("writes")-QDateTime::currentMSecsSinceEpoch(),0,INT_MAX));
 }
 
+int Cloud::searchDelay() const {
+    return int(std::clamp<qint64>(limitedUntil.value("search")-QDateTime::currentMSecsSinceEpoch(),0,INT_MAX));
+}
+
 void Cloud::fetch(QUrl url, Json done, const QByteArray &method, const QVariantMap &body,int timeout,bool retried) {
     if (!connected()) { done({},"login"); return; }
     // The shared WebView has one reply slot. Recheck credentials and rate
@@ -279,10 +221,8 @@ void Cloud::fetch(QUrl url, Json done, const QByteArray &method, const QVariantM
 }
 
 void Cloud::request(QUrl url,const QString &token,const QString &client,Json done,
-                    const QByteArray &method,const QVariantMap &body,int timeout,bool formEncoded) {
+                    const QByteArray &method,const QVariantMap &body,int timeout) {
     const bool like=webLike(url,method);
-    const bool chatSend=method=="POST" && url.path().startsWith("/users/") &&
-                        url.path().section('/',3,3)=="conversations";
     if (!validEndpoint(url) && !like) { done({},"unavailable"); return; }
     const auto bucket=rateBucket(url,method);
     if (limitedUntil.value(bucket)>QDateTime::currentMSecsSinceEpoch()) { done({},"limited"); return; }
@@ -292,7 +232,7 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
     url.setQuery(q);
     const auto likeField=body.value("variables").toMap().value("like").toBool()
         ? QStringLiteral("likeTrack") : QStringLiteral("unlikeTrack");
-    auto complete=[this,done,method,bucket,generation=serial,like,likeField,chatSend]
+    auto complete=[this,done,method,bucket,generation=serial,like,likeField]
         (int code,const QByteArray &retryAfter,QByteArray bytes) {
         if (generation!=serial) return;
         const auto data=QJsonDocument::fromJson(bytes);
@@ -305,12 +245,10 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
                 if (kind=="RATE_LIMITED" || kind=="TOO_MANY_REQUESTS") { code=429; break; }
             }
         }
-        const auto chatError=chatSend && code>=400 && code<500 ? chatRejection(code,bytes) : QString{};
-        if (code==429 || chatError=="limited")
+        if (code==429)
             limitedUntil[bucket]=(std::max)(limitedUntil.value(bucket),retryDeadline(retryAfter));
         if (code<200 || code>=300) {
-            if (!chatError.isEmpty()) done({},chatError);
-            else if (like && code==403 && bytes=="verification_required")
+            if (like && code==403 && bytes=="verification_required")
                 done({},"like_verification");
             else if (like && code>=400 && code<500 && code!=401 && code!=408 && code!=429 && code!=499)
                 done({},QStringLiteral("like_web_%1").arg(code));
@@ -334,7 +272,7 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
         }
         done(data.toVariant(),{});
     };
-    if (!chatSend && method!="GET" && writeTransport) {
+    if (method!="GET" && writeTransport) {
         writing=true;
         auto finish=[this,complete,generation=serial](int status,QByteArray retry,QByteArray response) {
             complete(status,retry,std::move(response));
@@ -353,19 +291,12 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
     req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
     req.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
-    req.setRawHeader("Accept",formEncoded ? "text/plain, */*; q=0.01"
-        : like ? "application/graphql-response+json, application/json" : "application/json");
+    req.setRawHeader("Accept",like ? "application/graphql-response+json, application/json" : "application/json");
     req.setRawHeader("Authorization","OAuth "+token.toUtf8());
     req.setRawHeader("Origin","https://soundcloud.com");
     req.setRawHeader("Referer","https://soundcloud.com/");
     QByteArray payload;
-    if (formEncoded) {
-        QUrlQuery form;
-        for (auto field=body.cbegin();field!=body.cend();++field)
-            form.addQueryItem(field.key(),field.value().toString());
-        req.setHeader(QNetworkRequest::ContentTypeHeader,"application/x-www-form-urlencoded; charset=UTF-8");
-        payload=form.query(QUrl::FullyEncoded).toUtf8();
-    } else if (!body.isEmpty()) {
+    if (!body.isEmpty()) {
         req.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
         payload=QJsonDocument::fromVariant(body).toJson(QJsonDocument::Compact);
     } else if (method!="GET") req.setHeader(QNetworkRequest::ContentLengthHeader,0);
@@ -374,76 +305,15 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
     connect(r,&QNetworkReply::readyRead,r,[r] {
         if (r->bytesAvailable()>32*1024*1024) r->abort();
     });
-    connect(r,&QNetworkReply::finished,this,[r,complete=std::move(complete),like,method,chatSend] {
+    connect(r,&QNetworkReply::finished,this,[r,complete=std::move(complete),like,method] {
         r->deleteLater();
         auto code=r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (code>=200 && code<300 && r->error()!=QNetworkReply::NoError) code=0;
         if (like && (code<200 || code>=300) && QCoreApplication::applicationName()=="seWer Dev")
             qInfo().noquote()<<"[sc-like] qt"<<method<<code;
-        if (chatSend && QCoreApplication::applicationName()=="seWer Dev")
-            qInfo()<<"[sc-chat] POST"<<code;
-        const auto bytes=code>=200 && code<300 ? r->readAll()
-            : chatSend && code>=400 && code<500 ? r->read(4096) : QByteArray{};
+        const auto bytes=code>=200 && code<300 ? r->readAll() : QByteArray{};
         complete(code,r->rawHeader("Retry-After"),bytes);
     });
-}
-
-void Cloud::chatPage(const QString &peer,int offset,ChatPage done) {
-    if (!validId(user) || (!peer.isEmpty() && (!validId(peer) || peer==user)) || offset<0) {
-        done({},-1,connected() ? "unavailable" : "login");
-        return;
-    }
-    const auto path="/users/"+user+"/conversations"+(peer.isEmpty() ? QString{} : "/"+peer+"/messages");
-    QUrl url(origin+path);
-    url.setQuery(QUrlQuery(QStringLiteral("limit=20&offset=%1&linked_partitioning=1&app_locale=en").arg(offset)));
-    fetch(url,[done=std::move(done),account=user,path,offset,history=!peer.isEmpty()](QVariant response,QString error) {
-        if (!error.isEmpty()) { done({},-1,error); return; }
-        const auto data=response.toMap();
-        const auto collection=response.typeId()==QMetaType::QVariantList ? response : data.value("collection");
-        if (collection.typeId()!=QMetaType::QVariantList) { done({},-1,"chat_format"); return; }
-        QVariantList rows;
-        const auto items=collection.toList();
-        for (const auto &item : items) {
-            const auto mapped=history ? chatMessage(item.toMap(),account) : chatConversation(item.toMap(),account);
-            if (!mapped.isEmpty()) rows.append(mapped);
-        }
-        if (!items.isEmpty() && rows.isEmpty()) { done({},-1,"chat_format"); return; }
-        const auto next=QUrl(origin).resolved(QUrl(data.value("next_href").toString()));
-        bool hasOffset=false;
-        const auto nextOffset=QUrlQuery(next).queryItemValue("offset").toInt(&hasOffset);
-        done(rows,!items.isEmpty() && validEndpoint(next) && next.path()==path &&
-                  hasOffset && nextOffset>offset ? nextOffset : -1,{});
-    });
-}
-
-void Cloud::sendChatMessage(const QString &peer,const QString &text,Json done) {
-    const auto contents=text.trimmed();
-    if (!validId(user) || !validId(peer) || peer==user || contents.isEmpty() || contents.size()>1000) {
-        done({},connected() ? "unavailable" : "login");
-        return;
-    }
-    fetch(QUrl(origin+"/users/"+user+"/conversations/"+peer+"?app_locale=en"),
-          [done=std::move(done),account=user](QVariant response,QString error) {
-        if (!error.isEmpty()) { done({},error); return; }
-        done(chatMessage(response.toMap().value("last_message").toMap(),account),{});
-    },"POST",{{"contents",contents}});
-}
-
-QUrl Cloud::chatSiteUrl(const QString &peer,const QString &handle,bool newChat) const {
-    if (!validId(user) || !validId(peer) || peer==user) return {};
-    if (!newChat) return QUrl("https://soundcloud.com/messages/"+user+":"+peer);
-    const auto profile=chatHandle(handle);
-    return QUrl(profile.isEmpty() ? QStringLiteral("https://soundcloud.com/messages")
-                                 : QStringLiteral("https://soundcloud.com/")+profile);
-}
-
-void Cloud::markChatRead(const QString &peer,Json done) {
-    if (!validId(user) || !validId(peer) || peer==user) {
-        done({},connected() ? "unavailable" : "login");
-        return;
-    }
-    request(QUrl(origin+"/users/"+user+"/conversations/"+peer+"?app_locale=en"),token,client,std::move(done),
-            "PUT",{{"read",QStringLiteral("true")}},15000,true);
 }
 
 namespace {
@@ -474,6 +344,30 @@ QString userId(const QVariantMap &row) {
     if (id.startsWith(prefix)) id.remove(0,prefix.size());
     return id;
 }
+}
+
+void Cloud::streamPage(QUrl next,StreamPage done) {
+    if (next.isEmpty()) next=QUrl(origin+"/stream?limit=30&linked_partitioning=1");
+    if (!validEndpoint(next) || next.path()!="/stream") { done({},{},"unavailable"); return; }
+    fetch(next,[next,done=std::move(done)](QVariant response,QString error) {
+        if (!error.isEmpty()) { done({},{},error); return; }
+        const auto page=response.toMap();
+        const auto rows=page.value("collection");
+        QUrl continuation;
+        if (rows.typeId()!=QMetaType::QVariantList ||
+            !nextPage(next,page.value("next_href"),continuation)) {
+            done({},{},"feed_format");
+            return;
+        }
+        if (!continuation.isEmpty()) {
+            QUrlQuery query(continuation);
+            query.removeAllQueryItems("oauth_token");
+            query.removeAllQueryItems("access_token");
+            continuation.setQuery(query);
+            if (continuation==next) { done({},{},"feed_format"); return; }
+        }
+        done(rows.toList(),continuation,{});
+    });
 }
 
 void Cloud::pages(const QUrl &url,int count,QVariantList accumulated,Json done,QSet<QUrl> visited) {
@@ -539,16 +433,61 @@ int Cloud::nextOffset(const QVariantMap &response,int offset) {
     return offset+count;
 }
 
-void Cloud::search(const QString &query,int offset,SearchResult done) {
+void Cloud::search(const QString &query,int offset,SearchResult done,bool playableOnly) {
     offset=std::max(0,offset);
     auto url=QUrl(origin+"/search/tracks?q="+QString::fromLatin1(QUrl::toPercentEncoding(query))+
                   "&limit=20&offset="+QString::number(offset));
-    fetch(url,[done,offset](QVariant data,QString err) {
+    fetch(url,[done,offset,playableOnly](QVariant data,QString err) {
         const auto response=data.toMap();
         const auto rows=response.value("collection");
         if (!err.isEmpty()) { done({},-1,err); return; }
         if (rows.typeId()!=QMetaType::QVariantList) { done({},-1,"network"); return; }
-        done(mapTracks(rows.toList()),nextOffset(response,offset),{});
+        auto items=rows.toList();
+        if (playableOnly) {
+            items.removeIf([](const QVariant &row) {
+                const auto item=row.toMap();
+                const auto access=item.value("access").toString().toLower();
+                const auto policy=item.value("policy").toString().toUpper();
+                return (!access.isEmpty() && access!="playable") || policy=="BLOCK" || policy=="SNIP" ||
+                       !item.value("streamable",true).toBool() || item.value("snipped").toBool();
+            });
+        }
+        auto tracks=mapTracks(items);
+        if (playableOnly) tracks.removeIf([](const Track &t){return t.streamEndpoints.isEmpty();});
+        done(std::move(tracks),nextOffset(response,offset),{});
+    });
+}
+
+void Cloud::searchPlaylists(const QString &query,int offset,PlaylistPage done) {
+    const auto url=QUrl(origin+"/search/playlists?q="+QString::fromLatin1(QUrl::toPercentEncoding(query))+
+                        "&limit=20&offset="+QString::number(offset));
+    fetch(url,[this,done,offset](QVariant data,QString err) {
+        const auto response=data.toMap();
+        const auto rows=response.value("collection");
+        if (!err.isEmpty()) { done({},-1,err); return; }
+        if (rows.typeId()!=QMetaType::QVariantList) { done({},-1,"network"); return; }
+        QVariantList result;
+        for (const auto &row : rows.toList()) {
+            const auto p=row.toMap();
+            auto id=p.value("id",p.value("urn")).toString();
+            if (id.startsWith("soundcloud:playlists:")) id=id.section(':',-1);
+            const auto title=p.value("title").toString().simplified();
+            if (!validId(id) || title.isEmpty() || p.value("is_album").toBool() ||
+                p.value("set_type")=="album") continue;
+            auto cover=cloudAsset(p.value("artwork_url").toString());
+            if (cover.isEmpty()) {
+                for (const auto &track : p.value("tracks").toList()) {
+                    cover=cloudAsset(track.toMap().value("artwork_url").toString());
+                    if (!cover.isEmpty()) break;
+                }
+            }
+            result.append(QVariantMap{{"id",id},{"title",title},
+                {"own",p.value("user_id",userId(p.value("user").toMap())).toString()==user},
+                {"owner",p.value("user").toMap().value("username").toString()},
+                {"count",p.value("track_count",-1).toInt()},
+                {"cover",cover.replace("-large.","-t500x500.")}});
+        }
+        done(result,nextOffset(response,offset),{});
     });
 }
 
@@ -577,25 +516,6 @@ void Cloud::artists(const QString &query,Json done) {
 void Cloud::searchUsers(const QString &query,int limit,Json done) {
     pages(QUrl(origin+"/search/users?q="+QString::fromLatin1(QUrl::toPercentEncoding(query))+
                "&limit="+QString::number(limit)),1,{},std::move(done));
-}
-
-void Cloud::chatPeople(const QString &query,Json done) {
-    auto nickname=query.trimmed().left(160);
-    if (nickname.startsWith('@')) nickname.remove(0,1);
-    if (nickname.isEmpty()) { done(QVariantList{},{}); return; }
-    searchUsers(nickname,20,[done=std::move(done),account=user](QVariant result,QString error) {
-        QVariantList people;
-        QSet<QString> seen;
-        for (const auto &row : result.toList()) {
-            const auto person=row.toMap();
-            const auto peer=userId(person);
-            if (!validId(peer) || peer==account || seen.contains(peer) ||
-                    person.value("username").toString().trimmed().isEmpty()) continue;
-            seen.insert(peer);
-            people.append(chatPerson(person,peer));
-        }
-        done(people,error);
-    });
 }
 
 void Cloud::artist(const QString &id,Json done) {

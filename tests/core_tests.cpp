@@ -13,6 +13,8 @@
 #include "media.h"
 #include "effects.h"
 #include "audio.h"
+#include "visualmeter.h"
+#include "dropdetector.h"
 #include "profile.h"
 #include "lyrics.h"
 #include "party.h"
@@ -44,6 +46,128 @@ static QString createWave(const QString &dir, int seconds = 2, int rate = 44100,
 class CoreTests : public QObject {
     Q_OBJECT
 private slots:
+    void visualDropPreview() {
+        constexpr int rate=Media::rate;
+        // A two-bar backing, one second without bass, then a full section,
+        // a single kick, a gain change, or a discontinuity in the preview.
+        enum Pattern { Return, Isolated, Gain, Gap, Silence };
+        for (auto pattern:{Return,Isolated,Gain,Gap,Silence}) {
+            DropDetector detector;
+            std::array<float,2*DropDetector::hop> pcm;
+            int cues=0;
+            for (int n=0;n<6*rate;) {
+                const int frames=(std::min)({6*rate-n,DropDetector::hop,317+n%611});
+                for (int j=0;j<frames;++j) {
+                    const double t=double(n+j)/rate;
+                    const double beat=.34*std::sin(6.283185307*50*t);
+                    const double melody=.17*std::sin(6.283185307*800*t);
+                    const bool cut=t>=2 && t<3;
+                    double sample=cut ? melody : beat+1.35*melody;
+                    if (pattern==Isolated && t>=3.08) sample=melody;
+                    if (pattern==Gain) sample=(cut ? .35 : 1.)*(beat+melody);
+                    if (pattern==Silence && cut) sample=0;
+                    pcm[2*j]=pcm[2*j+1]=float(sample);
+                }
+                if (pattern==Gap && n>=rate*2 && n<rate*2+960) detector.gap(frames);
+                else if (const int cue=detector.inspect(std::span(pcm).first(frames*2))) {
+                    ++cues;
+                    QCOMPARE(n+cue-DropDetector::ahead,3*rate);
+                }
+                n+=frames;
+            }
+            QCOMPARE(cues,pattern==Return ? 1 : 0);
+        }
+    }
+
+    void visualCharacter() {
+        VisualMeter bass, pad, drums, broken;
+        const auto tone=[](double t,double hz) { return std::sin(6.283185307*t*hz); };
+        for (int i=0;i<Media::rate*5;++i) {
+            const double t=double(i)/Media::rate;
+            bass.sample(.48*tone(t,55),1);
+            pad.sample(.31*tone(t,700),1);
+            drums.sample(.63*tone(t,230)*std::exp(-27*std::fmod(t,.125)),1);
+            const double cycle=std::fmod(t,.5);
+            const double age=cycle>=.375 ? cycle-.375 : cycle>=.125 ? cycle-.125 : cycle;
+            broken.sample(.63*tone(t,230)*std::exp(-27*age),1);
+        }
+        QVERIFY(bass.music.depth>pad.music.depth+.6);
+        QVERIFY(drums.music.drive>pad.music.drive+.45);
+        QVERIFY(drums.music.density>pad.music.density+.45);
+        QVERIFY(broken.music.irregularity>drums.music.irregularity+.28);
+    }
+
+    void visualDrums() {
+        constexpr int rate=Media::rate;
+        auto tone=[](double t,double hz) { return std::sin(6.283185307*t*hz); };
+        for (const double gain : {.12,1.}) {
+            VisualMeter meter;
+            int bass=0, impacts=0, accents=0;
+            for (int i=0;i<rate*4;++i) {
+                const double t=double(i)/rate;
+                // A sustained sub masks the alternating kick and bright offbeat.
+                const double body=.47*tone(t,190)*std::exp(-30*(i%(rate*3/10))/rate);
+                const double edge=.24*tone(t,4600)*std::exp(-64*(i%(rate*3/20))/rate);
+                const auto hit=meter.sample(gain*(.25*tone(t,50)+body+edge),gain);
+                if (hit.bass) ++bass;
+                if (!hit.snap) continue;
+                QVERIFY(hit.impact>=0 && hit.impact<=1 && hit.snap>0 && hit.snap<=1);
+                const int onset=(i+1)*1000/rate-VisualMeter::attackMs;
+                QVERIFY(onset>=450);
+                QVERIFY(onset%150<=20);
+                if (hit.impact>.42) {
+                    QCOMPARE(onset/150%2,0);
+                    ++impacts;
+                } else {
+                    QCOMPARE(onset/150%2,1);
+                    ++accents;
+                }
+            }
+            QVERIFY(bass<4);
+            QVERIFY(impacts>=10 && accents>=10);
+            for (int i=0;i<rate;++i) {
+                const auto hit=meter.sample(0,gain);
+                QVERIFY(!hit.bass && !hit.snap);
+            }
+            // The same meter must go back to the slow spring after a break.
+            int after=0;
+            for (int i=0;i<rate;++i) {
+                const double t=double(i)/rate;
+                const double kick=.7*tone(t,65)*std::exp(-20*std::fmod(t,.5));
+                const auto hit=meter.sample(gain*kick,gain);
+                QVERIFY(!hit.snap);
+                if (hit.bass) ++after;
+            }
+            QCOMPARE(after,2);
+        }
+    }
+
+    void visualOrdinaryBeats() {
+        for (const int interval : {400,500,750}) {
+            VisualMeter meter;
+            int count=0;
+            for (int i=0;i<Media::rate*3;++i) {
+                const double t=double(i)/Media::rate;
+                const double age=double(i%(Media::rate*interval/1000))/Media::rate;
+                const auto hit=meter.sample(.7*std::sin(6.283185307*65*t)*std::exp(-20*age),1.);
+                QVERIFY(!hit.snap);
+                if (hit.bass) {
+                    QVERIFY(age<.04);
+                    ++count;
+                }
+            }
+            QCOMPARE(count,(3000+interval-1)/interval);
+        }
+        // Fast hats over an unbroken note must not drive the entire scene.
+        VisualMeter meter;
+        for (int i=0;i<Media::rate*3;++i) {
+            const double t=double(i)/Media::rate;
+            const double hat=.32*std::sin(6.283185307*9500*t)*std::exp(-55*std::fmod(t,.125));
+            const auto hit=meter.sample(.5*std::sin(6.283185307*50*t)+hat,1.);
+            QVERIFY(!hit.snap);
+        }
+    }
+
     void updateTrust() {
         QFile fixture(QFINDTESTDATA("update-sample.json"));
         QVERIFY(fixture.open(QIODevice::ReadOnly));
@@ -194,6 +318,118 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(player.currentKey(),a.key(),3500);
         QCOMPARE(player.queue()->count(),1);
         QCOMPARE(player.queue()->tracks().first(),b);
+    }
+
+    void spotifyPublicLink() {
+        const QString id="0123456789abcdefghijkL";
+        const QString base="https://open.spotify.com/";
+        for (const auto &prefix : QStringList{base+"playlist/",base+"intl-ru/playlist/",base+"embed/playlist/","spotify:playlist:"})
+            QCOMPARE(SpotifyArchive::playlistId(prefix+id+"?si=discard"),id);
+        for (const auto &prefix : QStringList{base+"track/",base+"collection/","https://open.spotify.com.example/playlist/",
+                                              "https://open.spotify.com@elsewhere.com/playlist/"})
+            QVERIFY(SpotifyArchive::playlistId(prefix+id).isEmpty());
+        const QByteArray html=R"(<script id="__NEXT_DATA__" type="application/json">
+          {"props":{"pageProps":{"state":{"data":{"entity":{"name":"Mix","uri":"spotify:playlist:0123456789abcdefghijkL",
+            "trackList":[{"title":"Test","subtitle":"Band","duration":180000,"uri":"spotify:track:abc"},
+            {"title":"Podcast","uri":"spotify:episode:b"}]}}}}}}</script>)";
+        const auto result=SpotifyArchive::publicPlaylist(html,id);
+        QVERIFY(result.error.isEmpty());
+        QCOMPARE(result.lists.size(),1);
+        QCOMPARE(result.lists.first().name,"Mix");
+        QCOMPARE(result.lists.first().tracks.size(),1);
+        QCOMPARE(result.lists.first().tracks.first().artist,"Band");
+        QCOMPARE(result.lists.first().tracks.first().duration,180000);
+        QCOMPARE(result.skipped,1);
+        QCOMPARE(SpotifyArchive::publicPlaylist(html,"other").error,"unavailable");
+        QCOMPARE(SpotifyArchive::publicPlaylist("no data",id).error,"unavailable");
+    }
+
+    void spotifyImport() {
+        QTemporaryDir tmp;
+        const auto file=tmp.filePath("Playlist1.json");
+        QFile json(file);
+        QVERIFY(json.open(QIODevice::WriteOnly));
+        json.write(R"({"tracks":[{"artist":"Band","track":"One","uri":"spotify:track:a","duration_ms":100000}],
+            "playlists":[{"name":"Mix","items":[{"episode":{}},
+              {"track":{"artistName":"Band","trackName":"Two","trackUri":"spotify:track:b"}},
+              {"track":{"artistName":"Band","trackName":"One","trackUri":"spotify:track:a"}},
+              {"track":{"artistName":"Band","trackName":"One","trackUri":"spotify:track:a"}}]}]})");
+        json.close();
+        Player player(tmp.path(),{});
+        player.saveList("Mix");
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        auto *job=player.spotify();
+        job->load({QUrl::fromLocalFile(file)});
+        QTRY_COMPARE(job->stage(),"select");
+        QCOMPARE(job->selected(),2);
+        QCOMPARE(job->skipped(),1);
+        job->selectAll(false);
+        job->toggle(0);
+        job->toggle(1);
+        job->start();
+        QCOMPARE(job->total(),2);
+        auto *first=net->pending("/search/tracks");
+        QVERIFY(first);
+        job->pause();
+        first->complete(R"({"collection":[]})");
+        QCOMPARE(job->processed(),0);
+        job->start();
+        auto *retry=net->pending("/search/tracks");
+        QVERIFY(retry);
+        retry->complete("{}",503);
+        QCOMPARE(job->stage(),"search");
+        QCOMPARE(job->processed(),0);
+        QTRY_VERIFY(net->pending("/search/tracks"));
+        auto *response=net->pending("/search/tracks");
+        QVERIFY(response);
+        auto track=[](int id,QString title,int ms) {
+            return QVariantMap{{"id",id},{"title",title},{"user",QVariantMap{{"username","Band"}}},{"duration",ms},
+                {"media",QVariantMap{{"transcodings",QVariantList{QVariantMap{
+                    {"format",QVariantMap{{"protocol","hls"}}},{"url","https://api-v2.soundcloud.com/stream/a"}}}}}}};
+        };
+        auto reply=[](QVariantList rows){return QJsonDocument::fromVariant(QVariantMap{{"collection",rows}}).toJson();};
+        auto blocked=track(5,"One",100000);
+        blocked["policy"]="SNIP";
+        response->complete(reply({blocked,track(8,"One (Slowed)",100000),track(9,"One",140000),track(7,"Band - ONE",100900)}));
+        QTRY_VERIFY(net->pending("/search/tracks"));
+        net->pending("/search/tracks")->complete(reply({track(3,"Two (Remix)",90000)}));
+        QTRY_COMPARE(job->stage(),"done");
+        QCOMPARE(job->selected(),2);
+        QCOMPARE(job->uncertain(),1);
+        QCOMPARE(job->saved().size(),2);
+        const auto likesName=job->saved().first();
+        QVERIFY(job->versions("Mix (2)"));
+        QCOMPARE(job->stage(),"review");
+        QCOMPARE(job->selected(),2);
+        QCOMPARE(job->options(1).size(),3);
+        QCOMPARE(job->options(1).first().toMap().value("key"),"sc:7");
+        job->search(0,"a different version");
+        QVERIFY(net->pending("/search/tracks"));
+        net->pending("/search/tracks")->complete(reply({track(4,"Two - Band",90000)}));
+        QCOMPARE(job->selected(),2);
+        job->filter(true);
+        QCOMPARE(job->rowCount(),1);
+        job->choose(0,1);
+        QCOMPARE(job->rowCount(),0);
+        job->save();
+        QTRY_COMPARE(job->stage(),"done");
+        QCOMPARE(job->saved().size(),1);
+        Profile restored(tmp.path());
+        QVERIFY(restored.lists.value("Mix").isEmpty());
+        const auto mix=restored.lists.value("Mix (2)");
+        QCOMPARE(mix.size(),2);
+        QCOMPARE(mix.at(0).id,"4");
+        QCOMPARE(mix.at(1).id,"7");
+        QCOMPARE(restored.lists.value(likesName).size(),1);
+        QVERIFY(restored.spotifyLists.contains("Mix (2)"));
+        player.saveList("Renamed","Mix (2)");
+        QVERIFY(job->versions("Renamed"));
+        QCOMPARE(job->uncertain(),0);
+        job->reset();
+        player.deleteList("Renamed");
+        player.saveList("Renamed");
+        QVERIFY(!job->versions("Renamed"));
     }
 
     void playlistsAndFavorites() {
@@ -610,6 +846,8 @@ private slots:
         QCOMPARE(track.artist,"Artist");
         QCOMPARE(track.title,"Track");
         QCOMPARE(track.releaseYear,2024);
+        const auto fallback=Track::fromCloud({{"id",8},{"display_date","unknown"},{"created_at","2021-08-16T12:00:00Z"}});
+        QCOMPARE(fallback.releaseYear,2021);
         QCOMPARE(Track::fromMap(track.snapshot()),track);
         track.publisherArtist=true;
         track.title="Other - Song";
@@ -660,13 +898,69 @@ private slots:
         QCOMPARE(player.library()->count(),0);
         net->delay=true;
         player.refresh();
-        QCOMPARE(net->delayed.size(),2);
+        QCOMPARE(net->delayed.size(),3);
         player.search("");
         for (auto reply : net->delayed) reply->complete(net->response(reply->url()));
         QVERIFY(!player.fetching());
         QVERIFY(player.artists().isEmpty());
+        QVERIFY(player.searchPlaylists().isEmpty());
         QCOMPARE(player.library()->count(),0);
         QCOMPARE(player.recentSearches().size(),1);
+    }
+    void playlistSearch() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        player.selectSource("search");
+        player.search("Band");
+        player.refresh();
+        QTRY_VERIFY(!player.fetching());
+        QCOMPARE(player.searchPlaylists().size(),5);
+        QCOMPARE(player.searchPlaylists().at(1).toMap()["id"],"302");
+        QVERIFY(player.morePlaylists());
+        player.loadMorePlaylists();
+        QTRY_VERIFY(!player.fetching());
+        QVERIFY(!player.morePlaylists());
+        QCOMPARE(player.searchPlaylists().size(),6);
+        player.openSearchPlaylist(0);
+        QTRY_VERIFY(!player.fetching());
+        QCOMPARE(player.source(),"cloudList");
+        QCOMPARE(player.searchPlaylist()["title"],"Midnight radio");
+        QCOMPARE(player.library()->tracks().first().id,"81");
+        QVERIFY(player.cloudLists().isEmpty());
+        player.search("Blue");
+        QCOMPARE(player.library()->count(),1);
+        FixtureNetwork::showArtist(player);
+        player.backFromArtist();
+        QCOMPARE(player.searchPlaylist()["id"],"301");
+        player.backFromPlaylist();
+        QCOMPARE(player.query(),"Band");
+        QCOMPARE(player.source(),"search");
+        QCOMPARE(player.library()->tracks().first().id,"7");
+        QCOMPARE(player.searchPlaylists().size(),6);
+        QVERIFY(player.hasMore());
+        QCOMPARE(net->hits("/search/playlists"),2);
+        net->delay=true;
+        player.search("only playlists");
+        player.refresh();
+        net->pending("/search/tracks")->complete(R"({"collection":[]})");
+        net->pending("/search/users")->complete(R"({"collection":[]})");
+        QVERIFY(player.fetching());
+        net->pending("/search/playlists")->complete(
+            "{\"collection\":[{\"id\":22,\"title\":\"Test\",\"artwork_url\":\"file:///bad\","
+            "\"tracks\":[{\"artwork_url\":\"https://i1.sndcdn.com/song-large.jpg\"}]}]}");
+        QTRY_VERIFY(!player.fetching());
+        QCOMPARE(player.recentSearches().first(),"only playlists");
+        QCOMPARE(player.searchPlaylists().first().toMap()["cover"],"https://i1.sndcdn.com/song-t500x500.jpg");
+        player.search("broken response");
+        player.refresh();
+        net->pending("/search/playlists")->complete("{}");
+        net->pending("/search/tracks")->complete(R"({"collection":[{"id":77,"title":"Still here"}]})");
+        net->pending("/search/users")->complete(R"({"collection":[]})");
+        QTRY_VERIFY(!player.fetching());
+        QVERIFY(player.playlistsFailed());
+        QVERIFY(!player.fetchFailed());
+        QCOMPARE(player.library()->count(),1);
     }
     void artistSearch() {
         QVariantMap profile{{"id",42},{"username","  Listener "},{"avatar_url","file:///local.jpg"},{"followers_count",32}};
@@ -744,6 +1038,54 @@ private slots:
         QCOMPARE(player.library()->count(),2);
         ed->begin(true,"123");
         QVERIFY(!ed->active());
+    }
+
+    void playlistDraftConflict() {
+        QTemporaryDir tmp;
+        const auto a=Track::fromCloud({{"id",7},{"title","One"}});
+        const auto b=Track::fromCloud({{"id",8},{"title","Two"}});
+        Profile saved(tmp.path());
+        saved.lists["Album"]={a};
+        QVERIFY(saved.save());
+        Player player(tmp.path(),{});
+        auto *ed=player.editor();
+        ed->begin(false,"Album");
+        ed->rename("Draft");
+        player.library()->replace({b});
+        player.addToList("Album",0);
+        ed->save();
+        QVERIFY(ed->active());
+        QCOMPARE(ed->error(),"list_changed");
+        QVERIFY(ed->dirty());
+        ed->discard();
+        player.save();
+        QCOMPARE(Profile(tmp.path()).lists.value("Album"),Tracks({a,b}));
+        ed->begin(false,"Album");
+        ed->remove(0);
+        player.deleteList("Album");
+        ed->save();
+        QCOMPARE(ed->error(),"list_changed");
+        QVERIFY(player.playlists().isEmpty());
+    }
+
+    void playlistDraftKeepsMetadata() {
+        QTemporaryDir tmp;
+        auto a=Track::fromCloud({{"id",7},{"title","One"}});
+        auto b=Track::fromCloud({{"id",8},{"title","Two"}});
+        Profile saved(tmp.path());
+        saved.lists["Album"]={a,b};
+        QVERIFY(saved.save());
+        Player player(tmp.path(),{});
+        player.selectSource("list","Album");
+        auto *ed=player.editor();
+        ed->begin(false,"Album");
+        ed->move(0,1);
+        player.renameTrack(0,"Intro");
+        ed->save();
+        QVERIFY(!ed->active());
+        a.title="Intro";
+        QCOMPARE(player.library()->tracks(),Tracks({b,a}));
+        QCOMPARE(Profile(tmp.path()).lists.value("Album"),Tracks({b,a}));
     }
 
     void playlistPlayback() {
@@ -1533,6 +1875,47 @@ private slots:
         QVERIFY(tracks.isEmpty());
     }
 
+    void pagesWithRepeatedTracks() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        player.selectSource("search");
+        player.search("Band");
+        player.refresh();
+        QTRY_VERIFY(!player.fetching());
+        QCOMPARE(player.library()->count(),2);
+        net->delay=true;
+        player.loadMore();
+        auto *page=net->pending("/search/tracks");
+        QVERIFY(page);
+        page->complete(R"({"collection":[{"id":7,"title":"Duplicate"}],"total_results":4})");
+        QCOMPARE(player.library()->count(),2);
+        QVERIFY(player.hasMore());
+        player.loadMore();
+        page=net->pending("/search/tracks");
+        QVERIFY(page);
+        QCOMPARE(QUrlQuery(page->url()).queryItemValue("offset"),"3");
+        page->complete(R"({"collection":[{"id":9,"title":"Last"}],"total_results":4})");
+        QCOMPARE(player.library()->count(),3);
+        QVERIFY(!player.hasMore());
+        net->delay=false;
+        player.openArtist(0);
+        QTRY_VERIFY(!player.fetching());
+        net->delay=true;
+        player.loadMore();
+        page=net->pending("/users/42/toptracks");
+        QVERIFY(page);
+        page->complete(R"({"collection":[{"id":7,"title":"Duplicate"}],"next_href":"?offset=2"})");
+        QCOMPARE(player.library()->count(),1);
+        QVERIFY(player.hasMore());
+        player.loadMore();
+        page=net->pending("/users/42/toptracks");
+        QVERIFY(page);
+        page->complete(R"({"collection":[{"id":10,"title":"Last"}]})");
+        QCOMPARE(player.library()->count(),2);
+        QVERIFY(!player.hasMore());
+    }
+
     void searchPage() {
         Track a,b,c;
         a.id="10"; b.id="11"; c.id="12";
@@ -1551,6 +1934,127 @@ private slots:
         data["next_href"]="";
         QCOMPARE(Cloud::nextOffset(data,2),-1);
         QCOMPARE(Cloud::nextOffset({},0),-1);
+    }
+
+    void feedPagesAndRecovery() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        auto *net=FixtureNetwork::attach(player);
+        auto *feed=player.feed();
+        net->delay=true;
+        feed->refresh();
+        feed->refresh();
+        QCOMPARE(net->hits("/stream"),1);
+        QVERIFY(feed->loading());
+        auto *reply=net->pending("/stream");
+        QVERIFY(reply);
+        reply->complete(net->response(reply->url()));
+        QCOMPARE(feed->rowCount(),5);
+        QVERIFY(feed->hasMore());
+        const auto roles=feed->roleNames();
+        QCOMPARE(feed->index(1).data(roles.key("actor")).toString(),"3umph");
+        QCOMPARE(feed->index(1).data(roles.key("song")).toMap().value("artist").toString(),"studio");
+        QCOMPARE(feed->index(4).data(roles.key("song")).toMap().value("id").toString(),"49");
+        feed->loadMore();
+        feed->loadMore();
+        QCOMPARE(net->hits("/stream"),2);
+        QVERIFY(net->pending("/stream"));
+        net->pending("/stream")->complete({},503);
+        QCOMPARE(feed->error(),"network");
+        QCOMPARE(feed->rowCount(),5);
+        feed->loadMore();
+        QCOMPARE(net->hits("/stream"),2);
+        feed->retry();
+        reply=net->pending("/stream");
+        QVERIFY(reply);
+        QCOMPARE(QUrlQuery(reply->url()).queryItemValue("cursor"),"more");
+        feed->setFilter(FeedModel::ShortTracks);
+        QSignalSpy appended(feed,&QAbstractItemModel::rowsInserted);
+        reply->complete(net->response(reply->url()));
+        QCOMPARE(appended.count(),1);
+        QCOMPARE(feed->rowCount(),2);
+        QVERIFY(!feed->hasMore() && feed->error().isEmpty());
+        feed->setFilter(FeedModel::All);
+        QCOMPARE(feed->rowCount(),6);
+        feed->refresh();
+        QVERIFY(net->pending("/stream"));
+        net->pending("/stream")->complete("{\"collection\":[],\"next_href\":\"https://example.org/stream\"}");
+        QCOMPARE(feed->error(),"feed_format");
+        QCOMPARE(feed->rowCount(),6);
+        feed->retry();
+        reply=net->pending("/stream");
+        QVERIFY(reply);
+        FixtureNetwork::detach(player);
+        reply->complete(net->response(reply->url()));
+        QCOMPARE(feed->rowCount(),0);
+        QVERIFY(!feed->hasMore() && !feed->loading() && feed->error().isEmpty());
+    }
+
+    void feedActionsUseFilteredRows() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Player player(tmp.path(),{},nullptr,&output);
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        const auto single=Track::fromCloud({{"id",71},{"title","Single"},{"duration",60000}});
+        const auto mix=Track::fromCloud({{"id",72},{"title","Mix"},{"duration",960000}});
+        player.library()->replace({single});
+        auto *feed=player.feed();
+        feed->refresh();
+        QVERIFY(net->pending("/stream"));
+        net->pending("/stream")->complete(R"({"collection":[
+            {"type":"track","track":{"id":71,"title":"Single","duration":60000}},
+            {"type":"track-repost","user":{"username":"Label"},"track":{"id":72,"title":"Mix","duration":960000}}
+        ]})");
+        feed->setFilter(FeedModel::Mixes);
+        feed->enqueue(-1);
+        feed->enqueue(1);
+        QCOMPARE(player.manualCount(),0);
+        feed->enqueue(0);
+        QCOMPARE(player.manualCount(),1);
+        QCOMPARE(player.queue()->tracks(),Tracks{mix});
+        feed->play(0);
+        QCOMPARE(player.pendingTrackKey(),mix.key());
+        QCOMPARE(player.library()->tracks(),Tracks{single});
+        player.toggle();
+        FixtureNetwork::detach(player);
+        QCOMPARE(feed->rowCount(),0);
+        feed->play(0);
+        QVERIFY(!player.resolving());
+    }
+
+    void stationSupersedesPendingDecoder() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Profile saved(tmp.path());
+        saved.current=Track::fromCloud({{"id",71},{"title","Seed"},{"duration",60000}});
+        saved.allowStation=true;
+        saved.queueLocal=false;
+        QVERIFY(saved.save());
+        Player player(tmp.path(),{},nullptr,&output);
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        Track local;
+        local.path=createWave(tmp.path(),3);
+        player.library()->replace({local});
+        player.playRow(0);
+        QCOMPARE(player.pendingTrackKey(),local.key());
+        player.next();
+        const QString path="/stations/soundcloud:track-stations:71/tracks";
+        QVERIFY(net->pending(path));
+        QTest::qWait(250);
+        QVERIFY(!player.playing());
+        QCOMPARE(output.size(),0);
+        QVERIFY(player.pendingTrackKey().isEmpty());
+        player.next();
+        QCOMPARE(net->hits(path),1);
+        player.toggle();
+        net->pending(path)->complete(R"({"collection":[{"id":72,"title":"Late"}]})");
+        QVERIFY(!player.resolving());
+        QCOMPARE(player.currentKey(),saved.current.key());
+        QCOMPARE(net->hits("/tracks/72"),0);
     }
 
     void stationOnCurrent() {
@@ -1584,6 +2088,81 @@ private slots:
         QCOMPARE(player.source(),"sc");
         QCOMPARE(player.queue()->count(),1);
         QCOMPARE(player.position(),17000);
+    }
+
+    void importRespectsNewerPlayback() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        const auto incoming=createWave(tmp.path(),5);
+        Track chosen;
+        chosen.path=tmp.filePath("chosen.wav");
+        QVERIFY(QFile::copy(incoming,chosen.path));
+        Player player(tmp.path(),{},nullptr,&output);
+        player.addPaths({incoming},true);
+        QVERIFY(player.scanning());
+        player.library()->replace({chosen});
+        player.playRow(0);
+        QTRY_VERIFY(!player.scanning() && !player.resolving());
+        QCOMPARE(player.library()->count(),1);
+        QCOMPARE(player.library()->tracks().first().path,incoming);
+        QCOMPARE(player.currentKey(),chosen.key());
+    }
+
+    void importWithMissingFolder() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Player player(tmp.path(),{},nullptr,&output);
+        player.setOption("musicFolder",tmp.filePath("disconnected"));
+        QSignalSpy notices(&player,&Player::notice);
+        const auto incoming=createWave(tmp.path(),5);
+        player.addPaths({incoming},true);
+        QTRY_VERIFY(!player.scanning() && !player.resolving());
+        QCOMPARE(notices.size(),1);
+        QCOMPARE(notices.first().first().toString(),"folder");
+        QCOMPARE(player.library()->count(),1);
+        QCOMPARE(player.track().value("path").toString(),incoming);
+    }
+
+    void pinOnEmptySourceChange() {
+        QTemporaryDir tmp;
+        Profile saved(tmp.path());
+        saved.current.path=tmp.filePath("missing.wav");
+        QVERIFY(saved.save());
+        Player player(tmp.path(),{});
+        player.selectSource("history");
+        QVERIFY(!player.pinCurrent());
+        QSignalSpy pin(&player,&Player::pinChanged);
+        player.selectSource("local");
+        QVERIFY(player.pinCurrent());
+        QVERIFY(!pin.isEmpty());
+    }
+
+    void renameWhileOpeningPlaylist() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Track a,b;
+        a.path=createWave(tmp.path(),5);
+        b.path=tmp.filePath("second.wav");
+        QVERIFY(QFile::copy(a.path,b.path));
+        Profile saved(tmp.path());
+        saved.lists["Album"]={a,b};
+        QVERIFY(saved.save());
+        Player player(tmp.path(),{},nullptr,&output);
+        player.selectSource("list","Album",true);
+        QVERIFY(player.resolving());
+        player.renameTrack(0,"Intro");
+        player.renameTrack(1,"Outro");
+        QTRY_COMPARE(player.currentKey(),a.key());
+        QCOMPARE(player.track().value("title").toString(),"Intro");
+        QCOMPARE(player.queue()->count(),1);
+        QCOMPARE(player.queue()->tracks().first().title,"Outro");
+        player.save();
+        const Profile restored(tmp.path());
+        QCOMPARE(restored.cycle.at(0).title,"Intro");
+        QCOMPARE(restored.cycle.at(1).title,"Outro");
     }
 
     void queueSources() {
@@ -1741,6 +2320,73 @@ private slots:
         player.clearHistory();
         QCOMPARE(rows->count(),0);
         QVERIFY(rows->recent().isEmpty());
+    }
+
+    void rewindOnFinish_data() {
+        QTest::addColumn<bool>("missingNext");
+        QTest::newRow("last-track") << false;
+        QTest::newRow("missing-next") << true;
+    }
+
+    void rewindOnFinish() {
+        QFETCH(bool,missingNext);
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Track song,missing;
+        song.path=createWave(tmp.path(),3);
+        song.duration=3000;
+        missing.path=tmp.filePath("missing.wav");
+        QFile sidecar(tmp.filePath(QFileInfo(song.path).completeBaseName()+".lrc"));
+        QVERIFY(sidecar.open(QIODevice::WriteOnly));
+        sidecar.write("[00:00.00]Intro\n[00:01.00]Ending");
+        sidecar.close();
+        Player player(tmp.path(),{},nullptr,&output);
+        player.library()->replace(missingNext ? Tracks{song,missing} : Tracks{song});
+        player.playRow(0);
+        QTRY_VERIFY(player.playing());
+        player.requestLyrics(true);
+        player.seek(2350);
+        QCOMPARE(player.currentLine(),1);
+        player.save();
+        QVERIFY(Profile(tmp.path()).position>=2350);
+        QTRY_VERIFY_WITH_TIMEOUT(!player.playing() && !player.resolving() && !player.queue()->count(),3000);
+        if (missingNext) QCOMPARE(player.failedTrackKey(),missing.key());
+        QCOMPARE(player.position(),0);
+        QCOMPARE(player.currentLine(),0);
+        player.save();
+        QCOMPARE(Profile(tmp.path()).position,0);
+        player.toggle();
+        QTRY_VERIFY(player.playing());
+        QVERIFY(player.position()<1000);
+    }
+
+    void shuffleDuringTrackSwitch() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        const auto wav=createWave(tmp.path(),5);
+        Tracks tracks;
+        for (int i=0;i<5;++i) {
+            Track row;
+            row.path=tmp.filePath(QString::number(i)+".wav");
+            row.duration=5000;
+            QVERIFY(QFile::copy(wav,row.path));
+            tracks.append(row);
+        }
+        Player player(tmp.path(),{},nullptr,&output);
+        player.library()->replace(tracks);
+        player.playRow(0);
+        QTRY_COMPARE(player.currentKey(),tracks[0].key());
+        player.enqueue(1);
+        player.playQueued(2);
+        QCOMPARE(player.pendingTrackKey(),tracks[2].key());
+        player.setOption("shuffle",true);
+        QCOMPARE(player.pendingTrackKey(),tracks[2].key());
+        player.setOption("shuffle",false);
+        QTRY_COMPARE(player.currentKey(),tracks[2].key());
+        QCOMPARE(player.manualCount(),1);
+        QCOMPARE(player.queue()->tracks(),Tracks({tracks[1],tracks[3],tracks[4]}));
     }
 
     void listensAndTransitions() {
@@ -2080,6 +2726,19 @@ private slots:
         QVERIFY(frames>=168000 && frames<169000);
         QVERIFY(mixer.error().isEmpty());
     }
+    void preserveReadableProfile() {
+        QTemporaryDir tmp;
+        const auto file=tmp.filePath("settings.json");
+        const QJsonDocument previous(QJsonObject{{"volume",.42}});
+        QVERIFY(Profile::write(file,previous));
+        QVERIFY(!Profile::write(file,QJsonDocument{}));
+        QCOMPARE(Profile::read(file),previous);
+        // JSON escapes each NUL as six bytes. Check the actual encoded size.
+        const QJsonDocument oversized(QJsonObject{{"title",QString(11*1024*1024,QChar(0))}});
+        QVERIFY(!Profile::write(file,oversized));
+        QCOMPARE(Profile::read(file),previous);
+    }
+
     void profile() {
         QTemporaryDir tmp;
         auto path=tmp.path()+"/legacy/settings.json";

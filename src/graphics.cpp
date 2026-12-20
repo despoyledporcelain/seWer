@@ -97,6 +97,22 @@ void SignalBar::paint(QPainter *p) {
     QLinearGradient gradient(0,0,w,0);
     gradient.setColorAt(0,ink);
     gradient.setColorAt(1,endInk);
+    if (reflected) {
+        const int count=std::max(1,int(w/3));
+        const auto baseline=std::floor(h*.69);
+        for (int i=0;i<count;++i) {
+            const auto u=(i+.5)/count;
+            const auto level=samples.isEmpty() ? .48 :
+                std::clamp(samples.at(int(u*samples.size())).toDouble(),.0,1.);
+            const auto x=std::floor(i*w/count);
+            const auto color=x<mark ? ink : endInk;
+            p->fillRect(QRectF(x,baseline-(baseline-2)*level-2,2,(baseline-2)*level+2),color);
+            p->setOpacity(.32);
+            p->fillRect(QRectF(x,baseline+2,2,(h-baseline-2)*level),color);
+            p->setOpacity(1);
+        }
+        return;
+    }
     if (live) {
         // The two edges meet at the ends. Bass moves the whole ribbon,
         // upper bands add shorter ripples to its reflected edge.

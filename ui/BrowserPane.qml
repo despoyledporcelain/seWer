@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
@@ -61,21 +62,29 @@ Rectangle {
     }
     property bool queued: !wide && (Ui.panelName || Ui.collapsed?.panel) === "queue"
     readonly property bool shared: queued && Player.room.active
-    readonly property bool history: !queued && Player.source === "history"
-    readonly property bool cloud: ["sc", "search", "artist", "cloudList", "station"].includes(Player.source)
-    readonly property bool profile: !queued && Player.source === "artist"
-    readonly property bool playlist: !queued && (Player.source === "list" || Player.source === "cloudList")
-    readonly property var remoteList: playlist && Player.source === "cloudList" ?
-        (Player.cloudLists.find(entry => entry.id === Player.listName) ?? Player.openedPlaylist) : null
+    readonly property bool feed: sidebar && Ui.feedPanel
+    readonly property bool history: !queued && !feed && Player.source === "history"
+    readonly property bool cloud: feed || ["sc", "search", "artist", "cloudList", "station"].includes(Player.source)
+    readonly property bool profile: !queued && !feed && Player.source === "artist"
+    readonly property bool playlist: !queued && !feed && (Player.source === "list" || Player.source === "cloudList")
+    readonly property var remoteList: playlist ? Ui.currentCloudList : null
     readonly property bool currentPlaylist: playlist && Player.playingSource === Player.source && Player.playingList === Player.listName
-    readonly property bool searching: !queued && Player.source === "search"
+    readonly property bool searching: !queued && !feed && Player.source === "search"
     readonly property bool sidebar: !wide && !queued
     readonly property bool collectionBar: sidebar && Ui.collectionOpen
     readonly property bool resultsPage: wide && (searching || profile)
     readonly property bool idle: wide && searching && !Player.query.trim()
-    readonly property bool hasArtists: searching && Player.artists.length > 0
+    readonly property int tab: wide && searching ? Ui.searchTab : 0
+    onTabChanged: if (wide && searching) Qt.callLater(list.revealHeader)
+    readonly property bool hasArtists: wide && searching && (tab === 0 || tab === 3) && Player.artists.length > 0
+    readonly property bool hasLists: wide && searching && (tab === 0 || tab === 2) && Player.searchPlaylists.length > 0
+    readonly property bool tracks: tab < 2
+    readonly property bool more: feed ? Player.feed.hasMore : !queued && (tab === 2 ? Player.morePlaylists : tracks && Player.hasMore)
+    readonly property bool failed: feed ? !!Player.feed.error : tab === 2 ? Player.playlistsFailed : tab === 3 ? Player.artistsFailed :
+        Player.fetchFailed || (wide && searching && tab === 0 && (Player.playlistsFailed || Player.artistsFailed))
+    readonly property int columns: Math.max(2, Math.min(5, Math.floor((list.width + 6) / (148 * Ui.scale))))
     readonly property bool recents: searching && !Player.query.trim() && Player.recentSearches.length > 0
-    readonly property bool loading: !queued && (Player.fetching || (Player.source === "local" && Player.scanning))
+    readonly property bool loading: feed ? Player.feed.loading : !queued && (Player.fetching || (Player.source === "local" && Player.scanning))
     readonly property string heading: Player.source === "history" ? Ui.history :
         Player.source === "favorites" ? Ui.t("Избранное", "Favorites") :
         Player.source === "search" ? Ui.search + " · SoundCloud" :
@@ -117,32 +126,32 @@ Rectangle {
             Layout.fillWidth: true
             sourceComponent: CollectionBar { inStrip: false }
         }
+        Loader {
+            active: root.sidebar && !root.collectionBar
+            visible: active
+            Layout.fillWidth: true
+            sourceComponent: SourceHeader { count: list.count; more: root.more }
+        }
         RowLayout {
-            visible: !root.resultsPage && (root.wide || root.queued || root.profile)
+            visible: !root.resultsPage && (root.wide || root.queued)
             Layout.fillWidth: true
             spacing: 6
             Action {
-                visible: root.queued || root.profile || root.playlist
+                visible: root.queued || root.playlist
+                objectName: "collectionBack"
                 flatStyle: true
                 extent: 26
                 symbol: "party/back"
                 label: Ui.t("Назад", "Back")
                 onClicked: {
-                    if (root.profile) Ui.backFromArtist()
+                    if (root.playlist && Ui.fromSearch) Ui.backToSearch()
                     else if (root.playlist) {
-                        Ui.playlistCloud = Player.source === "cloudList"
+                        Ui.playlistCloud = Player.source === "cloudList" || (Player.online && Ui.prefs.sourceMode === "sc" &&
+                            Player.localLists.some(entry => entry.spotify && entry.title === Player.listName))
                         Ui.page = "playlists"
                     }
                     else Ui.panelName = "tracks"
                 }
-            }
-            Art {
-                visible: root.profile
-                Layout.preferredWidth: 36
-                Layout.preferredHeight: 36
-                radius: 18
-                url: Player.artist.avatar || ""
-                tint: false
             }
             LabelText {
                 Layout.fillWidth: true
@@ -153,7 +162,7 @@ Rectangle {
             }
             Action {
                 objectName: "playCollection"
-                visible: (root.playlist || root.profile) && (root.wide || root.width >= 228)
+                visible: root.playlist
                 enabled: !root.loading && list.count > 0 && !Player.room.guest
                 extent: root.wide ? 32 : 26
                 iconSize: 15
@@ -162,8 +171,7 @@ Rectangle {
                 label: Ui.t("Слушать с начала", "Play from start")
                 onClicked: {
                     Player.playFirst()
-                    Ui.panelName = "tracks"
-                    Ui.navigate("player")
+                    Ui.openTrackPlayer(false)
                 }
             }
             PlaylistLike {
@@ -214,14 +222,17 @@ Rectangle {
         RowLayout {
             visible: root.idle
             Layout.alignment: Qt.AlignHCenter
-            Layout.topMargin: Math.max(0, root.height * .13 - 38)
-            Layout.bottomMargin: 8
+            Layout.fillWidth: true
+            Layout.maximumWidth: 560
+            Layout.topMargin: Math.max(0, root.height * .16 - 38)
+            Layout.bottomMargin: 6
             spacing: 10
-            Glyph { name: "search"; ink: Ui.bright; Layout.preferredWidth: 25; Layout.preferredHeight: 25 }
-            LabelText { text: Ui.t("Поиск в SoundCloud", "Search SoundCloud"); size: 24; font.weight: Font.Bold }
+            LabelText { text: Ui.search; size: 30; font.weight: Font.Bold; Layout.fillWidth: true }
+            LabelText { text: qsTr("SoundCloud"); color: Ui.orange; size: 14; font.weight: Font.Bold }
         }
         RowLayout {
-            visible: !root.queued && !((root.profile || root.history) && root.wide) && !root.collectionBar
+            visible: !root.queued && !root.feed && !root.collectionBar &&
+                     !(root.wide && (root.profile || (root.history && !Player.query)))
             Layout.fillWidth: true
             id: searchBar
             property real expansion: root.idle ? 1 : 0
@@ -233,7 +244,7 @@ Rectangle {
                     easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
                 }
             }
-            Layout.maximumWidth: root.resultsPage ? 710 - 190 * expansion : Infinity
+            Layout.maximumWidth: root.resultsPage ? 760 - 200 * expansion : Infinity
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: root.resultsPage ? expansion * 4 : 0
             scale: 1 - 0.055 * Math.pow(1 - root.searchPhase, 2)
@@ -247,14 +258,13 @@ Rectangle {
             spacing: 6
             SearchField {
                 id: query
-                visible: !root.history
                 objectName: "query"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 30
                 text: Player.query
                 implicitHeight: root.resultsPage ? 46 + 8 * searchBar.expansion : root.sidebar ? 34 : 38
                 font.pixelSize: Math.round((root.resultsPage ? 15 + 2 * searchBar.expansion : root.sidebar ? 12 : 13) * Ui.scale)
-                horizontalAlignment: root.resultsPage ? Text.AlignHCenter : Text.AlignLeft
+                horizontalAlignment: Text.AlignLeft
                 leftPadding: root.resultsPage ? 46 + 6 * searchBar.expansion : root.sidebar ? 27 : 13
                 Glyph {
                     visible: root.resultsPage || root.sidebar
@@ -266,7 +276,9 @@ Rectangle {
                     width: root.sidebar ? 12 : 16 + 2 * searchBar.expansion
                     height: width
                 }
-                placeholderText: root.sidebar ? Ui.t("поиск  (Ctrl+F)", "search  (Ctrl+F)") : root.searching ? Ui.t("Трек или артист", "Track or artist") : Ui.search
+                placeholderText: root.sidebar && root.searching ? Ui.t("Поиск в SoundCloud", "Search SoundCloud") :
+                                 root.sidebar && root.history ? Ui.t("Поиск в истории", "Search history") :
+                                 root.sidebar ? Ui.t("поиск  (Ctrl+F)", "search  (Ctrl+F)") : root.searching ? Ui.t("Трек, плейлист или артист", "Track, playlist or artist") : Ui.search
                 rightPadding: root.resultsPage ? query.leftPadding : clearButton.visible ? 32 : 10
                 onTextEdited: Player.search(text)
                 onAccepted: if (root.searching && Player.online) Player.refresh()
@@ -286,16 +298,6 @@ Rectangle {
                 }
             }
             Action {
-                visible: !root.wide
-                extent: 34
-                iconSize: 18
-                rounding: 9
-                selected: Ui.queueHasEntries
-                symbol: "queue/toggle"
-                label: Ui.queue
-                onClicked: Ui.panelName = "queue"
-            }
-            Action {
                 visible: root.sidebar && Ui.classic
                 extent: 34
                 iconSize: 17
@@ -311,6 +313,10 @@ Rectangle {
                        Ui.t("По артисту", "By artist"), Ui.t("По длине", "By length")][Player.order]
                 onClicked: Player.sortBy((Player.order + 1) % 4)
             }
+        }
+        SearchTabs {
+            visible: root.wide && root.searching && !root.idle
+            Layout.fillWidth: true
         }
         RowLayout {
             visible: root.cloud && !root.queued && list.count > 0 &&
@@ -357,42 +363,6 @@ Rectangle {
                 onClicked: Player.refresh()
             }
         }
-        RowLayout {
-            visible: !root.wide && root.hasArtists
-            Layout.fillWidth: true
-            spacing: 6
-            Repeater {
-                model: root.searching ? Player.artists : []
-                delegate: Action {
-                    id: artistButton
-                    required property var modelData
-                    required property int index
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 32
-                    extent: 48
-                    label: modelData.name
-                    onClicked: Ui.openArtist(index, true)
-                    contentItem: RowLayout {
-                        spacing: 6
-                        Item { Layout.preferredWidth: root.wide ? 2 : 0 }
-                        Art {
-                            Layout.preferredWidth: root.wide ? 34 : 24
-                            Layout.preferredHeight: root.wide ? 34 : 24
-                            radius: width / 2
-                            tint: false
-                            url: artistButton.modelData.avatar || ""
-                        }
-                        LabelText {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            visible: root.wide
-                            text: artistButton.label
-                            size: 12
-                        }
-                    }
-                }
-            }
-        }
         Loader {
             Layout.fillWidth: true
             Layout.preferredHeight: 42
@@ -419,7 +389,7 @@ Rectangle {
             objectName: "recentQueries"
             ScrollBar.vertical: LiquidScrollBar { id: recentScroll; view: recentQueries; wheelStep: 82 }
             visible: root.recents
-            Layout.maximumWidth: root.resultsPage ? 520 : Infinity
+            Layout.maximumWidth: root.resultsPage ? 560 : Infinity
             Layout.alignment: Qt.AlignHCenter
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -432,7 +402,7 @@ Rectangle {
                 transform: Translate { y: recentScroll.displacement(recentTitle.y + recentTitle.height / 2) }
                 width: ListView.view.width
                 height: 40
-                LabelText { text: Ui.t("Недавние", "Recent"); color: Ui.muted; Layout.fillWidth: true }
+                LabelText { text: Ui.t("Недавние запросы", "Recent searches"); font.weight: Font.Bold; size: 14; Layout.fillWidth: true }
                 Action { text: Ui.t("Очистить", "Clear"); extent: 28; flatStyle: true; onClicked: Player.forgetSearch() }
             }
             delegate: RowLayout {
@@ -449,10 +419,17 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 32
                     flatStyle: true
-                    surface: Ui.fill
                     rounding: Math.min(13, Ui.radius)
                     label: recent.modelData
-                    contentItem: LabelText { text: recent.modelData; leftPadding: 15 }
+                    contentItem: RowLayout {
+                        spacing: 13
+                        Glyph {
+                            Layout.leftMargin: 10
+                            Layout.preferredWidth: 16; Layout.preferredHeight: 16
+                            name: "history"; ink: Ui.muted
+                        }
+                        LabelText { text: recent.modelData; size: 14; Layout.fillWidth: true }
+                    }
                     onClicked: {
                         const term = recent.modelData
                         Player.search(term)
@@ -472,7 +449,7 @@ Rectangle {
         }
         Loader {
             id: pinned
-            active: root.sidebar && Player.pinCurrent
+            active: root.sidebar && !root.feed && Player.pinCurrent
             visible: active
             Layout.fillWidth: true
             Layout.preferredHeight: 50
@@ -482,7 +459,7 @@ Rectangle {
         TrackListView {
             id: list
             canLocate: root.sidebar && !Ui.stripVisible
-            pinnedTrack: pinned.item
+            pinnedTrack: pinned.item as Item
             visible: !root.shared && !root.recents
             objectName: "trackList"
             layer.enabled: root.sidebar && visible && contentHeight > height &&
@@ -520,7 +497,7 @@ Rectangle {
                 onPressed: mouse => {
                     const y = mouse.y + list.contentY
                     const index = list.indexAt(mouse.x, y)
-                    const item = index < 0 ? null : list.itemAtIndex(index)
+                    const item = index < 0 ? null : list.itemAtIndex(index) as TrackRow
                     if (!item || y < item.y + item.headingHeight || item.lastRow <= item.firstRow) {
                         mouse.accepted = false
                         return
@@ -594,7 +571,7 @@ Rectangle {
                     }
                 }
             }
-            readonly property bool showingResults: root.wide && root.searching && !root.idle && (count > 0 || root.hasArtists)
+            readonly property bool showingResults: root.wide && root.searching && !root.idle && (count > 0 || root.hasArtists || root.hasLists)
             property real resultPhase: 1
             onShowingResultsChanged: if (showingResults && !Ui.reduced) showResults.restart()
             NumberAnimation {
@@ -609,9 +586,19 @@ Rectangle {
             clip: true
             reuseItems: true
             boundsBehavior: Flickable.StopAtBounds
-            model: root.shared ? null : root.queued ? Player.queue : Player.library
+            // Append rows in place so each new page keeps the current scroll position.
+            ListModel {
+                id: playlistRows
+                readonly property int rows: root.tab === 2 ? Math.ceil(Player.searchPlaylists.length / root.columns) : 0
+                onRowsChanged: {
+                    if (count > rows) remove(rows, count - rows)
+                    while (count < rows) append({ rowNumber: count })
+                }
+            }
+            model: root.shared ? null : root.queued ? Player.queue : root.feed ? Player.feed : root.tab === 2 ?
+                   playlistRows : root.tab === 3 ? null : Player.library
             header: root.history && root.wide && list.count > 0 ? recentHeader :
-                    root.searching && root.wide && (list.count || root.hasArtists) ? searchHeader : null
+                    root.searching && root.wide && (root.hasArtists || (root.tab === 0 && (list.count || root.hasLists))) ? searchHeader : null
             function fillShortPage() {
                 if (visible && root.profile && Player.hasMore && !Player.fetching && !Player.fetchFailed &&
                     !Player.query.trim() && contentHeight > 0 && contentHeight <= height) Player.loadMore()
@@ -619,25 +606,50 @@ Rectangle {
             onContentHeightChanged: Qt.callLater(fillShortPage)
             onHeightChanged: Qt.callLater(fillShortPage)
             function revealHeader() {
-                if (!headerItem || moving || !(root.history || root.searching)) return
+                if (!root.wide || moving || !(root.history || root.searching)) return
                 forceLayout()
                 positionViewAtBeginning()
             }
             onHeaderItemChanged: if (headerItem && (root.history || root.searching))
                 Qt.callLater(revealHeader)
-            footer: !root.queued && Player.hasMore ? moreButton : null
+            footer: !root.queued && root.more ? moreButton : null
             onMovementEnded: {
-                if (!root.queued && Player.hasMore && !Player.fetchFailed && contentY + height >= originY + contentHeight - 160)
-                    Player.loadMore()
+                if (root.feed) {
+                    if (contentY + height >= originY + contentHeight - 160) Player.feed.loadMore()
+                    return
+                }
+                if (!root.queued && root.more && !(root.tab === 2 ? Player.playlistsFailed : Player.fetchFailed) &&
+                    contentY + height >= originY + contentHeight - 160)
+                    root.tab === 2 ? Player.loadMorePlaylists() : Player.loadMore()
             }
             section.property: root.history ? "day" : ""
             section.delegate: dayHeading
             spacing: root.queued || root.history || root.resultsPage ? 2 : 0
-            delegate: root.resultsPage ? searchRow : standardRow
+            delegate: root.tab === 2 ? playlistRow : root.resultsPage ? searchRow : standardRow
+            Component {
+                id: playlistRow
+                Row {
+                    id: strip
+                    required property int index
+                    readonly property int first: index * root.columns
+                    width: list.width
+                    spacing: 6
+                    transform: Translate { y: trackScroll.displacement(strip.y + strip.height / 2) }
+                    Repeater {
+                        model: Player.searchPlaylists.slice(strip.first, strip.first + root.columns)
+                        delegate: SearchPlaylistCard {
+                            view: list
+                            width: (list.width + 6) / root.columns - 6
+                            firstIndex: strip.first
+                        }
+                    }
+                }
+            }
             Component {
                 id: standardRow
                 TrackRow {
                     queued: root.queued
+                    feed: root.feed
                     movingFrom: reorder.fromRow
                     movingTo: reorder.targetRow
                     wide: root.wide
@@ -658,7 +670,7 @@ Rectangle {
                         Math.max(0, Math.min(1, (list.resultPhase - Math.min(0.4, 0.2 + index * 0.04)) / 0.6))
                     opacity: Ui.waveFade(phase)
                     transform: Translate { y: Ui.waveLift(hit.phase) + trackScroll.displacement(hit.y + hit.height / 2) }
-                    visible: !root.searching || index > 0
+                    visible: !root.searching || root.tab === 1 || index > 0
                     height: visible ? implicitHeight : 0
                     width: list.width
                 }
@@ -679,11 +691,12 @@ Rectangle {
             }
             Loader {
                 anchors.fill: parent
-                active: root.resultsPage && !list.count && root.loading && !root.hasArtists
+                active: root.resultsPage && !list.count && root.loading && !root.hasArtists && !root.hasLists
                 sourceComponent: LoadingRows { }
             }
             ColumnLayout {
-                visible: !list.count && !pinned.active && !root.hasArtists && !(root.resultsPage && root.loading)
+                visible: !list.count && !pinned.active && !root.hasArtists && !root.hasLists && !root.more &&
+                         !(root.resultsPage && root.loading) && !(root.idle && Player.online)
                 anchors.centerIn: parent
                 width: parent.width - 12
                 spacing: 12
@@ -696,17 +709,26 @@ Rectangle {
                           root.queued ? Ui.hasTrack ? Ui.t("В очереди больше нет треков", "No more tracks in the queue") :
                           Ui.t("Нажми правой кнопкой на трек и выбери «В очередь».", "Right-click a track and choose “Add to queue”.") :
                           root.cloud && !Player.online ? Ui.t("Войди, чтобы открыть библиотеку SoundCloud", "Sign in to browse SoundCloud") :
-                          Player.fetchFailed ? Ui.t("Ошибка загрузки", "Could not load results") :
-                          root.searching && !Player.query.trim() ? Ui.t("Найди трек или исполнителя в SoundCloud", "Find a track or artist on SoundCloud") :
+                          root.failed ? Ui.t("Ошибка загрузки", "Could not load results") :
+                          root.feed ? Ui.t("Нет треков под этот фильтр", "No tracks match this filter") :
+                          root.sidebar && root.searching && Player.query.trim() ? Ui.t("Треки не найдены", "No tracks found") :
+                          root.searching && !Player.query.trim() ? Ui.t("Найди трек, плейлист или артиста", "Find a track, playlist or artist") :
+                          root.tab === 2 ? Ui.t("Плейлисты не найдены", "No playlists found") :
+                          root.tab === 3 ? Ui.t("Артисты не найдены", "No artists found") :
+                          root.tab === 1 ? Ui.t("Треки не найдены", "No tracks found") :
                           root.profile ? Ui.t("Ничего не найдено", "No matches") :
                           Player.query ? Ui.t("Ничего не найдено", "No matches") : Ui.t("Здесь пока нет треков", "No tracks yet")
                 }
                 Action {
-                    visible: !root.loading && !root.queued && Player.online && Player.sessionState !== "expired" && (Player.fetchFailed || (root.searching && !!Player.query.trim()))
+                    visible: !root.loading && !root.queued && Player.online && Player.sessionState !== "expired" && (root.failed || (root.searching && !!Player.query.trim()))
                     Layout.alignment: Qt.AlignHCenter
-                    text: Player.fetchFailed ? Ui.t("Повторить", "Retry") : Ui.t("Новый поиск", "New search")
+                    text: root.failed ? Ui.t("Повторить", "Retry") :
+                          root.sidebar || root.tab ? Ui.t("Все результаты", "All results") : Ui.t("Новый поиск", "New search")
                     onClicked: {
-                        if (Player.fetchFailed) Player.refresh()
+                        if (root.feed) Player.feed.retry()
+                        else if (root.failed) Player.refresh()
+                        else if (root.sidebar) { Ui.searchTab = 0; Ui.openSource() }
+                        else if (root.tab) Ui.searchTab = 0
                         else { Player.search(""); query.forceActiveFocus() }
                     }
                 }
@@ -720,7 +742,7 @@ Rectangle {
                     onClicked: Player.signInSoundCloud()
                 }
                 Action {
-                    visible: !root.loading && !root.queued && !Player.query && Player.source === "local"
+                    visible: !root.loading && !root.queued && !root.feed && !Player.query && Player.source === "local"
                     Layout.alignment: Qt.AlignHCenter
                     text: Ui.addFolder
                     surface: root.cloud ? Ui.orange : Ui.fill
@@ -742,7 +764,9 @@ Rectangle {
         SearchHeader {
             id: searchTop
             width: list.width
-            arrival: Ui.reduced ? 1 : list.resultPhase
+            view: list
+            columns: root.columns
+            onHeightChanged: if (height > 0) Qt.callLater(list.revealHeader)
             transform: Translate { y: trackScroll.displacement(searchTop.y + searchTop.height / 2) }
         }
     }
@@ -755,9 +779,15 @@ Rectangle {
             height: 48
             Action {
                 anchors.centerIn: parent
-                enabled: !Player.fetching
-                text: Player.fetching ? Ui.t("Загрузка…", "Loading…") : Player.fetchFailed ? Ui.t("Повторить", "Retry") : Ui.t("Загрузить ещё", "Load more")
-                onClicked: Player.loadMore()
+                enabled: !root.loading
+                text: root.loading ? Ui.t("Загрузка…", "Loading…") : root.failed ? Ui.t("Повторить", "Retry") : Ui.t("Загрузить ещё", "Load more")
+                onClicked: {
+                    if (root.feed) {
+                        if (root.failed) Player.feed.retry()
+                        else Player.feed.loadMore()
+                    } else if (root.tab === 2) Player.loadMorePlaylists()
+                    else Player.loadMore()
+                }
             }
         }
     }
@@ -794,11 +824,16 @@ Rectangle {
     }
     Connections {
         target: Ui
+        function onLeavingSource() {
+            if (root.wide && Ui.displayedPage === "tracks" && Ui.page === "player")
+                Ui.browsePosition = { source: Player.source, query: Player.query, key: Player.listName,
+                                      tab: Ui.searchTab, offset: Math.max(0, list.contentY - list.originY) }
+        }
         function onCaptureArtistScroll() {
             if (root.visible && (root.wide ? Ui.page === "tracks" : Ui.page === "player"))
                 Ui.artistOrigin.offset = Math.max(0, list.contentY - list.originY)
         }
-        function onRestoreArtistScroll(offset: real) {
+        function onRestoreBrowseScroll(offset: real) {
             if (root.wide !== (Ui.page === "tracks")) return
             Qt.callLater(() => {
                 if (!list || !root.visible) return

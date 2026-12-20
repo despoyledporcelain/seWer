@@ -73,7 +73,6 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
     upcoming.replace(state.queue);
     state.queue.clear();
     connect(&upcoming,&TrackModel::countChanged,this,&Player::queueChanged);
-    connect(&visible,&TrackModel::countChanged,this,&Player::pinChanged);
     connect(this,&Player::trackChanged,this,&Player::pinChanged);
     connect(this,&Player::accountChanged,this,[this] {
         if (online()) restoreLikes();
@@ -115,6 +114,9 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         if (!inBackground && wantsLyrics && !stamps.isEmpty()) updateLine();
     });
     connect(&audio,&Audio::bassHit,this,&Player::bassHit);
+    connect(&audio,&Audio::drumHit,this,&Player::drumHit);
+    connect(&audio,&Audio::dropApproaching,this,&Player::dropApproaching);
+    connect(&audio,&Audio::dropHit,this,&Player::dropHit);
     connect(this,&Player::trackChanged,this,&Player::lyricQueryChanged);
     connect(this,&Player::trackChanged,this,&Player::updateWaveform);
     connect(this,&Player::accountChanged,this,&Player::updateWaveform);
@@ -133,7 +135,16 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
     connect(&cloud,&Cloud::recoveryRequested,this,[this] { startSoundCloudLogin(true); });
     connect(&cloud,&Cloud::avatarChanged,this,&Player::accountAvatarChanged);
     connect(&cloud,&Cloud::sessionStateChanged,this,&Player::sessionChanged);
-    connect(&audio,&Audio::finished,this,[this]{advance(true);});
+    connect(&audio,&Audio::finished,this,[this] {
+        // The stream is exhausted even if opening its successor fails.
+        // Clear the last checkpoint before any asynchronous handoff.
+        state.position=0;
+        if (wantsLyrics) updateLine();
+        emit progress();
+        updateDiscord();
+        scheduleSave();
+        advance(true);
+    });
     connect(&audio,&Audio::transitioned,this,[this] {
         auto t=nextTrack();
         if (!t.valid() || t.key()!=primed) return;
@@ -291,9 +302,10 @@ void Player::saveInBackground(std::function<void(bool)> done) {
     saveTimer.stop();
     if (writing) {
         writeAgain=true;
-        // The playlist editor admits just one commit while busy. Automatic
-        // checkpoints can join it but must not replace its completion.
-        if (done) nextWriteDone=std::move(done);
+        // A background import and a playlist edit can share one checkpoint.
+        if (done && nextWriteDone)
+            nextWriteDone=[first=std::move(nextWriteDone),last=std::move(done)](bool ok){first(ok); last(ok);};
+        else if (done) nextWriteDone=std::move(done);
         return;
     }
     writeDone=std::move(done);
@@ -398,11 +410,13 @@ void Player::setOption(const QString &name,const QVariant &value) {
     }
     if (name=="shuffle") {
         auto tracks=upcoming.tracks().mid(state.manualCount);
-        if (v.toBool()) std::shuffle(tracks.begin(),tracks.end(),*QRandomGenerator::global());
+        // Leave an in-flight selection and the rows it skips in place.
+        const auto first=tracks.begin()+(std::max)(0,pendingRow.row()+1-state.manualCount);
+        if (v.toBool()) std::shuffle(first,tracks.end(),*QRandomGenerator::global());
         else {
             QHash<QString,int> rank;
             for (int i=0;i<state.cycle.size();++i) rank.insert(state.cycle.at(i).key(),i);
-            std::stable_sort(tracks.begin(),tracks.end(),[&](const auto &a,const auto &b){
+            std::stable_sort(first,tracks.end(),[&](const auto &a,const auto &b){
                 return rank.value(a.key(),-1)<rank.value(b.key(),-1);
             });
         }

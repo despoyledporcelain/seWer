@@ -15,8 +15,14 @@ ListView {
 
     onRequestedChanged: if (requested) Qt.callLater(locate)
     onMovementStarted: cancelTravel()
-    onCanLocateChanged: if (!canLocate) cancelTravel()
-    onModelChanged: cancelTravel()
+    onCanLocateChanged: {
+        if (!canLocate) cancelTravel()
+        else Qt.callLater(positionOnEntry)
+    }
+    onModelChanged: {
+        cancelTravel()
+        if (canLocate) Qt.callLater(positionOnEntry)
+    }
     Connections {
         target: Ui
         function onReducedChanged() {
@@ -35,8 +41,19 @@ ListView {
         travel.stop()
         locateOpacity = 1
     }
-    function centerPlaying() {
-        const row = Player.locate()
+    function playingRow(): int {
+        return Ui.feedPanel ? Player.feed.indexOfKey(Player.currentKey) : Player.locate()
+    }
+    function positionOnEntry() {
+        // The stream may still be resolving. Position before the rows fade in,
+        // without following every subsequent track while the user is browsing.
+        if (!canLocate || Ui.locatePending || Ui.page !== "player" || travel.running) return
+        const key = Player.pendingTrackKey
+        const pending = !key ? -1 : Ui.feedPanel ? Player.feed.indexOfKey(key) : Player.library.indexOfKey(key)
+        centerRow(pending >= 0 ? pending : playingRow())
+    }
+    function centerPlaying() { centerRow(playingRow()) }
+    function centerRow(row: int) {
         if (row < 0 || row >= count) return
         cancelFlick()
         forceLayout()
@@ -48,9 +65,9 @@ ListView {
         Ui.locatePending = false
         cancelTravel()
         cancelFlick()
-        const row = Player.locate()
+        const row = playingRow()
         if (row < 0) {
-            if (pinnedTrack) pinnedTrack.highlightTrack()
+            (pinnedTrack as TrackRow)?.highlightTrack()
             return
         }
         // Let ListView account for day headings, spacing and clamped edges.
@@ -61,7 +78,7 @@ ListView {
         const end = across ? contentX : contentY
         const distance = Math.abs(end - start)
         if (distance < 1) {
-            itemAtIndex(row)?.highlightTrack()
+            (itemAtIndex(row) as TrackRow)?.highlightTrack()
             return
         }
         if (across) contentX = start
@@ -95,7 +112,8 @@ ListView {
         }
         onFinished: {
             view.centerPlaying()
-            view.itemAtIndex(Player.locate())?.highlightTrack()
+            const current = view.itemAtIndex(view.playingRow()) as TrackRow
+            current?.highlightTrack()
         }
     }
 }

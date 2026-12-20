@@ -52,12 +52,16 @@ void Player::reindex(QString request) {
     auto folder=state.prefs["musicFolder"].toString();
     auto min=state.prefs["minDuration"].toInt();
     auto cache=state.base+"/covers";
-    connect(w,&QFutureWatcher<ScanResult>::finished,this,[this,w,cancel,request] {
+    connect(w,&QFutureWatcher<ScanResult>::finished,this,[this,w,cancel,request,playback=serial] {
         w->deleteLater();
         if (cancel->load() || w->isCanceled()) return;
         auto result=w->result();
         indexing=false;
-        if (!result.readable) { emit notice("folder"); emit libraryChanged(); return; }
+        if (!result.readable) {
+            emit notice("folder");
+            if (result.tracks.isEmpty()) { emit libraryChanged(); return; }
+            result.tracks.append(unseenTracks(result.tracks,local));
+        }
         local=std::move(result.tracks);
         QHash<QString,int> localIndex;
         localIndex.reserve(local.size());
@@ -86,6 +90,7 @@ void Player::reindex(QString request) {
         if (view=="local" || view=="history" || view=="favorites" || view=="list") applyFilter(true);
         else emit libraryChanged();
         if (!request.isEmpty()) {
+            if (playback!=serial) return;
             for (int i=0;i<local.size();++i) if (local.at(i).path.compare(request,Qt::CaseInsensitive)==0) {
                 playFrom(local,i);
                 return;
@@ -109,12 +114,21 @@ void Player::reindex(QString request) {
     }));
 }
 
+void Player::clearSearchResults() {
+    matches.clear();
+    playlistHits.clear();
+    playlistOffset=-1;
+    artistsPending=listsPending=artistSearchError=listSearchError=false;
+    openedHit.clear();
+    playlistBack={};
+}
+
 void Player::selectSource(const QString &name,const QString &list,bool play) {
     static const QStringList sources{"local","sc","history","list","cloudList","search","station","favorites"};
     if (!sources.contains(name) || (name=="list" && (list==favorites || !state.lists.contains(list)))) return;
     if (view=="artist") leaveArtist();
-    artistsPending=pageFailed=false;
-    matches.clear();
+    clearSearchResults();
+    pageFailed=false;
     ++viewSerial;
     nextOffset=prefetchedOffset=-1;
     busy=false;
@@ -193,6 +207,9 @@ void Player::applyFilter(bool interactive) {
     auto commit=[this,origin,preserve](FilterResult result) {
         visibleOrigin=origin;
         visible.replace(std::move(result.rows),std::move(result.times),preserve);
+        // The source or its unfiltered membership can change even when both
+        // filtered views have exactly the same rows.
+        emit pinChanged();
         emit libraryChanged();
     };
     // Source changes and queue mutations need an immediately usable model.
@@ -234,12 +251,12 @@ void Player::search(const QString &term) {
     if (filter==term) return;
     filter=term;
     if (view=="search") {
-        matches.clear();
+        clearSearchResults();
         ++viewSerial;
         nextOffset=prefetchedOffset=-1;
         busy=false;
         searchDelay.stop();
-        artistsPending=pageFailed=false;
+        pageFailed=false;
         results.clear();
         if (!term.trimmed().isEmpty() && online()) searchDelay.start();
         applyFilter();
@@ -259,6 +276,8 @@ void Player::refreshView(bool play) {
     auto generation=++viewSerial;
     pageFailed=false;
     artistsPending=view=="search" && !filter.trimmed().isEmpty();
+    listsPending=artistsPending;
+    if (view=="search") listSearchError=artistSearchError=false;
     busy=true; emit libraryChanged();
     auto finish=[this,generation,play,request=serial](Tracks tracks,QString err) {
         if (generation!=viewSerial) return;
@@ -286,9 +305,11 @@ void Player::refreshView(bool play) {
     if (view=="cloudList") cloud.playlistTracks(selected,finish);
     else if (!filter.trimmed().isEmpty()) {
         const auto query=SearchText::query(filter);
+        fetchSearchPlaylists(0);
         cloud.artists(query,[this,generation](QVariant rows,QString err) {
             if (generation!=viewSerial) return;
             artistsPending=false;
+            artistSearchError=!err.isEmpty();
             if (err.isEmpty()) matches=rows.toList();
             if (!matches.isEmpty()) rememberSearch();
             emit libraryChanged();
@@ -300,6 +321,60 @@ void Player::refreshView(bool play) {
             finish(unseenTracks({},tracks),err);
         });
     } else finish({},{});
+}
+
+void Player::fetchSearchPlaylists(int offset) {
+    cloud.searchPlaylists(SearchText::query(filter),offset,
+        [this,generation=viewSerial,offset](QVariantList rows,int next,QString err) {
+            if (generation!=viewSerial) return;
+            listsPending=false;
+            listSearchError=!err.isEmpty();
+            if (!listSearchError) {
+                if (!offset) playlistHits.clear();
+                QSet<QString> seen;
+                for (const auto &hit : std::as_const(playlistHits)) seen.insert(hit.toMap().value("id").toString());
+                for (const auto &row : std::as_const(rows)) {
+                    const auto id=row.toMap().value("id").toString();
+                    if (seen.contains(id)) continue;
+                    seen.insert(id);
+                    playlistHits.append(row);
+                }
+                playlistOffset=next;
+                if (!playlistHits.isEmpty()) rememberSearch();
+            }
+            emit libraryChanged();
+        });
+}
+
+void Player::loadMorePlaylists() {
+    if (!morePlaylists() || listsPending || !online()) return;
+    listsPending=true;
+    listSearchError=false;
+    emit libraryChanged();
+    fetchSearchPlaylists(playlistOffset);
+}
+
+void Player::openSearchPlaylist(int index) {
+    if (view!="search" || !online() || index<0 || index>=playlistHits.size()) return;
+    playlistBack=savePage();
+    openedHit=playlistHits.at(index).toMap();
+    searchDelay.stop();
+    artistsPending=listsPending=false;
+    view="cloudList";
+    selected=openedHit.value("id").toString();
+    filter.clear();
+    sorting=0;
+    nextOffset=prefetchedOffset=-1;
+    results.clear();
+    ++viewSerial;
+    applyFilter();
+    refresh();
+}
+
+void Player::backFromPlaylist() {
+    if (view!="cloudList" || openedHit.isEmpty()) return;
+    openedHit.clear();
+    restorePage(std::exchange(playlistBack,{}));
 }
 
 void Player::loadMore() {
@@ -316,7 +391,10 @@ void Player::loadMore() {
         busy=false;
         if (!err.isEmpty()) { pageFailed=true; emit libraryChanged(); emit notice(err); return; }
         auto added=unseenTracks(results,tracks);
-        nextOffset=added.isEmpty() ? -1 : offset;
+        nextOffset=offset;
+        // A page of duplicates can still have a valid continuation. Keep
+        // "Load more" available without auto-fetching on every audio tick.
+        if (added.isEmpty()) prefetchedOffset=nextOffset;
         prepareSearch(added);
         results.append(added);
         if (sorting==0) { visible.extend(added); emit libraryChanged(); }
@@ -326,7 +404,11 @@ void Player::loadMore() {
 }
 
 void Player::appendPlayingPage(const Tracks &page) {
-    if (state.origin!=currentOrigin() || party.active()) return;
+    if (state.origin==currentOrigin()) extendPlayingSource(page);
+}
+
+void Player::extendPlayingSource(const Tracks &page) {
+    if (party.active()) return;
     auto tail=unseenTracks(state.cycle,page);
     if (tail.isEmpty()) return;
     state.cycle.append(tail);
@@ -392,6 +474,7 @@ void Player::togglePlaylistLike(const QString &id) {
     auto info=find(remoteLists);
     const bool add=info.isEmpty();
     if (add) {
+        info=find(playlistHits);
         if (info.isEmpty() && openedList.value("id")==id) info=openedList;
     }
     if (info.isEmpty() || info.value("own").toBool()) return;
@@ -563,7 +646,8 @@ QVariantList Player::localLists() const {
             if (t.local()) cloudOnly=false;
         }
         result.append(QVariantMap{{"title",it.key()},{"count",int(tracks.size())},
-            {"duration",timeLabel(duration)},{"cover",cover},{"cloudOnly",cloudOnly}});
+            {"duration",timeLabel(duration)},{"cover",cover},{"cloudOnly",cloudOnly},
+            {"spotify",state.spotifyLists.contains(it.key())}});
     }
     return result;
 }
@@ -661,12 +745,14 @@ void Player::saveList(const QString &name,const QString &oldName) {
     if (clean.isEmpty() || clean==favorites || state.lists.contains(clean)) { emit notice("list_name"); return; }
     if (oldName==favorites || (!oldName.isEmpty() && !state.lists.contains(oldName))) return;
     state.lists[clean]=oldName.isEmpty() ? Tracks{} : state.lists.take(oldName);
+    if (state.spotifyLists.contains(oldName)) state.spotifyLists.insert(clean,state.spotifyLists.take(oldName));
     playlistChanged("list",oldName,clean,state.lists.value(clean));
     if (view=="list" && selected==oldName) selectSource("list",clean);
     emit listsChanged(); scheduleSave();
 }
 void Player::deleteList(const QString &name) {
     if (name==favorites || !state.lists.remove(name)) return;
+    state.spotifyLists.remove(name);
     playlistChanged("list",name,{},{});
     if (view=="list" && selected==name) selectSource("local");
     emit listsChanged(); scheduleSave();
@@ -711,7 +797,8 @@ void Player::renameTrack(int index,const QString &title) {
     auto rename=[&](Tracks &list) {
         for (auto &entry : list) if (entry.key()==t.key()) entry.title=label;
     };
-    for (Tracks *rows : {&local,&likes,&results,&state.cycle,&state.past,&state.parked,&state.history}) rename(*rows);
+    ++titleRevision;
+    for (Tracks *rows : {&local,&likes,&results,&state.cycle,&state.past,&state.parked,&state.history,&loopPreview}) rename(*rows);
     for (auto &list : state.lists) rename(list);
     if (stationSeed.valid() && stationSeed.key()==t.key()) stationSeed.title=label;
     upcoming.rename(t.key(),label);
@@ -774,7 +861,7 @@ void Player::station(int index) {
     auto t=item(index);
     if (!t.valid() || t.local() || party.active()) return;
     searchDelay.stop();
-    artistsPending=false;
+    artistsPending=listsPending=false;
     const auto id=++viewSerial;
     busy=true;
     emit libraryChanged();

@@ -85,7 +85,8 @@ Track Track::fromCloud(const QVariantMap &v) {
         const auto raw=v.value(key).toString().trimmed();
         if (raw.isEmpty()) continue;
         const int year=QDate::fromString(raw.left(10),Qt::ISODate).year();
-        if (year>=1990 && year<=QDate::currentDate().year()+1) t.releaseYear=year;
+        if (year<1990 || year>QDate::currentDate().year()+1) continue;
+        t.releaseYear=year;
         break;
     }
     const auto user=v.value("user").toMap();
@@ -138,6 +139,13 @@ QHash<int, QByteArray> TrackModel::roleNames() const {
     return {{Key, "trackKey"}, {Title, "trackTitle"}, {Artist, "artist"},
             {Artwork, "artwork"}, {Length, "timeText"}, {Local, "isLocal"}, {Genre, "genre"},
             {Plays,"playCount"}, {Likes,"likesCount"}, {Year,"releaseYear"}, {Day, "day"}, {PlayedTime, "playedTime"}};
+}
+
+int TrackModel::indexOfKey(const QString &key) const {
+    if (key.isEmpty()) return -1;
+    for (int i=0;i<count();++i)
+        if (items.at(i).key()==key) return i;
+    return -1;
 }
 
 QVariant TrackModel::data(const QModelIndex &index, int role) const {

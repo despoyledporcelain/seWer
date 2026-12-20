@@ -1,6 +1,8 @@
 #include "audio.h"
 #include "media.h"
 #include "hls.h"
+#include "visualmeter.h"
+#include "dropdetector.h"
 #include <QAudioSink>
 #include <QElapsedTimer>
 #include <QAudioDevice>
@@ -227,10 +229,31 @@ public:
         ms=at;
         return true;
     }
-    int read(std::span<float> dst) {
+    // Called with the regular read lock held. Peek before waking the decoder,
+    // without another lock acquisition or any change to the playback cursor.
+    bool peek(std::span<float> stereo) const {
+        const auto &p=*pipe;
+        if (p.seeking || p.frames<DropDetector::ahead+int(stereo.size()/2)) return false;
+        size_t skip=DropDetector::ahead*2+p.offset;
+        for (auto k=p.cursor;k<p.blocks.size();++k) {
+            const auto &samples=p.blocks[k].samples;
+            if (skip>=samples.size()) { skip-=samples.size(); continue; }
+            const auto n=std::min(stereo.size(),samples.size()-skip);
+            std::copy_n(samples.data()+skip,n,stereo.data());
+            stereo=stereo.subspan(n);
+            if (stereo.empty()) return true;
+            skip=0;
+        }
+        return false;
+    }
+    int read(std::span<float> dst,std::span<float> *preview=nullptr) {
         std::unique_lock lock(pipe->mutex);
         if (pipe->remote) pipe->limit=frameRate*30;
         const int frames=std::min(pipe->frames,int(dst.size()/2));
+        if (preview) {
+            if (!frames || preview->size()<size_t(frames*2) || !peek(preview->first(frames*2))) *preview={};
+            else *preview=preview->first(frames*2);
+        }
         int left=frames*2;
         auto out=dst.data();
         while (left>0) {
@@ -377,7 +400,7 @@ qint64 Mixer::position(qsizetype queuedFrames) const {
 qint64 Mixer::duration() const { return active ? active->pipe->duration.load() : 0; }
 QString Mixer::error() const { return active ? active->error() : QString(); }
 
-int Mixer::render(std::span<float> out) {
+int Mixer::render(std::span<float> out,std::span<float> *preview) {
     if (!active || out.empty()) return 0;
     if (prepared() && !switched) {
         const double seconds=config.fadeSeconds(duration()/1000.,standby->pipe->duration.load()/1000.);
@@ -391,7 +414,8 @@ int Mixer::render(std::span<float> out) {
             if (!fadeSamples) tail.reset();
         }
     }
-    auto frames=active->read(out);
+    if (tail && preview) *preview={};
+    auto frames=active->read(out,tail ? nullptr : preview);
     if (!frames) return 0;
     if (tail) {
         scratch.resize(frames*2);
@@ -420,10 +444,9 @@ struct Audio::Output : QObject {
     std::unique_ptr<QAudioSink> sink;
     QIODevice *io=nullptr,*pcmOut=nullptr;
     QTimer timer;
-    struct BassMeter {
-        double low=0, filtered=0, energy=0, fast=0, floor=0, peak=0;
-        int frames=0, hold=0;
-    } bass;
+    VisualMeter meter;
+    DropDetector drops;
+    std::array<float,blockFrames*2> lookahead;
     bool bassEnabled=false, background=false;
     double outputGain=1;
     quint64 bassGeneration=0;
@@ -444,8 +467,10 @@ struct Audio::Output : QObject {
         connect(&timer,&QTimer::timeout,this,[this] { pump(); });
     }
     void publish() {
+        const auto &m=meter.music;
         State next{running,!current.isEmpty(),mixer.position(),presented,
-                   mixer.duration(),mixer.orbitPhase(),mixer.levels()};
+                   mixer.duration(),mixer.orbitPhase(),mixer.levels(),
+                   QVector4D(float(m.depth),float(m.density),float(m.irregularity),float(m.drive))};
         std::lock_guard lock(owner.stateMutex);
         owner.state=next;
         owner.playingSource=current;
@@ -493,7 +518,7 @@ struct Audio::Output : QObject {
     void seek(qint64 at);
     void stop();
     void resetBass();
-    void analyzeBass(std::span<const float> pcm);
+    void analyzeBass(std::span<const float> pcm,std::span<const float> future);
     void pump();
 };
 
@@ -790,41 +815,46 @@ void Audio::Output::stop() {
 }
 void Audio::Output::resetBass() {
     ++bassGeneration;
-    bass={};
+    meter={};
+    drops={};
 }
 
-void Audio::Output::analyzeBass(std::span<const float> pcm) {
+void Audio::Output::analyzeBass(std::span<const float> pcm,std::span<const float> future) {
+    // Sample only data the decoder already has. Never wait for more audio,
+    // request network data or move the playback cursor for a visual cue.
+    const auto frames=int(pcm.size()/2);
+    if (future.empty()) {
+        drops.gap(frames);
+    } else if (const int cue=drops.inspect(future)) {
+        const auto queued=sink ? std::max<qsizetype>(0,sink->bufferSize()-sink->bytesFree()) : 0;
+        const int lead=sink ? int(sink->format().durationForBytes(queued)/1000) : 0;
+        const int delay=std::max(0,lead+cue*1000/frameRate-24);
+        post([delay](Audio &audio) { emit audio.dropApproaching(delay); });
+        QTimer::singleShot(delay,Qt::PreciseTimer,this,[this,generation=bassGeneration] {
+            if (generation==bassGeneration && running && bassEnabled && !background)
+                post([](Audio &audio) { emit audio.dropHit(); });
+        });
+    }
     // Analyze the final mix once, before conversion or partial device writes.
-    // 20 ms RMS windows avoid triggering on each cycle of a sustained bass note.
-    constexpr int window=frameRate/50;
     const double gain=std::max(.001,outputGain);
     for (size_t i=0;i+1<pcm.size();i+=2) {
-        const double mono=(pcm[i]+pcm[i+1])*.5;
-        // Two cascaded 145 Hz low passes at 48 kHz.
-        bass.low+=.0188*(mono-bass.low);
-        bass.filtered+=.0188*(bass.low-bass.filtered);
-        bass.energy+=bass.filtered*bass.filtered;
-        if (++bass.frames<window) continue;
-        const double rms=std::sqrt(bass.energy/window)/gain;
-        bass.energy=0;
-        bass.frames=0;
-        const double rise=rms-bass.fast;
-        const double gate=std::max({.046,bass.floor*1.28,bass.peak*.42});
-        bass.fast+=.48*rise;
-        bass.floor+=.055*(rms-bass.floor);
-        bass.peak=std::max(rms,bass.peak*.974);
-        if (bass.hold>0) { --bass.hold; continue; }
-        if (rms<gate || rise<std::max(.019,bass.floor*.32)) continue;
-        bass.hold=10;
-        const auto strength=std::clamp(.32+rise*2.7+rms*.95,.35,1.);
-        // Allow one frame for presentation and the first part of the spring.
+        const auto hit=meter.sample((pcm[i]+pcm[i+1])*.5,gain);
+        if (!hit.bass && !hit.snap) continue;
         const auto queued=sink ? std::max<qsizetype>(0,sink->bufferSize()-sink->bytesFree()) : 0;
         const int lead=sink ? int(sink->format().durationForBytes(queued)/1000) : 0;
         const auto generation=bassGeneration;
-        QTimer::singleShot(std::clamp(lead-54,0,250),this,[this,generation,strength] {
-            if (generation==bassGeneration && running && bassEnabled && !background)
-                post([strength](Audio &audio) { emit audio.bassHit(strength); });
-        });
+        auto schedule=[this,lead,generation](int advance,auto event) {
+            QTimer::singleShot(std::clamp(lead-advance,0,250),this,[this,generation,event] {
+                if (generation==bassGeneration && running && bassEnabled && !background)
+                    post(event);
+            });
+        };
+        // A roll and a bass peak can share a hop but need different lead times.
+        if (hit.snap) {
+            const int offset=int((i/2+1)*1000/frameRate);
+            schedule(VisualMeter::attackMs-offset+30,[hit](Audio &audio) { emit audio.drumHit(hit.impact,hit.snap); });
+        }
+        if (hit.bass) schedule(54,[strength=hit.bass](Audio &audio) { emit audio.bassHit(strength); });
     }
 }
 
@@ -843,7 +873,9 @@ void Audio::Output::pump() {
         if (!pending.remaining) {
             auto frames=pcmOut ? OutputBlock::capacity : std::min<qsizetype>(OutputBlock::capacity,sink->bytesFree()/stride);
             if (frames<1) break;
-            int n=mixer.render({pending.samples.data(),size_t(frames*2)});
+            const bool monitor=!background && bassEnabled && outputGain>0;
+            std::span<float> future=lookahead;
+            int n=mixer.render({pending.samples.data(),size_t(frames*2)},monitor ? &future : nullptr);
             if (mixer.takeTransition()) {
                 presented=0;
                 resetBass();
@@ -859,7 +891,7 @@ void Audio::Output::pump() {
                 }
                 break;
             }
-            if (!background && bassEnabled && outputGain>0) analyzeBass({pending.samples.data(),size_t(n)*2});
+            if (monitor) analyzeBass({pending.samples.data(),size_t(n)*2},future);
             if (!floating)
                 for (int j=0;j<n*2;++j) pending.converted[j]=qint16(pending.samples[j]*32767);
             pending.offset=0;

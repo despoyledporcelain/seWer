@@ -139,7 +139,10 @@ void Player::setLiked(const Track &track,bool add,int position) {
 }
 
 void Player::toggleLike(int index) {
-    const auto track=item(index);
+    toggleTrackLike(item(index));
+}
+
+void Player::toggleTrackLike(const Track &track) {
     if (!track.valid()) return;
     const auto key=track.key();
     const bool add=!likedKeys.contains(key);

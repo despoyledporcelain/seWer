@@ -2,6 +2,7 @@
 #include "player.h"
 #include <QJsonDocument>
 #include <QNetworkReply>
+#include <QDateTime>
 #include <QUrlQuery>
 #include <cstring>
 
@@ -75,6 +76,12 @@ public:
     static void holdHappCheck(Player &player) { player.proxyStatus="checking"; }
     static bool waitingForHapp(const Player &player) { return bool(player.afterHapp); }
     static void finishHappCheck(Player &player,quint16 port) { player.finishHapp("ready",port); }
+    static void pausedTrack(Player &player,const Track &track,qint64 at) {
+        player.state.current=track;
+        player.state.position=at;
+        emit player.trackChanged();
+        emit player.progress();
+    }
     static void interruptStream(Player &player,const Track &track,qint64 at) {
         player.state.current=track;
         player.cloud.recent.insert(track.id,{QUrl("https://cf.sndcdn.com/stale.m3u8"),
@@ -92,16 +99,7 @@ public:
     QList<QUrl> requests;
     QList<QVariantMap> likeVariables;
     QList<QPointer<FixtureReply>> delayed;
-    bool delay=false,failTracks=false,stallFirst=false;
-    void seedChats() {
-        chatNames={"mira","sora.wav","polaroid","niko","lumi","lowkey","vesna","yun",
-                   "oatmilk","shiro","aiko","sunday","toma","blur"};
-        for (int i=0;i<chatNames.size();++i) {
-            const auto peer=QString::number(100+i);
-            for (int j=0;j<(i==0 ? 13 : 1);++j)
-                addChat(peer,(j%2) ? "91" : peer,"A message from the fixture");
-        }
-    }
+    bool delay=false,failTracks=false,stallFirst=false,playlistLiked=false;
     int hits(QString path) const {
         return std::count_if(requests.begin(),requests.end(),[&](const QUrl &url){return url.path()==path;});
     }
@@ -117,8 +115,25 @@ public:
     QByteArray response(const QUrl &url) {
         const auto path=url.path();
         const QUrlQuery q(url);
+        if (path=="/me/playlist_likes/ids")
+            return playlistLiked ? R"({"collection":[301]})" : R"({"collection":[]})";
         if (path=="/stations/soundcloud:track-stations:71/tracks")
             return R"({"collection":[{"id":72,"title":"Next"},{"id":71,"title":"Seed"},{"id":72,"title":"Next"}]})";
+        if (path=="/stream") {
+            if (q.hasQueryItem("cursor"))
+                return R"({"collection":[{"type":"track","track":{"id":45,"title":"Duplicate"}},
+                        {"type":"track","track":{"id":50,"title":"Next page","duration":130000}}]})";
+            return R"({"collection":[
+                {"type":"track","track":{"id":45,"title":"лишние воспоминания","user":{"username":"12.15"},"genre":"Hip-hop & Rap","duration":94000,"playback_count":29}},
+                {"type":"track-repost","user":{"username":"3umph"},"track":{"id":46,"title":"ночной эфир","user":{"username":"studio"},"genre":"Electronic","duration":910000,"playback_count":13200}},
+                {"type":"track","track":{"id":47,"title":"Ten","duration":600000}},
+                {"type":"track-repost","track":{"id":48,"title":"Fifteen","duration":900000}},
+                {"type":"track","track":{"urn":"soundcloud:tracks:49","title":"Unknown length"}},
+                {"type":"playlist","playlist":{"id":120,"title":"Set"}},
+                {"type":"track","track":{"id":46,"title":"Older"}},
+                {"type":"track","track":{"id":"invalid","title":"Bad"}}
+            ],"next_href":"/stream?cursor=more"})";
+        }
         if (path=="/users/91/likes")
             return R"({"collection":[{"track":{"id":987,"title":"Saved","artwork_url":"https://i1.sndcdn.com/test-large.jpg"}}]})";
         if (path=="/tracks/7") return R"({"downloadable":true,"original_format":"FLAC"})";
@@ -132,6 +147,30 @@ public:
         if (path=="/api/search") return R"([{"trackName":"Echo","artistName":"Band","plainLyrics":"Alternate"}])";
         if (path=="/api/search/multi") return R"({"response":{"sections":[{"type":"song","hits":[{"result":{"id":2,"title":"Echo","primary_artist_names":"Other"}},{"result":{"id":3,"title":"Echo","primary_artist_names":"Band"}}]}]}})";
         if (path=="/songs/3") return R"(<div data-lyrics-container="true"><div data-exclude-from-selection="true"><div>Hidden</div></div>[A]<br/>One &amp; two</div><div data-lyrics-container="true">Three&#x21;</div>)";
+        if (path=="/playlists/301")
+            return R"({"id":301,"track_count":2,"tracks":[{"id":81,"title":"Nightfall"},{"id":82,"title":"Blue"}]})";
+        if (path=="/search/playlists") {
+            if (q.queryItemValue("q")=="grid") {
+                QVariantList hits;
+                for (int i=0;i<20;++i)
+                    hits.append(QVariantMap{{"id",i+401},{"title",QString("Playlist %1").arg(i+1)}});
+                return QJsonDocument::fromVariant(QVariantMap{{"collection",hits},{"total_results",20}}).toJson();
+            }
+            if (q.queryItemValue("q")=="nobody") return R"({"collection":[]})";
+            if (q.queryItemValue("offset")=="8")
+                return R"({"collection":[{"id":301,"title":"Duplicate"},{"id":306,"title":"After hours"}]})";
+            return R"({"collection":[
+                {"id":301,"title":"Midnight radio","user":{"username":"Echo"},"track_count":2},
+                {"id":301,"title":"Repeated"},
+                {"id":"1/2","title":"Invalid"},
+                {"id":333,"title":"Album","is_album":true},
+                {"urn":"soundcloud:playlists:302","title":"Slow motion","user":{"username":"Blue Hour"},"track_count":18},
+                {"id":303,"title":"On repeat","user":{"username":"mira"},"track_count":54},
+                {"id":304,"title":"Songs for late night drives","user":{"username":"Band"},"track_count":104},
+                {"id":305,"title":"Night shift","user":{"username":"Waves"},"track_count":21}
+            ],"total_results":10})";
+        }
+        if (path=="/playlists/409") return R"({"id":409,"track_count":1,"tracks":[{"id":91,"title":"Track nine"}]})";
         if (path=="/search/users")
             return R"json({"collection":[{"id":42,"username":"Band (archive)","permalink":"band","followers_count":12345}]})json";
         if (path=="/search/tracks") {
@@ -150,18 +189,12 @@ public:
 protected:
     QNetworkReply *createRequest(Operation,const QNetworkRequest &req,QIODevice *outgoing) override {
         requests.append(req.url());
+        if (!delay && req.url().path()=="/users/91/playlist_likes/301")
+            playlistLiked=req.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray()=="PUT";
         const bool like=Cloud::validLikeEndpoint(req.url()) && outgoing;
         if (like) likeVariables.append(QJsonDocument::fromJson(outgoing->readAll()).toVariant().toMap()
                                       .value("variables").toMap());
         auto *reply=new FixtureReply(req,this);
-        if (!chatNames.isEmpty() && req.url().path().startsWith("/users/91/conversations")) {
-            const auto method=req.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray();
-            const auto payload=outgoing ? outgoing->readAll() : QByteArray{};
-            QTimer::singleShot(0,reply,[this,reply,method,payload] {
-                reply->complete(chatResponse(reply->url(),method,payload));
-            });
-            return reply;
-        }
         if (delay || (stallFirst && req.url().path()=="/stream/a")) delayed.append(reply);
         else QTimer::singleShot(0,reply,[this,reply,like,liked=like && likeVariables.last().value("like").toBool()]{
             const auto url=reply->url();
@@ -170,49 +203,5 @@ protected:
         });
         return reply;
     }
-private:
-    QStringList chatNames;
-    QHash<QString,QVariantList> chatMessages;
-    QSet<QString> readChats;
-    int lastMessage=0;
 
-    void addChat(const QString &peer,const QString &sender,const QString &contents) {
-        const auto stamp=QDateTime::fromMSecsSinceEpoch(1700000000000+1000LL*++lastMessage,Qt::UTC);
-        QVariantMap message={{"conversation_id","91:"+peer},{"content",contents},
-            {"sent_at",stamp.toString(Qt::ISODate)},{"sender_urn","soundcloud:users:"+sender}};
-        if (lastMessage%2) message["id"]=lastMessage;
-        chatMessages[peer].prepend(message);
-    }
-
-    QByteArray chatResponse(const QUrl &url,const QByteArray &method,const QByteArray &payload) {
-        const auto peer=url.path().section('/',4,4);
-        if (method=="PUT") {
-            if (payload!="read=true") return R"({"error":"unexpected form"})";
-            readChats.insert(peer);
-            return "true";
-        }
-        if (method=="POST") {
-            const auto contents=QJsonDocument::fromJson(payload).toVariant().toMap().value("contents").toString();
-            if (contents.isEmpty()) return R"({"error":"missing contents"})";
-            addChat(peer,"91",contents);
-            return QJsonDocument::fromVariant(QVariantMap{{"id","91:"+peer},
-                {"last_message",chatMessages.value(peer).value(0)}}).toJson(QJsonDocument::Compact);
-        }
-        QVariantList rows;
-        if (!peer.isEmpty()) {
-            rows=chatMessages.value(peer);
-        } else {
-            if (chatMessages.contains("42"))
-                rows.append(QVariantMap{{"id","91:42"},{"read",true},{"last_message",chatMessages.value("42").value(0)},
-                    {"users",QVariantList{QVariantMap{{"id",42},{"username","Band (archive)"},{"permalink","band"}}}}});
-            for (int i=0;i<chatNames.size();++i) {
-                const auto participant=QString::number(100+i);
-                const auto conversationId=i%2 ? participant+":91" : "91:"+participant;
-                rows.append(QVariantMap{{"id",conversationId},{"read",readChats.contains(participant)},
-                    {"last_message",chatMessages.value(participant).value(0)},
-                    {"users",QVariantList{QVariantMap{{"id",participant},{"username",chatNames.at(i)}}}}});
-            }
-        }
-        return QJsonDocument::fromVariant(QVariantMap{{"collection",rows}}).toJson(QJsonDocument::Compact);
-    }
 };

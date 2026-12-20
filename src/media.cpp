@@ -196,7 +196,7 @@ ScanResult Media::scan(const QString &folder, const QString &cache, int minimum,
                        const Cancel &cancel, const QStringList &extra, std::function<void(Tracks)> preview) {
     ScanResult result;
     result.readable = folder.isEmpty() || (QFileInfo(folder).isDir() && QFileInfo(folder).isReadable());
-    if (!result.readable) return result;
+    if (!result.readable && extra.isEmpty()) return result;
     QDir().mkpath(cache);
     QFile file(cache + "/index.json");
     QVariantMap saved, next;
@@ -207,7 +207,7 @@ ScanResult Media::scan(const QString &folder, const QString &cache, int minimum,
     const auto source=QString::fromLatin1(QCryptographicHash::hash(
         QJsonDocument::fromVariant(QVariantList{folder,minimum,extra}).toJson(QJsonDocument::Compact),
         QCryptographicHash::Sha256).toHex());
-    if (preview && saved.value("_source").toString()==source) {
+    if (result.readable && preview && saved.value("_source").toString()==source) {
         Tracks cached;
         const auto order=saved.value("_order").toStringList();
         for (const auto &key : order) {
@@ -240,6 +240,9 @@ ScanResult Media::scan(const QString &folder, const QString &cache, int minimum,
         if (cancel->load()) return {};
         visit(QFileInfo(path), true);
     }
+    // Explicit files can live on another drive. Keep the last complete
+    // directory index intact until the configured folder is available again.
+    if (!result.readable) return result;
     QStringList folders;
     if (!folder.isEmpty()) folders << folder;
     while (!folders.isEmpty()) {

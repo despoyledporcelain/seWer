@@ -71,7 +71,7 @@ Item {
                 objectName: "miniTrack"
                 width: Math.min(194, Math.max(38,tabs.x - 155))
                 label: Ui.title + " · " + Ui.artist
-                onClicked: Ui.navigate("player")
+                onClicked: Ui.openPlaying()
                 contentItem: RowLayout {
                     spacing: 5
                     Art { Layout.preferredHeight: 30; Layout.preferredWidth: 30; Layout.leftMargin: 4; url: Player.track.coverUrl; radius: 7 }
@@ -102,9 +102,9 @@ Item {
         }
         readonly property string current: Ui.page !== "tracks" ? Ui.page :
             Player.source === "history" ? "history" :
-            ["search", "artist"].includes(Player.source) ? "search" : "tracks"
+            Ui.fromSearch || ["search", "artist"].includes(Player.source) ? "search" : "tracks"
         property string lastTab: "player"
-        onCurrentChanged: if (current !== "settings" && current !== "messages") lastTab = current
+        onCurrentChanged: if (current !== "settings" && current !== "feed") lastTab = current
         readonly property Item activeSlot: nav.count ? nav.itemAt(nav.model.indexOf(lastTab)) : null
         Rectangle {
             id: highlight
@@ -171,38 +171,17 @@ Item {
         y: -12 * (1 - root.reveal)
         Slot {
             BarAction {
-                id: messages
-                label: Ui.t("Сообщения", "Messages")
-                objectName: "toggleMessages"
-                selected: Ui.page === "messages"
-                onClicked: Ui.toggleMessages()
+                id: feed
+                label: Ui.t("Лента", "Feed")
+                objectName: "toggleFeed"
+                selected: Ui.page === "feed"
+                onClicked: Ui.toggleFeed()
                 contentItem: Item {
-                    Item {
+                    FeedIcon {
                         anchors.centerIn: parent
-                        width: 22; height: 22
-                        scale: messages.down && !Ui.reduced ? 0.91 : messages.iconScale
-                        rotation: -7 * messages.lift
-                        Rectangle {
-                            x: 3; y: 13; width: 7; height: 8
-                            rotation: 20; radius: 2; color: messages.paint
-                        }
-                        Rectangle {
-                            y: 1; width: 22; height: 18; radius: 9
-                            color: messages.paint
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: 2
-                                Repeater {
-                                    model: 3
-                                    Rectangle {
-                                        required property int index
-                                        width: 3; height: 3; radius: 1.5
-                                        color: "#222228"
-                                        y: -2 * Math.sin(Math.PI * messages.motion) * (index === 1 ? 1 : -0.5)
-                                    }
-                                }
-                            }
-                        }
+                        width: 23; height: width
+                        ink: feed.paint
+                        scale: feed.down && !Ui.reduced ? 0.91 : feed.iconScale
                     }
                 }
             }

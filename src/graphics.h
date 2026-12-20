@@ -74,6 +74,7 @@ class SignalBar : public QQuickPaintedItem {
     Q_PROPERTY(qreal phase MEMBER phase NOTIFY changed)
     Q_PROPERTY(qreal reveal MEMBER reveal NOTIFY changed)
     Q_PROPERTY(bool precise MEMBER precise NOTIFY changed)
+    Q_PROPERTY(bool reflected MEMBER reflected NOTIFY changed)
 public:
     explicit SignalBar(QQuickItem *parent=nullptr);
     void paint(QPainter *p) override;
@@ -83,7 +84,7 @@ private:
     qreal progress=0,phase=0,reveal=1;
     QColor ink=Qt::white,endInk=Qt::white;
     QVariantList samples;
-    bool live=false,precise=false;
+    bool live=false,precise=false,reflected=false;
 };
 
 class ThemeBackdrop : public QQuickPaintedItem {

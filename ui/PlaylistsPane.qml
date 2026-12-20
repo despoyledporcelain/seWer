@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -12,7 +13,7 @@ Rectangle {
     readonly property bool loading: cloud && Player.online && Player.listsStatus === "loading"
     readonly property bool failed: cloud && Player.online && !!Player.listsStatus && !loading
     readonly property bool small: width < 670
-    readonly property var entries: cloud ? Player.cloudLists : Player.localLists
+    readonly property var entries: cloud ? Player.localLists.filter(item => item.spotify).concat(Player.cloudLists) : Player.localLists
     property real arrival: 1
     NumberAnimation {
         id: enter
@@ -43,6 +44,13 @@ Rectangle {
                 Layout.minimumWidth: 0
                 color: Ui.muted
                 text: root.loading ? Ui.t("Загрузка…", "Loading…") : root.entries.length ? String(root.entries.length) : ""
+            }
+            Action {
+                visible: ["search", "paused", "review", "select"].includes(Player.spotify.stage)
+                text: Player.spotify.stage === "search" ? "Spotify  " + Player.spotify.processed + "/" + Player.spotify.total :
+                      Player.spotify.stage === "paused" ? Ui.t("На паузе", "Paused") : qsTr("Spotify")
+                extent: 32
+                onClicked: Ui.spotifyRequested()
             }
             Action {
                 visible: !root.cloud
@@ -100,14 +108,16 @@ Rectangle {
                 required property var modelData
                 required property int index
                 readonly property string title: modelData.title || ""
-                readonly property string key: root.cloud ? String(modelData.id || "") : title
+                readonly property bool spotify: !!modelData.spotify
+                readonly property bool remote: root.cloud && !spotify
+                readonly property string key: remote ? String(modelData.id || "") : title
                 readonly property bool activeList: Player.playingList === key &&
-                    Player.playingSource === (root.cloud ? "cloudList" : "list")
+                    Player.playingSource === (remote ? "cloudList" : "list")
                 readonly property bool emptyList: modelData.count === 0
                 width: lists.cellWidth
                 height: lists.cellHeight
                 function open(play: bool) {
-                    if (key) Ui.openPlaylist(root.cloud, key, play && !emptyList)
+                    if (key) Ui.openPlaylist(remote, key, play && !emptyList)
                 }
                 Rectangle {
                     id: card
@@ -143,7 +153,8 @@ Rectangle {
                                 width: parent.width - 22
                                 size: 11
                                 color: tile.activeList ? Ui.accent : Ui.muted
-                                text: root.cloud ? (tile.modelData.owner || qsTr("SoundCloud")) :
+                                objectName: "playlistOrigin" + tile.index
+                                text: tile.spotify ? qsTr("Spotify") : tile.remote ? (tile.modelData.owner || qsTr("SoundCloud")) :
                                     Ui.t("На компьютере", "On this PC") + "  ·  " + (tile.modelData.duration || "0:00")
                             }
                             LabelText {
@@ -191,6 +202,21 @@ Rectangle {
                             }
                         }
                     }
+                    Action {
+                        objectName: "spotifyVersions" + tile.index
+                        visible: tile.spotify
+                        enabled: ["idle","done"].includes(Player.spotify.stage)
+                        anchors.right: parent.right
+                        anchors.top: cover.top
+                        anchors.margins: 7
+                        extent: 27
+                        textSize: 11
+                        surface: "#ca08080c"
+                        text: Ui.t("Версии", "Versions")
+                        onClicked: {
+                            if (Player.spotify.versions(tile.title)) Ui.spotifyRequested()
+                        }
+                    }
                     Rectangle {
                         anchors.left: parent.left
                         anchors.bottom: parent.bottom
@@ -213,7 +239,7 @@ Rectangle {
                         anchors.margins: 7
                         spacing: 4
                         Action {
-                            visible: !root.cloud && Player.online && !!tile.modelData.cloudOnly
+                            visible: !tile.remote && Player.online && !!tile.modelData.cloudOnly
                             text: "SC"
                             extent: 28
                             textSize: 10
@@ -224,7 +250,7 @@ Rectangle {
                             onClicked: Ui.editRequested("publish",-1,tile.title)
                         }
                         Action {
-                            visible: !root.cloud
+                            visible: !tile.remote
                             extent: 28
                             iconSize: 15
                             surface: "#bc08080c"
@@ -233,17 +259,17 @@ Rectangle {
                             onClicked: Ui.editRequested("delete",-1,tile.title)
                         }
                         PlaylistLike {
-                            playlist: root.cloud ? tile.modelData : null
+                            playlist: tile.remote ? tile.modelData : null
                             surface: "#bc08080c"
                         }
                         Action {
-                            visible: !root.cloud || !!tile.modelData.own
+                            visible: !tile.remote || !!tile.modelData.own
                             extent: 28
                             iconSize: 15
                             surface: "#bc08080c"
                             symbol: "edit"
                             label: Ui.t("Редактировать","Edit")
-                            onClicked: Player.editor.begin(root.cloud, tile.key)
+                            onClicked: Player.editor.begin(tile.remote, tile.key)
                         }
                     }
                 }

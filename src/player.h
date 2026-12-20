@@ -1,12 +1,14 @@
 #pragma once
 #include "audio.h"
 #include "cloud.h"
+#include "feed.h"
 #include "discord.h"
 #include "lyrics.h"
 #include "media.h"
 #include "party.h"
 #include "profile.h"
 #include "playlisteditor.h"
+#include "spotifyimport.h"
 #include <QFutureWatcher>
 #include <QElapsedTimer>
 #include <QCache>
@@ -19,12 +21,14 @@ class SoundCloudLogin;
 class Player : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool background READ background NOTIFY backgroundChanged)
+    Q_PROPERTY(FeedModel *feed READ feed CONSTANT)
     Q_PROPERTY(TrackModel *library READ library CONSTANT)
     Q_PROPERTY(TrackModel *queue READ queue CONSTANT)
     Q_PROPERTY(int manualCount READ manualCount NOTIFY queueChanged)
     Q_PROPERTY(bool canClearQueue READ canClearQueue NOTIFY queueChanged)
     Q_PROPERTY(Party *room READ room CONSTANT)
     Q_PROPERTY(PlaylistEditor *editor READ editor CONSTANT)
+    Q_PROPERTY(SpotifyImport *spotify READ spotify CONSTANT)
     Q_PROPERTY(QVariantMap options READ options NOTIFY optionsChanged)
     Q_PROPERTY(QVariantMap track READ track NOTIFY trackChanged)
     Q_PROPERTY(QString currentKey READ currentKey NOTIFY trackChanged)
@@ -35,6 +39,7 @@ class Player : public QObject {
     Q_PROPERTY(qint64 lyricPosition READ lyricPosition NOTIFY progress)
     Q_PROPERTY(qint64 duration READ duration NOTIFY progress)
     Q_PROPERTY(QVariantList levels READ levels NOTIFY progress)
+    Q_PROPERTY(QVector4D visualCharacter READ visualCharacter NOTIFY progress)
     Q_PROPERTY(double orbitPhase READ orbitPhase NOTIFY progress)
     Q_PROPERTY(QVariantMap eqPresets READ eqPresets CONSTANT)
     Q_PROPERTY(QVariantList waveform READ waveform NOTIFY waveformChanged)
@@ -53,6 +58,11 @@ class Player : public QObject {
     Q_PROPERTY(int libraryTotal READ libraryTotal NOTIFY libraryChanged)
     Q_PROPERTY(QString query READ query NOTIFY libraryChanged)
     Q_PROPERTY(QVariantList artists READ artists NOTIFY libraryChanged)
+    Q_PROPERTY(QVariantList searchPlaylists READ searchPlaylists NOTIFY libraryChanged)
+    Q_PROPERTY(QVariantMap searchPlaylist READ searchPlaylist NOTIFY libraryChanged)
+    Q_PROPERTY(bool morePlaylists READ morePlaylists NOTIFY libraryChanged)
+    Q_PROPERTY(bool playlistsFailed READ playlistsFailed NOTIFY libraryChanged)
+    Q_PROPERTY(bool artistsFailed READ artistsFailed NOTIFY libraryChanged)
     Q_PROPERTY(QVariantMap artist READ artist NOTIFY libraryChanged)
     Q_PROPERTY(QStringList recentSearches READ recentSearches NOTIFY recentSearchesChanged)
     Q_PROPERTY(QString listName READ listName NOTIFY libraryChanged)
@@ -96,12 +106,14 @@ public:
     void requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallback callback);
     using ArtworkCallback=std::function<void(QByteArray)>;
     void loadArtwork(const QUrl &url,QObject *owner,ArtworkCallback callback);
+    FeedModel *feed() { return &feedModel; }
     TrackModel *library() { return &visible; }
     TrackModel *queue() { return &upcoming; }
     int manualCount() const { return state.manualCount; }
     bool canClearQueue() const { return upcoming.count() || !state.cycle.isEmpty() || state.allowStation; }
     Party *room() { return &party; }
     PlaylistEditor *editor() { return &playlistEditor; }
+    SpotifyImport *spotify() { return &spotifyImport; }
     QVariantMap options() const { return state.prefs; }
     QVariantMap track() const { return state.current.snapshot(); }
     QString currentKey() const { return state.current.valid() ? state.current.key() : QString(); }
@@ -112,6 +124,7 @@ public:
     qint64 lyricPosition() const { return audio.loaded() ? audio.presentationPosition() : state.position; }
     qint64 duration() const { return audio.duration()>0 ? audio.duration() : state.current.duration; }
     QVariantList levels() const { return audio.levels(); }
+    QVector4D visualCharacter() const { return audio.visualCharacter(); }
     double orbitPhase() const { return audio.orbitPhase(); }
     QVariantMap eqPresets() const;
     QVariantList waveform() const { return peaks; }
@@ -121,7 +134,7 @@ public:
     bool resolving() const { return loading; }
     QString pendingTrackKey() const { return pendingKey; }
     bool scanning() const { return indexing; }
-    bool fetching() const { return busy || searchDelay.isActive() || artistsPending || (view=="sc" && readingLikes); }
+    bool fetching() const { return busy || searchDelay.isActive() || artistsPending || listsPending || (view=="sc" && readingLikes); }
     bool fetchFailed() const { return pageFailed; }
     QString failedTrackKey() const { return failedKey; }
     Q_INVOKABLE bool isLiked(const QString &key) const { return likedKeys.contains(key); }
@@ -134,6 +147,11 @@ public:
         return int(state.lists.value(favorites).size());
     }
     QVariantList artists() const { return view=="search" ? matches : QVariantList{}; }
+    QVariantList searchPlaylists() const { return view=="search" ? playlistHits : QVariantList{}; }
+    QVariantMap searchPlaylist() const { return view=="cloudList" ? openedHit : QVariantMap{}; }
+    bool morePlaylists() const { return view=="search" && playlistOffset>=0; }
+    bool playlistsFailed() const { return view=="search" && listSearchError; }
+    bool artistsFailed() const { return view=="search" && artistSearchError; }
     QVariantMap artist() const { return artistInfo; }
     QStringList recentSearches() const { return searches; }
     QString listName() const { return selected; }
@@ -190,15 +208,12 @@ public:
     Q_INVOKABLE void requestAccountAvatar() { cloud.requestAccountAvatar(); }
     Q_INVOKABLE void signOutSoundCloud();
     Q_INVOKABLE void forgetSoundCloudSession();
-    Q_INVOKABLE int nextChatRequest() { return ++chatRequestSerial; }
-    Q_INVOKABLE void loadChatPage(int request,const QString &peer,int offset);
-    Q_INVOKABLE void findChatPeople(int request,const QString &query);
-    Q_INVOKABLE void sendChatMessage(int request,const QString &peer,const QString &text);
-    Q_INVOKABLE void markChatRead(int request,const QString &peer);
-    Q_INVOKABLE void openChatOnSoundCloud(const QString &peer,const QString &handle,bool newChat);
     Q_INVOKABLE void selectSource(const QString &name,const QString &list={},bool play=false);
     Q_INVOKABLE void exitPlaylist();
     Q_INVOKABLE void search(const QString &term);
+    Q_INVOKABLE void loadMorePlaylists();
+    Q_INVOKABLE void openSearchPlaylist(int index);
+    Q_INVOKABLE void backFromPlaylist();
     Q_INVOKABLE void forgetSearch(const QString &term={});
     Q_INVOKABLE void openArtist(int index);
     Q_INVOKABLE void trackArtist(int index=-1);
@@ -252,6 +267,9 @@ signals:
     void backgroundChanged();
     void releaseCovers();
     void bassHit(double strength);
+    void drumHit(double impact,double snap);
+    void dropApproaching(int milliseconds);
+    void dropHit();
     void pinChanged();
     void stationOpened();
     void downloadReady(QString extension,QString error);
@@ -273,11 +291,6 @@ signals:
     void playlistLikesChanged();
     void accountChanged();
     void accountAvatarChanged();
-    void chatPageLoaded(int request,const QVariantList &rows,int next,const QString &error);
-    void chatPeopleFound(int request,const QVariantList &people,const QString &error);
-    void chatMessageSent(int request,const QString &peer,const QVariantMap &message,const QString &error);
-    void chatRead(int request,const QString &peer,const QString &error);
-    void chatSiteClosed();
     void signingInChanged();
     void likesChanged();
     void colorChanged();
@@ -291,7 +304,8 @@ signals:
     void likePageAvailable(QString permalink);
     void showPlayer();
 private:
-    void openSoundCloudPage(const QUrl &url,bool chat);
+    void enqueueTrack(const Track &track,bool next);
+    void toggleTrackLike(const Track &track);
     void restoreSoundCloud();
     void startSoundCloudLogin(bool recover,bool reconnect=false);
     void verifyCandidate(QString token,QString client,int attempt,int retries=0);
@@ -301,6 +315,8 @@ private:
     bool removeSoundCloudSession();
     void clearSoundCloud();
     void prepareSearch(Tracks &tracks) const;
+    void fetchSearchPlaylists(int offset);
+    void clearSearchResults();
     void rememberSearch();
     void saveSearches();
     void showArtist(QVariantMap profile);
@@ -325,6 +341,7 @@ private:
     void refreshView(bool play);
     PlaybackOrigin currentOrigin() const;
     void appendPlayingPage(const Tracks &page);
+    void extendPlayingSource(const Tracks &page);
     void playlistChanged(const QString &source,const QString &key,const QString &newKey,const Tracks &rows);
     void detachPlaylist();
     void scheduleSave();
@@ -332,7 +349,7 @@ private:
     void change(Track t,qint64 at=0,bool paused=false,bool remember=true,
                 std::function<void()> commit={},std::function<void()> failed={},bool resuming=false);
     void cancelChange();
-    void playFrom(const Tracks &tracks,int index,PlaybackOrigin origin={});
+    void playFrom(const Tracks &tracks,int index,PlaybackOrigin origin={},qint64 at=0);
     void adoptSource(const Tracks &tracks,int index,const PlaybackOrigin &origin);
     void requestQueued(int index,bool automatic);
     void consumeQueued(int index);
@@ -359,7 +376,9 @@ private:
     void setLiked(const Track &track,bool add,int position=0);
     Track item(int index) const;
     Track nextTrack() const;
+    friend class FeedModel;
     friend class PlaylistEditor;
+    friend class SpotifyImport;
     friend class FixtureNetwork;
     Profile state;
     int listsSerial=0;
@@ -369,13 +388,14 @@ private:
     PlaylistEditor playlistEditor{this};
     const QString favorites=QStringLiteral("@favorites");
     QString listStatus,proxyStatus;
-    int chatRequestSerial=0;
     std::function<void(bool)> afterHapp;
     bool manualHapp=false;
     PlaybackOrigin pendingOrigin;
+    FeedModel feedModel{this};
     TrackModel visible,upcoming;
     Audio audio;
     Cloud cloud;
+    SpotifyImport spotifyImport{this};
     SoundCloudLogin *loginWindow=nullptr;
     SoundCloudLogin *likeWindow=nullptr;
     QTimer likeIdle;
@@ -423,9 +443,13 @@ private:
     QPersistentModelIndex pendingRow;
     QVariantList remoteLists,text;
     QVariantList matches;
+    QVariantList playlistHits;
+    QVariantMap openedHit;
     QVariantMap openedList;
     QSet<QString> playlistLikeWrites;
     QSet<QString> deletedPlaylists;
+    int playlistOffset=-1;
+    bool listsPending=false,listSearchError=false,artistSearchError=false;
     QStringList searches;
     QVariantMap artistInfo;
     QUrl artistNext;
@@ -437,12 +461,14 @@ private:
     QString failedKey;
     struct ArtistPage { Tracks rows; QUrl next; };
     QMap<bool,ArtistPage> artistPages;
-    struct {
+    struct BrowsePage {
         QString view,selected,filter;
         Tracks rows;
         int nextOffset=-1,sorting=0;
         bool pending=false,failed=false;
-    } artistBack;
+    } artistBack,playlistBack;
+    BrowsePage savePage() const;
+    void restorePage(BrowsePage page);
     QString view="local",selected,filter,lyricState,primed,pendingKey;
     struct LikeWrite {
         Track track;
@@ -455,6 +481,7 @@ private:
     QSet<QString> likedKeys,changedDuringRead;
     QColor accent;
     int serial=0,primeSerial=0,viewSerial=0,likeSerial=0;
+    int titleRevision=0;
     int line=-1,sorting=0;
     int nextOffset=-1,prefetchedOffset=-1;
     bool loading=false,indexing=false,busy=false,

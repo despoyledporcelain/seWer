@@ -85,7 +85,8 @@ Rectangle {
                 anchors.left: parent.left; anchors.leftMargin: stage.inset
                 anchors.verticalCenter: parent.verticalCenter
                 symbol: "lyrics/fullscreen-back"; iconSize: 17; rounding: 20
-                text: Ui.t("К плееру", "Back to player")
+                label: Ui.t("К плееру", "Back to player")
+                text: stage.width > 760 ? label : ""
                 surface: "#48080812"
                 onClicked: Ui.visual.fullScreen = false
             }

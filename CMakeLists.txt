@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(SeWerNative
-    VERSION 1.1.0
+    VERSION 1.2.0
     LANGUAGES CXX
 )
 set(CMAKE_CXX_STANDARD 20)
@@ -51,6 +51,7 @@ qt_add_library(sewer_core STATIC
     src/geniussync.cpp
     src/lyricsquery.cpp
     src/cloud.cpp
+    src/feed.cpp
     src/happ.cpp
     src/soundcloudlogin.cpp
     src/account.cpp
@@ -61,6 +62,9 @@ qt_add_library(sewer_core STATIC
     src/catalog.cpp
     src/likes.cpp
     src/playlisteditor.cpp
+    src/spotifyarchive.cpp
+    src/spotifyaccount.cpp
+    src/spotifyimport.cpp
     src/artists.cpp
     src/playback.cpp
     src/appearance.cpp
@@ -73,7 +77,7 @@ target_include_directories(sewer_core
 target_include_directories(sewer_core SYSTEM PRIVATE "${WEBVIEW2_ROOT}/build/native/include")
 target_link_libraries(sewer_core
     PUBLIC Qt6::Gui Qt6::Multimedia Qt6::Network Qt6::WebSockets Qt6::Concurrent
-    PRIVATE SoundTouch ole32 crypt32 iphlpapi ws2_32 bcrypt
+    PRIVATE Qt6::Widgets SoundTouch z ole32 crypt32 iphlpapi ws2_32 bcrypt
         "${qt_bin}/avformat-61.dll"
         "${qt_bin}/avcodec-61.dll"
         "${qt_bin}/avutil-59.dll"
@@ -87,6 +91,7 @@ set(qml_files
     ui/AppearanceSettings.qml
     ui/Art.qml
     ui/BrowserPane.qml
+    ui/SourceHeader.qml
     ui/CollectionBar.qml
     ui/PlaylistLike.qml
     ui/CoverFlight.qml
@@ -94,6 +99,8 @@ set(qml_files
     ui/DiscordSettings.qml
     ui/PinnedTrack.qml
     ui/SearchHeader.qml
+    ui/SearchPlaylistCard.qml
+    ui/SearchTabs.qml
     ui/SearchField.qml
     ui/ArtistHeader.qml
     ui/ResultRow.qml
@@ -112,6 +119,9 @@ set(qml_files
     ui/LibraryGrid.qml
     ui/LibraryCard.qml
     ui/LibrarySettings.qml
+    ui/SpotifyDialog.qml
+    ui/SpotifyMatches.qml
+    ui/SpotifyCandidates.qml
     ui/LiquidScrollBar.qml
     ui/LiquidSelection.qml
     ui/LyricsPane.qml
@@ -120,11 +130,11 @@ set(qml_files
     ui/LyricInk.qml
     ui/LyricsSettings.qml
     ui/Main.qml
-    ui/ChatAvatar.qml
-    ui/ChatBubble.qml
-    ui/ChatSession.qml
-    ui/MessagesPane.qml
-    ui/MessageThread.qml
+    ui/ProfileAvatar.qml
+    ui/FeedPane.qml
+    ui/FeedCard.qml
+    ui/FeedIcon.qml
+    ui/FeedWaveform.qml
     ui/Overlays.qml
     ui/PanelGrip.qml
     ui/PanelWindow.qml
@@ -177,11 +187,14 @@ qt_add_qml_module(sewer_ui
     URI SeWer
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/SeWer"
     CLASS_NAME SeWerPlugin
+    DEPENDENCIES QtQuick
     NO_CACHEGEN
     SOURCES
         src/qmltypes.h
         src/graphics.h
         src/graphics.cpp
+        src/visualdynamics.h
+        src/visualdynamics.cpp
     QML_FILES
         ${qml_files}
 )
@@ -221,9 +234,11 @@ if(BUILD_TESTING)
     qt_add_executable(ui_smoke tests/ui_smoke.cpp)
     target_link_libraries(ui_smoke PRIVATE sewer_ui sewer_uiplugin Qt6::Widgets Qt6::Test)
     add_test(NAME ui_smoke COMMAND ui_smoke)
+    add_test(NAME spotify_ui COMMAND ui_smoke --spotify)
     add_test(NAME visualizer COMMAND ui_smoke --visualizer)
     # Keep animation timing checks isolated from audio and network stress tests.
-    set_tests_properties(ui_smoke PROPERTIES RUN_SERIAL TRUE)
+    set_tests_properties(ui_smoke spotify_ui visualizer PROPERTIES RUN_SERIAL TRUE)
+    set_tests_properties(core ui_smoke spotify_ui visualizer PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
     qt_add_executable(audio_soak EXCLUDE_FROM_ALL tests/soak.cpp)
     target_link_libraries(audio_soak PRIVATE sewer_core)
     add_executable(hls_check EXCLUDE_FROM_ALL tests/hls_check.cpp src/media.cpp src/hls.cpp)

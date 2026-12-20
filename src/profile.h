@@ -26,6 +26,7 @@ struct Profile {
     Track current;
     qint64 position=0;
     QMap<QString,Tracks> lists;
+    QVariantMap spotifyLists;
     QStringList files;
     bool writable=true;
     bool save() const;

@@ -23,10 +23,22 @@ public:
         return instance;
     }
 };
+struct StudioFeed {
+    Q_GADGET
+    QML_FOREIGN(FeedModel)
+    QML_NAMED_ELEMENT(FeedModel)
+    QML_UNCREATABLE("Owned by Player")
+};
 struct StudioTracks {
     Q_GADGET
     QML_FOREIGN(TrackModel)
     QML_NAMED_ELEMENT(TrackModel)
+    QML_UNCREATABLE("Owned by Player")
+};
+struct StudioSpotifyImport {
+    Q_GADGET
+    QML_FOREIGN(SpotifyImport)
+    QML_NAMED_ELEMENT(SpotifyImport)
     QML_UNCREATABLE("Owned by Player")
 };
 struct StudioEditor {

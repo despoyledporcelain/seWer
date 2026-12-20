@@ -180,6 +180,7 @@ Rectangle {
         scale: root.full || Ui.reduced ? 1 : .94 + .06 * root.visualization
         z: root.full ? .5 : 1
         sourceComponent: VisualSurface {
+            glass: Ui.acrylic && Window.window?.materialId === 3 ? Ui.prefs.acrylicTransparency / 100 : 0
             corner: root.radius
             edgeFade: root.full ? 0 : width * 0.16
             lift: root.full ? Math.min(height * .2, Math.max(0, height / 2 - root.inset - below.y / 2)) : 0

@@ -3,6 +3,7 @@
 #include "fixture_network.h"
 #include <QApplication>
 #include <QBuffer>
+#include <QVector2D>
 #include <QVector4D>
 #include <cmath>
 #include <QQmlApplicationEngine>
@@ -20,7 +21,8 @@
 #include <QtQml/QQmlExtensionPlugin>
 Q_IMPORT_QML_PLUGIN(SeWerPlugin)
 
-// Percussive low notes against a quieter sustained tone, sent only to a memory sink.
+// Start with distinct bass notes, then switch to a roll over sustained bass.
+// Audio goes only to a memory sink.
 static bool createPulseTrack(const QString &path) {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly)) return false;
@@ -36,13 +38,23 @@ static bool createPulseTrack(const QString &path) {
     out << quint32(frames*2);
     for (int i=0;i<frames;++i) {
         const double t=double(i)/rate;
-        out << qint16(24000*std::sin(6.2831853*65*t)*std::exp(-20*std::fmod(t,.4))
-                       +3800*std::sin(6.2831853*820*t));
+        if (i<rate) {
+            out << qint16(24000*std::sin(6.2831853*65*t)*std::exp(-20*std::fmod(t,.4))
+                         +3800*std::sin(6.2831853*820*t));
+        } else if (i>=3*rate && i<4*rate) {
+            out << qint16(4800*std::sin(6.2831853*800*t));
+        } else {
+            const double age=double((i-rate)%(rate*3/10))/rate;
+            out << qint16(8200*std::sin(6.2831853*50*t)
+                         +12400*std::sin(6.2831853*190*t)*std::exp(-30*age)
+                         +(t>=4 ? 6100*std::sin(6.2831853*800*t) : 0)
+                         +5800*std::sin(6.2831853*4600*t)*std::exp(-64*std::fmod(age,.15)));
+        }
     }
     return out.status()==QDataStream::Ok;
 }
 
-int main(int argc,char **argv) {
+static int runUi(int argc,char **argv) {
     const bool native=argc>1 && QByteArray(argv[1])=="--visualizer-gpu";
     const bool visuals=native || (argc>1 && QByteArray(argv[1])=="--visualizer");
     if (!native) {
@@ -146,6 +158,52 @@ int main(int argc,char **argv) {
         QTest::qWait(100);
         return true;
     };
+    if (argc>1 && QByteArray(argv[1])=="--spotify") {
+        ui->setProperty("section","library");
+        ui->setProperty("page","settings");
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        if (!QTest::qWaitFor([&]{return locateItem("spotifyOpen")!=nullptr;},3000)) return 261;
+        QTest::qWait(550);
+        frame("spotify-card");
+        auto *job=player.spotify();
+        auto *link=locateItem("spotifyLink");
+        if (!link || !link->setProperty("text","https://open.spotify.com/track/invalid") ||
+            !clickItem("spotifyOpen") || job->error()!="link" || !clickItem("spotifyFinish")) return 270;
+        QFile json(tmp.filePath("Playlist1.json"));
+        if (!json.open(QIODevice::WriteOnly)) return 262;
+        json.write(R"({"playlists":[{"name":"Cloud Nine","items":[
+            {"track":{"trackName":"Hello","artistName":"Band"}},
+            {"track":{"trackName":"Night","artistName":"Blue"}}]}]})");
+        json.close();
+        job->load({QUrl::fromLocalFile(json.fileName())});
+        if (!QTest::qWaitFor([&]{return job->stage()=="select";},2000) || !clickItem("spotifyOpen")) return 263;
+        frame("spotify-select");
+        if (!clickItem("spotifyStart") || !net->pending("/search/tracks")) return 264;
+        net->pending("/search/tracks")->complete(R"({"collection":[{"id":7,"title":"Hello","duration":120000,
+            "user":{"username":"Band"},"media":{"transcodings":[{"url":"https://api-v2.soundcloud.com/stream/a","format":{"protocol":"hls"}}]}}]})");
+        if (!QTest::qWaitFor([&]{return net->pending("/search/tracks")!=nullptr;},2000)) return 265;
+        net->pending("/search/tracks")->complete(R"({"collection":[{"id":8,"title":"Night - Live","duration":150000,
+            "user":{"username":"Blue"},"media":{"transcodings":[{"url":"https://api-v2.soundcloud.com/stream/b","format":{"protocol":"hls"}}]}},
+            {"id":9,"title":"Night - Remix","duration":148000,
+            "user":{"username":"Blue"},"media":{"transcodings":[{"url":"https://api-v2.soundcloud.com/stream/b","format":{"protocol":"hls"}}]}}]})");
+        if (!QTest::qWaitFor([&]{return job->stage()=="done";},3000)) return 268;
+        ui->setProperty("playlistCloud",true);
+        ui->setProperty("page","playlists");
+        QTest::qWait(600);
+        frame("spotify-tile");
+        auto *origin=locateItem("playlistOrigin0");
+        if (!origin || origin->property("text")!="Spotify" || !clickItem("spotifyVersions0")) return 272;
+        frame("spotify-review");
+        if (job->selected()!=2 || !clickItem("spotifyRow0")) return 266;
+        frame("spotify-options");
+        if (!clickItem("spotifyChoose0") || job->selected()!=2 || !clickItem("spotifySave")) return 267;
+        if (!QTest::qWaitFor([&]{return job->stage()=="done";},3000)) return 268;
+        frame("spotify-saved");
+        if (!clickItem("spotifyFinish") || ui->property("page")!="playlists" ||
+            !player.playlists().contains("Cloud Nine")) return 271;
+        return warnings ? 269 : 0;
+    }
     if (visuals) {
         player.setOption("autoHideTopbar",false);
         QTest::qWait(550);
@@ -189,6 +247,9 @@ int main(int argc,char **argv) {
             return 225;
         }
         QSignalSpy hits(&player,&Player::bassHit);
+        QSignalSpy drums(&player,&Player::drumHit);
+        QSignalSpy cues(&player,&Player::dropApproaching);
+        QSignalSpy drops(&player,&Player::dropHit);
         player.toggle();
         if (!QTest::qWaitFor([&] {
             return !hits.isEmpty() && state->property("kick").toReal()>.04 &&
@@ -212,6 +273,10 @@ int main(int argc,char **argv) {
         frame("visual-enter");
         if (!QTest::qWaitFor([&] { return state->property("reveal").toReal()==1; },1200)) return 253;
         if (!locateItem("fullVisualizer") || theater->visibility()!=QWindow::FullScreen || shell->geometry()!=initialGeometry || cover->property("active").toBool()) return 228;
+        if (!QTest::qWaitFor([&] {
+            return drums.size()>=2 && state->property("drums").value<QVector2D>().x()>.35 &&
+                   state->property("beat").toReal()>state->property("kick").toReal();
+        },1800)) return 255;
         frame("stage-liquid");
         QTest::keyClick(currentWindow(),Qt::Key_Right);
         QTest::qWait(600);
@@ -221,6 +286,25 @@ int main(int argc,char **argv) {
         QTest::qWait(600);
         if (state->property("preset").toInt()!=2) return 231;
         frame("stage-stars");
+        if (!QTest::qWaitFor([&] { return state->property("accent").value<QVector4D>().x()>.15; },2200)) {
+            qWarning()<<"Missing pre-drop motion"<<player.position()<<cues.size()<<drops.size();
+            return 257;
+        }
+        if (cues.size()!=1 || !drops.isEmpty()) return 258;
+        if (!QTest::qWaitFor([&] {
+            return drops.size()==1 && state->property("accent").value<QVector4D>().y()>.3 &&
+                   state->property("camera").value<QVector4D>().z()>.012;
+        },800)) return 259;
+        for (int preset : {3,4}) {
+            if (!clickItem(QString("stagePreset%1").arg(preset))) return 261;
+            QTest::qWait(550);
+            if (state->property("preset").toInt()!=preset) return 262;
+            frame(preset==3 ? "stage-void" : "stage-chrome");
+        }
+        QTest::keyClick(currentWindow(),Qt::Key_Right);
+        if (state->property("preset").toInt()!=0) return 263;
+        QTest::keyClick(currentWindow(),Qt::Key_Left);
+        if (state->property("preset").toInt()!=4) return 264;
         auto *stage=locateItem("fullVisualizer");
         if (!stage) return 238;
         if (!native) {
@@ -233,9 +317,18 @@ int main(int argc,char **argv) {
         QTest::qWait(165);
         frame("visual-return");
         if (!restored() || !cover->property("active").toBool()) return 232;
-        frame("visual-stars");
+        frame("visual-chrome");
         player.toggle();
         if (!QTest::qWaitFor([&] { return state->property("velocity").toReal()==0; },2000)) return 233;
+        if (!state->property("drums").value<QVector2D>().isNull()) return 256;
+        if (state->property("camera").value<QVector4D>().z()!=0 ||
+            state->property("accent").value<QVector4D>().y()!=0) return 260;
+        if (!clickItem("visualPicker")) return 234;
+        QTest::qWait(160);
+        if (!clickItem("visualPreset3") || state->property("preset").toInt()!=3) return 265;
+        if (!clickItem("visualPicker")) return 234;
+        QTest::qWait(160);
+        if (!clickItem("visualPreset4") || state->property("preset").toInt()!=4) return 266;
         if (!clickItem("visualPicker")) return 234;
         QTest::qWait(160);
         if (!clickItem("restoreArtwork")) return 234;
@@ -256,109 +349,91 @@ int main(int argc,char **argv) {
         if (!locateItem("fullVisualizer")) return 242;
         QTest::keyClick(currentWindow(),Qt::Key_Escape);
         if (!restored() || !cover->property("active").toBool()) return 243;
-        qInfo()<<"Visualizer completed. Bass hits"<<hits.size()<<"QML warnings"<<warnings;
+        qInfo()<<"Visualizer completed. Bass hits"<<hits.size()<<"drum accents"<<drums.size()<<"QML warnings"<<warnings;
         return warnings ? 6 : 0;
     }
     const bool autoHide=player.options()["autoHideTopbar"].toBool();
     player.setOption("autoHideTopbar",false);
     QTest::qWait(400);
-    auto *chatApi=FixtureNetwork::attach(player);
-    chatApi->seedChats();
-    if (locateItem("toggleParty") || !clickItem("toggleMessages")) return 200;
+    if (locateItem("toggleParty") || !clickItem("toggleFeed")) return 200;
     QTest::qWait(300);
-    if (!clickItem("chatContact100")) return 201;
-    auto *chatHistory=locateItem("chatHistory");
-    auto *chatInput=locateItem("chatInput");
-    if (!chatHistory || !chatInput || !bounds("sidePanel").isEmpty() ||
-        bounds("chatPeople").intersects(bounds("messageThread")) || !locateItem("miniTrack")) return 201;
-    frame("messages");
-    const int initial=chatHistory->property("count").toInt();
-    if (!clickItem("chatInput")) return 202;
-    QTest::keyClick(shell,Qt::Key_Space);
-    QTest::keyClick(shell,Qt::Key_Return);
-    if (chatHistory->property("count").toInt()!=initial) return 203;
-    QTest::keyClick(shell,Qt::Key_A);
-    QTest::keyClick(shell,Qt::Key_Return,Qt::ShiftModifier);
-    QTest::keyClick(shell,Qt::Key_B);
-    if (!chatInput->property("text").toString().contains('\n')) return 204;
-    QTest::keyClick(shell,Qt::Key_Return);
-    QTest::qWait(130);
-    frame("messages-send");
-    if (chatHistory->property("count").toInt()!=initial+1 || !chatInput->property("text").toString().isEmpty()) return 205;
-    if (!clickItem("chatContact101")) return 206;
-    QTest::keyClick(shell,Qt::Key_C);
-    QTest::qWait(350);
-    if (chatHistory->property("count").toInt()!=1 || !clickItem("chatContact100") ||
-        chatHistory->property("count").toInt()!=initial+1 || !clickItem("chatContact101") ||
-        chatInput->property("text").toString()!="c" || !clickItem("chatSend")) return 207;
-    QTest::qWait(440);
-    frame("messages-second");
-    if (chatHistory->property("count").toInt()!=2) return 208;
-    shell->resize(740,540);
-    QTest::qWait(80);
-    auto chatDrag=[&](const char *id,int dx) {
-        const auto start=bounds(id).center().toPoint();
-        QTest::mousePress(shell,Qt::LeftButton,Qt::NoModifier,start);
-        QTest::mouseMove(shell,start+QPoint(dx/3,0),20);
-        QTest::mouseMove(shell,start+QPoint(dx,0),20);
-        QTest::mouseRelease(shell,Qt::LeftButton,Qt::NoModifier,start+QPoint(dx,0));
-        QTest::qWait(500);
-    };
-    const auto librarySide=player.options()["playerLibrarySide"];
-    chatDrag("chatResize",32);
-    if (bounds("chatPeople").width()!=292) return 209;
-    chatDrag("chatGrip",310);
-    frame("messages-small");
-    if (bounds("chatPeople").left()<bounds("messageThread").right() ||
-        player.options()["playerLibrarySide"]!=librarySide) return 210;
-    const auto longMessage=QStringLiteral("no spaces\n")+QString(160,'w')+QStringLiteral("\n<em>plain text</em>");
-    chatInput->setProperty("text",longMessage);
-    QTest::qWait(70);
-    frame("messages-compose");
-    if (!clickItem("chatSend")) return 213;
-    QTest::qWait(950);
-    frame("messages-long");
-    if (chatHistory->property("count").toInt()!=3 || !chatHistory->property("atYEnd").toBool()) return 214;
-    QTest::keyClick(shell,Qt::Key_F,Qt::ControlModifier);
-    QTest::keyClick(shell,Qt::Key_M);
-    QTest::keyClick(shell,Qt::Key_I);
-    auto *contacts=locateItem("chatContacts");
-    if (!contacts || contacts->property("count").toInt()!=3) return 215;
-    QTest::keyClick(shell,Qt::Key_Escape);
-    if (contacts->property("count").toInt()!=14) return 216;
-    shell->resize(900,900);
-    if (!clickItem("chatContact100")) return 211;
-    QTest::qWait(160);
-    frame("messages-tall");
-    QTest::keyClick(shell,Qt::Key_D);
-    QTest::keyClick(shell,Qt::Key_Return);
-    QTest::qWait(70);
-    QTest::keyClick(shell,Qt::Key_E);
-    QTest::keyClick(shell,Qt::Key_Return);
-    QTest::qWait(280);
-    if (!QMetaObject::invokeMethod(chatHistory,"positionViewAtEnd")) return 217;
-    QTest::qWait(800);
-    frame("messages-reading");
-    if (chatHistory->property("count").toInt()!=initial+3 ||
-        !chatHistory->property("atYBeginning").toBool() || !clickItem("chatLatest") ||
-        !chatHistory->property("atYEnd").toBool()) return 218;
-    if (!clickItem("chatNew")) return 219;
-    QTest::keyClick(shell,Qt::Key_B);
-    QTest::keyClick(shell,Qt::Key_A);
-    QTest::keyClick(shell,Qt::Key_N);
-    QTest::keyClick(shell,Qt::Key_D);
-    if (!QTest::qWaitFor([&] { return locateItem("chatPerson42")!=nullptr; },1000) ||
-        !clickItem("chatPerson42") || chatHistory->property("count").toInt()!=0) return 220;
-    QTest::keyClick(shell,Qt::Key_A);
-    QTest::keyClick(shell,Qt::Key_Return);
-    if (!QTest::qWaitFor([&] { return chatHistory->property("count").toInt()==1; },500) ||
-        !chatInput->property("text").toString().isEmpty() ||
-        chatApi->hits("/users/91/conversations/42")!=1) return 221;
+    if (!locateItem("feedEmpty") || !bounds("sidePanel").isEmpty() || !locateItem("miniTrack")) return 201;
+    frame("feed-logged-out");
+    {
+        auto *api=FixtureNetwork::attach(player);
+        auto *feed=player.feed();
+        const auto source=player.source();
+        const auto mix=Track::fromCloud({{"id",46},{"title","Mix"},{"duration",910000}});
+        if (!QTest::qWaitFor([&] { return feed->rowCount()==5 && !feed->loading(); },1000)) {
+            qWarning()<<"Feed on sign-in"<<api->hits("/stream")<<feed->rowCount()<<feed->loading()<<feed->error();
+            return 207;
+        }
+        QTest::qWait(180);
+        if (!locateItem("feedWave0") || !locateItem("feedByline1") ||
+            !locateItem("feedByline1")->property("text").toString().contains("3umph")) return 202;
+        frame("feed");
+        if (!clickItem("feedFilter0") || feed->rowCount()!=3 ||
+            !clickItem("feedFilter2") || feed->rowCount()!=1 ||
+            !clickItem("feedFilter3") || feed->rowCount()!=1 ||
+            !clickItem("feedLike0") || !player.isLiked(mix.key()) || api->likeHits(mix.id)!=1) return 203;
+        if (!clickItem("feedRefresh") || api->hits("/stream")!=2 || feed->rowCount()!=1) return 204;
+        shell->resize(740,540);
+        QTest::qWait(120);
+        frame("feed-small");
+        FixtureNetwork::pausedTrack(player,mix,0);
+        if (!clickItem("feedWave0") || qAbs(player.position()-mix.duration/2)>2000) return 205;
+        FixtureNetwork::pausedTrack(player,fixture.current,0);
+        if (!clickItem("feedLike0") || player.isLiked(mix.key()) || !clickItem("feedFilter1") ||
+            feed->rowCount()!=5 || player.source()!=source) return 206;
+        feed->loadMore();
+        if (!QTest::qWaitFor([&] { return feed->rowCount()==6 && !feed->loading(); },1000) ||
+            feed->hasMore() || api->hits("/stream")!=3) return 208;
+        // Opening an already selected title must not toggle playback or replace the catalog.
+        auto *cards=locateItem("feedList");
+        if (!cards || feed->indexOfKey(mix.key())!=1) return 320;
+        cards->setProperty("contentY",cards->property("originY").toReal()+190);
+        const auto song=feed->index(1).data(feed->roleNames().key("song")).toMap();
+        FixtureNetwork::pausedTrack(player,Track::fromMap(song),12000);
+        QTest::qWait(70);
+        if (!clickItem("feedTrack1")) return 321;
+        QTest::qWait(720);
+        auto *rows=locateItem("trackList");
+        if (!rows || rows->property("count").toInt()!=6 || !locateItem("sidebarSource") ||
+            !locateItem("currentTrackRow") || locateItem("query") || player.source()!=source ||
+            player.resolving() || player.position()!=12000) return 322;
+        frame("sidebar-feed");
+        if (!clickItem("sidebarQueue") || !clickItem("collectionBack") ||
+            !locateItem("currentTrackRow") || !clickItem("playerTitle") || !locateItem("trackHighlight")) return 323;
+        ui->setProperty("bottomDock",true);
+        QTest::qWait(100);
+        auto *ribbon=locateItem("ribbonList");
+        if (!ribbon || ribbon->property("count").toInt()!=6 || !locateItem("currentTrackRow")) return 324;
+        frame("sidebar-feed-strip");
+        ui->setProperty("bottomDock",false);
+        QTest::qWait(100);
+        if (!clickItem("sidebarSource")) return 325;
+        cards=locateItem("feedList");
+        if (!cards || qAbs(cards->property("contentY").toReal()-cards->property("originY").toReal()-190)>1 ||
+            api->hits("/stream")!=3 || player.source()!=source) return 326;
+        FixtureNetwork::pausedTrack(player,fixture.current,0);
+        if (!clickItem("feedFilter3") || feed->indexOfKey(mix.key())!=0) return 332;
+        api->delay=true;
+        if (!clickItem("feedPlay0") || player.pendingTrackKey()!=mix.key() ||
+            ui->property("page")!="feed" || !clickItem("miniTrack")) return 333;
+        QTest::qWait(700);
+        rows=locateItem("trackList");
+        if (!rows || rows->property("count").toInt()!=1 || !ui->property("feedPanel").toBool() ||
+            !locateItem("pendingTrackRow") || player.source()!=source) return 334;
+        frame("sidebar-filtered");
+        player.toggle();
+        api->delay=false;
+        if (!clickItem("sidebarSource") || feed->filter()!=FeedModel::Mixes) return 335;
+        FixtureNetwork::detach(player);
+    }
     QTest::keyClick(shell,Qt::Key_Escape);
     shell->resize(900,700);
     QTest::qWait(730);
     if (ui->property("page")!="player" || !separate()) return 212;
-    FixtureNetwork::detach(player);
     player.setOption("autoHideTopbar",autoHide);
     QTest::qWait(450);
     if (!separate()) return 45;
@@ -381,6 +456,51 @@ int main(int argc,char **argv) {
     QTest::qWait(80);
     auto *wave=root->findChild<QQuickItem *>("waveProgress");
     if (!wave || !wave->isVisible() || bounds("squareCover").intersects(bounds("seek"))) return 142;
+    {
+        auto *volume=locateItem("volumeRail");
+        if (!volume) return 270;
+        const auto initial=player.options().value("volume");
+        player.setOption("muted",true);
+        QList<double> audible;
+        const auto watch=QObject::connect(&player,&Player::optionsChanged,&app,[&] {
+            if (!player.options().value("muted").toBool())
+                audible.append(player.options().value("volume").toDouble());
+        });
+        if (!QMetaObject::invokeMethod(volume,"setLevel",Q_ARG(double,.25))) return 271;
+        QObject::disconnect(watch);
+        if (audible.size()!=1 || qAbs(audible.first()-std::pow(.25,2.2))>.00001) return 272;
+        player.setOption("volume",initial);
+        auto *seek=locateItem("seek");
+        if (!seek) return 273;
+        const auto point=bounds("seek").center().toPoint();
+        QTest::mousePress(shell,Qt::LeftButton,Qt::NoModifier,point);
+        if (!seek->property("pressed").toBool()) return 274;
+        FixtureNetwork::pausedTrack(player,t,3200);
+        QTest::mouseRelease(shell,Qt::LeftButton,Qt::NoModifier,point);
+        if (player.position()!=3200 || qAbs(seek->property("value").toReal()-3200)>1) {
+            qWarning()<<"Seek after track change"<<player.position()<<seek->property("value");
+            return 275;
+        }
+        FixtureNetwork::pausedTrack(player,fixture.current,0);
+        QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,point);
+        if (qAbs(player.position()-60000)>1000) return 276;
+        auto *edit=root->findChild<QObject *>("editDialog");
+        auto rename=[&](int row) {
+            return QMetaObject::invokeMethod(ui,"editRequested",Q_ARG(QString,QString("track")),
+                Q_ARG(int,row),Q_ARG(QString,QString("Song"))) && edit->property("visible").toBool();
+        };
+        if (!edit || !rename(-1)) return 277;
+        emit player.trackChanged();
+        player.library()->replace({t,fixture.current});
+        if (!edit->property("visible").toBool()) return 278;
+        FixtureNetwork::pausedTrack(player,t,0);
+        if (edit->property("visible").toBool()) return 279;
+        FixtureNetwork::pausedTrack(player,fixture.current,0);
+        if (!rename(0)) return 280;
+        player.library()->move(0,1);
+        if (edit->property("visible").toBool()) return 281;
+        player.library()->replace({t});
+    }
     player.seek(49000);
     wave->setProperty("samples",QVariantList{.91,.56,.64,.65,.66});
     QTest::qWait(40);
@@ -517,12 +637,16 @@ int main(int argc,char **argv) {
         if (after.isEmpty() || (before.center()-after.center()).manhattanLength()>1 ||
             qAbs(before.width()-after.width())>1) return 112;
         QTest::qWait(95);
-        if (!shared || shared->parentItem()!=root->findChild<QQuickItem *>("flyingArtwork") ||
-            flight->property("progress").toReal()<=0) return 113;
+        if (!QTest::qWaitFor([&] {
+            return shared && shared->parentItem()==root->findChild<QQuickItem *>("flyingArtwork") &&
+                   flight->property("progress").toReal()>0;
+        },180)) return 113;
     }
     QTest::qWait(820);
     if (arrival()!=1 || !bounds("coverFlight").isEmpty() || bounds("squareCover").isEmpty()) return 88;
     if (!shared || shared->parentItem()!=root->findChild<QQuickItem *>("squareCover")) return 92;
+    if (!locateItem("currentTrackRow") || !locateItem("trackList") ||
+        locateItem("trackList")->property("contentY").toReal()<1000) return 327;
     if (shared->property("pixels").toInt()!=900) return 148;
     shell->resize(900,700);
     QTest::qWait(60);
@@ -565,8 +689,48 @@ int main(int argc,char **argv) {
     if (!locateItem("bestResult") || !locateItem("artistCard0") || !locateItem("resultRow")) return 71;
     QTest::qWait(420);
     frame("search-results");
+    if (bounds("bestResult").top()<bounds("trackList").top()) return 300;
     const auto resultField=bounds("query");
     if (resultField.width()<=idleField.width() || resultField.y()>=idleField.y()) return 114;
+    auto visitSidebar=[&](const QString &row,const QString &shot,const QString &back="sidebarSource") {
+        const auto source=player.source(),query=player.query();
+        FixtureNetwork::pausedTrack(player,player.library()->tracks().first(),1500);
+        QTest::qWait(80);
+        if (!clickItem(row)) return false;
+        QTest::qWait(720);
+        frame(shot);
+        auto *list=locateItem("trackList");
+        auto *active=locateItem("currentTrackRow");
+        if (!list || !active || !list->boundingRect().contains(active->mapToItem(list,active->boundingRect().center())) ||
+            !separate() || ui->property("page")!="player" || ui->property("panelName")!="tracks" ||
+            ui->property("feedPanel").toBool() || player.resolving() || player.position()!=1500 ||
+            locateItem("artistCard0") || locateItem("searchPlaylist0") || !clickItem(back)) return false;
+        QTest::qWait(590);
+        FixtureNetwork::pausedTrack(player,fixture.current,0);
+        return ui->property("page")=="tracks" && player.source()==source && player.query()==query;
+    };
+    ui->setProperty("panelName","queue");
+    if (!visitSidebar("bestResult","sidebar-search")) return 328;
+    if (!clickItem("searchPlaylist0") || player.listName()!="301" || !clickItem("collectionBack")) return 301;
+    QTest::qWait(500);
+    if (!locateItem("bestResult") || !clickItem("searchTab1") ||
+        locateItem("bestResult") || !locateItem("resultRow")) return 302;
+    if (!clickItem("searchTab3") || !locateItem("artistCard0") || locateItem("resultRow")) return 303;
+    if (!clickItem("searchTab2") || !locateItem("searchPlaylist0")) return 304;
+    QTest::qWait(250);
+    frame("search-playlists");
+    if (!clickItem("playlistLike301") || player.source()!="search" || player.cloudLists().size()!=1 ||
+        !locateItem("playlistLike301") || !locateItem("playlistLike301")->property("selected").toBool()) return 351;
+    if (!clickItem("searchPlaylist0") || player.source()!="cloudList" || player.library()->count()!=2 ||
+        locateItem("editCurrentList") || !locateItem("playCollection")) return 305;
+    if (!clickItem("playlistLike301") || !player.cloudLists().isEmpty() ||
+        player.searchPlaylist().value("id")!="301") return 352;
+    frame("search-open-playlist");
+    if (!visitSidebar("currentTrackRow","sidebar-playlist","collectionSource")) return 329;
+    if (!clickItem("collectionBack") || player.source()!="search" || player.query()!="Band" ||
+        !locateItem("searchPlaylist0") || ui->property("searchTab").toInt()!=2) return 306;
+    if (!clickItem("searchTab0") || !locateItem("bestResult")) return 307;
+    QTest::qWait(520);
     player.setDownloads(QUrl::fromLocalFile(tmp.path()));
     if (!QMetaObject::invokeMethod(ui,"rowMenu",Q_ARG(int,0),Q_ARG(double,120.),Q_ARG(double,100.))) return 78;
     QTest::qWait(50);
@@ -581,11 +745,29 @@ int main(int argc,char **argv) {
     if (!clickItem("artistCard0") || player.source()!="artist" || !locateItem("artistPlay")) return 73;
     if (!clickItem("tracksTab") || player.artist().value("popular").toBool()) return 74;
     if (!clickItem("popularTab") || !player.artist().value("popular").toBool()) return 75;
+    player.setOption("sideWidth",210);
+    if (!visitSidebar("resultRow","sidebar-artist")) return 330;
+    player.setOption("sideWidth",252);
     if (!clickItem("artistBack") || player.source()!="search" || !locateItem("bestResult")) return 76;
     player.search("nobody");
     player.refresh();
     QTest::qWait(100);
     if (locateItem("bestResult") || !locateItem("artistCard0")) return 77;
+    if (!clickItem("searchTab2") || locateItem("searchPlaylist0")) return 308;
+    player.search("grid");
+    player.refresh();
+    QTest::qWait(600);
+    auto *playlistRows=locateItem("trackList");
+    if (!playlistRows || playlistRows->property("count").toInt()!=4) return 309;
+    playlistRows->setProperty("contentY",playlistRows->property("originY").toReal()+160);
+    QTest::qWait(80);
+    if (!clickItem("searchPlaylist8") || player.listName()!="409" || !clickItem("collectionBack")) return 310;
+    QTest::qWait(100);
+    playlistRows=locateItem("trackList");
+    if (!playlistRows || qAbs(playlistRows->property("contentY").toReal() -
+        playlistRows->property("originY").toReal()-160)>1) return 311;
+    player.search("");
+    if (ui->property("searchTab").toInt()!=0) return 312;
     FixtureNetwork::detach(player);
     player.selectSource("history");
     ui->setProperty("page",QString("tracks"));
@@ -604,6 +786,7 @@ int main(int argc,char **argv) {
     frame("recent-open");
     strip->setProperty("selectedKey","sc:4");
     if (strip->property("selected").toInt()!=3) return 9;
+    if (!visitSidebar("currentTrackRow","sidebar-history")) return 331;
     player.search("History 6");
     QTest::qWait(60);
     if (player.library()->count()!=1) return 10;
@@ -1069,5 +1252,11 @@ int main(int argc,char **argv) {
     if (!separate()) return 53;
     qInfo() << "UI paths completed. QML warnings" << warnings;
     return warnings ? 6 : 0;
+}
+
+int main(int argc,char **argv) {
+    const int result=runUi(argc,argv);
+    if (result) qCritical()<<"UI check failed with code"<<result;
+    return result;
 }
 

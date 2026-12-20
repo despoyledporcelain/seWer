@@ -6,6 +6,7 @@
 #include <mutex>
 #include <QTimer>
 #include <QUrl>
+#include <QVector4D>
 #include <array>
 #include <memory>
 #include <functional>
@@ -35,7 +36,7 @@ public:
     void stop();
     void configure(Effects settings);
     void setBackground(bool hidden);
-    int render(std::span<float> out);
+    int render(std::span<float> out,std::span<float> *preview=nullptr);
     qint64 position(qsizetype queuedFrames=0) const;
     qint64 duration() const;
     bool ended() const;
@@ -85,10 +86,14 @@ public:
     qint64 presentationPosition() const { return snapshot().presented; }
     qint64 duration() const { return snapshot().duration; }
     QVariantList levels() const;
+    QVector4D visualCharacter() const { return snapshot().character; }
     double orbitPhase() const { return snapshot().phase; }
     void monitorBass(bool enabled);
 signals:
     void bassHit(double strength);
+    void drumHit(double impact,double snap);
+    void dropApproaching(int milliseconds);
+    void dropHit();
     void tick();
     void presentationAdvanced();
     void stateChanged();
@@ -102,6 +107,7 @@ private:
         qint64 position=0, presented=0, duration=0;
         double phase=0;
         std::array<float,5> levels{};
+        QVector4D character;
     };
     State snapshot() const {
         std::lock_guard lock(stateMutex);

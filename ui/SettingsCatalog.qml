@@ -14,6 +14,7 @@ QtObject {
     // [page, Russian heading, English heading, additional terms, appearance tab]
     readonly property var groups: ({
         account: ["library","SoundCloud","SoundCloud","аккаунт вход выйти облако лайки источник профиль sign in out account likes cloud source refresh"],
+        spotify: ["library","Импорт из Spotify","Import from Spotify","спотифай спотифая перенос архив плейлисты лайки zip json playlists liked songs archive"],
         local: ["library","Локальная музыка","Local music","папка отвязать выбрать добавить файлы минимальная длительность folder unlink choose add files minimum duration"],
         downloads: ["library","Загрузки и станции","Downloads and stations","автоплей автовоспроизведение папка сохранить autoplay folder"],
         connection: ["library","Подключение","Connection","прокси порт proxy http happ soundcloud сеть network"],

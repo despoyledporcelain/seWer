@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -20,10 +21,12 @@ ItemDelegate {
         NumberAnimation { duration: 165; easing.type: Easing.OutCubic }
     }
     property bool pinned: false
-    readonly property bool history: !pinned && !queued && Player.source === "history"
-    readonly property bool editable: !pinned && !queued && Player.source === "list" && !Player.query.trim() && Player.order === 0
+    property bool feed: false
+    readonly property bool history: !feed && !pinned && !queued && Player.source === "history"
+    readonly property bool editable: !feed && !pinned && !queued && Player.source === "list" && !Player.query.trim() && Player.order === 0
     readonly property bool draggable: queued || editable
     readonly property bool current: !queued && Player.currentKey === model.trackKey && (!history || index === Player.locate())
+    objectName: current ? "currentTrackRow" : loading ? "pendingTrackRow" : ""
     readonly property bool loading: Player.pendingTrackKey === model.trackKey
     readonly property bool manual: queued && index < Player.manualCount
     readonly property bool sectionStart: queued && (index === 0 || index === Player.manualCount)
@@ -95,9 +98,11 @@ ItemDelegate {
             event.accepted = true
         }
     }
-    Keys.onMenuPressed: if (!row.queued) row.openMenu(width / 2, height / 2, row)
+    Keys.onMenuPressed: if (!row.queued && !row.feed) row.openMenu(width / 2, height / 2, row)
     onClicked: {
         if (queued) Player.playQueued(index)
+        else if (feed) Player.feed.play(index)
+        else if (wide) Ui.openRow(index, model.trackKey, false)
         else if (pinned) {
             if (Player.room.guest) Player.enqueue(-1)
             else Player.toggle()
@@ -107,6 +112,7 @@ ItemDelegate {
     background: Rectangle {
         visible: !row.lifted
         color: grip.active ? Ui.popup : row.current ? Ui.alpha(Ui.accent, 0.12) :
+               row.loading ? Ui.alpha(Ui.accent, 0.08) :
                row.hovered || row.visualFocus ? Ui.alpha(Ui.ink, 0.065) : "transparent"
         radius: row.libraryRow ? 9 : 8
         border.width: row.visualFocus || grip.active ? 1 : 0
@@ -120,7 +126,7 @@ ItemDelegate {
             sourceComponent: Rectangle {
                 id: glow
                 objectName: "trackHighlight"
-                property real phase: 0
+                property real phase
                 readonly property real pulse: Math.sin(Math.PI * Math.pow(phase, 0.65))
                 radius: row.libraryRow ? 9 : 8
                 color: Ui.alpha(Ui.accent, 0.22)
@@ -179,7 +185,7 @@ ItemDelegate {
             url: row.model.artwork
             radius: row.queued || row.libraryRow ? 6 : 8
             Rectangle {
-                visible: row.current && !row.libraryRow
+                visible: row.current && !row.pinned
                 anchors.fill: parent
                 radius: parent.radius
                 color: "#70000000"
@@ -214,7 +220,7 @@ ItemDelegate {
             }
             LabelText {
                 Layout.fillWidth: true
-                text: row.loading && !row.libraryRow ? Ui.t("Загрузка трека…", "Loading track…") :
+                text: row.loading && (!row.libraryRow || row.waiting) ? Ui.t("Загрузка трека…", "Loading track…") :
                        (row.model.artist || Ui.t("Неизвестно", "Unknown")).replace(/\s*,\s*/g, ", ")
                 color: Ui.muted
                 size: row.wide && !row.libraryRow ? 12 : 11
@@ -228,8 +234,8 @@ ItemDelegate {
             size: 12
         }
         LabelText {
-            visible: !row.queued && (row.libraryRow || !row.tools || row.wide)
-            text: !visible ? "" : row.failed ? Ui.t("недоступен", "unavailable") : row.waiting ? "…" :
+            visible: !row.queued && ((row.libraryRow && !row.feed) || !row.tools || row.wide)
+            text: !visible ? "" : row.failed ? Ui.t("недоступен", "unavailable") :
                   (row.history ? row.model.playedTime : row.model.timeText) ?? ""
             size: 11
             color: row.failed ? "#ffa698" : Ui.muted
@@ -237,14 +243,18 @@ ItemDelegate {
             Layout.rightMargin: row.libraryRow ? 0 : 5
         }
         Action {
-            visible: row.queued || (!row.libraryRow && (row.tools || row.wide))
+            visible: row.queued || ((!row.libraryRow || row.feed) && (row.tools || row.wide))
             symbol: row.queued ? "queue/queue-close" : "queue/queue-add"
             label: row.queued ? Ui.t("Убрать из очереди", "Remove from queue") : Ui.t("В очередь", "Add to queue")
             extent: row.queued ? 24 : 27
             iconSize: row.queued ? 13 : 17
             flatStyle: row.queued
             paint: row.queued ? Ui.muted : Ui.ink
-            onClicked: row.queued ? Player.removeQueued(row.index) : Player.enqueue(row.index)
+            onClicked: {
+                if (row.queued) Player.removeQueued(row.index)
+                else if (row.feed) Player.feed.enqueue(row.index)
+                else Player.enqueue(row.index)
+            }
         }
         Action {
             visible: row.history && (row.tools || row.wide)
@@ -261,7 +271,7 @@ ItemDelegate {
         Ui.rowMenu(row.index, p.x, p.y)
     }
     TapHandler {
-        enabled: !row.queued
+        enabled: !row.queued && !row.feed
         acceptedButtons: Qt.RightButton
         onTapped: point => row.openMenu(point.position.x, point.position.y, row)
     }

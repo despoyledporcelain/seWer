@@ -62,7 +62,7 @@ QtObject {
     readonly property color endAccent: prefs.theme.accentGrad ? prefs.theme.accent2 : accent
     readonly property VisualizerState visual: VisualizerState {
         reduced: root.reduced
-        readonly property string mode: root.prefs.visualPalette ?? "theme"
+        mode: root.prefs.visualPalette ?? "theme"
         readonly property bool neutral: root.acrylic || root.prefs.coverEffect === "acrylic"
         readonly property bool tinted: root.prefs.coverTintMode !== "off" && root.prefs.coverTint > 0
         tint: {
@@ -157,37 +157,101 @@ QtObject {
     property int appearanceTab: 0
     property Item libraryView
     property string page: "player"
-    property string beforeMessages: "player"
-    readonly property ChatSession chats: ChatSession {
-        active: root.page === "messages"
-        account: Player.soundCloudAccount
+    property string beforeFeed: "player"
+    // The feed is independent of the catalog. Keep the query, artist and playlist
+    // behind it intact while its rows are displayed in either player dock.
+    property bool feedPanel: false
+    property real feedOffset: 0
+    property var browsePosition: null
+    readonly property var feedFilters: [t("Без репостов", "No reposts"), t("Все", "All"),
+        t("Треки <10 мин", "Tracks <10 min"), t("Миксы >15 мин", "Mixes >15 min")]
+    readonly property Connections feedEvents: Connections {
+        target: Player.feed
+        function onTrackRequested() { root.feedPanel = true }
+        function onFilterChanged() { root.feedOffset = 0 }
     }
-    function toggleMessages() {
-        if (page === "messages") {
-            page = beforeMessages
+    readonly property Connections accountEvents: Connections {
+        target: Player
+        function onAccountChanged() {
+            root.feedPanel = false
+            root.feedOffset = 0
+            root.browsePosition = null
+        }
+    }
+    function openSource() {
+        if (feedPanel) {
+            toggleFeed()
             return
         }
-        beforeMessages = page
-        navigate("messages")
+        page = "tracks"
+        const saved = browsePosition
+        if (saved && saved.source === Player.source && saved.query === Player.query &&
+                saved.key === Player.listName && saved.tab === searchTab)
+            Qt.callLater(() => {
+                if (root.page === "tracks" && root.browsePosition === saved)
+                    root.restoreBrowseScroll(saved.offset)
+            })
+    }
+    function openTrackPlayer(feed: bool) {
+        feedPanel = feed
+        panelName = "tracks"
+        collapsed = null
+        navigate("player")
+    }
+    function openPlaying() {
+        const key = Player.pendingTrackKey || Player.currentKey
+        openTrackPlayer(feedPanel || (Player.playingSource === "feed" && Player.feed.indexOfKey(key) >= 0))
+    }
+    function openRow(index: int, key: string, feed: bool) {
+        if (Player.room.guest || (Player.pendingTrackKey || Player.currentKey) !== key) {
+            if (feed) Player.feed.play(index)
+            else Player.playRow(index)
+        }
+        if (!Player.room.guest) openTrackPlayer(feed)
+    }
+    function toggleFeed() {
+        if (page === "feed") {
+            page = beforeFeed
+            return
+        }
+        beforeFeed = page
+        navigate("feed")
     }
     property bool playlistCloud: false
     function openPlaylist(cloud: bool, key: string, play: bool) {
         root.playlistCloud = cloud
         Player.selectSource(cloud ? "cloudList" : "list", key, play)
-        if (play) {
-            root.panelName = "tracks"
-            root.collapsed = null
-        }
-        root.page = play ? "player" : "tracks"
+        if (play) openTrackPlayer(false)
+        else root.page = "tracks"
     }
+    property int searchTab: 0
+    readonly property bool emptySearch: Player.source === "search" && !Player.query.trim()
+    onEmptySearchChanged: if (emptySearch) searchTab = 0
+    property real playlistOffset: 0
+    readonly property bool fromSearch: Player.source === "cloudList" && !!Player.searchPlaylist.id
     readonly property var likedPlaylists: new Set(Player.cloudLists.filter(entry => !entry.own).map(entry => entry.id))
+    readonly property var currentCloudList: Player.source === "cloudList" ?
+        Player.cloudLists.find(entry => entry.id === Player.listName) ??
+        (fromSearch ? Player.searchPlaylist : Player.openedPlaylist) : null
+    function openSearchPlaylist(index: int, offset: real) {
+        playlistOffset = offset
+        Player.openSearchPlaylist(index)
+    }
+    function backToSearch() {
+        if (!fromSearch) return
+        Player.backFromPlaylist()
+        page = "tracks"
+        Qt.callLater(() => {
+            if (Player.source === "search") root.restoreBrowseScroll(root.playlistOffset)
+        })
+    }
     property var artistOrigin: null
     signal captureArtistScroll()
-    signal restoreArtistScroll(real offset)
+    signal restoreBrowseScroll(real offset)
     function openArtist(index: int, fromSearch: bool) {
         const previous = Player.source
         if (previous !== "artist") {
-            artistOrigin = { page, panel: panelName, source: previous, offset: 0 }
+            artistOrigin = { page, panel: panelName, source: previous, feed: feedPanel, offset: 0 }
             captureArtistScroll()
         }
         if (fromSearch) Player.openArtist(index)
@@ -205,11 +269,14 @@ QtObject {
         artistOrigin = null
         Player.backFromArtist()
         if (!origin) return
-        if (origin.page === "player") panelName = origin.panel
+        if (origin.page === "player") {
+            panelName = origin.panel
+            feedPanel = origin.feed && Player.online
+        }
         page = origin.page
         Qt.callLater(() => {
             if (root.page === origin.page && Player.source === origin.source)
-                root.restoreArtistScroll(origin.offset)
+                root.restoreBrowseScroll(origin.offset)
         })
     }
     property string panelName: "tracks"
@@ -223,7 +290,7 @@ QtObject {
     property var collapsed: null
     readonly property bool folded: !!collapsed && !hasPanels
     readonly property bool stripVisible: bottomDock && !classic && panelName === "tracks"
-    readonly property bool collectionOpen: ["list", "cloudList", "station"].includes(Player.source)
+    readonly property bool collectionOpen: !feedPanel && ["list", "cloudList", "station"].includes(Player.source)
     readonly property bool queueHasEntries: Player.room.active ? (Player.room.state.queue?.length ?? 0) > 0 : Player.manualCount > 0
     readonly property bool hasPanels: !!panelName || roomOpen || !!leftWindow || !!rightWindow
     readonly property bool showLyrics: panelName === "lyrics" || inlineText || externalOpen("lyrics")
@@ -278,8 +345,11 @@ QtObject {
     }
     signal redirectFlight(bool reverse)
     signal returningToLibrary()
+    signal leavingSource()
     onPageChanged: {
         locatePending = false
+        if (displayedPage === "feed" || displayedPage === "tracks") leavingSource()
+        if (page === "tracks" || page === "playlists") feedPanel = false
         if (transfer && page !== (transfer.back ? "tracks" : "player")) {
             const reverse = !reduced && !fullText && !inlineText &&
                 (page === "player" || page === "tracks") &&
@@ -287,7 +357,7 @@ QtObject {
                 transfer.key === (Player.pendingTrackKey || Player.currentKey)
             redirectFlight(reverse)
         }
-        if (!reduced && !transfer && !fullText && !inlineText && Player.currentKey) {
+        if (!reduced && !transfer && !fullText && !inlineText && !feedPanel && Player.currentKey) {
             if (page === "tracks" && displayedPage === "player" && playerSlot?.visible &&
                 ["local","sc","favorites"].includes(Player.source) && Player.locate() >= 0)
                 takeArt(playerSlot, Player.currentKey, true)
@@ -304,6 +374,7 @@ QtObject {
     signal closeEditor()
     signal folderRequested()
     signal filesRequested()
+    signal spotifyRequested()
     signal downloadsRequested()
     signal rowMenu(int index, real x, real y)
     signal editRequested(string kind, int index, string initial)
@@ -358,6 +429,7 @@ QtObject {
         }
         if (id === "history" || id === "search" || id === "library") {
             if (id === "search" && Player.source === "artist") { artistOrigin = null; Player.backFromArtist() }
+            if (id === "search" && fromSearch) { backToSearch(); return }
             if (id !== "search" || Player.source !== "search")
                 Player.selectSource(id === "library" ? root.prefs.sourceMode : id)
             root.page = "tracks"
@@ -428,16 +500,17 @@ QtObject {
         if (root.classic) return
         root.bottomDock = side === "bottom"
         if (root.bottomDock) {
-            if (Player.source !== "search") Player.search("")
+            if (!feedPanel && Player.source !== "search") Player.search("")
         } else Player.setOption("playerLibrarySide", side)
     }
     function showSearch() {
-        if (root.page === "settings" || root.page === "messages") {
+        if (root.page === "settings") {
             root.searchRequested()
             return
         }
         if (root.page === "player") {
-            if (root.collectionOpen) root.page = "tracks"
+            if (root.feedPanel) navigate("search")
+            else if (root.collectionOpen) root.page = "tracks"
             else {
                 root.bottomDock = false
                 root.panelName = "tracks"

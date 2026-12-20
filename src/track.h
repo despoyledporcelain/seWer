@@ -40,6 +40,7 @@ public:
     enum Role { Key = Qt::UserRole + 1, Title, Artist, Artwork, Length, Local, Genre, Day, PlayedTime, Plays, Likes, Year };
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
+    Q_INVOKABLE int indexOfKey(const QString &key) const;
     const Tracks &tracks() const { return items; }
     void replace(Tracks list, QList<qint64> times={},bool preserveRows=false);
     QVariantList recent() const;

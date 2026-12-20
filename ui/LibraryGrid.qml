@@ -86,7 +86,7 @@ Item {
             function onCaptureArtistScroll() {
                 if (Ui.page === "tracks") Ui.artistOrigin.offset = Math.max(0, grid.contentY - grid.originY)
             }
-            function onRestoreArtistScroll(offset: real) {
+            function onRestoreBrowseScroll(offset: real) {
                 grid.forceLayout()
                 grid.contentY = grid.originY + Math.max(0, Math.min(offset, grid.contentHeight - grid.height))
             }

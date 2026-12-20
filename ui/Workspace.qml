@@ -182,7 +182,7 @@ Rectangle {
                  root.inStudio ? Math.max(0, 1 - workspace.arrival * 2.5) : 1
         scale: root.returning ? 1 : 0.96 + 0.04 * opacity
         readonly property Component route: Ui.displayedPage === "settings" ? settings :
-            Ui.displayedPage === "messages" ? messages :
+            Ui.displayedPage === "feed" ? feed :
             Ui.displayedPage === "playlists" ? lists : Ui.displayedPage !== "tracks" ? null :
             ["local", "sc", "favorites"].includes(Player.source) ? libraryGrid : wideBrowser
         onRouteChanged: {
@@ -433,7 +433,7 @@ Rectangle {
         sourceComponent: Component { FullLyrics { opening: lyricsStage.progress; player: center.item } }
     }
     Component { id: settings; SettingsPane {} }
-    Component { id: messages; MessagesPane {} }
+    Component { id: feed; FeedPane {} }
     Component { id: lists; PlaylistsPane {} }
     Component { id: room; RoomPane { dockMotion: swipe } }
     Overlays { id: overlays; anchors.fill: parent; z: 4 }

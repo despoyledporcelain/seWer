@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -36,12 +37,16 @@ Rectangle {
             extent: 32
             iconSize: 17
             symbol: "topbar/search"
-            label: Ui.search
-            onClicked: Ui.showSearch()
+            label: Ui.feedPanel ? Ui.t("Лента", "Feed") : Ui.search
+            onClicked: Ui.feedPanel ? Ui.openSource() : Ui.showSearch()
+            contentItem: Item {
+                FeedIcon { visible: Ui.feedPanel; anchors.centerIn: parent; width: 18; height: width; ink: Ui.bright }
+                Glyph { visible: !Ui.feedPanel; anchors.centerIn: parent; width: 17; height: width; name: "topbar/search"; ink: Ui.ink }
+            }
         }
         Loader {
             id: pinned
-            active: Player.pinCurrent
+            active: !Ui.feedPanel && Player.pinCurrent
             visible: active
             Layout.preferredWidth: Math.min(204, strip.width * 0.36)
             Layout.preferredHeight: 50
@@ -50,7 +55,7 @@ Rectangle {
         TrackListView {
             id: tracks
             canLocate: Ui.stripVisible
-            pinnedTrack: pinned.item
+            pinnedTrack: pinned.item as Item
             objectName: "ribbonList"
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -59,8 +64,10 @@ Rectangle {
             spacing: 4
             boundsBehavior: Flickable.StopAtBounds
             orientation: ListView.Horizontal
-            model: Player.library
+            model: Ui.feedPanel ? Player.feed : Player.library
+            onMovementEnded: if (Ui.feedPanel && contentX + width >= originX + contentWidth - 200) Player.feed.loadMore()
             delegate: TrackRow {
+                feed: Ui.feedPanel
                 width: 204; height: 50; queued: false; wide: false
                 stripOffset: stripScroll.displacement(x + width / 2)
             }
@@ -71,12 +78,11 @@ Rectangle {
                 intensity: 0.8
             }
             LabelText {
-                visible: !tracks.count && !Player.pinCurrent
+                visible: !tracks.count && !pinned.active
                 anchors.centerIn: parent
                 text: Ui.t("Здесь пока нет треков", "No tracks yet")
                 color: Ui.muted
             }
-            Component.onCompleted: if (!Ui.locatePending) Qt.callLater(centerPlaying)
         }
     }
 }

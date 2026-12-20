@@ -42,7 +42,7 @@ Button {
         id: picker
         x: control.width - width
         y: control.height + 5
-        width: 304
+        width: Math.min(406, control.Window.width - 12)
         margins: 6
         padding: 12
         focus: true
@@ -82,6 +82,8 @@ Button {
                 }
             }
             Row {
+                id: previews
+                width: parent.width
                 spacing: 8
                 Repeater {
                     model: picker.visible ? Ui.visual.names : []
@@ -91,7 +93,8 @@ Button {
                         required property string modelData
                         objectName: "visualPreset" + index
                         readonly property bool chosen: Ui.visual.cover && Ui.visual.preset === index
-                        width: 88; height: 110
+                        width: (previews.width + previews.spacing) / Ui.visual.names.length - previews.spacing
+                        height: width + 24
                         padding: 0
                         hoverEnabled: true
                         Accessible.name: modelData
@@ -110,7 +113,7 @@ Button {
                         contentItem: Item {
                             VisualSurface {
                                 x: 4; y: 4
-                                width: 80; height: 76
+                                width: choice.width - 8; height: width
                                 corner: 10
                                 preset: choice.index
                                 preview: true
@@ -118,7 +121,8 @@ Button {
                                 Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                             }
                             LabelText {
-                                y: 80; height: 28
+                                anchors.bottom: parent.bottom
+                                height: 28
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: choice.modelData
                                 size: 13; font.weight: Font.DemiBold

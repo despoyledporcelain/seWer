@@ -38,15 +38,19 @@ void Player::trackArtist(int index) {
     showArtist({{"id",track.artistId},{"name",name},{"avatar",track.avatar}});
 }
 
+Player::BrowsePage Player::savePage() const {
+    return {view,selected,filter,results,nextOffset,sorting,
+            (busy && nextOffset<0) || searchDelay.isActive() || artistsPending ||
+            (listsPending && playlistOffset<0),pageFailed};
+}
+
 void Player::showArtist(QVariantMap profile) {
     if (!online()) { emit notice("login"); return; }
     const auto id=profile.value("id").toString();
     if (id.isEmpty() || (view=="artist" && id==selected)) return;
-    if (view!="artist")
-        artistBack={view,selected,filter,results,nextOffset,sorting,
-                    (busy && nextOffset<0) || searchDelay.isActive() || artistsPending,pageFailed};
+    if (view!="artist") artistBack=savePage();
     artistPages.clear();
-    artistsPending=pageFailed=false;
+    artistsPending=listsPending=pageFailed=false;
     searchDelay.stop();
     view="artist";
     selected=id;
@@ -161,7 +165,8 @@ void Player::fetchArtistTracks(bool append) {
             if (!append) results.clear();
             auto added=unseenTracks(results,rows);
             for (auto &row : added) state.applyTitle(row);
-            artistNext=added.isEmpty() ? QUrl{} : more;
+            artistNext=more;
+            if (added.isEmpty()) prefetchedArtist=artistNext;
             results.append(added);
             artistPages[artistInfo.value("popular").toBool()]={results,artistNext};
             if (append && !sorting && filter.trimmed().isEmpty()) {
@@ -181,20 +186,24 @@ void Player::leaveArtist() {
 }
 void Player::backFromArtist() {
     if (view!="artist") return;
+    auto page=std::move(artistBack);
+    leaveArtist();
+    restorePage(std::move(page));
+}
+
+void Player::restorePage(BrowsePage page) {
     ++viewSerial;
     busy=false;
-    const bool retry=artistBack.pending;
-    pageFailed=artistBack.failed;
-    view=artistBack.view;
-    selected=artistBack.selected;
-    filter=artistBack.filter;
-    results=std::move(artistBack.rows);
-    sorting=artistBack.sorting;
-    nextOffset=artistBack.nextOffset;
+    pageFailed=page.failed;
+    view=page.view;
+    selected=page.selected;
+    filter=page.filter;
+    results=std::move(page.rows);
+    sorting=page.sorting;
+    nextOffset=page.nextOffset;
     prefetchedOffset=-1;
-    leaveArtist();
     if (view=="list" && !state.lists.contains(selected)) { selectSource("local"); return; }
     for (auto &t : results) state.applyTitle(t);
     applyFilter();
-    if (retry && (view=="search" || view=="cloudList" || view=="sc")) refresh();
+    if (page.pending && (view=="search" || view=="cloudList" || view=="sc")) refresh();
 }

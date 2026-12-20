@@ -31,8 +31,13 @@ public:
     bool renewSession(const QString &value,const QString &id,const QString &account,const QString &avatar={});
     void recoveryFailed(const QString &error);
     int writeDelay() const;
+    int searchDelay() const;
     void likes(Result done);
-    void search(const QString &query,int offset,SearchResult done);
+    using StreamPage = std::function<void(QVariantList,QUrl,QString)>;
+    void streamPage(QUrl next,StreamPage done);
+    void search(const QString &query,int offset,SearchResult done,bool playableOnly=false);
+    using PlaylistPage = std::function<void(QVariantList,int,QString)>;
+    void searchPlaylists(const QString &query,int offset,PlaylistPage done);
     static QVariantList mapArtists(const QVariantList &items);
     void artists(const QString &query,Json done);
     void artist(const QString &id,Json done);
@@ -40,12 +45,6 @@ public:
     void artistTracks(const QString &id,bool popular,QUrl next,ArtistResult done);
     void checkFollowing(const QString &id,Json done);
     void follow(const QString &id,bool enabled,Json done);
-    using ChatPage = std::function<void(QVariantList,int,QString)>;
-    void chatPage(const QString &peer,int offset,ChatPage done);
-    void chatPeople(const QString &query,Json done);
-    void sendChatMessage(const QString &peer,const QString &text,Json done);
-    void markChatRead(const QString &peer,Json done);
-    QUrl chatSiteUrl(const QString &peer,const QString &handle,bool newChat) const;
     static int nextOffset(const QVariantMap &response,int offset);
     void related(const Track &track, Result done);
     void resolve(const Track &track, Url done, Probe probe={}, std::function<bool()> current={});
@@ -83,8 +82,7 @@ private:
     void fetch(QUrl url, Json done, const QByteArray &method="GET", const QVariantMap &body={},int timeout=15000,
                bool retried=false);
     void request(QUrl url,const QString &token,const QString &client,Json done,
-                 const QByteArray &method="GET",const QVariantMap &body={},int timeout=15000,
-                 bool formEncoded=false);
+                 const QByteArray &method="GET",const QVariantMap &body={},int timeout=15000);
     void pages(const QUrl &url, int count, QVariantList accumulated, Json done,QSet<QUrl> visited={});
     void searchUsers(const QString &query,int limit,Json done);
     void hydrate(QVariantList rows, int start, Result done);

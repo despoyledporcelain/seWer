@@ -33,6 +33,8 @@ Item {
     implicitHeight: (beside ? 26 : 42) + (live || soundCloud ? 20 + extraHeight : 0)
     Rail {
         id: seek
+        property string dragTrack: ""
+        property string dragPending: ""
         objectName: "seek"
         x: timeline.beside ? 56 : 0
         width: parent.width - x * 2
@@ -143,7 +145,18 @@ Item {
             }
         }
         onMoved: if (!pressed) Player.seek(value)
-        onPressedChanged: if (!pressed) Player.seek(position * to)
+        onPressedChanged: {
+            if (pressed) {
+                dragTrack = Player.currentKey
+                dragPending = Player.pendingTrackKey
+            } else if (dragTrack === Player.currentKey && dragPending === Player.pendingTrackKey) {
+                Player.seek(position * to)
+            } else {
+                // Slider commits its thumb on release, even if a different
+                // track took over. A paused track won't emit another tick.
+                value = Qt.binding(() => Player.position)
+            }
+        }
     }
     LabelText {
         anchors.left: parent.left

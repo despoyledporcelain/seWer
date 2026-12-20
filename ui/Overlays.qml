@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -15,6 +16,10 @@ Item {
     property string initial: ""
     readonly property var messages: ({
         "login": Ui.t("Сначала войди в SoundCloud", "Sign in to SoundCloud first"),
+        "spotify_link": Ui.t("Нужна ссылка на плейлист Spotify", "Enter a Spotify playlist link"),
+        "spotify_ready": Ui.t("Spotify · плейлист сохранён. Версии можно сменить на карточке.", "Spotify · saved. Change versions on the playlist card."),
+        "spotify_empty": Ui.t("Spotify · нет совпадений. Открой импорт в библиотеке.", "Spotify · no matches. Open import in Library settings."),
+        "spotify_paused": Ui.t("Spotify · импорт на паузе", "Spotify · import paused"),
         "account_mismatch": Ui.t("Открыт другой аккаунт SoundCloud. Для смены аккаунта сначала выйди из текущего", "Different SoundCloud account. Sign out before switching accounts"),
         "unverified": Ui.t("SoundCloud не подтвердил изменение. Обнови список", "SoundCloud didn’t confirm the change. Refresh the list"),
         "likes_save_failed": Ui.t("Не удалось сохранить лайки на этом компьютере", "Couldn’t save likes on this computer"),
@@ -72,6 +77,7 @@ Item {
         function onFolderRequested() { folder.open() }
         function onDownloadsRequested() { downloads.open() }
         function onFilesRequested() { files.open() }
+        function onSpotifyRequested() { spotifyDialog.active = true }
         function onRowMenu(index, x, y) {
             menu.pickerOpen = false
             root.rowIndex = index
@@ -82,6 +88,10 @@ Item {
             menu.open()
         }
         function onEditRequested(kind, index, initial) {
+            if (kind === "track") {
+                root.trackInfo = Player.rowInfo(index)
+                if (!root.trackInfo.key) return
+            }
             root.mode = kind
             root.initial = initial
             root.rowIndex = index
@@ -92,6 +102,14 @@ Item {
     }
     ListEditor { messages: root.messages }
     Loader {
+        id: spotifyDialog
+        active: false
+        sourceComponent: SpotifyDialog {
+            onClosed: spotifyDialog.active = false
+        }
+        onLoaded: (item as SpotifyDialog)?.open()
+    }
+    Loader {
         id: download
         anchors.fill: parent
         active: false
@@ -101,7 +119,7 @@ Item {
             messages: root.messages
             onClosed: download.active = false
         }
-        onLoaded: item.open()
+        onLoaded: (item as DownloadDialog)?.open()
     }
     Native.FolderDialog { id: folder; title: Ui.addFolder; onAccepted: Player.setFolder(selectedFolder) }
     Native.FolderDialog { id: downloads; title: Ui.t("Папка загрузок","Downloads"); onAccepted: Player.setDownloads(selectedFolder) }
@@ -118,8 +136,17 @@ Item {
             target: Player.library
             function onModelAboutToBeReset() {
                 menu.close()
-                if (root.mode === "track") edit.close()
+                if (root.mode === "track" && root.rowIndex >= 0) edit.close()
             }
+            function onRowsMoved() { menu.checkRow() }
+            function onRowsInserted() { menu.checkRow() }
+            function onRowsRemoved() { menu.checkRow() }
+        }
+        function checkRow() {
+            if (root.rowIndex < 0 || (!visible && !edit.visible)) return
+            if (Player.rowInfo(root.rowIndex).key === root.trackInfo.key) return
+            close()
+            if (root.mode === "track") edit.close()
         }
         property real anchorX: 0
         property real anchorY: 0
@@ -407,6 +434,7 @@ Item {
     }
     Popup {
         id: edit
+        objectName: "editDialog"
         anchors.centerIn: parent
         width: 360
         padding: 20
@@ -442,7 +470,8 @@ Item {
                     text: Ui.t("Подтвердить","Confirm")
                     onClicked: {
                         if (root.mode === "list") Player.saveList(input.text, root.initial)
-                        if (root.mode === "track") Player.renameTrack(root.rowIndex, input.text)
+                        if (root.mode === "track" && Player.rowInfo(root.rowIndex).key === root.trackInfo.key)
+                            Player.renameTrack(root.rowIndex, input.text)
                         if (root.mode === "delete") Player.deleteList(root.initial)
                         if (root.mode === "deleteTheme") Player.deleteTheme(root.initial)
                         if (root.mode === "publish") Player.publishList(root.initial)
@@ -457,9 +486,7 @@ Item {
     Connections {
         target: Player
         function onStationOpened() {
-            Ui.collapsed = null
-            Ui.panelName = "tracks"
-            Ui.navigate("player")
+            Ui.openTrackPlayer(false)
         }
         function onTrackChanged() {
             if (root.rowIndex === -1 && Player.currentKey !== root.trackInfo.key) {

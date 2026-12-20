@@ -96,16 +96,20 @@ QVariantMap Profile::defaults() {
     };
 }
 
+static constexpr qint64 maxDocumentBytes=64*1024*1024;
+
 QJsonDocument Profile::read(const QString &path) {
     QFile f(path);
-    if (!f.open(QIODevice::ReadOnly) || f.size()>64*1024*1024) return {};
+    if (!f.open(QIODevice::ReadOnly) || f.size()>maxDocumentBytes) return {};
     return QJsonDocument::fromJson(f.readAll());
 }
 
 bool Profile::write(const QString &path, const QJsonDocument &doc) {
+    // Never replace a readable checkpoint with one we cannot reopen.
+    const auto bytes=doc.toJson(QJsonDocument::Compact);
+    if (bytes.isEmpty() || bytes.size()>maxDocumentBytes) return false;
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
     QSaveFile f(path);
-    auto bytes=doc.toJson(QJsonDocument::Compact);
     return f.open(QIODevice::WriteOnly) && f.write(bytes)==bytes.size() && f.commit();
 }
 
@@ -218,6 +222,10 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     if (current.duration>0 && position>=current.duration) position=0;
     const auto groups=data.value("lists").toMap();
     for (auto it=groups.cbegin();it!=groups.cend();++it) lists[it.key()]=readTracks(it.value().toList());
+    const auto imports=data.value("spotifyLists").toMap();
+    for (auto it=imports.cbegin();it!=imports.cend();++it)
+        if (lists.contains(it.key()) && it.value().typeId()==QMetaType::QVariantList)
+            spotifyLists.insert(it.key(),it.value());
     const auto playing=data.value("playingList").toMap();
     const auto source=playing.value("source").toString();
     const auto key=playing.value("key").toString();
@@ -246,6 +254,7 @@ bool Profile::save() const {
     QVariantMap data=prefs;
     data.remove("soundcloudAuth");
     data["lyricsQueries"]=lyricsQueries;
+    data["spotifyLists"]=spotifyLists;
     data["manualCount"]=manualCount;
     data["queueLocal"]=queueLocal;
     if (origin.playlist()) {

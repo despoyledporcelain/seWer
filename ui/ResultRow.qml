@@ -14,9 +14,9 @@ ItemDelegate {
     readonly property bool detailed: width > 530
     property bool liked: Player.isLiked(model.trackKey)
     objectName: best ? "bestResult" : "resultRow"
-    implicitHeight: best ? 118 : 60
+    implicitHeight: best ? 102 : 60
     hoverEnabled: true
-    padding: best ? 13 : 6
+    padding: best ? 10 : 6
     clip: best
     Accessible.name: (model.trackTitle || "") + " " + (model.artist || "")
     Accessible.role: Accessible.ListItem
@@ -25,8 +25,8 @@ ItemDelegate {
         Ui.rowMenu(row.index, pos.x, pos.y)
     }
     function play(open: bool) {
-        if (!loading) Player.playRow(index)
-        if (open && !Player.room.guest) Ui.navigate("player")
+        if (open) Ui.openRow(index, model.trackKey, false)
+        else if (!loading) Player.playRow(index)
     }
     onClicked: play(true)
     Keys.onMenuPressed: openMenu(width / 2, height / 2)
@@ -42,15 +42,15 @@ ItemDelegate {
     }
     background: Rectangle {
         radius: row.best ? 16 : 9
-        color: row.current ? Ui.selected : row.hovered || row.visualFocus ? Ui.hover : row.best ? Ui.fill : "transparent"
+        color: row.current ? Ui.selected : row.hovered || row.visualFocus ? Ui.hover : row.best ? Ui.alpha(Ui.accent, .11) : "transparent"
         border.width: row.visualFocus || row.best ? 1 : 0
         border.color: row.visualFocus ? Ui.accent : Ui.fill
         Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 160 } }
     }
     contentItem: RowLayout {
-        spacing: row.best ? 18 : 12
+        spacing: row.best ? 14 : 12
         Art {
-            Layout.preferredHeight: row.best ? 92 : 46
+            Layout.preferredHeight: row.best ? 82 : 46
             Layout.preferredWidth: Layout.preferredHeight
             pixels: row.best ? 184 : 96
             radius: row.best ? 14 : 8
@@ -78,7 +78,7 @@ ItemDelegate {
                 Layout.fillWidth: true
                 text: row.model.trackTitle || ""
                 size: row.best ? 17 : 14
-                font.weight: Font.Medium
+                font.weight: row.best ? Font.Bold : Font.Medium
                 color: row.current ? Ui.bright : Ui.ink
             }
             LabelText {

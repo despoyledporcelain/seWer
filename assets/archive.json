@@ -1,4 +1,8 @@
 {
+  "v1.2.0": {
+    "RU": "• Импорт Spotify в фоне с выбором версий на карточке плейлиста.\n• Лента SoundCloud и поиск плейлистов. Чат убран.\n• Обновлены навигация плеера и визуализации. Исправлена работа с лайками, подписками и плейлистами.",
+    "EN": "• Import Spotify playlists in the background and review versions on the playlist card.\n• SoundCloud feed and playlist search. Chat has been removed.\n• Updated player navigation and visualizers. Fixes for likes, follows and playlist editing."
+  },
   "v1.1.0": {
     "RU": "• Вместо режима «Диско» появились три визуализации в ритме музыки. Выберите liquid, silk или stars в меню над обложкой. F11 открывает сцену на весь экран.\n\n• Исправили зависание звука после перемотки, в том числе при нескольких быстрых переходах подряд.\n\n• Нажмите на название трека, чтобы найти его в списке. Длинные названия больше не меняют размер обложки.\n\n• При возврате из плеера настройки открываются на прежней вкладке и сохраняют место прокрутки.",
     "EN": "• Three audio-reactive scenes replace Disco mode. Choose liquid, silk or stars above the artwork. Press F11 for full screen.\n\n• Fixed playback freezing after seeking, including several quick jumps in a row.\n\n• Click the title to find the playing track in the list. Long titles no longer resize the artwork.\n\n• Settings restore your tab and scroll position when you return from the player."

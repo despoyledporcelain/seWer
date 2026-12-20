@@ -58,14 +58,7 @@ void Player::signInSoundCloud(bool reconnect) {
 }
 
 void Player::openSoundCloudTrack(const QString &permalink) {
-    openSoundCloudPage(QUrl(soundCloudTrackPermalink(permalink)),false);
-}
-
-void Player::openChatOnSoundCloud(const QString &peer,const QString &handle,bool newChat) {
-    openSoundCloudPage(cloud.chatSiteUrl(peer,handle,newChat),true);
-}
-
-void Player::openSoundCloudPage(const QUrl &address,bool chat) {
+    const QUrl address(soundCloudTrackPermalink(permalink));
     if (!online() || address.isEmpty()) return;
     if (QGuiApplication::platformName()!="windows") { emit notice("webview_failed"); return; }
     if (trackPageWindow) {
@@ -73,12 +66,11 @@ void Player::openSoundCloudPage(const QUrl &address,bool chat) {
         trackPageWindow->deleteLater();
     }
     configureBrowserProxy();
-    trackPageWindow=new SoundCloudLogin({},[this,chat](const QString &error) {
+    trackPageWindow=new SoundCloudLogin({},[this](const QString &error) {
         auto *window=std::exchange(trackPageWindow,nullptr);
         window->dismiss();
         window->deleteLater();
         if (!error.isEmpty()) emit notice(error);
-        else if (chat) emit chatSiteClosed();
         else refreshLikes();
     });
     trackPageWindow->startTrackPage(state.base+"/soundcloud-webview",address);
@@ -234,30 +226,6 @@ void Player::restoreSoundCloud() {
             accountBackoff=(std::min)(accountBackoff*2,120000);
         } else emit notice(error);
         emit signingInChanged();
-    });
-}
-
-void Player::loadChatPage(int request,const QString &peer,int offset) {
-    cloud.chatPage(peer,offset,[this,request](QVariantList rows,int next,QString error) {
-        emit chatPageLoaded(request,rows,next,error);
-    });
-}
-
-void Player::findChatPeople(int request,const QString &query) {
-    cloud.chatPeople(query,[this,request](QVariant rows,QString error) {
-        emit chatPeopleFound(request,rows.toList(),error);
-    });
-}
-
-void Player::sendChatMessage(int request,const QString &peer,const QString &text) {
-    cloud.sendChatMessage(peer,text,[this,request,peer](QVariant message,QString error) {
-        emit chatMessageSent(request,peer,message.toMap(),error);
-    });
-}
-
-void Player::markChatRead(int request,const QString &peer) {
-    cloud.markChatRead(peer,[this,request,peer](QVariant,QString error) {
-        emit chatRead(request,peer,error);
     });
 }
 

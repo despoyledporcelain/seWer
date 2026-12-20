@@ -29,12 +29,19 @@ int Player::locate() const {
 
 void Player::setTail(Tracks tracks) {
     // Keep user requests ahead of the remainder of the playing source.
-    const int pending=pendingRow.row();
-    if (pending>=state.manualCount) cancelChange();
+    int pending=pendingRow.row();
     auto rows=upcoming.tracks().mid(0,state.manualCount);
     rows.append(std::move(tracks));
+    // A queued selection consumes the source through its row on success.
+    // Preserve it only if the entire range it would consume is unchanged.
+    if (pending>=state.manualCount && (pending>=rows.size() ||
+        !std::equal(upcoming.tracks().cbegin()+state.manualCount,upcoming.tracks().cbegin()+pending+1,
+                    rows.cbegin()+state.manualCount))) {
+        cancelChange();
+        pending=-1;
+    }
     upcoming.replace(std::move(rows));
-    if (pending>=0 && pending<state.manualCount) pendingRow=upcoming.index(pending);
+    if (pending>=0) pendingRow=upcoming.index(pending);
     if (primed!=nextTrack().key()) resetPrime();
     scheduleSave();
 }
@@ -43,13 +50,16 @@ PlaybackOrigin Player::currentOrigin() const {
     return {view,selected,filter.trimmed(),sorting,view=="artist" && artistInfo.value("popular").toBool()};
 }
 
-void Player::playFrom(const Tracks &tracks,int index,PlaybackOrigin origin) {
+void Player::playFrom(const Tracks &tracks,int index,PlaybackOrigin origin,qint64 at) {
     if (index<0 || index>=tracks.size()) return;
     const auto t=tracks.at(index);
     if (party.guest()) { party.suggest(t); return; }
     if (party.active() && t.local()) { emit notice("cloud_only"); return; }
-    change(t,0,false,true,[this,tracks,index,origin] {
-        adoptSource(tracks,index,origin);
+    change(t,at,false,true,[this,rows=tracks,index,origin,revision=titleRevision]() mutable {
+        // Keep the clicked order, but honor edits made while decoding.
+        if (revision!=titleRevision)
+            for (auto &row : rows) state.applyTitle(row);
+        adoptSource(rows,index,origin);
     });
     if (loading) pendingOrigin=origin;
 }
@@ -75,6 +85,8 @@ void Player::adoptSource(const Tracks &tracks,int index,const PlaybackOrigin &or
     // The next page may have arrived while the first track was decoding.
     if ((origin.source=="artist" || origin.source=="search") && origin==currentOrigin())
         appendPlayingPage(visible.tracks());
+    if (origin.source=="feed" && origin.key==feedModel.sourceKey())
+        extendPlayingSource(feedModel.visibleTracks());
 }
 
 void Player::playFirst() {
@@ -95,7 +107,10 @@ void Player::playRow(int index) {
 }
 
 void Player::enqueue(int index,bool next) {
-    const auto t=item(index);
+    enqueueTrack(item(index),next);
+}
+
+void Player::enqueueTrack(const Track &t,bool next) {
     if (!t.valid()) return;
     if (party.active()) { party.suggest(t,next); return; }
     if (!state.current.valid() && !upcoming.count()) state.queueLocal=t.local();
@@ -333,6 +348,7 @@ void Player::accept(const Track &track,bool remember) {
     }
     primed.clear(); loopPreview.clear(); ++primeSerial;
     state.current=track;
+    state.applyTitle(state.current);
     lastRecovery.invalidate();
     state.position=0;
     previousPosition=0;
@@ -403,7 +419,12 @@ void Player::advance(bool automatic) {
     if (upcoming.count()) { requestQueued(0,automatic); return; }
     if (state.allowStation && state.prefs["stationAutoplay"].toBool() && online() &&
         !state.current.local() && state.current.valid() && !party.active()) {
-        auto request=++serial;
+        // A station lookup has no selected track yet. Reuse it on repeated
+        // Next presses and cancel any older decoder before it can go live.
+        if (loading && pendingKey.isEmpty()) return;
+        if (loading) cancelChange();
+        if (!primed.isEmpty()) resetPrime();
+        const auto request=++serial;
         loading=true; emit playbackChanged();
         cloud.related(state.current,[this,request,automatic](Tracks feed,QString err) {
             if (request!=serial) return;
@@ -427,12 +448,8 @@ void Player::advance(bool automatic) {
         });
         return;
     }
-    if (automatic) {
-        state.position=0;
-        emit progress(); emit playbackChanged();
-        discord.clear();
-        scheduleSave();
-    } else emit notice("end");
+    if (automatic) discord.clear();
+    else emit notice("end");
 }
 
 void Player::sync() {

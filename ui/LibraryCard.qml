@@ -64,8 +64,7 @@ Item {
             if (!Player.room.guest) {
                 if ((Player.pendingTrackKey || Player.currentKey) === key)
                     Ui.takeArt(artwork, key, false)
-                Ui.panelName = "tracks"
-                Ui.navigate("player")
+                Ui.openTrackPlayer(false)
             }
         }
         Keys.onMenuPressed: tile.menuAt(width/2, height/2)

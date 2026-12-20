@@ -1,5 +1,7 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Dialogs as Native
 import SeWer
 
 ColumnLayout {
@@ -16,7 +18,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 spacing: 16
-                ChatAvatar {
+                ProfileAvatar {
                     id: accountPortrait
                     objectName: "accountPortrait"
                     visible: Player.online
@@ -176,6 +178,72 @@ ColumnLayout {
         }
     }
     SettingGroup {
+        id: spotifyCard
+        objectName: "spotify"
+        readonly property string stage: Player.spotify.stage
+        LabelText {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: Ui.settingsHint
+            text: spotifyCard.stage === "search" || spotifyCard.stage === "paused"
+                  ? (spotifyCard.stage === "paused" ? Ui.t("На паузе", "Paused") : Ui.t("Поиск в SoundCloud", "Searching SoundCloud"))
+                    + " · " + Player.spotify.processed + " / " + Player.spotify.total
+                  : spotifyCard.stage === "review" ? Ui.t("Выбор версий", "Choose versions")
+                  : spotifyCard.stage === "select" ? Ui.t("Список загружен. Выбери плейлисты для поиска.", "Ready to select playlists.")
+                  : spotifyCard.stage === "reading" ? Ui.t("Загрузка…", "Loading…")
+                  : spotifyCard.stage === "saving" ? Ui.t("Сохранение…", "Saving…")
+                  : Ui.t("Вставь ссылку или войди в Spotify для лайков и длинных плейлистов. seWer в фоне выберет первые совпадения в SoundCloud.",
+                         "Paste a link or sign in to Spotify for likes and long playlists. seWer picks the first SoundCloud matches in the background.")
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Field {
+                id: spotifyLink
+                objectName: "spotifyLink"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: spotifyCard.stage === "idle" || spotifyCard.stage === "done"
+                placeholderText: "https://open.spotify.com/playlist/…"
+                maximumLength: 2048
+                onAccepted: if (spotifyOpen.enabled) spotifyOpen.clicked()
+            }
+            SettingButton {
+                id: spotifyOpen
+                objectName: "spotifyOpen"
+                primary: true
+                enabled: !spotifyLink.visible || !!spotifyLink.text.trim()
+                text: spotifyLink.visible ? Ui.t("Импортировать", "Import") :
+                      spotifyCard.stage === "review" ? Ui.t("Проверить", "Review") : Ui.t("Открыть", "Open")
+                onClicked: {
+                    if (spotifyLink.visible) Player.spotify.loadLink(spotifyLink.text)
+                    Ui.spotifyRequested()
+                }
+            }
+        }
+        RowLayout {
+            visible: spotifyCard.stage === "idle" || spotifyCard.stage === "done"
+            SettingButton {
+                text: Ui.t("Войти в Spotify", "Sign in to Spotify")
+                onClicked: Player.spotify.openBrowser(spotifyLink.text)
+            }
+            SettingButton {
+                text: Ui.t("Из архива", "From file")
+                label: Ui.t("Импорт лайков и плейлистов из ZIP или JSON", "Import likes and playlists from ZIP or JSON")
+                onClicked: spotifyFiles.open()
+            }
+        }
+        Native.FileDialog {
+            id: spotifyFiles
+            fileMode: Native.FileDialog.OpenFiles
+            title: Ui.t("Данные аккаунта Spotify", "Spotify account data")
+            nameFilters: [qsTr("Spotify (*.zip *.json)")]
+            onAccepted: {
+                Player.spotify.load(selectedFiles)
+                Ui.spotifyRequested()
+            }
+        }
+    }
+    SettingGroup {
         objectName: "local"
         LabelText {
             Layout.fillWidth: true
@@ -260,7 +328,7 @@ ColumnLayout {
         }
         SwitchRow {
             enabled: Player.happStatus !== "checking"
-            label: Ui.t("Подключаться к SoundCloud через локальный прокси", "Local HTTP proxy for SoundCloud")
+            label: Ui.t("Локальный прокси для SoundCloud и импорта Spotify", "Local HTTP proxy for SoundCloud and Spotify import")
             checked: Ui.prefs.scLocalProxy
             onToggle: Player.setOption("scLocalProxy", !checked)
         }

@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import SeWer
@@ -8,7 +9,7 @@ Rectangle {
     required property bool inStrip
     readonly property bool station: Player.source === "station"
     readonly property bool remote: Player.source === "cloudList"
-    readonly property var playlist: remote ? (Player.cloudLists.find(entry => entry.id === Player.listName) ?? Player.openedPlaylist) : null
+    readonly property var playlist: Ui.currentCloudList
     readonly property var info: Player.collection
     readonly property bool compact: width < 252
     implicitHeight: 42
@@ -39,30 +40,37 @@ Rectangle {
                 }
             }
         }
-        ColumnLayout {
+        Action {
+            objectName: "collectionSource"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            spacing: 0
-            LabelText {
-                Layout.fillWidth: true
-                visible: bar.station
-                size: 9.5
-                color: Ui.muted
-                text: Ui.t("СТАНЦИЯ", "STATION")
-                font.letterSpacing: 1
-            }
-            LabelText {
-                Layout.fillWidth: true
-                size: 12
-                text: bar.station ? bar.info.title || "" : bar.playlist?.title || (bar.remote ? Ui.playlists : Player.listName)
-            }
-            LabelText {
-                Layout.fillWidth: true
-                visible: !bar.station
-                size: 10
-                color: Ui.muted
-                text: Player.fetching ? Ui.t("Загрузка…", "Loading…") :
-                      (bar.info.count ?? 0) + (bar.info.duration ? "  ·  " + bar.info.duration : "")
+            flatStyle: true
+            extent: 30
+            label: Ui.t("Открыть список треков", "Open track list")
+            onClicked: Ui.openSource()
+            contentItem: ColumnLayout {
+                spacing: 0
+                LabelText {
+                    Layout.fillWidth: true
+                    visible: bar.station
+                    size: 9.5
+                    color: Ui.muted
+                    text: Ui.t("СТАНЦИЯ", "STATION")
+                    font.letterSpacing: 1
+                }
+                LabelText {
+                    Layout.fillWidth: true
+                    size: 12
+                    text: bar.station ? bar.info.title || "" : bar.playlist?.title || (bar.remote ? Ui.playlists : Player.listName)
+                }
+                LabelText {
+                    Layout.fillWidth: true
+                    visible: !bar.station
+                    size: 10
+                    color: Ui.muted
+                    text: Player.fetching ? Ui.t("Загрузка…", "Loading…") :
+                          (bar.info.count ?? 0) + (bar.info.duration ? "  ·  " + bar.info.duration : "")
+                }
             }
         }
         component Tool: Action {

@@ -83,7 +83,7 @@ Item {
                     visible: Player.resolving
                     anchors.centerIn: parent
                     spacing: 4
-                    property real phase: 0
+                    property real phase
                     NumberAnimation on phase {
                         running: dots.visible && !Player.background && !Ui.reduced
                         loops: Animation.Infinite
@@ -169,8 +169,8 @@ Item {
             stepSize: .01
             snapMode: Rail.NoSnap
             function setLevel(level: real) {
-                if (Ui.prefs.muted) Player.setOption("muted", false)
                 Player.setOption("volume", Math.pow(Math.max(0, Math.min(1, level)), 2.2))
+                if (Ui.prefs.muted) Player.setOption("muted", false)
             }
             onMoved: setLevel(value)
             WheelHandler {

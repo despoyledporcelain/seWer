@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -11,7 +12,8 @@ Item {
     property string selectedKey: ""
     readonly property int selected: Math.max(0, entries.findIndex(entry => entry.key === selectedKey))
     readonly property var current: entries[selected] || ({})
-    readonly property bool available: !!current.path || Player.online
+    readonly property bool available: !!current.key && (!!current.path || Player.online)
+    readonly property bool canPlay: available && !Player.resolving && !Player.room.guest
     readonly property bool nowPlaying: current.key === Player.currentKey && Player.playing
     readonly property real side: Math.max(72, Math.min(154, width * 0.21))
     implicitHeight: entries.length ? side + 78 : 0
@@ -50,10 +52,14 @@ Item {
                 Accessible.name: modelData.title + " · " + modelData.artist
                 Accessible.role: Accessible.Button
                 Accessible.selected: offset === 0
-                onClicked: root.selectedKey = modelData.key
+                onClicked: {
+                    if (offset === 0 && root.available) Ui.openRow(modelData.row, modelData.key, false)
+                    else root.selectedKey = modelData.key
+                }
                 Keys.onLeftPressed: root.select(-1)
                 Keys.onRightPressed: root.select(1)
-                Keys.onReturnPressed: if (offset === 0 && root.available) Player.playRow(modelData.row)
+                Keys.onReturnPressed: click()
+                Keys.onEnterPressed: click()
                 transform: Rotation {
                     origin.x: card.width / 2
                     origin.y: card.height / 2
@@ -107,7 +113,7 @@ Item {
             primary: true
             symbol: root.nowPlaying ? "pause" : "play"
             text: root.nowPlaying ? Ui.t("Пауза", "Pause") : Ui.t("Слушать", "Play")
-            enabled: root.available && !Player.resolving && !Player.room.guest
+            enabled: root.canPlay
             extent: 34
             iconSize: 17
             onClicked: Player.playRow(root.current.row)
