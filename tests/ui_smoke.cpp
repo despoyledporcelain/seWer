@@ -103,6 +103,8 @@ static int runUi(int argc,char **argv) {
     if (commands && !pcm.open(QIODevice::WriteOnly)) return 414;
     if ((visuals || recap) && (!pcm.open(QIODevice::WriteOnly) || !createPulseTrack(fixture.current.path))) return 222;
     if (recap) {
+        for (int i=0;i<191;++i)
+            fixture.remember(fixture.current,QDateTime::fromMSecsSinceEpoch(now).addDays(-90).toMSecsSinceEpoch()-i);
         fixture.remember(fixture.current,QDateTime::fromMSecsSinceEpoch(now).addDays(-9).toMSecsSinceEpoch());
         fixture.remember(fixture.current,now);
         if (!fixture.save()) return 7;
@@ -381,11 +383,19 @@ static int runUi(int argc,char **argv) {
         frame("recap-compact");
         if (!spaced()) return 371;
         if (!exportCard("poster-small")) return 373;
+        for (int i=1;i<=3;++i) FixtureNetwork::logPlay(player,fixture.current,now-i);
+        if (!clickItem("recapPeriod0") || !QTest::qWaitFor([&]{return metric(0)==203;},2000) ||
+            player.library()->count()!=200 || locateItem("recapDay0")) return 375;
+        if (!exportCard("poster-all")) return 376;
+        if (!clickItem("recapPeriod7") || !QTest::qWaitFor([&]{return metric(0)==11;},2000)) return 377;
         if (!clickItem("historyRecapToggle") || !locateItem("historyStrip") || locateItem("historyRecap")) return 366;
         if (!clickItem("historyRecapToggle")) return 367;
         player.clearHistory();
         QTest::qWait(100);
         if (locateItem("historyRecapToggle") || locateItem("historyRecap") || !locateItem("trackList")) return 368;
+        QSignalSpy cleared(&player,&Player::recapReady);
+        player.requestRecap(0,QDateTime::currentDateTime(),-1);
+        if (!cleared.wait(3000) || cleared.last().at(1).toMap().value("plays",-1).toInt()!=0) return 378;
         return warnings ? 369 : 0;
     }
     if (argc>1 && QByteArray(argv[1])=="--spotify") {

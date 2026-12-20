@@ -60,7 +60,7 @@ Item {
         background: Item {}
         onClicked: {
             const key = tile.model.trackKey
-            if (Player.currentKey !== key) Player.playRow(tile.index)
+            Player.openRow(tile.index, false)
             if (!Player.room.guest) {
                 if ((Player.pendingTrackKey || Player.currentKey) === key)
                     Ui.takeArt(artwork, key, false)

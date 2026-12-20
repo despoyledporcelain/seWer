@@ -241,6 +241,10 @@ public:
     Q_INVOKABLE QString fileStem(QString name) const;
     Q_INVOKABLE void download(const QString &id,const QString &name);
     Q_INVOKABLE void playRow(int index);
+    Q_INVOKABLE void openRow(int index,bool feed);
+    Q_INVOKABLE bool restorePlayerSource();
+    Q_INVOKABLE void closePlayerSource();
+    Q_INVOKABLE void expandPlayerSource();
     Q_INVOKABLE int findQuickTracks(const QString &query,const QString &alternative);
     Q_INVOKABLE bool useQuickTrack(const QString &key,bool next);
     Q_INVOKABLE void playFirst();
@@ -250,6 +254,8 @@ public:
     Q_INVOKABLE void playQueued(int index);
     Q_INVOKABLE void clearQueue();
     Q_INVOKABLE void clearHistory();
+    Q_INVOKABLE int requestRecap(int days,QDateTime now,int selected);
+    Q_INVOKABLE void playRecap(const QString &key);
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void previous();
     Q_INVOKABLE void next();
@@ -266,6 +272,7 @@ public:
     Q_INVOKABLE int locate() const;
     Q_INVOKABLE void monitorBass(bool enabled) { audio.monitorBass(enabled); }
 signals:
+    void recapReady(int revision,QVariantMap stats);
     void quickTracksReady(int request,QVariantList rows);
     void backgroundChanged();
     void releaseCovers();
@@ -275,6 +282,7 @@ signals:
     void dropHit();
     void pinChanged();
     void stationOpened();
+    void playbackSourceReady();
     void downloadReady(QString extension,QString error);
     void downloadProgress(qint64 received,qint64 total);
     void downloadFinished(QString error);
@@ -307,6 +315,9 @@ signals:
     void likePageAvailable(QString permalink);
     void showPlayer();
 private:
+    void recordRecap(bool seed,bool clear=false);
+    int recapRevision=0;
+    Tracks recapSongs;
     bool canQueueNext(bool localSource) const;
     void enqueueTrack(const Track &track,bool next);
     void toggleTrackLike(const Track &track);
@@ -356,7 +367,11 @@ private:
                 std::function<void()> commit={},std::function<void()> failed={},bool resuming=false);
     void cancelChange();
     void playFrom(const Tracks &tracks,int index,PlaybackOrigin origin={},qint64 at=0);
-    void adoptSource(const Tracks &tracks,int index,const PlaybackOrigin &origin);
+    QString sourceTitle(const PlaybackOrigin &origin) const;
+    void adoptSource(const Tracks &tracks,int index,const PlaybackOrigin &origin,const QString &title);
+    int restoredSerial=-1;
+    int dismissedRequest=-1;
+    void fetchArtistDetails();
     void requestQueued(int index,bool automatic);
     void consumeQueued(int index);
     void setTail(Tracks tracks);

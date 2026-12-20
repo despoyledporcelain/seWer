@@ -88,6 +88,12 @@ Item {
         function onDownloadsRequested() { downloads.open() }
         function onFilesRequested() { files.open() }
         function onSpotifyRequested() { spotifyDialog.active = true }
+        function onFeedMenu(key, x, y) {
+            feedActions.key = key
+            feedActions.x = x
+            feedActions.y = y
+            feedActions.open()
+        }
         function onRowMenu(index, x, y) {
             menu.pickerOpen = false
             root.rowIndex = index
@@ -162,6 +168,22 @@ Item {
         fileMode: Native.FileDialog.OpenFiles
         nameFilters: [qsTr("Audio (*.mp3 *.flac *.ogg *.wav *.m4a *.aac *.opus *.wma)")]
         onAccepted: Player.addFiles(selectedFiles)
+    }
+    Popup {
+        id: feedActions
+        property string key
+        margins: 8
+        padding: 5
+        background: Rectangle { radius: 10; color: Ui.panel; border.color: Ui.alpha(Ui.ink, .12) }
+        contentItem: Action {
+            text: Ui.t("В очередь", "Add to queue")
+            symbol: "queue/queue-add"
+            onClicked: {
+                const index = Player.feed.indexOfKey(feedActions.key)
+                if (index >= 0) Player.feed.enqueue(index)
+                feedActions.close()
+            }
+        }
     }
     Popup {
         id: menu

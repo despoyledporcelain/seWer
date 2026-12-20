@@ -249,9 +249,11 @@ Player::~Player() {
 void Player::start() {
     if (started) return;
     started=true;
+    if (!state.history.isEmpty()) recordRecap(true);
     checkpoint.start();
     if (!state.writable) emit notice("profile");
     restoreSoundCloud();
+    if (!state.origin.source.isEmpty()) restorePlayerSource();
     if (!state.prefs.value("musicFolder").toString().isEmpty() || !state.files.isEmpty()) scan();
     if (state.current.valid()) {
         emit trackChanged();

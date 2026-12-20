@@ -350,7 +350,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 12
-        height: Ui.collectionOpen ? 112 : 68
+        height: Ui.contextualSource ? 108 : 68
         sourceComponent: Component { TrackStrip {} }
     }
     MouseArea {

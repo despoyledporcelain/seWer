@@ -34,10 +34,13 @@ seWer searches SoundCloud for matching recordings. Some tracks may be missing or
 
 Click the title above the artwork to locate the current track. Open the [equalizer](../media/equalizer.png) to adjust seven frequency bands or choose a preset. For [synced lyrics](../media/lyrics.png), place an LRC file next to the audio file with the same base name, or enable online lookup in Settings → Lyrics.
 
-## Development builds after 1.2.0
+## New in 1.2.1
+
+- The player remembers where you started a track and restores your station after a restart. Click the source title to open the full list or the × to return to your library and keep the queue.
+- Press **T** in the player or **Ctrl+T** from other pages to toggle sidebar lyrics. With lyrics open, press **F** to switch to fullscreen and back.
 
 - **Ctrl+K** searches actions, settings, playlists, local tracks and loaded SoundCloud likes. Press Tab for tracks only. Use the arrow keys and Enter to play, or Shift+Enter to play next in the same source. Track search runs locally outside listening rooms.
-- **History → Recap** ranks the top tracks and artists over the last 7 or 30 calendar days. Select a bar to explore a single day. Counts come from up to 200 recent history entries stored on this PC.
+- **History → Recap** ranks the top tracks and artists over the last 7 or 30 calendar days. Select a bar to explore a single day. All time counts the history available on upgrade and all subsequent plays. Clearing history resets the counters.
 - **Card** turns the current recap into a [1080 × 1350 image](../media/recap-card.png). Pick a color, then copy it or save a PNG. Nothing gets posted.
 - **Ctrl+F in History** opens the filter. Esc clears it while the input has focus.
 - **Ctrl+F in fullscreen lyrics** finds a phrase. Enter and Shift+Enter move between matching lines without changing playback. For synced lyrics, Ctrl+Enter seeks to the selected line.

@@ -6,6 +6,14 @@ import SeWer
 
 Item {
     id: pane
+    property real arrival: 1
+    NumberAnimation {
+        id: enter
+        target: pane; property: "arrival"
+        from: 0; to: 1; duration: 560
+    }
+    opacity: Ui.waveFade(arrival)
+    transform: Translate { y: Ui.waveLift(pane.arrival) }
     readonly property bool busy: Player.feed.loading
     readonly property string failure: Player.feed.error
     readonly property bool expired: failure === "expired" || failure === "login"
@@ -23,6 +31,7 @@ Item {
     readonly property real gutter: Math.max(12, (width - 900) / 2)
 
     Component.onCompleted: {
+        if (!Ui.reduced) enter.restart()
         if (!list.count) Player.feed.refresh()
         else Qt.callLater(list.restorePosition)
     }
@@ -134,6 +143,9 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             model: Player.feed
             delegate: FeedCard {
+                readonly property real phase: Math.max(0, Math.min(1, (pane.arrival - Math.min(5,index) * 0.06) / 0.7))
+                opacity: Ui.waveFade(phase)
+                transform: Translate { y: Ui.waveLift(phase) }
                 width: list.width - 10
             }
             ScrollBar.vertical: LiquidScrollBar { view: list }

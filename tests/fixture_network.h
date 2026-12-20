@@ -76,6 +76,11 @@ public:
     static void holdHappCheck(Player &player) { player.proxyStatus="checking"; }
     static bool waitingForHapp(const Player &player) { return bool(player.afterHapp); }
     static void finishHappCheck(Player &player,quint16 port) { player.finishHapp("ready",port); }
+    static void logPlay(Player &player,const Track &track,qint64 at) {
+        player.state.remember(track,at);
+        player.recordRecap(false);
+        player.applyFilter();
+    }
     static void pausedTrack(Player &player,const Track &track,qint64 at) {
         player.state.current=track;
         player.state.position=at;

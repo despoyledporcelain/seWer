@@ -139,13 +139,30 @@ Item {
             radius: mode.rounding
             color: Ui.alpha(Ui.bright, mode.visualFocus || mode.down ? .18 : mode.hovered ? .12 : 0)
             Rectangle {
+                id: indicator
+                property real reveal: mode.selected ? 1 : 0
+                readonly property real pulse: Math.max(0, reveal - 1)
+                Behavior on reveal {
+                    NumberAnimation {
+                        duration: Ui.reduced ? 0 : mode.selected ? 280 : 145
+                        easing.type: mode.selected ? Easing.OutBack : Easing.InQuad
+                        easing.overshoot: 1.8
+                    }
+                }
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 2
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: mode.selected ? 14 : 0
+                width: 14 * reveal
+                opacity: Math.min(1, reveal * 1.5)
                 height: 3; radius: 1.5
                 color: Ui.bright
-                Rectangle { anchors.centerIn: parent; width: parent.width * 1.3; height: 7; radius: 4; color: Ui.alpha(Ui.bright, .17) }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: parent.width * 1.3
+                    height: 7 + 18 * indicator.pulse
+                    radius: height / 2
+                    color: Ui.alpha(Ui.bright, .17 + indicator.pulse * 1.25)
+                }
             }
         }
     }

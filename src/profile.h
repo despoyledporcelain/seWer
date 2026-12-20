@@ -20,7 +20,8 @@ struct Profile {
     Tracks queue;
     Tracks parked,cycle,past;
     PlaybackOrigin origin;
-    QString playlistCursor;
+    QString playlistCursor,originTitle;
+    bool sidebarClosed=false;
     int manualCount=0;
     bool queueLocal=true, allowStation=false;
     Track current;

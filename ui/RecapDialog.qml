@@ -7,6 +7,10 @@ import SeWer
 
 Popup {
     id: dialog
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.reduced ? 0 : 140 }
+        NumberAnimation { property: "scale"; from: 0.91; to: 1; duration: Ui.reduced ? 0 : 350; easing.type: Easing.OutBack }
+    }
     objectName: "recapDialog"
     parent: Overlay.overlay
     anchors.centerIn: parent

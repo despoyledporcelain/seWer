@@ -31,7 +31,7 @@ Popup {
     }
     Connections { target: Ui; function onCloseEditor() { root.exitEditor() } }
     Shortcut { enabled: root.visible; sequence: "Escape"; onActivated: root.exitEditor() }
-    Shortcut { enabled: root.visible && save.enabled; sequences: ["Ctrl+S", "Ctrl+Ы"]; onActivated: save.clicked() }
+    Shortcut { enabled: root.visible && save.enabled; sequences: Ui.shortcuts.saveOrCollapse; onActivated: save.clicked() }
     Native.FileDialog {
         id: file
         nameFilters: [qsTr("Images (*.jpg *.jpeg *.png *.webp)")]

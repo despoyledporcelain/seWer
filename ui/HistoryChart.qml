@@ -5,6 +5,7 @@ import SeWer
 
 Row {
     id: root
+    property real arrival: 1
     required property var counts
     required property int peak
     required property date today
@@ -30,6 +31,9 @@ Row {
             objectName: "recapDay" + index
             readonly property int plays: root.counts[index] || 0
             readonly property bool chosen: root.selection === index
+            readonly property real phase: Math.max(0, Math.min(1, (root.arrival - 0.32 * index / buttons.count) / 0.68))
+            opacity: Ui.waveFade(phase)
+            transform: Translate { y: Ui.waveLift(day.phase) }
             readonly property bool highlighted: hovered || visualFocus || chosen
             width: root.width / root.counts.length
             height: root.height

@@ -22,10 +22,10 @@ ItemDelegate {
     }
     property bool pinned: false
     property bool feed: false
-    readonly property bool history: !feed && !pinned && !queued && Player.source === "history"
-    readonly property bool editable: !feed && !pinned && !queued && Player.source === "list" && !Player.query.trim() && Player.order === 0
+    readonly property bool history: wide && !feed && !pinned && !queued && Player.source === "history"
+    readonly property bool editable: wide && !feed && !pinned && !queued && Player.source === "list" && !Player.query.trim() && Player.order === 0
     readonly property bool draggable: queued || editable
-    readonly property bool current: !queued && Player.currentKey === model.trackKey && (!history || index === Player.locate())
+    readonly property bool current: !queued && Player.currentKey === model.trackKey && (feed || pinned || Player.source !== "history" || index === Player.locate())
     objectName: current ? "currentTrackRow" : loading ? "pendingTrackRow" : ""
     readonly property bool loading: Player.pendingTrackKey === model.trackKey
     readonly property bool manual: queued && index < Player.manualCount
@@ -98,7 +98,7 @@ ItemDelegate {
             event.accepted = true
         }
     }
-    Keys.onMenuPressed: if (!row.queued && !row.feed) row.openMenu(width / 2, height / 2, row)
+    Keys.onMenuPressed: if (!row.queued) row.openMenu(width / 2, height / 2, row)
     onClicked: {
         if (queued) Player.playQueued(index)
         else if (feed) Player.feed.play(index)
@@ -167,7 +167,7 @@ ItemDelegate {
             HoverHandler { cursorShape: grip.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor }
             DragHandler {
                 id: grip
-                enabled: !row.queued
+                enabled: row.editable
                 target: null
                 xAxis.enabled: false
                 property int dropIndex: -1
@@ -234,7 +234,7 @@ ItemDelegate {
             size: 12
         }
         LabelText {
-            visible: !row.queued && ((row.libraryRow && !row.feed) || !row.tools || row.wide)
+            visible: !row.queued && (row.libraryRow || !row.tools || row.wide)
             text: !visible ? "" : row.failed ? Ui.t("недоступен", "unavailable") :
                   (row.history ? row.model.playedTime : row.model.timeText) ?? ""
             size: 11
@@ -243,7 +243,7 @@ ItemDelegate {
             Layout.rightMargin: row.libraryRow ? 0 : 5
         }
         Action {
-            visible: row.queued || ((!row.libraryRow || row.feed) && (row.tools || row.wide))
+            visible: row.queued || (!row.libraryRow && (row.tools || row.wide))
             symbol: row.queued ? "queue/queue-close" : "queue/queue-add"
             label: row.queued ? Ui.t("Убрать из очереди", "Remove from queue") : Ui.t("В очередь", "Add to queue")
             extent: row.queued ? 24 : 27
@@ -252,7 +252,6 @@ ItemDelegate {
             paint: row.queued ? Ui.muted : Ui.ink
             onClicked: {
                 if (row.queued) Player.removeQueued(row.index)
-                else if (row.feed) Player.feed.enqueue(row.index)
                 else Player.enqueue(row.index)
             }
         }
@@ -268,10 +267,11 @@ ItemDelegate {
     }
     function openMenu(x: real, y: real, item: Item) {
         const p = item.mapToItem(null, x, y)
-        Ui.rowMenu(row.index, p.x, p.y)
+        if (row.feed) Ui.feedMenu(row.model.trackKey, p.x, p.y)
+        else Ui.rowMenu(row.index, p.x, p.y)
     }
     TapHandler {
-        enabled: !row.queued && !row.feed
+        enabled: !row.queued
         acceptedButtons: Qt.RightButton
         onTapped: point => row.openMenu(point.position.x, point.position.y, row)
     }

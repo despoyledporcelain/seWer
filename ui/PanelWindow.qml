@@ -61,11 +61,19 @@ Window {
     Component { id: effects; EffectsPane {} }
     Component { id: lyrics; LyricsPane {} }
     Component { id: room; RoomPane {} }
-    Shortcut { sequences: ["Ctrl+S","Ctrl+Ы"]; enabled: !panel.editing; onActivated: Ui.collapse() }
+    Shortcut { sequences: Ui.shortcuts.saveOrCollapse; enabled: !panel.editing; onActivated: Ui.collapse() }
     Shortcut { sequence: "Escape"; enabled: !panel.editing; onActivated: Ui.closeExternal(panel.kind) }
-    Shortcut {
-        sequences: ["F","А"]
+    WindowLetterShortcut {
+        target: panel
+        letters: Ui.shortcuts.lyricsSidebar
+        control: true
+        enabled: !panel.editing && !Player.editor.active
+        onActivated: { Ui.toggleLyricsSidebar(); panel.shell.requestActivate() }
+    }
+    WindowLetterShortcut {
+        target: panel
+        letters: Ui.shortcuts.fullscreenLyrics
         enabled: panel.kind === "lyrics" && Ui.prefs.lyricsShortcut && !panel.editing
-        onActivated: { Ui.page = "player"; Ui.fullText = true }
+        onActivated: { Ui.page = "player"; Ui.fullText = true; panel.shell.requestActivate() }
     }
 }

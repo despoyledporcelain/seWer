@@ -8,13 +8,28 @@ Item {
     required property bool blocked
     readonly property bool editing: root.shell.activeFocusItem instanceof TextInput || root.shell.activeFocusItem instanceof TextEdit
     Shortcut {
-        sequences: ["Ctrl+S", "Ctrl+Ы"]
+        sequences: Ui.shortcuts.saveOrCollapse
         enabled: !root.blocked && !root.editing && !Player.editor.active
         onActivated: Ui.collapse()
     }
-    Shortcut {
-        sequences: ["F", "А"]
-        enabled: !root.blocked && Ui.prefs.lyricsShortcut && !root.editing && Ui.page === "player" && (Ui.showLyrics || Ui.fullText)
+    WindowLetterShortcut {
+        target: root.shell
+        letters: Ui.shortcuts.lyricsSidebar
+        control: true
+        enabled: !root.blocked && !Player.editor.active
+        onActivated: Ui.toggleLyricsSidebar()
+    }
+    WindowLetterShortcut {
+        target: root.shell
+        letters: Ui.shortcuts.lyricsSidebar
+        enabled: !root.blocked && !root.editing && !Player.editor.active && Ui.page === "player"
+        onActivated: Ui.toggleLyricsSidebar()
+    }
+    WindowLetterShortcut {
+        target: root.shell
+        letters: Ui.shortcuts.fullscreenLyrics
+        enabled: !root.blocked && !root.editing && !Player.editor.active && Ui.prefs.lyricsShortcut &&
+                 Ui.page === "player" && (Ui.showLyrics || Ui.fullText)
         onActivated: Ui.fullText = !Ui.fullText
     }
     Shortcut {
@@ -32,15 +47,22 @@ Item {
             else if (Ui.panelName !== "tracks") Ui.panelName = "tracks"
         }
     }
-    Shortcut { sequences: ["Ctrl+K", "Ctrl+Л"]; autoRepeat: false; enabled: !root.blocked && !Player.editor.active; onActivated: Ui.commandsRequested() }
-    Shortcut { sequence: "Ctrl+O"; enabled: !root.blocked && !Player.editor.active; onActivated: Ui.filesRequested() }
-    Shortcut { sequence: "Ctrl+Shift+O"; enabled: !root.blocked && !Player.editor.active; onActivated: Ui.folderRequested() }
-    Shortcut { sequence: "Ctrl+F"; enabled: !root.blocked && !Player.editor.active; onActivated: Ui.showSearch() }
+    Shortcut { sequences: Ui.shortcuts.commands; autoRepeat: false; enabled: !root.blocked && !Player.editor.active; onActivated: Ui.commandsRequested() }
+    Shortcut { sequences: Ui.shortcuts.files; enabled: !root.blocked && !Player.editor.active; onActivated: Ui.filesRequested() }
+    Shortcut { sequences: Ui.shortcuts.folder; enabled: !root.blocked && !Player.editor.active; onActivated: Ui.folderRequested() }
+    WindowLetterShortcut {
+        target: root.shell
+        // In a text field the physical A key (Ф) must keep Ctrl+A.
+        letters: root.editing ? Ui.shortcuts.search : Ui.shortcuts.fullscreenLyrics
+        control: true
+        enabled: !root.blocked && !Player.editor.active
+        onActivated: Ui.showSearch()
+    }
     Shortcut { sequence: "Ctrl+Right"; enabled: !root.blocked && !root.editing && !Player.editor.active; onActivated: Player.next() }
     Shortcut { sequence: "Ctrl+Left"; enabled: !root.blocked && !root.editing && !Player.editor.active; onActivated: Player.previous() }
     Shortcut { sequence: "Ctrl+Up"; enabled: !root.blocked && !root.editing && !Player.editor.active; onActivated: Player.setOption("volume", Ui.prefs.volume + 0.05) }
     Shortcut { sequence: "Ctrl+Down"; enabled: !root.blocked && !root.editing && !Player.editor.active; onActivated: Player.setOption("volume", Ui.prefs.volume - 0.05) }
-    Shortcut { sequence: "Ctrl+M"; enabled: !root.blocked && !root.editing && !Player.editor.active; onActivated: Player.setOption("muted", !Ui.prefs.muted) }
+    Shortcut { sequences: Ui.shortcuts.mute; enabled: !root.blocked && !root.editing && !Player.editor.active; onActivated: Player.setOption("muted", !Ui.prefs.muted) }
     DragHandler {
         target: null
         acceptedModifiers: Qt.AltModifier

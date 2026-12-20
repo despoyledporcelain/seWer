@@ -1,13 +1,13 @@
 cmake_minimum_required(VERSION 3.24)
 project(SeWerNative
-    VERSION 1.2.0
+    VERSION 1.2.1
     LANGUAGES CXX
 )
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOGEN_PARALLEL 1)
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Quick QuickControls2 Multimedia Network WebSockets Concurrent Test ShaderTools)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Sql Widgets Quick QuickControls2 Multimedia Network WebSockets Concurrent Test ShaderTools)
 qt_standard_project_setup(REQUIRES 6.8)
 
 # Qt 6.8.3 for Windows ships the FFmpeg 7.1 runtime. Link its DLLs
@@ -47,6 +47,7 @@ qt_add_library(sewer_core STATIC
     src/effects.cpp
     src/audio.cpp
     src/profile.cpp
+    src/recap.cpp
     src/lyrics.cpp
     src/geniussync.cpp
     src/lyricsquery.cpp
@@ -77,7 +78,7 @@ target_include_directories(sewer_core
 target_include_directories(sewer_core SYSTEM PRIVATE "${WEBVIEW2_ROOT}/build/native/include")
 target_link_libraries(sewer_core
     PUBLIC Qt6::Gui Qt6::Multimedia Qt6::Network Qt6::WebSockets Qt6::Concurrent
-    PRIVATE Qt6::Widgets SoundTouch z ole32 crypt32 iphlpapi ws2_32 bcrypt
+    PRIVATE Qt6::Widgets Qt6::Sql SoundTouch z ole32 crypt32 iphlpapi ws2_32 bcrypt
         "${qt_bin}/avformat-61.dll"
         "${qt_bin}/avcodec-61.dll"
         "${qt_bin}/avutil-59.dll"

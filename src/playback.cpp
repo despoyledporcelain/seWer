@@ -50,23 +50,35 @@ PlaybackOrigin Player::currentOrigin() const {
     return {view,selected,filter.trimmed(),sorting,view=="artist" && artistInfo.value("popular").toBool()};
 }
 
+QString Player::sourceTitle(const PlaybackOrigin &origin) const {
+    if (origin.source=="station") return stationSeed.title;
+    if (origin.source=="artist") return artistInfo.value("name").toString();
+    if (origin.source=="cloudList")
+        return (openedHit.isEmpty() ? openedList : openedHit).value("title").toString();
+    return {};
+}
+
 void Player::playFrom(const Tracks &tracks,int index,PlaybackOrigin origin,qint64 at) {
     if (index<0 || index>=tracks.size()) return;
     const auto t=tracks.at(index);
     if (party.guest()) { party.suggest(t); return; }
     if (party.active() && t.local()) { emit notice("cloud_only"); return; }
-    change(t,at,false,true,[this,rows=tracks,index,origin,revision=titleRevision]() mutable {
+    change(t,at,false,true,[this,rows=tracks,index,origin,title=sourceTitle(origin),revision=titleRevision]() mutable {
         // Keep the clicked order, but honor edits made while decoding.
         if (revision!=titleRevision)
             for (auto &row : rows) state.applyTitle(row);
-        adoptSource(rows,index,origin);
+        adoptSource(rows,index,origin,title);
+        if (dismissedRequest==serial) state.sidebarClosed=true;
+        else if (!origin.source.isEmpty() && origin!=currentOrigin()) emit playbackSourceReady();
     });
     if (loading) pendingOrigin=origin;
 }
 
-void Player::adoptSource(const Tracks &tracks,int index,const PlaybackOrigin &origin) {
+void Player::adoptSource(const Tracks &tracks,int index,const PlaybackOrigin &origin,const QString &title) {
     const auto localSource=tracks.at(index).local();
     state.origin=origin;
+    state.originTitle=title;
+    state.sidebarClosed=false;
     state.playlistCursor=origin.playlist() ? tracks.at(index).key() : QString{};
     state.allowStation=!localSource;
     state.cycle=tracks;
@@ -92,6 +104,28 @@ void Player::adoptSource(const Tracks &tracks,int index,const PlaybackOrigin &or
 void Player::playFirst() {
     if (visible.count()) playFrom(visible.tracks(),0,visibleOrigin);
     else emit notice("no_track");
+}
+
+// Opening the current song from another page changes its context without
+// restarting the decoder, losing the position or toggling pause.
+void Player::openRow(int index,bool feed) {
+    if (feed && !online()) return;
+    const auto &rows=feed ? feedModel.visibleTracks() : visible.tracks();
+    if (index<0 || index>=rows.size()) return;
+    const auto &track=rows.at(index);
+    if (party.guest() || track.key()!=currentKey()) {
+        if (feed) feedModel.play(index);
+        else playRow(index);
+        return;
+    }
+    if (party.active() && track.local()) return;
+    if (loading && pendingKey!=track.key()) cancelChange();
+    const auto origin=feed ? PlaybackOrigin{"feed",feedModel.sourceKey(),{}} : visibleOrigin;
+    if (state.origin!=origin) adoptSource(rows,index,origin,sourceTitle(origin));
+    else if (state.sidebarClosed) {
+        state.sidebarClosed=false;
+        scheduleSave();
+    }
 }
 
 void Player::playRow(int index) {
@@ -187,6 +221,9 @@ void Player::clearQueue() {
     emit playbackChanged();
 }
 void Player::clearHistory() {
+    recordRecap(false,true);
+    ++recapRevision;
+    recapSongs.clear();
     state.history.clear(); state.times.clear();
     if (view=="history") applyFilter();
     scheduleSave();
@@ -439,8 +476,24 @@ void Player::advance(bool automatic) {
             for (const auto &t : feed) {
                 if (t.key()==currentKey() || std::any_of(state.past.cbegin(),state.past.cend(),
                     [&](auto &seen){return seen.key()==t.key();})) continue;
-                change(t,0,false,true,[this] {
-                    if (state.origin.playlist()) detachPlaylist();
+                change(t,0,false,true,[this,seed=state.current,t] {
+                    // Automatic radio picks arrive one at a time. Keep them
+                    // in the station list too, including across restarts.
+                    if (state.origin.source!="station") {
+                        state.origin={"station",seed.id,{}};
+                        state.originTitle=seed.title;
+                        state.playlistCursor.clear();
+                        state.cycle={seed};
+                    }
+                    if (std::none_of(state.cycle.cbegin(),state.cycle.cend(),
+                                     [&t](const Track &row){ return row.key()==t.key(); }))
+                        state.cycle.append(t);
+                    if (view=="station" && selected==state.origin.key) {
+                        results=state.cycle;
+                        applyFilter();
+                    }
+                    emit queueChanged();
+                    if (!state.sidebarClosed) emit playbackSourceReady();
                 });
                 return;
             }
@@ -469,6 +522,7 @@ void Player::sync() {
         const auto threshold=duration()>0 ? std::min(5000.,duration()/(2*speed)) : 5000.;
         if (!logged && listened>=threshold) {
             state.remember(state.current,QDateTime::currentMSecsSinceEpoch());
+            recordRecap(false);
             logged=true;
             if (view=="history") applyFilter();
             scheduleSave();

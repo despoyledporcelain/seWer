@@ -66,7 +66,7 @@ Rectangle {
     property bool queued: !wide && (Ui.panelName || Ui.collapsed?.panel) === "queue"
     readonly property bool shared: queued && Player.room.active
     readonly property bool feed: sidebar && Ui.feedPanel
-    readonly property bool history: !queued && !feed && Player.source === "history"
+    readonly property bool history: wide && Player.source === "history"
     property bool showingRecap: false
     property bool historySearch: false
     onShowingRecapChanged: if (showingRecap) historySearch = false
@@ -79,7 +79,6 @@ Rectangle {
     readonly property bool currentPlaylist: playlist && Player.playingSource === Player.source && Player.playingList === Player.listName
     readonly property bool searching: !queued && !feed && Player.source === "search"
     readonly property bool sidebar: !wide && !queued
-    readonly property bool collectionBar: sidebar && Ui.collectionOpen
     readonly property bool resultsPage: wide && (searching || profile)
     readonly property bool idle: wide && searching && !Player.query.trim()
     readonly property int tab: wide && searching ? Ui.searchTab : 0
@@ -129,16 +128,10 @@ Rectangle {
             sourceComponent: ArtistHeader { }
         }
         Loader {
-            active: root.collectionBar
+            active: root.sidebar && Ui.contextualSource
             visible: active
             Layout.fillWidth: true
-            sourceComponent: CollectionBar { inStrip: false }
-        }
-        Loader {
-            active: root.sidebar && !root.collectionBar
-            visible: active
-            Layout.fillWidth: true
-            sourceComponent: SourceHeader { count: list.count; more: root.more }
+            sourceComponent: SourceHeader { }
         }
         RowLayout {
             visible: !root.resultsPage && (root.wide || root.queued)
@@ -248,8 +241,8 @@ Rectangle {
             LabelText { text: qsTr("SoundCloud"); color: Ui.orange; size: 14; font.weight: Font.Bold }
         }
         RowLayout {
-            visible: !root.queued && !root.feed && !root.collectionBar &&
-                     !(root.wide && (root.profile || (root.history && !Player.query && !root.historySearch)))
+            visible: root.sidebar ? (!Ui.contextualSource || root.searching) :
+                     root.wide && !root.profile && !(root.history && !Player.query && !root.historySearch)
             Layout.fillWidth: true
             id: searchBar
             property real expansion: root.idle ? 1 : 0
@@ -316,6 +309,16 @@ Rectangle {
                 }
             }
             Action {
+                visible: root.sidebar && !Ui.contextualSource
+                objectName: "libraryQueue"
+                extent: 32
+                iconSize: 17
+                symbol: "queue/toggle"
+                selected: Ui.queueHasEntries
+                label: Ui.queue
+                onClicked: Ui.panelName = "queue"
+            }
+            Action {
                 visible: root.sidebar && Ui.classic
                 extent: 34
                 iconSize: 17
@@ -354,31 +357,6 @@ Rectangle {
                 enabled: !Player.signingIn
                 extent: 29
                 onClicked: Player.signInSoundCloud()
-            }
-        }
-        RowLayout {
-            visible: root.profile && !root.wide
-            spacing: 5
-            Action {
-                Layout.fillWidth: true
-                text: root.width < 300 ? Ui.t("Топ", "Top") : Ui.t("Популярное", "Popular")
-                selected: !!Player.artist.popular
-                extent: 29
-                onClicked: Player.artistTab(true)
-            }
-            Action {
-                Layout.fillWidth: true
-                text: Ui.t("Треки", "Tracks")
-                selected: !Player.artist.popular
-                extent: 29
-                onClicked: Player.artistTab(false)
-            }
-            Action {
-                extent: 29
-                symbol: "lyrics/refresh"
-                label: Ui.t("Обновить", "Refresh")
-                enabled: !root.loading
-                onClicked: Player.refresh()
             }
         }
         Loader {

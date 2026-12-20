@@ -1,4 +1,8 @@
 {
+  "v1.2.1": {
+    "RU": "• Плеер запоминает источник трека и восстанавливает станцию после перезапуска. Крестик возвращает библиотеку без потери очереди.\n• История → Итоги показывает топы за 7 дней, 30 дней и всё время. Карточку можно сохранить в PNG.\n• Ctrl+K ищет музыку, команды и плейлисты. T открывает текст песни, F разворачивает его на весь экран, Ctrl+F ищет строку.\n• Обновили горячие клавиши для русской раскладки и добавили анимацию подсветки кнопок.",
+    "EN": "• The player remembers where you started a track and restores your station after a restart. Close the sidebar source to return to your library and keep the queue.\n• History → Recap shows your top tracks and artists for 7 days, 30 days or all time. Save your card as a PNG.\n• Ctrl+K finds music, commands and playlists. T opens lyrics, F switches to fullscreen and Ctrl+F finds a line.\n• Updated shortcuts for Russian keyboards and animated the active controls."
+  },
   "v1.2.0": {
     "RU": "• Импорт Spotify в фоне с выбором версий на карточке плейлиста.\n• Лента SoundCloud и поиск плейлистов. Чат убран.\n• Обновлены навигация плеера и визуализации. Исправлена работа с лайками, подписками и плейлистами.",
     "EN": "• Import Spotify playlists in the background and review versions on the playlist card.\n• SoundCloud feed and playlist search. Chat has been removed.\n• Updated player navigation and visualizers. Fixes for likes, follows and playlist editing."

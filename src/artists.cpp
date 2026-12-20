@@ -62,10 +62,14 @@ void Player::showArtist(QVariantMap profile) {
     artistInfo["name"]=SearchText::artist(artistInfo.value("name").toString());
     artistInfo["popular"]=true;
     artistInfo["followBusy"]=true;
-    const auto request=++artistSerial;
     applyFilter();
     fetchArtistTracks(false);
-    cloud.artist(id,[this,request,revision=followRevision](QVariant profile,QString err) {
+    fetchArtistDetails();
+}
+
+void Player::fetchArtistDetails() {
+    const auto request=++artistSerial;
+    cloud.artist(selected,[this,request,revision=followRevision](QVariant profile,QString err) {
         if (request!=artistSerial || !err.isEmpty()) return;
         auto details=profile.toMap();
         if (revision!=followRevision && artistInfo.contains("followers")) details.remove("followers");

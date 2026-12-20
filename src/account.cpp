@@ -310,7 +310,10 @@ void Player::clearSoundCloud() {
     emit listsChanged();
     emit accountChanged();
     setOption("sourceMode","local");
-    if (view=="sc" || view=="cloudList" || view=="artist" || view=="search" || view=="station")
+    if (state.origin.source=="sc" || state.origin.source=="cloudList" || state.origin.source=="artist" ||
+        state.origin.source=="search" || state.origin.source=="station" || state.origin.source=="feed")
+        state.sidebarClosed=true;
+    if (view=="sc" || view=="cloudList" || view=="artist" || view=="search" || view=="station" || view=="feed")
         selectSource("local");
     else emit libraryChanged();
 }

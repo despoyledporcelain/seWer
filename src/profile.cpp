@@ -226,13 +226,21 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     for (auto it=imports.cbegin();it!=imports.cend();++it)
         if (lists.contains(it.key()) && it.value().typeId()==QMetaType::QVariantList)
             spotifyLists.insert(it.key(),it.value());
-    const auto playing=data.value("playingList").toMap();
+    const auto playing=data.value("playingSource",data.value("playingList")).toMap();
     const auto source=playing.value("source").toString();
-    const auto key=playing.value("key").toString();
-    if (current.valid() && !key.isEmpty() &&
-        ((source=="list" && key!="@favorites" && lists.contains(key)) || source=="cloudList")) {
-        origin={source,key,playing.value("query").toString(),qBound(0,playing.value("order").toInt(),3)};
-        playlistCursor=playing.value("cursor").toString();
+    auto key=playing.value("key").toString();
+    const bool simple=QStringList{"local","sc","history","favorites","search"}.contains(source);
+    const bool keyed=QStringList{"cloudList","artist","station","feed"}.contains(source) && !key.isEmpty();
+    const bool list=source=="list" && key!="@favorites" && lists.contains(key);
+    if (current.valid() && (simple || keyed || list)) {
+        // Feed revisions are local to one process. Never attach a saved queue
+        // to an unrelated fresh feed with the same revision number.
+        if (source=="feed") key="saved:"+key.section(':',-1);
+        origin={source,key,playing.value("query").toString(),qBound(0,playing.value("order").toInt(),3),
+                playing.value("popular").toBool()};
+        originTitle=playing.value("title").toString();
+        sidebarClosed=playing.value("closed").toBool();
+        if (origin.playlist()) playlistCursor=playing.value("cursor").toString();
     }
 }
 
@@ -257,9 +265,10 @@ bool Profile::save() const {
     data["spotifyLists"]=spotifyLists;
     data["manualCount"]=manualCount;
     data["queueLocal"]=queueLocal;
-    if (origin.playlist()) {
-        data["playingList"]=QVariantMap{{"source",origin.source},{"key",origin.key},
-            {"cursor",playlistCursor},{"query",origin.query},{"order",origin.order}};
+    if (!origin.source.isEmpty()) {
+        data["playingSource"]=QVariantMap{{"source",origin.source},{"key",origin.key},
+            {"cursor",playlistCursor},{"query",origin.query},{"order",origin.order},
+            {"popular",origin.popular},{"title",originTitle},{"closed",sidebarClosed}};
     }
     data["allowStation"]=allowStation;
     data["current"]=current.snapshot();

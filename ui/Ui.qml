@@ -4,6 +4,17 @@ import SeWer
 
 QtObject {
     id: root
+    // Keep both layouts active independently of the interface language.
+    readonly property var shortcuts: ({
+        search: "FА",
+        commands: ["Ctrl+K", "Ctrl+Л"],
+        files: ["Ctrl+O", "Ctrl+Щ"],
+        folder: ["Ctrl+Shift+O", "Ctrl+Shift+Щ"],
+        mute: ["Ctrl+M", "Ctrl+Ь"],
+        saveOrCollapse: ["Ctrl+S", "Ctrl+Ы", "Ctrl+І"],
+        lyricsSidebar: "TЕТ",
+        fullscreenLyrics: "FАФ"
+    })
     // Hot reload can pick up a newer shader than the one in the running EXE.
     function waveFade(t: real): real {
         const f = Math.min(1, t * 1.65)
@@ -161,6 +172,9 @@ QtObject {
     // The feed is independent of the catalog. Keep the query, artist and playlist
     // behind it intact while its rows are displayed in either player dock.
     property bool feedPanel: false
+    property bool openingTrack: false
+    readonly property string sidebarSource: feedPanel ? "feed" : Player.source
+    readonly property bool contextualSource: !["local", "sc"].includes(sidebarSource)
     property real feedOffset: 0
     property var browsePosition: null
     readonly property var feedFilters: [t("Без репостов", "No reposts"), t("Все", "All"),
@@ -172,14 +186,24 @@ QtObject {
     }
     readonly property Connections accountEvents: Connections {
         target: Player
+        function onPlaybackSourceReady() {
+            if (root.page === "player") root.feedPanel = Player.restorePlayerSource()
+        }
         function onAccountChanged() {
             root.feedPanel = false
             root.feedOffset = 0
             root.browsePosition = null
         }
     }
+    function closeSource() {
+        Player.closePlayerSource()
+        feedPanel = false
+        browsePosition = null
+        artistOrigin = null
+    }
     function openSource() {
-        if (feedPanel) {
+        if (!feedPanel) Player.expandPlayerSource()
+        if (sidebarSource === "feed") {
             toggleFeed()
             return
         }
@@ -196,17 +220,18 @@ QtObject {
         feedPanel = feed
         panelName = "tracks"
         collapsed = null
+        openingTrack = true
         navigate("player")
+        openingTrack = false
     }
     function openPlaying() {
-        const key = Player.pendingTrackKey || Player.currentKey
-        openTrackPlayer(feedPanel || (Player.playingSource === "feed" && Player.feed.indexOfKey(key) >= 0))
+        panelName = "tracks"
+        collapsed = null
+        if (page === "player") feedPanel = Player.restorePlayerSource()
+        navigate("player")
     }
     function openRow(index: int, key: string, feed: bool) {
-        if (Player.room.guest || (Player.pendingTrackKey || Player.currentKey) !== key) {
-            if (feed) Player.feed.play(index)
-            else Player.playRow(index)
-        }
+        if (Player.pendingTrackKey !== key || Player.room.guest) Player.openRow(index, feed)
         if (!Player.room.guest) openTrackPlayer(feed)
     }
     function toggleFeed() {
@@ -370,6 +395,7 @@ QtObject {
             (page === "playlists" || (page === "tracks" && ["local","sc","favorites","history"].includes(Player.source))))
             returningToLibrary()
         displayedPage = page
+        if (page === "player" && !openingTrack) feedPanel = Player.restorePlayerSource()
     }
     signal closeEditor()
     signal folderRequested()
@@ -377,6 +403,7 @@ QtObject {
     signal spotifyRequested()
     signal downloadsRequested()
     signal rowMenu(int index, real x, real y)
+    signal feedMenu(string key, real x, real y)
     signal editRequested(string kind, int index, string initial)
     signal searchRequested()
     signal commandsRequested()
@@ -478,6 +505,20 @@ QtObject {
             root.lastExternal = id
             return
         }
+        openSidebar(id)
+    }
+    function toggleLyricsSidebar() {
+        // The shortcut targets the sidebar without changing the saved placement.
+        root.collapsed = null
+        if (root.page === "player" && (root.panelName === "lyrics" || root.inlineText || root.fullText)) {
+            closePanel("lyrics")
+            return
+        }
+        closeExternal("lyrics")
+        root.inlineText = false
+        openSidebar("lyrics")
+    }
+    function openSidebar(id: string) {
         root.page = "player"
         root.fullText = false
         if (id === "party") { root.roomOpen = true; return }
@@ -503,9 +544,7 @@ QtObject {
     function dock(side: string) {
         if (root.classic) return
         root.bottomDock = side === "bottom"
-        if (root.bottomDock) {
-            if (!feedPanel && Player.source !== "search") Player.search("")
-        } else Player.setOption("playerLibrarySide", side)
+        if (!root.bottomDock) Player.setOption("playerLibrarySide", side)
     }
     function showSearch() {
         if (root.fullText) {
@@ -517,8 +556,8 @@ QtObject {
             return
         }
         if (root.page === "player") {
-            if (root.feedPanel) navigate("search")
-            else if (root.collectionOpen) root.page = "tracks"
+            if (root.sidebarSource === "feed" || root.sidebarSource === "artist") navigate("search")
+            else if (root.contextualSource && root.sidebarSource !== "search") root.openSource()
             else {
                 root.bottomDock = false
                 root.panelName = "tracks"

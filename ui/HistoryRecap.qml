@@ -10,7 +10,31 @@ Flickable {
     property int days: 7
     property int selectedDay: -1
     property date now: new Date()
-    readonly property var stats: Player.library.historyStats(days, now, selectedDay)
+    property var stats: ({ plays: 0, trackCount: 0, artistCount: 0, tracks: [], artists: [], daily: [], peak: 0 })
+    property int revision: -1
+    property bool failed: false
+    property real arrival: 1
+    NumberAnimation {
+        id: enter
+        target: root; property: "arrival"
+        from: 0; to: 1; duration: 520
+    }
+    function loadStats() {
+        revision = Player.requestRecap(days, now, selectedDay)
+    }
+    onSelectedDayChanged: loadStats()
+    onDaysChanged: loadStats()
+    Component.onCompleted: loadStats()
+    Connections {
+        target: Player
+        function onRecapReady(request, result) {
+            if (request !== root.revision) return
+            root.failed = result.plays === undefined
+            if (root.failed) return
+            root.stats = result
+            if (!Ui.reduced) enter.restart()
+        }
+    }
     readonly property bool compact: width < 610 * Ui.scale
     clip: true
     boundsBehavior: Flickable.StopAtBounds
@@ -21,13 +45,14 @@ Flickable {
         const date = new Date()
         if (date.toDateString() !== now.toDateString()) selectedDay = -1
         now = date
+        loadStats()
     }
     function showCard() {
         const format = Ui.ru ? "d MMMM yyyy" : "MMMM d, yyyy"
         const first = chart.dayLabel(0, Ui.ru ? "d MMM" : "MMM d")
         const last = chart.dayLabel(days - 1, Ui.ru ? "d MMM yyyy" : "MMM d, yyyy")
         Ui.recapCardRequested({
-            date: selectedDay < 0 ? first + " – " + last : chart.dayLabel(selectedDay, format),
+            date: !days ? Ui.t("За всё время", "All time") : selectedDay < 0 ? first + " – " + last : chart.dayLabel(selectedDay, format),
             plays: stats.plays, trackCount: stats.trackCount, artistCount: stats.artistCount,
             tracks: stats.tracks.map(t => ({ title: t.title, artist: t.artist, plays: t.plays }))
         })
@@ -54,14 +79,14 @@ Flickable {
             LabelText {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: root.selectedDay >= 0 ? chart.dayLabel(root.selectedDay, Ui.ru ? "d MMMM" : "MMMM d") :
+                text: !root.days ? Ui.t("За всё время", "All time") : root.selectedDay >= 0 ? chart.dayLabel(root.selectedDay, Ui.ru ? "d MMMM" : "MMMM d") :
                     chart.dayLabel(0, Ui.ru ? "d MMM" : "MMM d") + " – " + chart.dayLabel(root.days - 1, Ui.ru ? "d MMM" : "MMM d")
                 font.weight: Font.Bold
                 size: 16
             }
             Action {
                 objectName: "recapCardOpen"
-                visible: root.stats.plays > 0
+                visible: root.stats.plays > 0 && !root.failed
                 text: Ui.t("Карточка", "Card")
                 label: Ui.t("Сохранить итоги картинкой", "Save recap as image")
                 extent: 30
@@ -77,11 +102,11 @@ Flickable {
                 onClicked: root.selectedDay = -1
             }
             Repeater {
-                model: [7, 30]
+                model: [7, 30, 0]
                 delegate: Action {
                     required property int modelData
                     objectName: "recapPeriod" + modelData
-                    text: Ui.t("%1 дней", "%1 days").arg(modelData)
+                    text: modelData ? Ui.t("%1 дней", "%1 days").arg(modelData) : Ui.t("За всё время", "All time")
                     selected: root.days === modelData
                     paint: selected ? Ui.ink : Ui.settingsHint
                     surface: selected ? Ui.alpha(Ui.accent, 0.4) : Ui.fill
@@ -100,6 +125,9 @@ Flickable {
                     required property int index
                     required property string modelData
                     width: metrics.width / 3
+                    readonly property real phase: Math.max(0, Math.min(1, (root.arrival - index * 0.08) / 0.84))
+                    opacity: Ui.waveFade(phase)
+                    transform: Translate { y: Ui.waveLift(metric.phase) }
                     LabelText {
                         anchors.horizontalCenter: parent.horizontalCenter
                         objectName: "recapMetric" + metric.index
@@ -118,6 +146,8 @@ Flickable {
         }
         HistoryChart {
             id: chart
+            visible: root.days > 0
+            arrival: root.arrival
             Layout.fillWidth: true
             Layout.preferredHeight: 116
             counts: root.stats.daily
@@ -132,8 +162,9 @@ Flickable {
             size: 12
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
-            text: Ui.t("По последним 200 записям истории. Нажми на столбик, чтобы выбрать день.",
-                       "Based on the last 200 history entries. Select a bar to see that day.")
+            text: root.failed ? Ui.t("Не удалось загрузить итоги", "Could not load recap") :
+                root.days ? Ui.t("Нажми на столбик, чтобы выбрать день.", "Select a bar to see that day.") :
+                Ui.t("Очистка истории сбросит и итоги.", "Clearing history resets your recap too.")
         }
         LabelText {
             Layout.fillWidth: true
@@ -143,6 +174,8 @@ Flickable {
             text: Ui.t("За это время в истории нет треков", "No tracks in your history for this period")
         }
         GridLayout {
+            opacity: Ui.waveFade(root.arrival)
+            transform: Translate { y: Ui.waveLift(root.arrival) * 1.4 }
             visible: root.stats.plays > 0
             Layout.fillWidth: true
             columns: root.compact || !root.stats.artistCount ? 1 : 2
@@ -170,7 +203,7 @@ Flickable {
                         enabled: available && !Player.resolving && !Player.room.guest && !(Player.room.active && modelData.local)
                         opacity: enabled ? 1 : 0.72
                         label: modelData.title + " · " + modelData.artist + " · ×" + modelData.plays
-                        onClicked: Player.playRow(modelData.row)
+                        onClicked: Player.playRecap(modelData.key)
                         contentItem: RowLayout {
                             spacing: 10
                             LabelText { text: track.index + 1; color: Ui.settingsHint; Layout.leftMargin: 6 }

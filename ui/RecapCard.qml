@@ -174,7 +174,7 @@ Rectangle {
         x: 34; y: 627
         color: card.muted
         font.pixelSize: 14
-        text: Ui.t("По последним 200 записям истории", "Based on the last 200 history entries")
+        text: Ui.t("Моя музыка в seWer", "My music in seWer")
     }
     Type {
         anchors.right: parent.right

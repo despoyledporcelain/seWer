@@ -214,6 +214,73 @@ void Player::clearSearchResults() {
     playlistBack={};
 }
 
+// The browser is shared by the library and the player. Rebuild the playing
+// page from its original, unshuffled rows without touching the upcoming queue.
+// Return true only for the live feed, which has its own model and pagination.
+bool Player::restorePlayerSource() {
+    const auto &origin=state.origin;
+    const auto library=state.prefs.value("sourceMode").toString()=="sc" ? QStringLiteral("sc") : QStringLiteral("local");
+    if (loading && !pendingOrigin.source.isEmpty() && dismissedRequest!=serial) {
+        if (pendingOrigin.source=="feed" && pendingOrigin.key==feedModel.sourceKey()) return true;
+        if (pendingOrigin==currentOrigin()) return false;
+    }
+    if (state.sidebarClosed || origin.source.isEmpty() ||
+        (origin.source=="list" && !state.lists.contains(origin.key))) {
+        if (view!=library || !filter.isEmpty()) selectSource(library);
+        return false;
+    }
+    if (origin.source=="feed" && origin.key==feedModel.sourceKey()) return true;
+    const bool remote=origin.source=="artist" || origin.source=="search" ||
+        origin.source=="cloudList" || origin.source=="station" || origin.source=="feed";
+    if (origin==currentOrigin() && (!remote || !results.isEmpty())) {
+        // Expanding a saved page can reload only its first page. Keep a
+        // later playing row reachable when coming back to the sidebar.
+        const auto key=currentKey();
+        if (!remote || visible.indexOfKey(key)>=0 ||
+            std::none_of(state.cycle.cbegin(),state.cycle.cend(),
+                         [&key](const Track &row){ return row.key()==key; })) return false;
+    }
+
+    if (view=="artist") leaveArtist();
+    searchDelay.stop();
+    clearSearchResults();
+    openedList.clear();
+    if (origin.source=="artist") {
+        artistBack.view=library;
+        artistInfo={{"id",origin.key},{"name",state.originTitle},{"popular",origin.popular}};
+    } else if (origin.source=="cloudList") {
+        openedList={{"id",origin.key},{"title",state.originTitle}};
+    } else if (origin.source=="station") {
+        stationSeed={};
+        stationSeed.id=origin.key;
+        stationSeed.title=state.originTitle;
+        for (const auto &row : std::as_const(state.cycle))
+            if (row.id==origin.key) { stationSeed=row; break; }
+    }
+    restorePage({origin.source,origin.key,origin.query,remote ? state.cycle : Tracks{},-1,origin.order});
+    restoredSerial=viewSerial;
+    if (view=="sc" && online() && !likesSynced && !readingLikes) refreshLikes();
+    return false;
+}
+
+void Player::closePlayerSource() {
+    state.sidebarClosed=true;
+    if (loading) dismissedRequest=serial;
+    selectSource(state.prefs.value("sourceMode").toString()=="sc" ? "sc" : "local");
+    scheduleSave();
+}
+
+void Player::expandPlayerSource() {
+    if (view=="feed") {
+        feedModel.setFilter(selected.section(':',-1).toInt());
+        return;
+    }
+    if (restoredSerial!=viewSerial || !online()) return;
+    restoredSerial=-1;
+    if (view=="artist") fetchArtistDetails();
+    if (view=="search" || view=="artist" || view=="cloudList") refresh();
+}
+
 void Player::selectSource(const QString &name,const QString &list,bool play) {
     static const QStringList sources{"local","sc","history","list","cloudList","search","station","favorites"};
     if (!sources.contains(name) || (name=="list" && (list==favorites || !state.lists.contains(list)))) return;
@@ -380,18 +447,8 @@ void Player::refreshView(bool play) {
         if (view=="search" && !results.isEmpty()) rememberSearch();
         applyFilter();
         if (view=="cloudList" && play && request==serial) playFirst();
-        if (view=="search" && state.origin.source=="search" && !party.active() && !filter.trimmed().isEmpty()) {
-            state.origin=currentOrigin();
-            state.cycle=visible.tracks();
-            auto updated=state.cycle;
-            auto base=std::find_if(updated.cbegin(),updated.cend(),
-                [key=currentKey()](const Track &t){return t.key()==key;});
-            if (state.prefs["shuffle"].toBool()) {
-                updated.removeIf([key=currentKey()](const Track &t){return t.key()==key;});
-                std::shuffle(updated.begin(),updated.end(),*QRandomGenerator::global());
-            } else if (base!=updated.cend()) updated=updated.mid(base-updated.cbegin()+1);
-            setTail(std::move(updated));
-        }
+        // A browse request must never replace a playing search or its queue.
+        if (view=="search" && !party.active()) appendPlayingPage(visible.tracks());
     };
     if (view=="cloudList") cloud.playlistTracks(selected,finish);
     else if (!filter.trimmed().isEmpty()) {
@@ -892,6 +949,7 @@ void Player::renameTrack(int index,const QString &title) {
     for (Tracks *rows : {&local,&likes,&results,&state.cycle,&state.past,&state.parked,&state.history,&loopPreview}) rename(*rows);
     for (auto &list : state.lists) rename(list);
     if (stationSeed.valid() && stationSeed.key()==t.key()) stationSeed.title=label;
+    if (state.origin.source=="station" && state.origin.key==t.id) state.originTitle=label;
     upcoming.rename(t.key(),label);
     if (currentKey()==t.key()) {
         state.current.title=label;
@@ -975,7 +1033,7 @@ void Player::station(int index) {
         selectSource("station",t.id);
         if (currentKey()==t.key()) {
             if (loading) cancelChange();
-            adoptSource(results,0,currentOrigin());
+            adoptSource(results,0,currentOrigin(),stationSeed.title);
         } else playFirst();
         emit stationOpened();
     });
