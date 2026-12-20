@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import SeWer
+import "../ui" as Controls
 
 Item {
     id: root
@@ -9,7 +9,7 @@ Item {
 
     Component {
         id: rail
-        Rail { width: 220; height: 30; from: 0; to: 100; stepSize: 1; reduced: true }
+        Controls.Rail { width: 220; height: 30; from: 0; to: 100; stepSize: 1; reduced: true }
     }
     TestCase {
         name: "RailTests"

@@ -26,6 +26,12 @@ try {
     $ui = $LASTEXITCODE
     Get-Content .tools\portable-smoke.log -Tail 12
     if ($core -or $ui) { throw "Portable checks failed (core $core, UI $ui)" }
+    foreach ($scenario in 'recap','commands','spotify') {
+        & out\validation\ui_smoke.exe "--$scenario" *> ".tools/portable-$scenario.log"
+        $result = $LASTEXITCODE
+        Get-Content ".tools/portable-$scenario.log" -Tail 12
+        if ($result) { throw "Portable $scenario check failed ($result)" }
+    }
 } finally {
     foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key,$saved[$key]) }
 }

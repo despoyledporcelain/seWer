@@ -1,13 +1,13 @@
 import QtQuick
 import QtTest
-import SeWer
+import "../ui" as Controls
 
 Item {
     id: root
     width: 360
     height: 240
 
-    SettingsCatalog { id: catalog }
+    Controls.SettingsCatalog { id: catalog }
     TestCase {
         name: "SettingsCatalog"
         when: windowShown

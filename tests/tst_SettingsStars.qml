@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import SeWer
+import "../ui" as Controls
 
 Item {
     id: root
@@ -9,7 +9,7 @@ Item {
 
     Component {
         id: banner
-        SettingsStars {
+        Controls.SettingsStars {
             width: 250
             height: 100
             position: 3
