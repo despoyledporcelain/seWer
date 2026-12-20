@@ -317,7 +317,11 @@ static int runUi(int argc,char **argv) {
             qWarning()<<"Quick play"<<player.currentKey()<<player.playing()<<player.source()<<locateItem("commandInput");
             return 428;
         }
-        if (player.source()!="history" || player.query()!="4" || player.manualCount()!=2) return 429;
+        if (player.source()!="history" || player.query()!="4" || player.manualCount()!=2 ||
+            player.playingSource()!="local") {
+            qWarning()<<"Quick play context"<<player.source()<<player.query()<<player.manualCount()<<player.playingSource();
+            return 429;
+        }
         return warnings ? 394 : 0;
     }
     if (recap) {
@@ -640,7 +644,7 @@ static int runUi(int argc,char **argv) {
         auto *rows=locateItem("trackList");
         if (!rows || rows->property("count").toInt()!=6 || !locateItem("sidebarSource") ||
             !locateItem("currentTrackRow") || locateItem("query") || player.source()!=source ||
-            player.resolving() || player.position()!=12000) return 322;
+            player.resolving() || player.position()!=12000 || player.playingSource()!="feed") return 322;
         frame("sidebar-feed");
         if (!clickItem("sidebarQueue") || !clickItem("collectionBack") ||
             !locateItem("currentTrackRow") || !clickItem("playerTitle") || !locateItem("trackHighlight")) return 323;

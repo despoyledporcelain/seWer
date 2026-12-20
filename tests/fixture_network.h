@@ -84,6 +84,9 @@ public:
     static void pausedTrack(Player &player,const Track &track,qint64 at) {
         player.state.current=track;
         player.state.position=at;
+        // A standalone fixture track has no browsing origin. Use the same
+        // queue handoff as playback so a previous feed cannot follow it.
+        player.adoptSource(Tracks{track},0,{},{});
         emit player.trackChanged();
         emit player.progress();
     }

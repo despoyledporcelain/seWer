@@ -63,13 +63,16 @@ void Player::playFrom(const Tracks &tracks,int index,PlaybackOrigin origin,qint6
     const auto t=tracks.at(index);
     if (party.guest()) { party.suggest(t); return; }
     if (party.active() && t.local()) { emit notice("cloud_only"); return; }
-    change(t,at,false,true,[this,rows=tracks,index,origin,title=sourceTitle(origin),revision=titleRevision]() mutable {
+    // A quick command can start a library track while the user is browsing
+    // a different list. Only follow a page the user actually played from.
+    const bool followPage=origin.source=="feed" || origin==currentOrigin();
+    change(t,at,false,true,[this,rows=tracks,index,origin,followPage,title=sourceTitle(origin),revision=titleRevision]() mutable {
         // Keep the clicked order, but honor edits made while decoding.
         if (revision!=titleRevision)
             for (auto &row : rows) state.applyTitle(row);
         adoptSource(rows,index,origin,title);
         if (dismissedRequest==serial) state.sidebarClosed=true;
-        else if (!origin.source.isEmpty() && origin!=currentOrigin()) emit playbackSourceReady();
+        else if (followPage && origin!=currentOrigin()) emit playbackSourceReady();
     });
     if (loading) pendingOrigin=origin;
 }
