@@ -507,6 +507,10 @@ QtObject {
         } else Player.setOption("playerLibrarySide", side)
     }
     function showSearch() {
+        if (root.fullText) {
+            root.lyricsStage?.findText()
+            return
+        }
         if (root.page === "settings") {
             root.searchRequested()
             return

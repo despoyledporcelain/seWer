@@ -7,6 +7,17 @@ Item {
     id: stage
     required property Item player
     readonly property Item pane: Ui.lyricPane
+    property bool finding: false
+    readonly property string trackKey: Player.currentKey
+    onTrackKeyChanged: finding = false
+    function findText() {
+        if (finding) (finder.item as LyricFind)?.selectQuery()
+        else if (Player.lines.length && !pane?.editing) finding = true
+    }
+    Connections {
+        target: Ui
+        function onFullTextChanged() { if (!Ui.fullText) stage.finding = false }
+    }
     readonly property Item artTarget: artSurface
     readonly property Item wordTarget: words
     readonly property Item artwork: player?.coverTarget ?? null
@@ -189,6 +200,7 @@ Item {
 
     Item {
         id: words
+        readonly property int foundRow: (finder.item as LyricFind)?.row ?? -1
         // Lay out the lyrics once at the final width. Only the reveal clock
         // changes while the sleeve moves.
         x: deck.x + deck.width + stage.gap
@@ -224,8 +236,16 @@ Item {
                 onActiveChanged: if (active) stage.Window.window?.startSystemMove()
             }
         }
+        Loader {
+            id: finder
+            active: stage.finding
+            visible: active
+            Layout.preferredWidth: Math.min(stage.span - 172, 520 * Ui.scale)
+            sourceComponent: LyricFind { onDismissed: stage.finding = false }
+            onLoaded: (item as LyricFind)?.selectQuery()
+        }
         Repeater {
-            model: Player.lyricSources
+            model: stage.finding ? [] : Player.lyricSources
             delegate: Action {
                 required property var modelData
                 text: modelData.id === "lrclib" ? "LRCLIB" :
@@ -243,6 +263,16 @@ Item {
             }
         }
         Action {
+            objectName: "lyricFindOpen"
+            visible: !stage.finding
+            enabled: Player.lines.length > 0
+            symbol: "topbar/search"
+            label: Ui.t("Найти в тексте", "Find in lyrics") + "  Ctrl+F"
+            flatStyle: true; extent: 32; iconSize: 16
+            onClicked: stage.findText()
+        }
+        Action {
+            visible: !stage.finding
             symbol: "edit"; label: Ui.t("Изменить запрос", "Edit search")
             enabled: Ui.hasTrack
             selected: Player.lyricsQuery.manual
@@ -250,6 +280,7 @@ Item {
             onClicked: stage.pane?.editSearch()
         }
         Action {
+            visible: !stage.finding
             symbol: "lyrics/refresh"; label: Ui.t("Обновить", "Refresh")
             flatStyle: true; extent: 32; iconSize: 17
             onClicked: Player.requestLyrics(true, true)

@@ -43,7 +43,7 @@ QtObject {
         windowSize: ["system","Размер окна","Window size","интерфейс пресеты стандарт высокий 900 700 tall standard interface presets"],
         windows: ["system","Запуск и закрытие","Startup and closing","запускать windows сворачивать трей автозапуск start launch minimize tray close"],
         motion: ["system","Анимации","Animations","меньше уменьшить движение эффекты reduce motion effects"],
-        info: ["about","seWer","seWer","сайт github версия version website"],
+        info: ["about","seWer","seWer","скачать github версия релизы version download releases"],
         updates: ["about","Обновления","Updates","установить проверить автоматически версия download install auto update"],
         feedback: ["about","Обратная связь","Feedback","ошибка баг проблема сообщить предложить идею github issue bug report idea feature request"],
         releases: ["about","История обновлений","Release history","версии изменения релизы version changes"]

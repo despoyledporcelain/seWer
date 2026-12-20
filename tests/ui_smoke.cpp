@@ -220,6 +220,9 @@ static int runUi(int argc,char **argv) {
         press(Qt::Key_Return);
         auto *report=locateItem("reportBug"),*idea=locateItem("suggestFeature");
         const QString form="https://github.com/despoyledporcelain/seWer/issues/new?template=";
+        const auto *releases=locateItem("projectReleases");
+        if (!releases || releases->property("destination").toString()!=
+            "https://github.com/despoyledporcelain/seWer/releases/latest") return 413;
         if (!report || !idea || !bounds("settingsScroll").contains(bounds("reportBug")) ||
             report->property("destination").toString()!=form+"bug.yml&version=1.2.3" ||
             idea->property("destination").toString()!=form+"idea.yml") return 401;
@@ -234,6 +237,36 @@ static int runUi(int argc,char **argv) {
         if (player.library()->count()!=1 || player.query()!="4") return 398;
         press(Qt::Key_Escape);
         if (locateItem("query") || player.library()->count()!=7 || ui->property("page")!="tracks") return 399;
+        if (!open() || !query("open lyrics")) return 402;
+        press(Qt::Key_Return);
+        if (!QTest::qWaitFor([&]{return player.lines().size()==3 && locateItem("lyricLines");},2000)) return 403;
+        ui->setProperty("fullText",true);
+        QTest::qWait(160);
+        press(Qt::Key_F,Qt::ControlModifier);
+        auto *input=locateItem("lyricFindInput");
+        if (!input || !input->hasActiveFocus() || !player.query().isEmpty()) return 404;
+        const auto start=player.position();
+        input->setProperty("text","I");
+        QTest::qWait(120);
+        auto *counter=locateItem("lyricFindCount");
+        if (!counter || counter->property("text")!="1 / 2" || !locateItem("lyricFoundRow")) return 405;
+        press(Qt::Key_Return);
+        if (counter->property("text")!="2 / 2" || player.position()!=start) return 406;
+        frame("find-lyrics");
+        press(Qt::Key_Return,Qt::ShiftModifier);
+        if (counter->property("text")!="1 / 2" || !clickItem("lyricFindNext") || counter->property("text")!="2 / 2") return 407;
+        press(Qt::Key_Return,Qt::ControlModifier);
+        if (locateItem("lyricFindInput") || player.position()!=92500 || !ui->property("fullText").toBool()) {
+            qWarning()<<"Lyric seek"<<player.position()<<ui->property("fullText")<<locateItem("lyricFindInput");
+            return 408;
+        }
+        if (!clickItem("lyricFindOpen")) return 409;
+        input=locateItem("lyricFindInput");
+        if (!input || !input->setProperty("text","nothing found")) return 410;
+        press(Qt::Key_Return);
+        if (locateItem("lyricFindSeek") || locateItem("lyricFoundRow") || player.position()!=92500) return 411;
+        press(Qt::Key_Escape);
+        if (locateItem("lyricFindInput") || !ui->property("fullText").toBool()) return 412;
         return warnings ? 394 : 0;
     }
     if (recap) {

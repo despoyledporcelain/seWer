@@ -6,6 +6,7 @@ ColumnLayout {
     id: root
     property int expanded: 0
     property bool open: false
+    readonly property string repository: "https://github.com/despoyledporcelain/seWer"
     spacing: 14
     SettingGroup {
         objectName: "info"
@@ -60,8 +61,15 @@ ColumnLayout {
             ColumnLayout {
                 Layout.fillWidth: false
                 Layout.preferredWidth: 132
-                SettingButton { text: Ui.t("Сайт","Website"); extent: 32; Layout.fillWidth: true; onClicked: Qt.openUrlExternally("https://sewer-player.vercel.app/") }
-                SettingButton { text: qsTr("GitHub"); extent: 32; Layout.fillWidth: true; onClicked: Qt.openUrlExternally("https://github.com/despoyledporcelain/seWer") }
+                SettingButton {
+                    objectName: "projectReleases"
+                    readonly property string destination: root.repository + "/releases/latest"
+                    text: Ui.t("Релизы", "Releases")
+                    extent: 32
+                    Layout.fillWidth: true
+                    onClicked: Qt.openUrlExternally(destination)
+                }
+                SettingButton { text: qsTr("GitHub"); extent: 32; Layout.fillWidth: true; onClicked: Qt.openUrlExternally(root.repository) }
             }
         }
     }
@@ -158,7 +166,7 @@ ColumnLayout {
     SettingGroup {
         id: feedback
         objectName: "feedback"
-        readonly property string form: "https://github.com/despoyledporcelain/seWer/issues/new?template="
+        readonly property string form: root.repository + "/issues/new?template="
         LabelText {
             Layout.fillWidth: true
             color: Ui.settingsHint

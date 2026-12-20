@@ -130,6 +130,7 @@ set(qml_files
     ui/LiquidSelection.qml
     ui/LyricsPane.qml
     ui/FullLyrics.qml
+    ui/LyricFind.qml
     ui/FullVisualizer.qml
     ui/LyricInk.qml
     ui/LyricsSettings.qml

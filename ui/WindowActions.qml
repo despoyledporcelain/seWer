@@ -21,7 +21,8 @@ Item {
         sequence: "Escape"
         enabled: !root.blocked && !root.editing && !Player.editor.active
         onActivated: {
-            if (Ui.fullText) Ui.fullText = false
+            if (Ui.fullText && Ui.lyricsStage?.finding) Ui.lyricsStage.finding = false
+            else if (Ui.fullText) Ui.fullText = false
             else if (Ui.page === "feed") Ui.toggleFeed()
             else if (Ui.page === "tracks" && Player.source === "artist") Ui.backFromArtist()
             else if (Ui.page === "tracks" && Ui.fromSearch) Ui.backToSearch()

@@ -5,7 +5,7 @@ import SeWer
 
 Rectangle {
     id: root
-    readonly property bool shortcutsBlocked: overlays.dialogOpen || Ui.visual.staging || Ui.visual.choosing
+    readonly property bool shortcutsBlocked: overlays.dialogOpen || !!Ui.lyricPane?.editing || Ui.visual.staging || Ui.visual.choosing
     required property Window shell
     required property int material
     TapHandler {

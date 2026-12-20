@@ -36,6 +36,7 @@ Rectangle {
     readonly property bool floating: !!dockMotion && !Ui.classic
     readonly property real gripEdge: floating ? handle.y + handle.height : 0
     property bool menuOpen: false
+    readonly property bool editing: query.visible
     property real reveal: !floating || menuOpen ? 1 : 0
     Behavior on reveal {
         NumberAnimation { duration: Ui.reduced ? 0 : root.menuOpen ? 260 : 200; easing.type: Easing.OutCubic }
@@ -199,7 +200,9 @@ Rectangle {
             readonly property bool centered: Ui.prefs.lyricsCentered || (root.inlineMode && !root.full)
             readonly property int firstTimed: model ? model.findIndex(row => row.time >= 0) : -1
             readonly property bool timed: firstTimed >= 0
-            readonly property bool follow: Ui.prefs.lyricsFollow && timed
+            readonly property int foundRow: root.port?.foundRow ?? -1
+            readonly property bool follow: Ui.prefs.lyricsFollow && timed && foundRow < 0
+            onFoundRowChanged: Qt.callLater(alignLyrics)
             readonly property bool expressive: timed && !Ui.reduced && Ui.prefs.lyricsEffect !== "plain"
             readonly property bool markers: expressive && !centered && (root.floating || width >= 196)
             // The marker can wait for the vocal without lighting any words.
@@ -267,6 +270,12 @@ Rectangle {
                 if (reset) {
                     spark.resetLaunch()
                     Qt.callLater(spark.launchIfReady)
+                }
+                if (foundRow >= 0 && foundRow < count) {
+                    cancelFlick()
+                    forceLayout()
+                    positionViewAtIndex(foundRow, ListView.Center)
+                    return
                 }
                 if (!count || (!reset && (!follow || moving))) return
                 if (resized) forceLayout()
@@ -440,6 +449,7 @@ Rectangle {
                 required property var modelData
                 required property int index
                 readonly property bool activeLine: index >= 0 && index === Player.currentLine
+                readonly property bool found: index >= 0 && index === lines.foundRow
                 readonly property bool guideLine: index >= 0 && index === lines.guideIndex
                 readonly property bool synced: modelData.time >= 0
                 readonly property bool styled: synced && lines.expressive
@@ -489,7 +499,7 @@ Rectangle {
                 readonly property real idle: browsing * 0.74 + (1 - browsing) *
                     (root.full ? Math.max(0.4, 0.66 - distance * 0.045) :
                      Math.max(0.35, 0.7 + 0.07 * Math.max(-1, Math.min(1, index - lines.focusRow)) - distance * 0.08))
-                readonly property real clarity: !synced ? 1 : !styled ? (activeLine ? 1 : 0.72) :
+                readonly property real clarity: found || !synced ? 1 : !styled ? (activeLine ? 1 : 0.72) :
                     Math.max(hoverAmount * 0.94, idle + (1 - idle) * emphasis)
                 readonly property real edge: lines.stageFollow && lines.height > height * 2 ?
                     Math.max(0, Math.min(1,
@@ -517,6 +527,16 @@ Rectangle {
                      21 * Math.pow(1 - phase, 3) - 5 * Math.pow(Math.sin(Math.PI * phase), 2))
                 readonly property real markerY: slideY + content.y + pixels * 0.63
                 transform: Translate { x: lyricLine.slideX; y: lyricLine.slideY }
+                Rectangle {
+                    visible: lyricLine.found
+                    objectName: visible ? "lyricFoundRow" : ""
+                    width: parent.width
+                    y: lyricLine.index === 0 ? 0 : -4
+                    height: parent.height - y + (lyricLine.index === lines.count - 1 ? 0 : 4)
+                    radius: Math.min(10, Ui.radius)
+                    color: Ui.alpha(Ui.bright, 0.17)
+                    border.color: Ui.alpha(Ui.bright, 0.39)
+                }
                 Loader {
                     id: content
                     x: lyricLine.inset
