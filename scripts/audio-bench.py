@@ -1,4 +1,5 @@
 """Run from the repo after building audio_bench. Uses only synthetic loopback traffic."""
+import argparse
 import csv
 from collections import Counter
 import os
@@ -10,12 +11,18 @@ import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('runs', nargs='?', type=int, default=10)
+parser.add_argument('--verify', action='store_true', help='verify HLS without BASS')
+parser.add_argument('--build-dir', type=Path, default=Path('out/build'))
+args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
+build = root / args.build_dir
 work = root / 'out/audio-bench'
-fixtures = work / 'fixtures'
-fixtures.mkdir(exist_ok=True)
-verify = '--verify' in sys.argv
-runs = 1 if verify else int(sys.argv[1]) if len(sys.argv)>1 else 10
+verify = args.verify
+fixtures = build / 'hls-fixtures' if verify else work / 'fixtures'
+fixtures.mkdir(parents=True, exist_ok=True)
+runs = 1 if verify else args.runs
 env = os.environ.copy()
 env['PATH'] = os.pathsep.join(str(root / p) for p in
     ['out/audio-bench/x64', '.tools/bin', '.tools/compiler/Tools/mingw1310_64/bin']) + os.pathsep + env['PATH']
@@ -65,11 +72,11 @@ if verify:
     try:
         for name in ['ts.m3u8','mp4.m3u8']:
             print(name,flush=True)
-            subprocess.run([root/'out/build/hls_check.exe',f'http://127.0.0.1:{server.server_port}/{name}'],
+            subprocess.run([build/'hls_check.exe',f'http://127.0.0.1:{server.server_port}/{name}'],
                            env=env,timeout=25,check=True)
         for mode in ['retry','denied']:
             hits.clear()
-            subprocess.run([root/'out/build/hls_check.exe',f'http://127.0.0.1:{server.server_port}/mp4.m3u8',mode],
+            subprocess.run([build/'hls_check.exe',f'http://127.0.0.1:{server.server_port}/mp4.m3u8',mode],
                            env=env,timeout=25,check=True)
             if hits['/mp41.m4s']!=1:
                 raise RuntimeError(f'{mode}: unexpected repeated prefetch {hits}')
@@ -87,7 +94,7 @@ with (work/'results.csv').open('w',newline='') as f:
         for name in ['tone.m4a','ts.m3u8','mp4.m3u8']:
             src = str(fixtures/name) if name.endswith('.m4a') else f'http://127.0.0.1:{server.server_port}/{name}'
             for engine in (['ffmpeg','bass'] if run%2==0 else ['bass','ffmpeg']):
-                p = subprocess.run([root/'out/build/audio_bench.exe',engine,src],env=env,
+                p = subprocess.run([build/'audio_bench.exe',engine,src],env=env,
                     cwd=work/'x64',capture_output=True,text=True,timeout=25,check=True)
                 (work/f"{engine}-{name}.log").write_text(p.stderr)
                 for target,ms,hz,valid,error in csv.reader(p.stdout.splitlines()):

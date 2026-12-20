@@ -23,7 +23,7 @@ try {
     Copy-Item .tools\ffmpeg-7.1\COPYING.LGPLv3,.tools\ffmpeg-7.1\COPYING.GPLv3,docs\THIRD-PARTY.txt -Destination "$dest\licenses"
     Copy-Item .tools\soundtouch\COPYING.TXT -Destination "$dest\licenses\soundtouch-LGPL.txt"
     Copy-Item .tools\webview2\LICENSE.txt -Destination "$dest\licenses\WebView2-SDK.txt"
-    if (Test-Path README.md) { Copy-Item README.md -Destination $dest }
+    Copy-Item -LiteralPath docs\START.md -Destination "$dest\README.md" -Force
     Get-Item "$dest\seWer.exe" | Select-Object FullName,Length
 } finally {
     $env:PATH = $originalPath

@@ -3,6 +3,9 @@ Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
 if ((Get-FileHash out\build\seWer.exe).Hash -ne (Get-FileHash portable\seWer.exe).Hash) {
     throw 'Portable executable differs from the current build'
 }
+if ((Get-FileHash docs\START.md).Hash -ne (Get-FileHash portable\README.md).Hash) {
+    throw 'Portable quick start is missing or outdated'
+}
 New-Item -ItemType Directory out\validation\platforms -Force | Out-Null
 Copy-Item out\build\ui_smoke.exe,out\build\core_tests.exe,.tools\bin\Qt6Test.dll -Destination out\validation -Force
 Copy-Item .tools\plugins\platforms\qoffscreen.dll -Destination out\validation\platforms -Force
