@@ -64,6 +64,9 @@ Rectangle {
     readonly property bool shared: queued && Player.room.active
     readonly property bool feed: sidebar && Ui.feedPanel
     readonly property bool history: !queued && !feed && Player.source === "history"
+    property bool showingRecap: false
+    readonly property bool canRecap: wide && history && !Player.query && Player.library.count > 0
+    onCanRecapChanged: if (!canRecap) showingRecap = false
     readonly property bool cloud: feed || ["sc", "search", "artist", "cloudList", "station"].includes(Player.source)
     readonly property bool profile: !queued && !feed && Player.source === "artist"
     readonly property bool playlist: !queued && !feed && (Player.source === "list" || Player.source === "cloudList")
@@ -196,7 +199,16 @@ Rectangle {
                 onClicked: Player.exitPlaylist()
             }
             Action {
-                visible: root.shared ? !Player.room.guest && roomQueue.count > 0 : root.queued ? Player.canClearQueue : root.history
+                objectName: "historyRecapToggle"
+                visible: root.canRecap
+                text: root.showingRecap ? Ui.t("К списку", "Back to list") : Ui.t("Итоги", "Recap")
+                symbol: root.showingRecap ? "party/back" : "equalizer"
+                iconSize: 15
+                extent: 29
+                onClicked: root.showingRecap = !root.showingRecap
+            }
+            Action {
+                visible: root.shared ? !Player.room.guest && roomQueue.count > 0 : root.queued ? Player.canClearQueue : root.history && !root.showingRecap
                 text: Ui.t("Очистить", "Clear")
                 extent: 29
                 textSize: root.queued ? 11 : 12
@@ -456,11 +468,18 @@ Rectangle {
             Layout.bottomMargin: -5
             sourceComponent: PinnedTrack { }
         }
+        Loader {
+            active: root.showingRecap
+            visible: active
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            sourceComponent: HistoryRecap { }
+        }
         TrackListView {
             id: list
             canLocate: root.sidebar && !Ui.stripVisible
             pinnedTrack: pinned.item as Item
-            visible: !root.shared && !root.recents
+            visible: !root.shared && !root.recents && !root.showingRecap
             objectName: "trackList"
             layer.enabled: root.sidebar && visible && contentHeight > height &&
                            GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown

@@ -2322,6 +2322,44 @@ private slots:
         QVERIFY(rows->recent().isEmpty());
     }
 
+    void historyRecap() {
+        const QDateTime now(QDate(2026,1,2),QTime(17,42));
+        auto song=Track::fromCloud({{"id","42"},{"title","Song"}});
+        song.artist="Low Avenue";
+        auto remix=song;
+        remix.id="43"; remix.artist=" LOW   avenue ";
+        auto local=song;
+        local.path="C:/Music/Song.flac"; local.artist.clear();
+        const auto start=now.date().addDays(-6).startOfDay();
+        TrackModel rows;
+        rows.replace({song,local,remix,song,song,remix,local,song},
+            {now.addSecs(1).toMSecsSinceEpoch(),now.toMSecsSinceEpoch(),now.addSecs(-60).toMSecsSinceEpoch(),
+             now.addDays(-1).toMSecsSinceEpoch(),start.toMSecsSinceEpoch(),start.addMSecs(-1).toMSecsSinceEpoch(),
+             now.addDays(-29).toMSecsSinceEpoch(),now.addDays(-30).toMSecsSinceEpoch()});
+        const auto week=rows.historyStats(7,now,-1);
+        QCOMPARE(week["daily"].toList(),QVariantList({1,0,0,0,0,1,2}));
+        QCOMPARE(week["peak"].toInt(),2);
+        QCOMPARE(week["plays"].toInt(),4);
+        QCOMPARE(week["artistCount"].toInt(),1);
+        QCOMPARE(week["artists"].toList().first().toMap()["plays"].toInt(),3);
+        QCOMPARE(week["trackCount"].toInt(),3);
+        const auto top=week["tracks"].toList();
+        QCOMPARE(top.first().toMap()["row"].toInt(),3);
+        QCOMPARE(top.first().toMap()["plays"].toInt(),2);
+        QCOMPARE(top.at(1).toMap()["key"].toString(),local.key());
+        const auto first=rows.historyStats(7,now,0);
+        QCOMPARE(first["tracks"].toList().first().toMap()["row"].toInt(),4);
+        QCOMPARE(first["daily"],week["daily"]);
+        QCOMPARE(rows.historyStats(7,now,2)["plays"].toInt(),0);
+        QCOMPARE(rows.historyStats(30,now,-1)["plays"].toInt(),6);
+        QVERIFY(rows.historyStats(7,now,7).isEmpty());
+        rows.replace({});
+        const auto empty=rows.historyStats(30,now,-1);
+        QCOMPARE(empty["daily"].toList().size(),30);
+        QCOMPARE(empty["peak"].toInt(),0);
+        QVERIFY(empty["tracks"].toList().isEmpty());
+    }
+
     void rewindOnFinish_data() {
         QTest::addColumn<bool>("missingNext");
         QTest::newRow("last-track") << false;

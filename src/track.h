@@ -1,5 +1,6 @@
 #pragma once
 #include <QAbstractListModel>
+#include <QDateTime>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -41,6 +42,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     Q_INVOKABLE int indexOfKey(const QString &key) const;
+    Q_INVOKABLE QVariantMap historyStats(int days, const QDateTime &now, int selectedDay) const;
     const Tracks &tracks() const { return items; }
     void replace(Tracks list, QList<qint64> times={},bool preserveRows=false);
     QVariantList recent() const;

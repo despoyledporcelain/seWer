@@ -56,6 +56,7 @@ static bool createPulseTrack(const QString &path) {
 
 static int runUi(int argc,char **argv) {
     const bool native=argc>1 && QByteArray(argv[1])=="--visualizer-gpu";
+    const bool recap=argc>1 && QByteArray(argv[1])=="--recap";
     const bool visuals=native || (argc>1 && QByteArray(argv[1])=="--visualizer");
     if (!native) {
         qputenv("QT_QPA_PLATFORM","offscreen");
@@ -96,8 +97,13 @@ static int runUi(int argc,char **argv) {
     if (!fixture.save()) return 7;
     if (!Profile::write(tmp.filePath("recent-searches.json"),QJsonDocument::fromVariant(QStringList{"Echo","Waves"}))) return 40;
     QBuffer pcm;
-    if (visuals && (!pcm.open(QIODevice::WriteOnly) || !createPulseTrack(fixture.current.path))) return 222;
-    Player player(tmp.path(),{},nullptr,visuals ? &pcm : nullptr);
+    if ((visuals || recap) && (!pcm.open(QIODevice::WriteOnly) || !createPulseTrack(fixture.current.path))) return 222;
+    if (recap) {
+        fixture.remember(fixture.current,QDateTime::fromMSecsSinceEpoch(now).addDays(-9).toMSecsSinceEpoch());
+        fixture.remember(fixture.current,now);
+        if (!fixture.save()) return 7;
+    }
+    Player player(tmp.path(),{},nullptr,pcm.isOpen() ? &pcm : nullptr);
     StudioPlayer::instance=&player;
     QQmlApplicationEngine engine;
     int warnings=0;
@@ -158,6 +164,48 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(100);
         return true;
     };
+    if (recap) {
+        player.selectSource("history");
+        ui->setProperty("page","tracks");
+        QTest::qWait(700);
+        auto metric=[&](int i) {
+            auto *label=locateItem("recapMetric"+QString::number(i));
+            return label ? label->property("text").toInt() : -1;
+        };
+        if (!clickItem("historyRecapToggle") || !locateItem("historyRecap") ||
+            locateItem("trackList") || !locateItem("recapTrack4") || locateItem("recapTrack5")) return 360;
+        auto spaced=[&] {
+            auto centerX=[&](int i) {
+                auto *label=locateItem("recapMetric"+QString::number(i));
+                return label ? label->mapToScene(label->boundingRect().center()).x() : -1.;
+            };
+            const auto left=centerX(0),middle=centerX(1),right=centerX(2);
+            return qAbs(middle-shell->width()/2.)<3 && middle-left>120 && right-middle>120;
+        };
+        frame("recap-week");
+        if (!spaced()) return 370;
+        if (!clickItem("recapPeriod30") || metric(0)!=9 || metric(1)!=8 || metric(2)!=2) return 361;
+        frame("recap-month");
+        if (!clickItem("recapDay0") || metric(0)!=0 || locateItem("recapTrack0")) return 362;
+        if (!clickItem("recapDay20") || metric(0)!=1 || !locateItem("recapTrack0")) return 363;
+        frame("recap-day");
+        if (!clickItem("recapReset") || metric(0)!=9 || !clickItem("recapTrack0")) return 364;
+        if (!QTest::qWaitFor([&]{return player.playing() && !pcm.data().isEmpty();},3000)) return 365;
+        player.toggle();
+        player.setOption("language","EN");
+        player.setOption("reduceMotion",true);
+        player.setOption("interfaceFontSize",110);
+        shell->resize(580,520);
+        QTest::qWait(260);
+        frame("recap-compact");
+        if (!spaced()) return 371;
+        if (!clickItem("historyRecapToggle") || !locateItem("historyStrip") || locateItem("historyRecap")) return 366;
+        if (!clickItem("historyRecapToggle")) return 367;
+        player.clearHistory();
+        QTest::qWait(100);
+        if (locateItem("historyRecapToggle") || locateItem("historyRecap") || !locateItem("trackList")) return 368;
+        return warnings ? 369 : 0;
+    }
     if (argc>1 && QByteArray(argv[1])=="--spotify") {
         ui->setProperty("section","library");
         ui->setProperty("page","settings");

@@ -4,6 +4,7 @@
 #include <QSet>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <algorithm>
 
 bool Track::valid() const {
     static const QRegularExpression numeric("^[1-9][0-9]{0,19}$");
@@ -194,6 +195,62 @@ QVariantList TrackModel::recent() const {
         seen.insert(track.key());
     }
     return result;
+}
+
+QVariantMap TrackModel::historyStats(int days,const QDateTime &now,int selectedDay) const {
+    if ((days!=7 && days!=30) || !now.isValid() || selectedDay < -1 || selectedDay>=days) return {};
+    const auto first=now.toLocalTime().date().addDays(1-days);
+    QList<int> daily(days,0);
+    struct Rank { int row, plays; };
+    QHash<QString,int> trackIndex,artistIndex;
+    QList<Rank> tracks,artists;
+    auto record=[](const QString &key,int row,QHash<QString,int> &index,QList<Rank> &ranks) {
+        auto it=index.constFind(key);
+        if (it==index.cend()) {
+            index.insert(key,int(ranks.size()));
+            ranks.append(Rank{row,1});
+        } else ++ranks[*it].plays;
+    };
+    int total=0;
+    for (int i=0;i<timestamps.size();++i) {
+        const auto timestamp=timestamps.at(i);
+        if (timestamp<=0 || timestamp>now.toMSecsSinceEpoch()) continue;
+        const auto day=first.daysTo(QDateTime::fromMSecsSinceEpoch(timestamp).date());
+        if (day<0 || day>=days) continue;
+        ++daily[day];
+        if (selectedDay>=0 && selectedDay!=day) continue;
+        ++total;
+        const auto &track=items.at(i);
+        record(track.key(),i,trackIndex,tracks);
+        const auto artist=track.artist.simplified().toCaseFolded();
+        if (!artist.isEmpty()) record(artist,i,artistIndex,artists);
+    }
+
+    // History arrives newest first. Keep that order for ties and use the
+    // latest occurrence in the selected range as the playback target.
+    auto top=[this](QList<Rank> &ranks,bool songs) {
+        std::stable_sort(ranks.begin(),ranks.end(),[](const Rank &a,const Rank &b){ return a.plays>b.plays; });
+        QVariantList result;
+        for (const auto &rank : std::as_const(ranks)) {
+            const auto &track=items.at(rank.row);
+            QVariantMap entry{{"artist",track.artist.trimmed()},{"plays",rank.plays}};
+            if (songs) {
+                entry["title"]=track.title;
+                entry["key"]=track.key();
+                entry["row"]=rank.row;
+                entry["local"]=track.local();
+                entry["coverUrl"]=track.local() ? track.art : cloudAsset(track.art);
+            }
+            result.append(entry);
+            if (result.size()==5) break;
+        }
+        return result;
+    };
+    QVariantList counts;
+    for (int n : std::as_const(daily)) counts.append(n);
+    return {{"daily",counts},{"peak",*std::max_element(daily.cbegin(),daily.cend())},
+            {"plays",total},{"trackCount",tracks.size()},{"artistCount",artists.size()},
+            {"tracks",top(tracks,true)},{"artists",top(artists,false)}};
 }
 
 void TrackModel::replace(Tracks list,QList<qint64> times,bool preserveRows) {
