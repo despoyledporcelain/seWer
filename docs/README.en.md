@@ -36,7 +36,7 @@ Click the title above the artwork to locate the current track. Open the [equaliz
 
 ## Development builds after 1.2.0
 
-- **Ctrl+K** searches actions, settings and available playlists. Select a result with the arrow keys and press Enter. Press Esc to dismiss the palette.
+- **Ctrl+K** searches actions, settings, playlists, local tracks and loaded SoundCloud likes. Press Tab for tracks only. Use the arrow keys and Enter to play, or Shift+Enter to play next in the same source. Track search runs locally outside listening rooms.
 - **History → Recap** ranks the top tracks and artists over the last 7 or 30 calendar days. Select a bar to explore a single day. Counts come from up to 200 recent history entries stored on this PC.
 - **Ctrl+F in History** opens the filter. Esc clears it while the input has focus.
 - **Ctrl+F in fullscreen lyrics** finds a phrase. Enter and Shift+Enter move between matching lines without changing playback. For synced lyrics, Ctrl+Enter seeks to the selected line.

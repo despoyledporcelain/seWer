@@ -11,6 +11,97 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QtConcurrentRun>
+#include <array>
+
+namespace {
+QString folded(QString s) {
+    return s.toCaseFolded().replace(u'ё',u'е').replace(u'-',u' ').replace(u'–',u' ').simplified();
+}
+
+QVariantList quickMatches(const Tracks &files,const Tracks &saved,const QString &query,
+                          const Media::Cancel &cancel) {
+    const auto text=folded(query);
+    if (text.size()<2) return {};
+    const auto terms=text.split(u' ');
+    std::array<QVariantList,3> ranks;
+    for (const auto *tracks : {&files,&saved}) {
+        std::array<int,3> counts{};
+        for (const auto &t : *tracks) {
+            if (cancel->load()) return {};
+            const auto title=folded(t.title);
+            const int rank=title==text ? 0 : title.startsWith(text) ? 1 : 2;
+            if (counts[rank]>=4) continue;
+            if (rank==2) {
+                const auto artist=folded(t.artist);
+                if (!std::all_of(terms.cbegin(),terms.cend(),[&](const QString &term) {
+                    return title.contains(term) || artist.contains(term);
+                })) continue;
+            }
+            ++counts[rank];
+            ranks[rank].append(QVariantMap{{"key",t.key()},{"title",t.title},{"artist",t.artist},{"local",t.local()}});
+        }
+    }
+    QVariantList result;
+    int filesLeft=4,savedLeft=4;
+    for (const auto &rank : ranks) {
+        for (const auto &row : rank) {
+            auto &left=row.toMap().value("local").toBool() ? filesLeft : savedLeft;
+            if (left>0) { result.append(row); --left; }
+        }
+    }
+    return result;
+}
+}
+
+bool Player::canQueueNext(bool localSource) const {
+    return (!state.current.valid() && !upcoming.count()) || state.queueLocal==localSource;
+}
+
+int Player::findQuickTracks(const QString &query,const QString &alternative) {
+    if (quickCancel) quickCancel->store(true);
+    quickCancel=std::make_shared<std::atomic_bool>(false);
+    const auto revision=++quickRevision;
+    auto *job=new QFutureWatcher<QVariantList>(this);
+    connect(job,&QFutureWatcher<QVariantList>::finished,this,[this,job,revision] {
+        job->deleteLater();
+        if (revision!=quickRevision) return;
+        QVariantList rows;
+        if (!party.active()) for (const auto &entry : job->result()) {
+            auto row=entry.toMap();
+            const bool file=row.value("local").toBool();
+            if (!file && !online()) continue;
+            row.insert("canQueue",canQueueNext(file));
+            rows.append(row);
+        }
+        emit quickTracksReady(revision,rows);
+    });
+    job->setFuture(QtConcurrent::run([files=local,saved=online() ? likes : Tracks{},query,alternative,cancel=quickCancel] {
+        auto rows=quickMatches(files,saved,query,cancel);
+        if (rows.isEmpty() && !cancel->load() && alternative!=query)
+            return quickMatches(files,saved,alternative,cancel);
+        return rows;
+    }));
+    return revision;
+}
+
+bool Player::useQuickTrack(const QString &key,bool next) {
+    // Resolve against the live library again. A scan or sign-out may have
+    // invalidated a result between the worker finishing and the click.
+    const bool file=key.startsWith("local:");
+    if (party.active() || (!file && !online()) || (next && !canQueueNext(file))) return false;
+    const auto &tracks=file ? local : likes;
+    for (int i=0;i<tracks.size();++i) {
+        const auto &track=tracks.at(i);
+        if (track.key()!=key) continue;
+        if (next) enqueueTrack(track,true);
+        else if (loading && pendingKey==key) return true;
+        else if (!loading && key==currentKey() && audio.loaded()) {
+            if (!playing()) toggle();
+        } else playFrom(tracks,i,{file ? "local" : "sc",{}, {},0,false});
+        return true;
+    }
+    return false;
+}
 
 void Player::setFolder(const QUrl &path) {
     if (!path.isEmpty() && (!path.isLocalFile() || !QFileInfo(path.toLocalFile()).isDir())) return;

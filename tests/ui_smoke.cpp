@@ -57,6 +57,7 @@ static bool createPulseTrack(const QString &path) {
 static int runUi(int argc,char **argv) {
     const bool native=argc>1 && QByteArray(argv[1])=="--visualizer-gpu";
     const bool recap=argc>1 && QByteArray(argv[1])=="--recap";
+    const bool commands=argc>1 && QByteArray(argv[1])=="--commands";
     const bool visuals=native || (argc>1 && QByteArray(argv[1])=="--visualizer");
     if (!native) {
         qputenv("QT_QPA_PLATFORM","offscreen");
@@ -98,6 +99,7 @@ static int runUi(int argc,char **argv) {
     if (!fixture.save()) return 7;
     if (!Profile::write(tmp.filePath("recent-searches.json"),QJsonDocument::fromVariant(QStringList{"Echo","Waves"}))) return 40;
     QBuffer pcm;
+    if (commands && !pcm.open(QIODevice::WriteOnly)) return 414;
     if ((visuals || recap) && (!pcm.open(QIODevice::WriteOnly) || !createPulseTrack(fixture.current.path))) return 222;
     if (recap) {
         fixture.remember(fixture.current,QDateTime::fromMSecsSinceEpoch(now).addDays(-9).toMSecsSinceEpoch());
@@ -165,7 +167,7 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(100);
         return true;
     };
-    if (argc>1 && QByteArray(argv[1])=="--commands") {
+    if (commands) {
         auto press=[&](Qt::Key key,Qt::KeyboardModifiers mods=Qt::NoModifier) {
             QTest::keyClick(shell,key,mods);
             QTest::qWait(70);
@@ -267,6 +269,52 @@ static int runUi(int argc,char **argv) {
         if (locateItem("lyricFindSeek") || locateItem("lyricFoundRow") || player.position()!=92500) return 411;
         press(Qt::Key_Escape);
         if (locateItem("lyricFindInput") || !ui->property("fullText").toBool()) return 412;
+        ui->setProperty("fullText",false);
+        const auto drive=tmp.filePath("Night Drive.wav"), snow=tmp.filePath("Тёплый снег.wav");
+        if (!createPulseTrack(drive) || !QFile::copy(drive,snow)) return 415;
+        player.setOption("minDuration",0);
+        player.addPaths({drive,snow},false);
+        if (!QTest::qWaitFor([&]{return !player.scanning() && player.library()->count()==2;},4000)) return 416;
+        auto *api=FixtureNetwork::attach(player);
+        player.selectSource("sc");
+        if (!QTest::qWaitFor([&]{return player.library()->indexOfKey("sc:987")>=0;},3000)) return 417;
+        player.selectSource("history");
+        player.search("4");
+        const auto driveKey="local:"+drive.toCaseFolded(), snowKey="local:"+snow.toCaseFolded();
+        const auto before=player.currentKey();
+        const auto requests=api->requests.size();
+        auto hit=[&](const QString &key) {
+            return QTest::qWaitFor([&]{return locateItem("command-track-"+key)!=nullptr;},2000);
+        };
+        if (!open() || !query("saved") || !hit("sc:987") || locateItem("commandNext-0")) return 418;
+        press(Qt::Key_Return,Qt::ShiftModifier);
+        if (!locateItem("commandInput") || player.manualCount() || player.useQuickTrack("sc:987",true)) return 419;
+        if (!query("night") || !hit(driveKey) || !locateItem("command-playlist-Midnight Ride")) return 430;
+        press(Qt::Key_Tab);
+        if (locateItem("command-playlist-Midnight Ride") || !hit(driveKey) ||
+            !clickItem("commandTracksOnly") || !locateItem("command-playlist-Midnight Ride")) return 431;
+        if (!query("drive ni") || !hit(driveKey)) return 420;
+        frame("commands-track");
+        if (api->requests.size()!=requests || player.source()!="history" || player.query()!="4" ||
+            player.library()->count()!=1 || player.currentKey()!=before || player.playing()) return 421;
+        press(Qt::Key_Return,Qt::ShiftModifier);
+        if (locateItem("commandInput") || player.manualCount()!=1 || player.queue()->tracks().first().key()!=driveKey ||
+            player.currentKey()!=before || player.playing()) return 422;
+        if (!open() || !query("снег тепл") || !hit(snowKey) || !clickItem("commandNext-0")) return 423;
+        if (player.manualCount()!=2 || player.queue()->tracks().first().key()!=snowKey || player.playing()) return 424;
+        if (!open() || !query("saved") || !hit("sc:987")) return 425;
+        FixtureNetwork::detach(player);
+        QTest::qWait(250);
+        if (locateItem("command-track-sc:987") || player.useQuickTrack("sc:987",false)) return 426;
+        auto *field=locateItem("commandInput");
+        if (!field || !field->setProperty("text","тёплый") || !field->setProperty("text","тшпре вкшму")) return 427;
+        // Enter before the debounce expires must apply to the last query only.
+        press(Qt::Key_Return);
+        if (!QTest::qWaitFor([&]{return player.currentKey()==driveKey && player.playing() && !pcm.data().isEmpty();},4000)) {
+            qWarning()<<"Quick play"<<player.currentKey()<<player.playing()<<player.source()<<locateItem("commandInput");
+            return 428;
+        }
+        if (player.source()!="history" || player.query()!="4" || player.manualCount()!=2) return 429;
         return warnings ? 394 : 0;
     }
     if (recap) {

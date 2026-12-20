@@ -22,10 +22,73 @@ Popup {
         NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Ui.reduced ? 0 : 155; easing.type: Easing.OutCubic }
     }
     CommandCatalog { id: catalog }
-    readonly property var matches: catalog.find(input.text)
+    property bool tracksOnly: false
+    readonly property var commands: tracksOnly ? [] : catalog.find(input.text)
+    readonly property var matches: commands.concat(tracks)
+    property var tracks: []
+    property int request: -1
+    property int pendingChoice: 0
+    readonly property bool searching: delay.running || request >= 0
+    readonly property var highlighted: matches[list.currentIndex]
     property var chosen: null
-    function choose(index: int) {
+    property bool queueNext: false
+    function switchMode() {
+        if (Player.room.active) return
+        pendingChoice = 0
+        tracksOnly = !tracksOnly
+        list.positionViewAtBeginning()
+        input.forceActiveFocus()
+    }
+    function refresh() {
+        delay.stop()
+        request = -1
+        pendingChoice = 0
+        tracks = []
+        if (input.text.trim().length >= 2 && !Player.room.active && !chosen) delay.start()
+    }
+    Timer {
+        id: delay
+        interval: 85
+        onTriggered: {
+            const text = Ui.settingsCatalog.normalize(input.text)
+            palette.request = Player.findQuickTracks(text, text.length >= 3 ? Ui.settingsCatalog.alternative(text) : "")
+        }
+    }
+    Connections {
+        target: Player
+        function onQuickTracksReady(request: int, rows: list<var>) {
+            if (request !== palette.request || !palette.visible) return
+            const index = list.currentIndex
+            palette.request = -1
+            if (!rows.length) { palette.pendingChoice = 0; return }
+            palette.tracks = rows.map(row => ({
+                kind: "track", key: row.key, icon: "play", title: row.title, artist: row.artist,
+                detail: row.local ? Ui.t("На устройстве", "On device") : "SoundCloud",
+                canQueue: row.canQueue
+            }))
+            list.currentIndex = Math.max(0, index)
+            if (palette.pendingChoice) palette.choose(0, palette.pendingChoice === 2)
+        }
+        function onLibraryChanged() { palette.refresh() }
+        function onAccountChanged() { palette.refresh() }
+        function onLikesChanged() { palette.refresh() }
+        function onQueueChanged() { palette.refresh() }
+    }
+    Connections {
+        target: Player.room
+        function onChanged() {
+            if (Player.room.active) palette.tracksOnly = false
+            palette.refresh()
+        }
+    }
+    function choose(index: int, next: bool) {
+        if (!matches.length && searching) {
+            pendingChoice = next ? 2 : 1
+            return
+        }
         if (!matches[index] || chosen) return
+        if (next && !matches[index].canQueue) return
+        queueNext = next
         chosen = matches[index]
         close()
     }
@@ -34,7 +97,11 @@ Popup {
         list.currentIndex = (list.currentIndex + step + list.count) % list.count
         list.positionViewAtIndex(list.currentIndex, ListView.Contain)
     }
-    function execute() { if (chosen) catalog.run(chosen) }
+    function execute() {
+        if (!chosen) return
+        if (chosen.kind === "track") Player.useQuickTrack(chosen.key, queueNext)
+        else catalog.run(chosen)
+    }
     background: Rectangle {
         color: Ui.popup
         radius: Math.min(Ui.radius + 6, 22)
@@ -57,24 +124,44 @@ Popup {
                 Layout.fillWidth: true
                 maximumLength: 160
                 font.pixelSize: Math.round(16 * Ui.scale)
-                placeholderText: Ui.t("Действие, настройка или плейлист", "Action, setting or playlist")
+                placeholderText: palette.tracksOnly ? Ui.t("Трек или артист", "Track or artist") :
+                    Ui.t("Треки, плейлисты, команды", "Tracks, playlists, commands")
                 background: null
                 focus: true
                 onTextChanged: {
+                    palette.refresh()
                     list.currentIndex = palette.matches.length ? 0 : -1
                     list.positionViewAtBeginning()
                 }
                 Keys.onUpPressed: palette.move(-1)
                 Keys.onDownPressed: palette.move(1)
                 Keys.onEscapePressed: palette.close()
-                Keys.onReturnPressed: palette.choose(list.currentIndex)
-                Keys.onEnterPressed: palette.choose(list.currentIndex)
+                Keys.onTabPressed: event => {
+                    if (Player.room.active) event.accepted = false
+                    else palette.switchMode()
+                }
+                Keys.onReturnPressed: event => palette.choose(list.currentIndex, !!(event.modifiers & Qt.ShiftModifier))
+                Keys.onEnterPressed: event => palette.choose(list.currentIndex, !!(event.modifiers & Qt.ShiftModifier))
                 Keys.onPressed: event => {
                     if ((event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_K || event.key === "Л".charCodeAt(0))) {
                         event.accepted = true
                         palette.close()
                     }
                 }
+            }
+            Action {
+                objectName: "commandTracksOnly"
+                visible: !Player.room.active
+                text: Ui.t("Треки", "Tracks")
+                symbol: "topbar/tracks"
+                selected: palette.tracksOnly
+                paint: selected ? Ui.ink : Ui.settingsHint
+                surface: selected ? Ui.alpha(Ui.accent, 0.48) : Ui.fill
+                iconSize: 14
+                extent: 27
+                textSize: 11
+                label: Ui.t("Только треки", "Tracks only") + " · Tab"
+                onClicked: palette.switchMode()
             }
             Action {
                 text: "Esc"
@@ -109,9 +196,9 @@ Popup {
                 flatStyle: true
                 selected: ListView.isCurrentItem
                 surface: selected ? Ui.alpha(Ui.bright, 0.14) : "transparent"
-                label: modelData.title + " · " + modelData.detail
+                label: [modelData.title, modelData.artist, modelData.detail].filter(Boolean).join(" · ")
                 activeFocusOnTab: false
-                onClicked: palette.choose(index)
+                onClicked: palette.choose(index, false)
                 contentItem: RowLayout {
                     spacing: 12
                     Glyph {
@@ -121,25 +208,51 @@ Popup {
                         name: result.modelData.icon
                         ink: result.selected ? Ui.ink : Ui.settingsHint
                     }
-                    LabelText {
+                    ColumnLayout {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: result.modelData.title
-                        font.weight: Font.DemiBold
-                        size: 14
+                        spacing: 0
+                        LabelText {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: result.modelData.title
+                            font.weight: Font.DemiBold
+                            size: 14
+                        }
+                        LabelText {
+                            visible: !!text
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: result.modelData.artist || ""
+                            color: Ui.settingsHint
+                            size: 11
+                        }
                     }
                     LabelText {
-                        Layout.rightMargin: 12
+                        Layout.rightMargin: queueButton.visible ? 0 : 12
                         text: result.modelData.detail || (result.selected ? "Enter" : "")
                         color: Ui.settingsHint
                         size: 12
                     }
+                    Action {
+                        id: queueButton
+                        objectName: "commandNext-" + result.index
+                        visible: !!result.modelData.canQueue
+                        Layout.rightMargin: 8
+                        extent: 27
+                        text: Ui.t("Далее", "Next")
+                        label: Ui.t("Поставить следующим", "Play next") + " · Shift+Enter"
+                        activeFocusOnTab: false
+                        onClicked: palette.choose(result.index, true)
+                    }
                 }
             }
             LabelText {
-                visible: !list.count
+                visible: !list.count && !palette.searching
                 anchors.centerIn: parent
-                text: Ui.t("Ничего не найдено. Попробуй другое слово.", "No matches. Try another word.")
+                text: palette.tracksOnly && input.text.trim().length < 2 ?
+                    Ui.t("Введи хотя бы два символа", "Type at least two characters") :
+                    Ui.t("Ничего не найдено. Попробуй другое слово.", "No matches. Try another word.")
                 color: Ui.settingsHint
             }
         }
@@ -148,9 +261,19 @@ Popup {
             Layout.leftMargin: 10
             Layout.rightMargin: 10
             Layout.bottomMargin: 3
-            LabelText { size: 12; color: Ui.settingsHint; text: Ui.t("↑ ↓  Выбор      Enter  Открыть", "↑ ↓  Select      Enter  Open") }
+            LabelText {
+                size: 12
+                color: Ui.settingsHint
+                text: Ui.t("↑ ↓  Выбор      Enter  ", "↑ ↓  Select      Enter  ") +
+                    (palette.highlighted?.kind === "track" ? Ui.t("Слушать", "Play") : Ui.t("Открыть", "Open"))
+            }
             Item { Layout.fillWidth: true }
-            LabelText { size: 12; color: Ui.settingsHint; text: "Ctrl+K" }
+            LabelText {
+                size: 12
+                color: Ui.settingsHint
+                text: palette.highlighted?.canQueue ? "Shift+Enter  " + Ui.t("Далее", "Next") :
+                    Player.room.active ? "Ctrl+K" : "Tab  " + (palette.tracksOnly ? Ui.t("Всё", "All") : Ui.t("Только треки", "Tracks only"))
+            }
         }
     }
 }

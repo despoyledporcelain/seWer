@@ -241,6 +241,8 @@ public:
     Q_INVOKABLE QString fileStem(QString name) const;
     Q_INVOKABLE void download(const QString &id,const QString &name);
     Q_INVOKABLE void playRow(int index);
+    Q_INVOKABLE int findQuickTracks(const QString &query,const QString &alternative);
+    Q_INVOKABLE bool useQuickTrack(const QString &key,bool next);
     Q_INVOKABLE void playFirst();
     Q_INVOKABLE void enqueue(int index,bool next=false);
     Q_INVOKABLE void moveQueued(int from,int to);
@@ -264,6 +266,7 @@ public:
     Q_INVOKABLE int locate() const;
     Q_INVOKABLE void monitorBass(bool enabled) { audio.monitorBass(enabled); }
 signals:
+    void quickTracksReady(int request,QVariantList rows);
     void backgroundChanged();
     void releaseCovers();
     void bassHit(double strength);
@@ -304,6 +307,7 @@ signals:
     void likePageAvailable(QString permalink);
     void showPlayer();
 private:
+    bool canQueueNext(bool localSource) const;
     void enqueueTrack(const Track &track,bool next);
     void toggleTrackLike(const Track &track);
     void restoreSoundCloud();
@@ -338,6 +342,8 @@ private:
     PlaybackOrigin visibleOrigin;
     bool filterRunning=false,filterQueued=false;
     int filterRevision=0;
+    int quickRevision=0;
+    Media::Cancel quickCancel;
     void refreshView(bool play);
     PlaybackOrigin currentOrigin() const;
     void appendPlayingPage(const Tracks &page);
