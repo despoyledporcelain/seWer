@@ -14,13 +14,15 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('runs', nargs='?', type=int, default=10)
 parser.add_argument('--verify', action='store_true', help='verify HLS without BASS')
+parser.add_argument('--startup', action='store_true', help='time manual switches up to the first PCM write')
 parser.add_argument('--build-dir', type=Path, default=Path('out/build'))
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 build = root / args.build_dir
 work = root / 'out/audio-bench'
 verify = args.verify
-fixtures = build / 'hls-fixtures' if verify else work / 'fixtures'
+startup = args.startup
+fixtures = build / 'hls-fixtures' if verify or startup else work / 'fixtures'
 fixtures.mkdir(parents=True, exist_ok=True)
 runs = 1 if verify else args.runs
 env = os.environ.copy()
@@ -68,17 +70,36 @@ mode = ''
 hits = Counter()
 server = ThreadingHTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
+if startup:
+    timings = {0: [], 90: [], 350: []}
+    try:
+        for _ in range(runs):
+            p = subprocess.run([build/'hls_check.exe',f'http://127.0.0.1:{server.server_port}/mp4.m3u8','startup'],
+                               env=env,timeout=15,check=True,capture_output=True,text=True)
+            for row in p.stdout.splitlines():
+                lead,ms,reused = map(int,row.split())
+                timings[lead].append((ms,reused))
+        for lead,rows in timings.items():
+            print(f'lead {lead} ms: median {statistics.median(ms for ms,_ in rows)} ms, reused {sum(r for _,r in rows)}/{runs}')
+        print('manifest requests:',hits['/mp4.m3u8'])
+    finally:
+        server.shutdown()
+    sys.exit(0)
 if verify:
     try:
         for name in ['ts.m3u8','mp4.m3u8']:
             print(name,flush=True)
             subprocess.run([build/'hls_check.exe',f'http://127.0.0.1:{server.server_port}/{name}'],
                            env=env,timeout=25,check=True)
-        for mode in ['retry','denied']:
+        for mode in ['retry','denied','hover','pick']:
             hits.clear()
             subprocess.run([build/'hls_check.exe',f'http://127.0.0.1:{server.server_port}/mp4.m3u8',mode],
                            env=env,timeout=25,check=True)
-            if hits['/mp41.m4s']!=1:
+            if mode=='hover' and hits!=Counter({'/mp4.m3u8':1,'/init.mp4':1,'/mp40.m4s':1}):
+                raise RuntimeError(f'unexpected hover requests {hits}')
+            if mode=='pick' and (hits['/mp4.m3u8']!=1 or hits['/mp40.m4s']!=1):
+                raise RuntimeError(f'restarted after hover {hits}')
+            if mode!='hover' and hits['/mp41.m4s']!=1:
                 raise RuntimeError(f'{mode}: unexpected repeated prefetch {hits}')
             if mode=='retry' and any(hits[path]!=2 for path in ['/mp4.m3u8','/init.mp4','/mp40.m4s','/mp42.m4s']):
                 raise RuntimeError(f'{mode}: unexpected retry count {hits}')

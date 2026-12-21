@@ -7,6 +7,7 @@
 #include <memory>
 
 class SoundCloudLogin final : public QWindow {
+    Q_OBJECT
 public:
     enum class Mode { Login, Recover, Clear, Like, TrackPage };
     using Candidate = std::function<void(QString token,QString client)>;
@@ -18,8 +19,13 @@ public:
     void startWrite(const QString &browserData,const QUrl &url,const QByteArray &method,const QVariantMap &body,
                    const QString &token,const QString &account,LikeReply done);
     bool canReuseForLike(const QString &account) const;
+    void showVerification(QWindow *host);
+    void cancelVerification();
     void startTrackPage(const QString &browserData,const QUrl &url);
     void dismiss();
+
+signals:
+    void verificationChanged(bool active);
 
 private:
     bool event(QEvent *event) override;

@@ -54,6 +54,7 @@ signals:
     void loadFailed();
 private:
     void load(bool resizing=false);
+    bool overlayArtwork() const;
     bool deferred=false;
     QColor glow;
     QUrl url;

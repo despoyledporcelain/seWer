@@ -4,6 +4,7 @@ import SeWer
 Rectangle {
     id: root
     readonly property bool ready: cover.ready
+    readonly property color artworkAccent: cover.glowColor
     property bool glow: false
     ThemeBackdrop {
         visible: root.glow && cover.ready && Ui.prefs.ambientGlow && Ui.prefs.accentMode !== "off"

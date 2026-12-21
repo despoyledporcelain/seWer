@@ -57,6 +57,10 @@ ItemDelegate {
     height: rowHeight + headingHeight
     width: ListView.view ? ListView.view.width : 240
     hoverEnabled: true
+    TrackWarmup {
+        trackKey: row.model.trackKey ?? ""
+        hovered: row.hovered && !row.pinned && !row.lifted && !(row.ListView.view && row.ListView.view.moving)
+    }
     padding: libraryRow ? 8 : 5
     topPadding: (libraryRow ? 8 : 5) + headingHeight
     topInset: headingHeight

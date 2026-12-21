@@ -298,6 +298,7 @@ struct Media::Private {
     HlsNetwork *network=nullptr;
     std::unique_ptr<HlsNetwork> standalone;
     std::unique_ptr<HlsStream> hls;
+    bool readAhead=true;
     const std::atomic_bool *seeking=nullptr;
     int part=-1;
     qint64 dropFrames=0;
@@ -317,7 +318,7 @@ struct Media::Private {
     qint64 bytes=0;
     void clearHistory() { history.clear(); bytes=0; cursor=0; }
     int loadPart(int number) {
-        const auto data=hls->segment(number);
+        const auto data=hls->segment(number,readAhead);
         if (data.isEmpty()) return AVERROR(EIO);
         const int stream=file.loadSegment(data);
         if (stream<0) return stream;
@@ -391,6 +392,10 @@ Media::Media(Cancel cancel,HlsNetwork *network,const std::atomic_bool *seeking)
     d->seeking=seeking;
 }
 Media::~Media() = default;
+void Media::setReadAhead(bool enabled) {
+    d->readAhead=enabled;
+    if (enabled && d->hls) d->hls->prefetchAfter(d->part);
+}
 qint64 Media::duration() const { return d->hls ? d->hls->duration() : d->file.length(); }
 QString Media::error() const { return d->error; }
 

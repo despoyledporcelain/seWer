@@ -61,7 +61,7 @@ Rectangle {
             spacing: 4
             boundsBehavior: Flickable.StopAtBounds
             orientation: ListView.Horizontal
-            model: Ui.feedPanel ? Player.feed : Player.library
+            model: Ui.switchingSource ? null : Ui.feedPanel ? Player.feed : Player.library
             onMovementEnded: if (Ui.feedPanel && contentX + width >= originX + contentWidth - 200) Player.feed.loadMore()
             delegate: TrackRow {
                 feed: Ui.feedPanel

@@ -1,5 +1,6 @@
 #pragma once
 #include "audio.h"
+#include "dotavictory.h"
 #include "cloud.h"
 #include "feed.h"
 #include "discord.h"
@@ -14,6 +15,7 @@
 #include <QCache>
 #include <QNetworkAccessManager>
 #include <QSet>
+#include <QWindow>
 #include <mutex>
 
 class SoundCloudLogin;
@@ -22,6 +24,7 @@ class Player : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool background READ background NOTIFY backgroundChanged)
     Q_PROPERTY(FeedModel *feed READ feed CONSTANT)
+    Q_PROPERTY(DotaVictory *victory READ victory CONSTANT)
     Q_PROPERTY(TrackModel *library READ library CONSTANT)
     Q_PROPERTY(TrackModel *queue READ queue CONSTANT)
     Q_PROPERTY(int manualCount READ manualCount NOTIFY queueChanged)
@@ -101,9 +104,12 @@ public:
     bool background() const { return inBackground; }
     QUrl currentArtwork() const { return QUrl(state.current.art); }
     void setBackground(bool hidden);
+    Q_INVOKABLE void setOverlayMeter(bool enabled) { audio.setOverlayMeter(enabled); }
     void trimVisuals();
+    Q_INVOKABLE void showVerification(QWindow *host);
+    Q_INVOKABLE void cancelVerification();
     using CoverCallback=std::function<void(const QImage &,QColor)>;
-    void requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallback callback);
+    void requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallback callback,bool overlay=false);
     using ArtworkCallback=std::function<void(QByteArray)>;
     void loadArtwork(const QUrl &url,QObject *owner,ArtworkCallback callback);
     FeedModel *feed() { return &feedModel; }
@@ -187,7 +193,8 @@ public:
     bool discordConnected() const { return discord.connected(); }
     QVariantList releases() const;
     QString version() const;
-    void start();
+    void start(bool manageDota=false);
+    DotaVictory *victory() { return &dota; }
     void save();
     void addPaths(const QStringList &paths, bool playFirst);
     Q_INVOKABLE void setOption(const QString &name,const QVariant &value);
@@ -241,6 +248,7 @@ public:
     Q_INVOKABLE QString fileStem(QString name) const;
     Q_INVOKABLE void download(const QString &id,const QString &name);
     Q_INVOKABLE void playRow(int index);
+    Q_INVOKABLE void warmTrack(const QString &key);
     Q_INVOKABLE void openRow(int index,bool feed);
     Q_INVOKABLE bool restorePlayerSource();
     Q_INVOKABLE void closePlayerSource();
@@ -313,6 +321,7 @@ signals:
     void discordChanged();
     void notice(QString key);
     void likePageAvailable(QString permalink);
+    void verificationChanged(bool active);
     void showPlayer();
 private:
     void recordRecap(bool seed,bool clear=false);
@@ -378,6 +387,7 @@ private:
     void previewLoop();
     void accept(const Track &track,bool remember);
     void resetPrime();
+    void resetHover();
     void reconnectCloudProxy();
     void detectHapp(std::function<void(bool)> done={});
     void finishHapp(const QString &status,quint16 port=0);
@@ -416,6 +426,9 @@ private:
     TrackModel visible,upcoming;
     Audio audio;
     Cloud cloud;
+    DotaVictory dota;
+    void configureDota();
+    bool manageDotaSettings=false;
     SpotifyImport spotifyImport{this};
     SoundCloudLogin *loginWindow=nullptr;
     SoundCloudLogin *likeWindow=nullptr;
@@ -453,6 +466,10 @@ private:
     std::mutex likesCommit;
     Media::Cancel cancelLikesWrite;
     QTimer saveTimer,checkpoint,searchDelay,playbackDeadline;
+    QTimer hoverExpiry;
+    QElapsedTimer lastHover;
+    QString hoverKey;
+    int hoverSerial=0;
     std::function<void()> playbackRetry;
     int streamAttempt=0;
     Media::Cancel cancellation;

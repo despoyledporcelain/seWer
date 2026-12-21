@@ -292,7 +292,7 @@ Item {
                 sourceComponent: Ui.section === "playback" ? playback :
                     Ui.section === "library" ? library : Ui.section === "appearance" ? appearance :
                     Ui.section === "about" ? about : Ui.section === "discord" ? discord :
-                    Ui.section === "lyrics" ? lyrics : system
+                    Ui.section === "integrations" ? integrations : Ui.section === "lyrics" ? lyrics : system
             }
         }
     }
@@ -303,6 +303,13 @@ Item {
     Component { id: about; AboutPane {} }
     Component { id: lyrics; LyricsSettings {} }
     Component { id: system; SystemSettings {} }
+    Component {
+        id: integrations
+        ColumnLayout {
+            spacing: 14
+            DotaSettings {}
+        }
+    }
     Component { id: discord; DiscordSettings {} }
     Component {
         id: results

@@ -5,7 +5,7 @@ import SeWer
 
 Rectangle {
     id: root
-    readonly property bool shortcutsBlocked: overlays.dialogOpen || !!Ui.lyricPane?.editing || Ui.visual.staging || Ui.visual.choosing
+    readonly property bool shortcutsBlocked: Player.victory.active || overlays.dialogOpen || !!Ui.lyricPane?.editing || Ui.visual.staging || Ui.visual.choosing
     required property Window shell
     required property int material
     TapHandler {
@@ -173,12 +173,11 @@ Rectangle {
         }
     }
 
-    // Keep the departing page painted just long enough for the wave to take over.
-    // Recreate it immediately on reversal so the shared artwork gets a fresh slot.
+    // Keep the departing page visible until the player's wave covers it.
     Loader {
         id: pages
         anchors.fill: workspace
-        enabled: !root.inStudio
+        enabled: !!route
         opacity: root.returning ? Math.max(0, Math.min(1, (root.returnProgress - 0.19) * 2.6)) :
                  root.inStudio ? Math.max(0, 1 - workspace.arrival * 2.5) : 1
         scale: root.returning ? 1 : 0.96 + 0.04 * opacity
@@ -188,6 +187,11 @@ Rectangle {
             ["local", "sc", "favorites"].includes(Player.source) ? libraryGrid : wideBrowser
         onRouteChanged: {
             if (item instanceof SettingsPane) item.rememberPosition()
+            // Only reuse an existing player. A grid handoff needs a fresh
+            // cover slot, and hidden inline lyrics must release their focus.
+            if (!route) center.retained = true
+            else if (route === libraryGrid || Ui.inlineText || !Ui.playerSlot?.image)
+                center.retained = false
             if (route) {
                 entry.stop()
                 workspace.arrival = 1
@@ -209,6 +213,7 @@ Rectangle {
     Connections {
         target: Ui
         function onReturningToLibrary() { if (!welcome.active) retreat.restart() }
+        function onChangingCatalog(grid) { retreat.stop() }
         function onPageChanged() { if (Ui.page !== "tracks" && Ui.page !== "playlists") retreat.stop() }
         function onReducedChanged() {
             if (Ui.reduced) { retreat.stop(); if (entry.running) entry.complete() }
@@ -259,7 +264,8 @@ Rectangle {
         anchors.topMargin: 12 + root.reveal * 50
         anchors.bottomMargin: strip.active ? strip.height + 24 : 12
         readonly property real spacing: root.dual && width < 724 ? 8 : 12
-        readonly property real dockWidth: root.hasSidebar ? (root.sideWidth + spacing) * root.sideAmount : 0
+        // Keep a retained player's geometry stable while its dock is unloaded.
+        readonly property real dockWidth: (root.sideWidth + spacing) * root.sideAmount
         readonly property real sideSpace: dockWidth * root.aperture
         readonly property real roomSpace: root.hasRoom ? (root.roomWidth + spacing) * root.aperture : 0
         Loader {
@@ -269,7 +275,8 @@ Rectangle {
             x: workspace.sideSpace * (1 - swipe.position) + workspace.roomSpace * swipe.position
             opacity: Ui.reduced ? 1 : 1 - 0.38 * swipe.tension
             width: parent.width - workspace.sideSpace - workspace.roomSpace
-            active: root.inStudio
+            property bool retained: true
+            active: root.inStudio || retained
             sourceComponent: player
         }
         FoldDock {

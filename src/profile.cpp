@@ -71,6 +71,7 @@ QVariantMap Profile::defaults() {
         {"language","RU"},{"volume",.7},{"crossfade",0.0},{"crossfadeCurve","power"},
         {"crossfadeSmart",true},{"crossfadeIntro",0.0},{"defaultRepeat",false},{"repeat",0},
         {"autoplay",false},{"autoHideTopbar",false},{"minimizeToTray",false},
+        {"dotaVictory",true},{"dotaTrackFile",""},{"dotaOverlay",true},
         {"musicFolder",""},{"downloadsFolder",""},{"minDuration",30},{"sourceMode","local"},
         {"customTitles",QVariantMap{}},{"scTitles",QVariantMap{}},{"playerLayout","v2"},
         {"playerLibrarySide","right"},{"playerCoverMode","square"},{"lyricsPlacement","sidebar"},

@@ -177,7 +177,7 @@ class MediaKeys final : public QObject,public QAbstractNativeEventFilter {
         case Next: player.next(); break;
         case Previous: player.previous(); break;
         case Play: if (!player.playing() && !player.resolving()) player.toggle(); break;
-        case Pause: case Stop: if (player.playing() || player.resolving()) player.toggle(); break;
+        case Pause: case Stop: if (player.victory()->active() || player.playing() || player.resolving()) player.toggle(); break;
         case Toggle: player.toggle(); break;
         default: break;
         }

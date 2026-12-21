@@ -1,5 +1,6 @@
 #pragma once
 #include "track.h"
+#include <QCache>
 #include <QNetworkAccessManager>
 #include <QSet>
 #include <functional>
@@ -47,6 +48,7 @@ public:
     void follow(const QString &id,bool enabled,Json done);
     static int nextOffset(const QVariantMap &response,int offset);
     void related(const Track &track, Result done);
+    void trackByLink(const QString &link,Result done);
     void resolve(const Track &track, Url done, Probe probe={}, std::function<bool()> current={});
     void waveform(const Track &track,Url done);
     void setLike(const Track &track, bool liked, Json done);
@@ -86,7 +88,7 @@ private:
     void pages(const QUrl &url, int count, QVariantList accumulated, Json done,QSet<QUrl> visited={});
     void searchUsers(const QString &query,int limit,Json done);
     void hydrate(QVariantList rows, int start, Result done);
-    void resetStreams() { recent.clear(); resolving.clear(); }
+    void resetStreams() { recent.clear(); variants.clear(); resolving.clear(); }
     void fetchStream(const QUrl &url,Json done,int timeout=15000,bool rerouted=false);
     void tryStream(QList<QUrl> urls, Url done, Probe probe, std::function<bool()> current,
                    QString previousFailure={});
@@ -94,6 +96,7 @@ private:
     std::unique_ptr<QNetworkAccessManager> net=std::make_unique<QNetworkAccessManager>();
     struct Recent { QUrl url; qint64 expires=0; };
     QHash<QString,Recent> recent;
+    QCache<QString,QList<QUrl>> variants{128};
     QHash<QUrl,std::shared_ptr<QList<Json>>> resolving;
     QString token,client,user,displayName,avatarUrl;
     bool avatarPending=false;

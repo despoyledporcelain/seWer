@@ -4,7 +4,7 @@ import SeWer
 
 Rectangle {
     id: root
-    readonly property bool compact: height < 540
+    readonly property bool compact: height < 570
     readonly property string query: search.text.trim()
     property alias searchText: search.text
     signal go(string page)
@@ -70,7 +70,7 @@ Rectangle {
         readonly property var details: Ui.settingsCatalog.pages[page]
         objectName: "settings-" + page
         Layout.fillWidth: true
-        extent: root.compact ? 37 : 44
+        extent: root.compact ? Math.max(30, Math.min(37, Math.floor((root.height - 155) / 8))) : 44
         selected: !root.query && Ui.section === page
         label: details[Ui.ru ? 0 : 1]
         readonly property real distance: Math.abs(links.y + y + height / 2 - marker.y - marker.height / 2)
@@ -121,7 +121,7 @@ Rectangle {
         objectName: "settingsHighlight"
         readonly property var destinations: ({
             library: libraryLink, playback: playbackLink, lyrics: lyricsLink, appearance: appearanceLink,
-            discord: discordLink, system: systemLink, about: aboutLink
+            discord: discordLink, system: systemLink, integrations: integrationsLink, about: aboutLink
         })
         targetItem: destinations[Ui.section] ?? null
         reduced: Ui.reduced
@@ -217,6 +217,7 @@ Rectangle {
         Link { id: discordLink; page: "discord" }
         Link { id: systemLink; page: "system" }
         Item { Layout.fillHeight: true }
+        Link { id: integrationsLink; page: "integrations" }
         Link { id: aboutLink; page: "about" }
     }
 }

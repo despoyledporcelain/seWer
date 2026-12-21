@@ -15,6 +15,7 @@ class QAudioSink;
 class QMediaDevices;
 class Stream;
 class HlsNetwork;
+enum class Preparation { Next, Hover };
 
 // Both decks own a bounded buffer. Network reads and decoding never run on
 // the audio pump. A late incoming stream cannot fade the playing deck out.
@@ -28,14 +29,16 @@ public:
     void cancelStage();
     bool stageReady() const;
     bool stageFailed() const;
+    void notifyStage(std::function<void()> notify);
     void activate();
-    void prepare(const QUrl &url, qint64 duration);
-    bool takePrepared(qint64 at);
-    void cancelNext();
+    void prepare(const QUrl &url, qint64 duration,Preparation kind=Preparation::Next);
+    bool takePrepared(qint64 at,Preparation kind=Preparation::Next);
+    void cancelNext(Preparation kind=Preparation::Next);
     void reconnectNetwork();
     void stop();
     void configure(Effects settings);
     void setBackground(bool hidden);
+    void setOverlayMeter(bool enabled) { overlayMeter=enabled; }
     int render(std::span<float> out,std::span<float> *preview=nullptr);
     qint64 position(qsizetype queuedFrames=0) const;
     qint64 duration() const;
@@ -52,9 +55,9 @@ private:
     HlsNetwork *networkFor(const QUrl &url);
     Processor processor;
     Effects config;
-    std::unique_ptr<Stream> active, standby, tail, candidate;
+    std::unique_ptr<Stream> active, standby, tail, candidate, hovered;
     int fadeSamples=0, fadeStep=0;
-    bool switched=false, background=false;
+    bool switched=false, background=false, overlayMeter=false;
     std::vector<float> scratch;
 };
 
@@ -66,11 +69,12 @@ public:
     void play(const QUrl &src, qint64 at, qint64 duration, bool paused=false);
     void stage(const QUrl &src,qint64 at,qint64 duration,bool paused,std::function<void(bool)> ready,int timeout=0);
     void cancelStage();
-    void prime(const QUrl &src, qint64 duration);
-    bool stagePrepared(qint64 at,bool paused,std::function<void(bool)> ready);
-    void discard();
+    void prime(const QUrl &src, qint64 duration,Preparation kind=Preparation::Next);
+    bool stagePrepared(qint64 at,bool paused,std::function<void(bool)> ready,Preparation kind=Preparation::Next);
+    void discard(Preparation kind=Preparation::Next);
     void reconnectNetwork();
     void setBackground(bool hidden);
+    void setOverlayMeter(bool enabled);
     void setLyricsActive(bool active) { lyricsActive=active; }
     void pause(bool paused);
     void seek(qint64 at);

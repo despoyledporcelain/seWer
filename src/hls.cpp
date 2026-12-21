@@ -203,7 +203,7 @@ int HlsStream::locate(qint64 ms) const {
     return std::max(0,int(it-parts.cbegin())-1);
 }
 
-QByteArray HlsStream::segment(int index) {
+QByteArray HlsStream::segment(int index,bool readAhead) {
     if (interrupted() || index<0 || index>=count()) return {};
     QElapsedTimer clock;
     clock.start();
@@ -225,9 +225,13 @@ QByteArray HlsStream::segment(int index) {
     }
     if (qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING"))
         qInfo()<<"hls segment ms"<<clock.elapsed()<<"index"<<index<<"cached"<<bool(hit);
-    if (!pending && index+1<count() && !cache.contains(index+1) && !interrupted()) {
+    if (readAhead) prefetchAfter(index);
+    return init.isEmpty() ? data : init+data;
+}
+
+void HlsStream::prefetchAfter(int index) {
+    if (!pending && index>=0 && index+1<count() && !cache.contains(index+1) && !interrupted()) {
         pendingIndex=index+1;
         pending=network.get(parts.at(pendingIndex).url,segmentLimit,true);
     }
-    return init.isEmpty() ? data : init+data;
 }

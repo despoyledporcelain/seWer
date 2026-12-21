@@ -23,6 +23,11 @@ struct Pipe {
     Media::Cancel cancelled = std::make_shared<std::atomic_bool>(false);
     std::mutex mutex;
     std::condition_variable space;
+    // Armed under mutex by the output thread. Only posts a queued UI event.
+    std::function<void()> notify;
+    void wakeStage() {
+        if (auto callback=std::exchange(notify,{})) callback();
+    }
     struct Block {
         std::vector<float> samples;
         double rate;
@@ -91,12 +96,14 @@ struct Pipe {
         const bool transformed=decodedRate!=1 || decodedPitch!=0;
         if (transformed) ++transformedBlocks;
         blocks.push_back({std::move(data),decodedRate,transformed});
+        if (notify) wakeStage();
         if (spare) data=std::move(recycled[--spare]);
         return true;
     }
 
-    void decode(const QUrl &url, qint64 at,HlsNetwork *network) {
+    void decode(const QUrl &url, qint64 at,HlsNetwork *network,bool hover) {
         auto input=std::make_unique<Media>(cancelled,network,&seeking);
+        if (hover) input->setReadAhead(false);
         bool opened=input->open(url,at);
         while (!cancelled->load()) {
             if (opened) {
@@ -115,10 +122,18 @@ struct Pipe {
                     return true;
                 };
                 while (!cancelled->load()) {
+                    bool resumePrefetch=false;
                     {
                         std::lock_guard lock(mutex);
                         if (requested>=0) break;
+                        // The first actual read raises the half-second buffer limit.
+                        // Keep the following HLS segment off the wire until then.
+                        if (hover && limit>bufferFrames) {
+                            hover=false;
+                            resumePrefetch=true;
+                        }
                     }
+                    if (resumePrefetch) input->setReadAhead(true);
                     if (!input->next(buffer)) break;
                     double speed, semitones;
                     bool changePitch;
@@ -151,6 +166,7 @@ struct Pipe {
             if (requested<0) {
                 error=input->error();
                 done=true;
+                wakeStage();
                 space.wait(lock,[this]{return requested>=0 || cancelled->load();});
             }
             if (cancelled->load()) return;
@@ -175,16 +191,23 @@ struct Pipe {
 
 class Stream {
 public:
-    Stream(QThreadPool &pool, QUrl url, qint64 start, qint64 duration, const Effects &settings,HlsNetwork *network)
+    Stream(QThreadPool &pool, QUrl url, qint64 start, qint64 duration, const Effects &settings,HlsNetwork *network,
+           Preparation kind=Preparation::Next)
         : pipe(std::make_shared<Pipe>()), ms(start) {
         pipe->duration=duration;
         pipe->remote=!url.isLocalFile();
         if (qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) pipe->latency.start();
         set(settings);
-        pool.start([p=pipe,url=std::move(url),start,network] {
+        pool.start([p=pipe,url=std::move(url),start,network,kind] {
             if (p->cancelled->load()) return;
-            try { p->decode(url,start,network); }
-            catch (const std::exception &ex) { std::lock_guard lock(p->mutex); p->cancelled->store(true); p->error=QString::fromUtf8(ex.what()); p->done=true; }
+            try { p->decode(url,start,network,kind==Preparation::Hover); }
+            catch (const std::exception &ex) {
+                std::lock_guard lock(p->mutex);
+                p->cancelled->store(true);
+                p->error=QString::fromUtf8(ex.what());
+                p->done=true;
+                p->wakeStage();
+            }
         });
     }
     ~Stream() {
@@ -306,7 +329,7 @@ HlsNetwork *Mixer::networkFor(const QUrl &url) {
 
 void Mixer::setBackground(bool hidden) {
     background=hidden;
-    for (Stream *s : {active.get(),standby.get(),tail.get(),candidate.get()})
+    for (Stream *s : {active.get(),standby.get(),tail.get(),candidate.get(),hovered.get()})
         if (s) s->setBackground(hidden);
 }
 
@@ -314,12 +337,12 @@ void Mixer::configure(Effects next) {
     const bool decoderChanged=next.speed!=config.speed || next.pitch!=config.pitch || next.shiftPitch!=config.shiftPitch;
     config=std::move(next);
     if (decoderChanged)
-        for (Stream *s : {active.get(),standby.get(),tail.get(),candidate.get()}) if (s) s->set(config);
+        for (Stream *s : {active.get(),standby.get(),tail.get(),candidate.get(),hovered.get()}) if (s) s->set(config);
     processor.configure(config);
 }
 
 void Mixer::stop() {
-    active.reset(); standby.reset(); tail.reset();
+    active.reset(); standby.reset(); tail.reset(); hovered.reset();
     if (!candidate) pool.clear();
     switched=false;
     fadeSamples=fadeStep=0;
@@ -352,24 +375,35 @@ void Mixer::stage(const QUrl &url,qint64 at,qint64 length) {
 void Mixer::cancelStage() { candidate.reset(); }
 bool Mixer::stageReady() const { return candidate && candidate->available()>0; }
 bool Mixer::stageFailed() const { return candidate && candidate->ended(); }
+void Mixer::notifyStage(std::function<void()> notify) {
+    if (!candidate) return;
+    auto &pipe=*candidate->pipe;
+    std::lock_guard lock(pipe.mutex);
+    if (pipe.frames || pipe.done) notify();
+    else pipe.notify=std::move(notify);
+}
 void Mixer::activate() {
     if (!stageReady()) return;
     stop();
     active=std::move(candidate);
 }
 
-void Mixer::prepare(const QUrl &url,qint64 length) {
-    standby.reset();
-    auto at=config.fade>0 ? qRound64(config.introSeconds(length/1000.)*1000) : 0;
-    standby=std::make_unique<Stream>(pool,url,at,length,config,networkFor(url));
-    if (background) standby->setBackground(true);
+void Mixer::prepare(const QUrl &url,qint64 length,Preparation kind) {
+    auto &slot=kind==Preparation::Next ? standby : hovered;
+    slot.reset();
+    auto at=kind==Preparation::Next && config.fade>0 ? qRound64(config.introSeconds(length/1000.)*1000) : 0;
+    slot=std::make_unique<Stream>(pool,url,at,length,config,networkFor(url),kind);
+    if (background) slot->setBackground(true);
 }
-bool Mixer::takePrepared(qint64 at) {
-    if (candidate || !prepared() || qRound64(standby->ms)!=at) return false;
-    candidate=std::move(standby);
+bool Mixer::takePrepared(qint64 at,Preparation kind) {
+    auto &slot=kind==Preparation::Next ? standby : hovered;
+    if (candidate || !slot || qRound64(slot->ms)!=at || slot->ended()) return false;
+    candidate=std::move(slot);
     return true;
 }
-void Mixer::cancelNext() { standby.reset(); }
+void Mixer::cancelNext(Preparation kind) {
+    (kind==Preparation::Next ? standby : hovered).reset();
+}
 void Mixer::reconnectNetwork() { if (network) network->reconnect(); }
 bool Mixer::takeTransition() { return std::exchange(switched,false); }
 bool Mixer::ended() const { return active && active->ended() && (!prepared() || !active->error().isEmpty()); }
@@ -429,7 +463,7 @@ int Mixer::render(std::span<float> out,std::span<float> *preview) {
         }
         if (fadeStep>=fadeSamples || tail->ended()) tail.reset();
     }
-    processor.process(out.first(frames*2),!background);
+    processor.process(out.first(frames*2),!background || overlayMeter);
     return frames;
 }
 
@@ -439,7 +473,7 @@ int Mixer::render(std::span<float> out,std::span<float> *preview) {
 struct Audio::Output : QObject {
     Audio &owner;
     Mixer mixer;
-    QUrl current,nextSource;
+    QUrl current,nextSource,hoverSource;
     QMediaDevices *devices=nullptr;
     std::unique_ptr<QAudioSink> sink;
     QIODevice *io=nullptr,*pcmOut=nullptr;
@@ -502,15 +536,13 @@ struct Audio::Output : QObject {
     }
     void watchStage(quint64 token) {
         if (owner.stageSerial.load()!=token) return;
-        if (mixer.stageReady() || mixer.stageFailed()) {
-            // Commit on the UI thread, once, after the queue row is bound.
-            // A cancellation or a newer probe invalidates this completion.
-            QMetaObject::invokeMethod(&owner,[target=&owner,token] {
+        // The mixer joins its workers before the owner can be destroyed.
+        // Queue even an already prepared result so the queue row is bound first.
+        mixer.notifyStage([target=&owner,token] {
+            QMetaObject::invokeMethod(target,[target,token] {
                 if (target->stageSerial.load()==token) target->pollStage();
             },Qt::QueuedConnection);
-        } else {
-            QTimer::singleShot(background ? 32 : 12,this,[this,token] { watchStage(token); });
-        }
+        });
     }
     void initDevice();
     void beginOutput(const QUrl &src,bool paused);
@@ -596,19 +628,19 @@ void Audio::stage(const QUrl &src,qint64 at,qint64 length,bool paused,std::funct
     if (timeout>0) stageTimeout.start(timeout);
 }
 
-bool Audio::stagePrepared(qint64 at,bool paused,std::function<void(bool)> ready) {
+bool Audio::stagePrepared(qint64 at,bool paused,std::function<void(bool)> ready,Preparation kind) {
     QUrl source;
     command([&](Output &out) {
-        if (!out.nextSource.isEmpty() && out.mixer.takePrepared(at))
-            source=std::exchange(out.nextSource,{});
+        auto &url=kind==Preparation::Next ? out.nextSource : out.hoverSource;
+        if (!url.isEmpty() && out.mixer.takePrepared(at,kind))
+            source=std::exchange(url,{});
     });
     if (source.isEmpty()) return false;
     staged=source;
     stagedPaused=paused;
     onReady=std::move(ready);
-    QTimer::singleShot(0,this,[this,token=stageSerial.load()] {
-        if (stageSerial.load()==token) pollStage();
-    });
+    enqueue([token=stageSerial.load()](Output &out) { out.watchStage(token); });
+    if (!source.isLocalFile()) stageTimeout.start(3600);
     return true;
 }
 
@@ -630,6 +662,7 @@ void Audio::pollStage(bool expired) {
             ++generation;
             out.mixer.activate();
             out.beginOutput(staged,stagedPaused);
+            if (out.running && out.io) out.pump();
         } else if (expired || out.mixer.stageFailed()) {
             failed=true;
             out.mixer.cancelStage();
@@ -652,11 +685,17 @@ void Audio::pollStage(bool expired) {
     }
 }
 
-void Audio::prime(const QUrl &src,qint64 length) {
-    command([&](Output &out) { out.nextSource=src; out.mixer.prepare(src,length); });
+void Audio::prime(const QUrl &src,qint64 length,Preparation kind) {
+    enqueue([src,length,kind](Output &out) {
+        (kind==Preparation::Next ? out.nextSource : out.hoverSource)=src;
+        out.mixer.prepare(src,length,kind);
+    });
 }
-void Audio::discard() {
-    enqueue([](Output &out) { out.nextSource.clear(); out.mixer.cancelNext(); });
+void Audio::discard(Preparation kind) {
+    enqueue([kind](Output &out) {
+        (kind==Preparation::Next ? out.nextSource : out.hoverSource).clear();
+        out.mixer.cancelNext(kind);
+    });
 }
 void Audio::reconnectNetwork() {
     enqueue([](Output &out) { out.mixer.reconnectNetwork(); });
@@ -676,6 +715,9 @@ void Audio::setBackground(bool hidden) {
         if (!out.pcmOut) out.timer.setInterval(hidden ? 24 : 12);
         out.resetBass();
     });
+}
+void Audio::setOverlayMeter(bool enabled) {
+    enqueue([enabled](Output &out) { out.mixer.setOverlayMeter(enabled); });
 }
 void Audio::monitorBass(bool enabled) {
     enqueue([enabled](Output &out) {
@@ -759,6 +801,7 @@ void Audio::Output::beginOutput(const QUrl &src,bool paused) {
     if (sink) sink->reset();
     pending.clear();
     nextSource.clear();
+    hoverSource.clear();
     current=src;
     running=!paused;
     io=nullptr;
@@ -812,6 +855,7 @@ void Audio::Output::stop() {
     presented=0;
     current.clear();
     nextSource.clear();
+    hoverSource.clear();
 }
 void Audio::Output::resetBass() {
     ++bassGeneration;

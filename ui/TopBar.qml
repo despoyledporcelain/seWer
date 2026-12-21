@@ -41,6 +41,7 @@ Item {
         spacing: 6
         BarAction {
             id: settingsButton
+            objectName: "nav-settings"
             Rectangle {
                 anchors { top: parent.top; right: parent.right; margins: 3 }
                 width: 9; height: 9; radius: 5
@@ -169,6 +170,22 @@ Item {
     Row {
         anchors.right: parent.right
         y: -12 * (1 - root.reveal)
+        // Collapse on the left so the feed stays under the pointer.
+        Slot {
+            shown: Ui.page === "player"
+            BarAction {
+                symbol: "topbar/sidebar-toggle"
+                iconSize: 16
+                label: Ui.t("Боковая панель", "Sidebar")
+                objectName: "togglePanels"
+                rotation: !Ui.hasPanels !== (Ui.prefs.playerLibrarySide === "left") ? 180 : 0
+                Behavior on rotation {
+                    enabled: !Ui.reduced
+                    NumberAnimation { duration: 390; easing.type: Easing.OutBack; easing.overshoot: 0.72 }
+                }
+                onClicked: Ui.collapse()
+            }
+        }
         Slot {
             BarAction {
                 id: feed
@@ -184,21 +201,6 @@ Item {
                         scale: feed.down && !Ui.reduced ? 0.91 : feed.iconScale
                     }
                 }
-            }
-        }
-        Slot {
-            shown: Ui.page === "player"
-            BarAction {
-                symbol: "topbar/sidebar-toggle"
-                iconSize: 16
-                label: Ui.t("Боковая панель", "Sidebar")
-                objectName: "togglePanels"
-                rotation: !Ui.hasPanels !== (Ui.prefs.playerLibrarySide === "left") ? 180 : 0
-                Behavior on rotation {
-                    enabled: !Ui.reduced
-                    NumberAnimation { duration: 390; easing.type: Easing.OutBack; easing.overshoot: 0.72 }
-                }
-                onClicked: Ui.collapse()
             }
         }
         Rectangle {

@@ -68,12 +68,19 @@ private:
     bool nativeEventFilter(const QByteArray &eventType,void *message,qintptr *result) override {
         if (eventType!="windows_generic_MSG") return false;
         const auto *msg=static_cast<const MSG *>(message);
-        if (msg->message!=WM_NCCALCSIZE && msg->message!=WM_NCPAINT) return false;
+        if (msg->message!=WM_NCCALCSIZE && msg->message!=WM_NCPAINT &&
+            msg->message!=WM_NCACTIVATE) return false;
         for (auto *surface : QGuiApplication::allWindows()) {
             if (!isMaterialWindow(surface) || !surface->handle() ||
                 !surface->flags().testFlag(Qt::FramelessWindowHint) ||
                 reinterpret_cast<HWND>(surface->winId())!=msg->hwnd) continue;
 
+            // Deactivation during minimize can paint a classic caption directly,
+            // bypassing WM_NCPAINT. Keep activation handling but skip that paint.
+            if (msg->message==WM_NCACTIVATE) {
+                *result=DefWindowProcW(msg->hwnd,WM_NCACTIVATE,msg->wParam,-1);
+                return true;
+            }
             // The extended DWM frame supplies the backdrop. QML draws the entire window.
             *result=0;
             return true;
@@ -111,6 +118,9 @@ private:
     }
     int type=1,corner=0;
     void clipCorners(QWindow *surface) const {
+        // Keep the existing region until restore. Removing it mid-minimize
+        // triggers a frame refresh while Windows is capturing the window.
+        if (surface->windowState()==Qt::WindowMinimized) return;
         const int radius=surface->property("materialId").toInt()>1 &&
             surface->windowState()==Qt::WindowNoState ? corner : 0;
         const QSize size=surface->size();

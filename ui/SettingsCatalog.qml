@@ -9,6 +9,7 @@ QtObject {
         appearance: ["Оформление", "Appearance", "theme", "Темы, интерфейс и обложки", "Themes, interface and artwork"],
         discord: ["Discord", "Discord", "settings/discord", "Статус прослушивания в профиле", "Listening activity on your profile"],
         system: ["Система", "System", "system", "Язык и поведение приложения", "Language and app behavior"],
+        integrations: ["Интеграции", "Integrations", "topbar/party", "Подключение игр и приложений", "Connect games and apps"],
         about: ["О приложении", "About", "about", "Версия, ссылки и обновления", "Version, links and releases"]
     })
     // [page, Russian heading, English heading, additional terms, appearance tab]
@@ -20,6 +21,7 @@ QtObject {
         connection: ["library","Подключение","Connection","прокси порт proxy http happ soundcloud сеть network"],
         fade: ["playback","Кроссфейд","Crossfade","длительность пресеты переход между треками кривая мощность плавно линейно пропустить вступление коротких crossfade curve power smooth linear skip intro preset duration radio mix short cut"],
         equalizer: ["playback","Эквалайзер","Equalizer","частоты вокал бас звук пресеты equalizer bands bass vocal presets"],
+        dota: ["integrations","Dota 2","Dota 2","дота победа музыка симуляция игровой трон gsi game simulate steam victory music"],
         sound: ["playback","Воспроизведение треков","Playback options","продолжать запуск скорость тон повтор перемешать autoplay resume launch sound speed pitch shuffle repeat"],
         words: ["lyrics","Отображение","Display","встроенная боковая панель окно расположение центр размер текста полный экран клавиша f sidebar window placement center size fullscreen"],
         sync: ["lyrics","Синхронизация","Sync","прокручивать сдвиг следовать слова строки эффект подсветка свечение подъём смещение задержка follow word line effect glow lift offset delay"],

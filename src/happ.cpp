@@ -64,6 +64,7 @@ QList<quint16> happPorts() {
 
 void Player::reconnectCloudProxy() {
     invalidateLikeBrowser();
+    resetHover();
     resetPrime();
     cloud.reconnectProxy();
     artwork.clearConnectionCache();

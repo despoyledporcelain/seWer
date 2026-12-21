@@ -16,7 +16,12 @@
 #include <QtConcurrentRun>
 
 Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevice *pcmOut)
-    : QObject(parent),state(dir,legacy),audio(nullptr,pcmOut) {
+    : QObject(parent),state(dir,legacy),audio(nullptr,pcmOut),dota(cloud,pcmOut) {
+    connect(&dota,&DotaVictory::interruptPlayback,this,[this] {
+        cancelChange();
+        audio.pause(true);
+        if (party.active() && !party.guest()) party.update(state.current,position(),false);
+    });
     likeIdle.setSingleShot(true);
     connect(&likeIdle,&QTimer::timeout,this,&Player::closeLikeBrowser);
     cloud.setWriteTransport([this](const QUrl &url,const QByteArray &method,const QVariantMap &body,const QString &token,
@@ -33,6 +38,7 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         if (!likeWindow) {
             configureBrowserProxy();
             likeWindow=new SoundCloudLogin({}, {});
+            connect(likeWindow,&SoundCloudLogin::verificationChanged,this,&Player::verificationChanged);
         }
         retireAfterLike=loginWindow || deletingSoundCloud;
         likeWindow->startWrite(folder,url,method,body,token,account,
@@ -72,6 +78,9 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
     }
     upcoming.replace(state.queue);
     state.queue.clear();
+    hoverExpiry.setSingleShot(true);
+    connect(&hoverExpiry,&QTimer::timeout,this,&Player::resetHover);
+    connect(this,&Player::accountChanged,this,&Player::resetHover);
     connect(&upcoming,&TrackModel::countChanged,this,&Player::queueChanged);
     connect(this,&Player::trackChanged,this,&Player::pinChanged);
     connect(this,&Player::accountChanged,this,[this] {
@@ -136,6 +145,7 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
     connect(&cloud,&Cloud::avatarChanged,this,&Player::accountAvatarChanged);
     connect(&cloud,&Cloud::sessionStateChanged,this,&Player::sessionChanged);
     connect(&audio,&Audio::finished,this,[this] {
+        if (dota.phase()=="playing") return;
         // The stream is exhausted even if opening its successor fails.
         // Clear the last checkpoint before any asynchronous handoff.
         state.position=0;
@@ -190,6 +200,7 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         if (party.active()==wasInRoom) return;
         wasInRoom=party.active();
         cancelChange();
+        resetHover();
         resetPrime();
         effects();
         if (wasInRoom) {
@@ -205,6 +216,7 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         else if (upcoming.count()) playQueued(0);
     });
     connect(&party,&Party::sync,this,[this](const Track &t,qint64 at,bool play) {
+        if (dota.phase()=="playing") return;
         if (!t.valid()) { cancelChange(); audio.pause(true); return; }
         if (t.key()!=currentKey() || !audio.loaded()) {
             if (pendingKey!=t.key()) change(t,at,!play);
@@ -216,6 +228,14 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
     });
     restoreFont();
     effects();
+}
+
+void Player::showVerification(QWindow *host) {
+    if (likeWindow) likeWindow->showVerification(host);
+}
+
+void Player::cancelVerification() {
+    if (likeWindow) likeWindow->cancelVerification();
 }
 
 void Player::closeLikeBrowser() {
@@ -246,13 +266,22 @@ Player::~Player() {
     scanner.waitForDone();
 }
 
-void Player::start() {
+void Player::configureDota() {
+    // Only desktop sessions may write game files or Steam launch options.
+    const auto &prefs=state.prefs;
+    dota.configure(manageDotaSettings && prefs.value("dotaVictory").toBool(),
+                   prefs.value("dotaTrackFile").toString());
+}
+
+void Player::start(bool manageDota) {
     if (started) return;
     started=true;
     if (!state.history.isEmpty()) recordRecap(true);
     checkpoint.start();
     if (!state.writable) emit notice("profile");
     restoreSoundCloud();
+    manageDotaSettings=manageDota && state.writable;
+    configureDota();
     if (!state.origin.source.isEmpty()) restorePlayerSource();
     if (!state.prefs.value("musicFolder").toString().isEmpty() || !state.files.isEmpty()) scan();
     if (state.current.valid()) {
@@ -349,12 +378,18 @@ void Player::effects() {
     if (party.active()) { f.speed=1; f.pitch=0; f.fade=0; f.intro=0; }
     if (state.prefs["muted"].toBool()) f.volume=0;
     audio.setEffects(f);
+    dota.setVolume(f.volume);
 }
 
 void Player::setOption(const QString &name,const QVariant &value) {
     auto &m=state.prefs;
     if (!m.contains(name) || !value.isValid()) return;
     QVariant v=value;
+    if (name=="dotaTrackFile" && !value.toString().isEmpty()) {
+        const auto url=value.toUrl();
+        if (!url.isLocalFile() || !QFileInfo(url.toLocalFile()).isFile()) return;
+        v=url.toLocalFile();
+    }
     if (name=="playerLayout" || name=="discordCover") return;
     if (name=="lyricsPlacement" && v!="window") v="sidebar";
     if (name=="coverTintMode" && v=="cover") v="off";
@@ -386,6 +421,7 @@ void Player::setOption(const QString &name,const QVariant &value) {
     else if (name=="language") v=v.toString()=="EN" ? "EN" : "RU";
     if (m.value(name)==v) return;
     m.insert(name,v);
+    if (name=="dotaVictory" || name=="dotaTrackFile") configureDota();
     if (name=="windowEffect" || name=="accentMode" || name=="ambientGlow" ||
         name=="acrylicTransparency" || name=="hyperglassFrost" || name=="hyperglassTint" ||
         name=="coverEffect" || name=="coverTransparency" || name.startsWith("coverTint")) {
@@ -394,6 +430,7 @@ void Player::setOption(const QString &name,const QVariant &value) {
         m["theme"]=theme;
     }
     if (name=="scLocalProxy" || name=="scLocalProxyPort") {
+        resetHover();
         invalidateLikeBrowser();
         // finishHapp takes its callback before applying a detected port. Any
         // callback still pending here belongs to the previous user settings.
@@ -547,6 +584,7 @@ void Player::updateLine(bool newText) {
 void Player::setBackground(bool hidden) {
     if (inBackground==hidden) return;
     inBackground=hidden;
+    if (hidden) resetHover();
     audio.setBackground(hidden);
     if (!hidden) {
         if (lyricsDeferred) requestLyrics(true);
@@ -586,8 +624,8 @@ void Player::updateArt() {
     });
 }
 
-void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallback callback) {
-    if (url.isEmpty() || inBackground) return;
+void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallback callback,bool overlay) {
+    if (url.isEmpty() || (inBackground && !overlay)) return;
     const auto key=QString::number(pixels)+":"+url.toString(QUrl::FullyEncoded);
     if (auto *cached=covers.object(key)) {
         const auto copy=*cached;
@@ -615,7 +653,7 @@ void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallbac
             if (watch->isCanceled()) return;
             const auto result=watch->result();
             if (!result.image.isNull()) {
-                covers.insert(key,new CoverImage(result),int(result.image.sizeInBytes()/1024)+1);
+                if (!inBackground) covers.insert(key,new CoverImage(result),int(result.image.sizeInBytes()/1024)+1);
                 if (result.accent.isValid()) coverColors.insert(url,new QColor(result.accent));
             }
             for (const auto &[owner,callback] : callbacks)

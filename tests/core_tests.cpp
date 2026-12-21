@@ -11,6 +11,7 @@
 #include <QDir>
 #include <cmath>
 #include "media.h"
+#include "dotalaunch.h"
 #include "effects.h"
 #include "audio.h"
 #include "visualmeter.h"
@@ -46,6 +47,231 @@ static QString createWave(const QString &dir, int seconds = 2, int rate = 44100,
 class CoreTests : public QObject {
     Q_OBJECT
 private slots:
+    void dotaLaunchOptions() {
+        using namespace DotaLaunch;
+        const QByteArray start="\"UserLocalConfigStore\" { \"Software\" { \"valve\" { \"Steam\" { \"apps\" {\n"
+            "\"730\" { \"LaunchOptions\" \"-foo\" }\n"
+            "\"570\" { \"Other\" \"keep me\" \"LaunchOptions\" \"";
+        const QByteArray end="\" } } } } } }";
+        for (auto args:{"-novid +name \\\"two words\\\" -nojoy", "-vulkan  ", "", "-gamestateintegrationExtra"}) {
+            auto original=start+args+end;
+            auto data=original;
+            const bool space=*args && !QByteArray(args).endsWith(' ');
+            QCOMPARE(ensureFlag(data),Result::Changed);
+            QCOMPARE(data,start+args+(space ? " " : "")+"-gamestateintegration"+end);
+            const auto saved=data;
+            QCOMPARE(ensureFlag(data),Result::Unchanged);
+            QCOMPARE(data,saved);
+        }
+        auto existing=start+"-novid -gamestateintegration -high"+end;
+        QCOMPARE(ensureFlag(existing),Result::Unchanged);
+        auto malformed=start+"broken";
+        QCOMPARE(ensureFlag(malformed),Result::Invalid);
+        auto fresh=start.left(start.indexOf("\"570\""))+"} } } } }";
+        QCOMPARE(ensureFlag(fresh),Result::Changed);
+        QCOMPARE(ensureFlag(fresh),Result::Unchanged);
+        QVERIFY(fresh.contains("\"730\" { \"LaunchOptions\" \"-foo\" }"));
+    }
+
+    void dotaSteamSetup() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        Profile prefs(tmp.path());
+        QVERIFY(prefs.prefs["dotaVictory"].toBool());
+        QVERIFY(prefs.prefs["dotaOverlay"].toBool());
+        prefs.prefs["dotaVictory"]=false;
+        QVERIFY(prefs.save());
+        QVERIFY(!Profile(tmp.path()).prefs.value("dotaVictory").toBool());
+
+        using Running=DotaSteam::Running;
+        auto state=Running::Dota;
+        DotaGsi gsi;
+        auto &steam=gsi.steam;
+        steam.processes=[&] { return state; };
+        steam.selectedAccount=[](const QString &) { return QStringLiteral("123"); };
+        int exits=0;
+        steam.launch=[&](const QString &exe,const QStringList &args,const QString &dir) {
+            ++exits;
+            return exe==tmp.filePath("steam.exe") && args==QStringList{"-shutdown"} && dir==tmp.path();
+        };
+        QVERIFY(QDir(tmp.path()).mkpath("userdata/123/config"));
+        QFile config(tmp.filePath("userdata/123/config/localconfig.vdf"));
+        const QByteArray original=R"("UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" { "570" { "LaunchOptions" "-novid" } } } } } })";
+        QVERIFY(config.open(QIODevice::WriteOnly));
+        QCOMPARE(config.write(original),original.size());
+        config.close();
+        auto read=[&] {
+            QFile file(config.fileName());
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+        };
+        gsi.configure(true,tmp.path());
+        steam.setup(tmp.path());
+        gsi.updateSteam();
+        QCOMPARE(gsi.status(),"closeDota");
+        QVERIFY(!gsi.requestSteamExit());
+        state=Running::Steam;
+        gsi.updateSteam();
+        QCOMPARE(gsi.status(),"steamExit");
+        QCOMPARE(exits,0);
+        QVERIFY(gsi.requestSteamExit());
+        QCOMPARE(exits,1);
+        QCOMPARE(read(),original);
+        state=Running::Neither;
+        gsi.updateSteam();
+        QCOMPARE(gsi.status(),"waiting");
+        const auto saved=read();
+        QCOMPARE(saved,QByteArray(original).replace("-novid","-novid -gamestateintegration"));
+        gsi.configure(false);
+        QCOMPARE(gsi.status(),"off");
+        QCOMPARE(read(),saved);
+        state=Running::Steam;
+        gsi.configure(true,tmp.path());
+        steam.setup(tmp.path());
+        gsi.updateSteam();
+        QCOMPARE(gsi.status(),"waiting");
+        QVERIFY(!gsi.requestSteamExit());
+        QCOMPARE(exits,1);
+        QCOMPARE(read(),saved);
+    }
+
+    void dotaPackets() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        DotaGsi gsi;
+        gsi.configure(true,tmp.path());
+        QCOMPARE(gsi.status(),"waiting");
+        QVERIFY(!gsi.token.isEmpty());
+        const auto config=gsi.configPath;
+        QVERIFY(QFile::exists(config));
+        QSignalSpy wins(&gsi,&DotaGsi::won);
+        QJsonObject player{{"activity","playing"},{"team_name","dire"},{"kills",7},{"deaths",1},{"assists",5}};
+        QJsonObject map{{"matchid","12345678901"},{"win_team","none"},{"game_state","DOTA_GAMERULES_STATE_GAME_IN_PROGRESS"}};
+        auto packet=[&] {
+            return QJsonObject{{"auth",QJsonObject{{"token",gsi.token}}},{"provider",QJsonObject{{"appid",570}}},
+                               {"map",map},{"player",player}};
+        };
+        auto invalid=packet();
+        invalid.remove("auth");
+        QVERIFY(!gsi.acceptState(invalid));
+        // Real loopback request, including a split POST body.
+        QTcpSocket socket;
+        socket.setProxy(QNetworkProxy::NoProxy);
+        socket.connectToHost(QHostAddress::LocalHost,gsi.server.serverPort());
+        QVERIFY(socket.waitForConnected(2000));
+        auto bytes=QJsonDocument(packet()).toJson(QJsonDocument::Compact);
+        socket.write("POST /victory HTTP/1.1\r\nContent-Length: "+QByteArray::number(bytes.size())+"\r\n\r\n"+bytes.left(10));
+        QTest::qWait(20);
+        QCOMPARE(gsi.status(),"waiting");
+        socket.write(bytes.mid(10));
+        QTRY_VERIFY(socket.bytesAvailable()>0);
+        QVERIFY(socket.readAll().contains("200 OK"));
+        QCOMPARE(gsi.status(),"connected");
+        map["radiant_score"]=19;
+        map["dire_score"]=27;
+        map["game_state"]="DOTA_GAMERULES_STATE_POST_GAME";
+        map["win_team"]="none";
+        QVERIFY(gsi.acceptState(packet()));
+        QCOMPARE(wins.count(),0);
+        map.remove("radiant_score");
+        map.remove("dire_score");
+        map["win_team"]="dire";
+        QVERIFY(gsi.acceptState(packet()));
+        QVERIFY(gsi.acceptState(packet()));
+        QCOMPARE(wins.count(),1);
+        QCOMPARE(wins.first().first().toString(),"dire");
+        QCOMPARE(wins.first().at(1).toInt(),19);
+        QCOMPARE(wins.first().at(2).toInt(),27);
+        QCOMPARE(wins.first().last().toString(),"7 / 1 / 5");
+        map["matchid"]="12345678902";
+        map["game_state"]="DOTA_GAMERULES_STATE_GAME_IN_PROGRESS";
+        map["win_team"]="none";
+        QVERIFY(gsi.acceptState(packet()));
+        map["win_team"]="radiant";
+        QVERIFY(gsi.acceptState(packet()));
+        map["matchid"]="12345678903";
+        player["activity"]="spectating";
+        map["win_team"]="dire";
+        QVERIFY(gsi.acceptState(packet()));
+        QCOMPARE(wins.count(),1);
+        gsi.configure(false);
+        QVERIFY(!QFile::exists(config));
+        QVERIFY(!gsi.server.isListening());
+    }
+
+    void dotaMusic() {
+        QTemporaryDir tmp;
+        const auto path=createWave(tmp.path(),22,48000);
+        QVERIFY(!path.isEmpty());
+        QBuffer pcm;
+        QVERIFY(pcm.open(QIODevice::WriteOnly));
+        Player p(tmp.path(),{},nullptr,&pcm);
+        auto &v=*p.victory();
+        QVERIFY(!v.simulate("13370"));
+        QVERIFY(!v.active());
+        p.setOption("dotaTrackFile",QUrl::fromLocalFile(path));
+        Track t;
+        t.title="Saved"; t.path=path; t.duration=22000;
+        FixtureNetwork::pausedTrack(p,t,3500);
+        p.queue()->append(t);
+        p.setBackground(true);
+        v.gsi.configure(true,tmp.path());
+        QJsonObject map{{"matchid","12345678904"},{"win_team","none"},{"game_state","DOTA_GAMERULES_STATE_GAME_IN_PROGRESS"}};
+        const auto packet=[&] {
+            return QJsonObject{{"auth",QJsonObject{{"token",v.gsi.token}}},{"provider",QJsonObject{{"appid",570}}},
+                               {"map",map},{"player",QJsonObject{{"activity","playing"},{"team_name","radiant"}}}};
+        };
+        QVERIFY(v.gsi.acceptState(packet()));
+        QTRY_VERIFY(v.ready);
+        QCOMPARE(v.music->position(),15000);
+        QVERIFY(!v.music->playing());
+        QVERIFY(pcm.data().isEmpty());
+        map["win_team"]="radiant";
+        map["game_state"]="DOTA_GAMERULES_STATE_POST_GAME";
+        QVERIFY(v.gsi.acceptState(packet()));
+        QCOMPARE(v.phase(),"playing");
+        QVERIFY(v.music->playing());
+        QTRY_VERIFY(v.music->position()>15000);
+        v.stop();
+        QVERIFY(v.gsi.acceptState(packet()));
+        QVERIFY(!v.active());
+        v.gsi.configure(false);
+        QCOMPARE(p.position(),3500);
+        QCOMPARE(p.currentKey(),t.key());
+        QCOMPARE(p.queue()->count(),1);
+        QVERIFY(!p.playing());
+        QVERIFY(!v.active());
+        p.toggle();
+        QTRY_VERIFY(p.playing());
+        QVERIFY(v.simulate("1337"));
+        QTRY_COMPARE(v.phase(),"playing");
+        QVERIFY(!p.playing());
+        const auto paused=p.position();
+        p.toggle();
+        QVERIFY(!v.active());
+        QVERIFY(!p.playing());
+        QCOMPARE(p.position(),paused);
+        QCOMPARE(p.queue()->count(),1);
+        p.setOption("dotaTrackFile","");
+        auto *net=FixtureNetwork::attach(p);
+        net->delay=true;
+        QVERIFY(v.simulate("1337"));
+        auto *reply=net->pending("/resolve");
+        QVERIFY(reply);
+        QCOMPARE(QUrlQuery(reply->url()).queryItemValue("url",QUrl::FullyDecoded),v.link());
+        v.stop();
+        reply->complete("{}");
+        QVERIFY(!v.active());
+        QVERIFY(!p.playing());
+        QVERIFY(v.simulate("1337"));
+        reply=net->pending("/resolve");
+        QVERIFY(reply);
+        const QJsonObject track{{"kind","track"},{"id",112233},{"title","Victory"},
+                                 {"duration",90000},{"permalink_url",v.link()}};
+        reply->complete(QJsonDocument(track).toJson());
+        QTRY_VERIFY(net->pending("/tracks/112233"));
+        v.stop();
+    }
+
     void visualDropPreview() {
         constexpr int rate=Media::rate;
         // A two-bar backing, one second without bass, then a full section,
@@ -736,6 +962,58 @@ private slots:
         QCOMPARE(played.path(),"/b");
     }
 
+    void soundCloudRestoredStreamVariants() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        auto track=Track::fromCloud({{"id",4901},{"title","Echo"}});
+        int ready=0;
+        const auto done=[&](QUrl url,QString error) {
+            QVERIFY(error.isEmpty());
+            QCOMPARE(url.path(),"/a");
+            ++ready;
+        };
+        cloud.resolve(track,done);
+        QTRY_COMPARE(ready,1);
+        cloud.resolve(track,done);
+        QTRY_COMPARE(ready,2);
+        QCOMPARE(net->hits("/tracks/4901"),1);
+        QCOMPARE(net->hits("/stream/a"),2);
+        cloud.setSession(QString(24,'c'),QString(32,'d'),"92","Other");
+        cloud.resolve(track,done);
+        QTRY_COMPARE(ready,3);
+        QCOMPARE(net->hits("/tracks/4901"),2);
+    }
+
+    void soundCloudHoverClick() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Player player(tmp.path(),{},nullptr,&output);
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        auto t=Track::fromCloud({{"id",4901},{"title","Echo"}});
+        player.library()->replace({t});
+        player.warmTrack("sc:999");
+        player.warmTrack(t.key());
+        player.warmTrack(t.key());
+        QCOMPARE(net->hits("/tracks/999"),0);
+        QCOMPARE(net->hits("/tracks/4901"),1);
+        auto *metadata=net->pending("/tracks/4901");
+        QVERIFY(metadata);
+        metadata->complete(net->response(metadata->url()));
+        auto *stream=net->pending("/stream/a");
+        QVERIFY(stream);
+        QVERIFY(!player.resolving() && player.currentKey().isEmpty());
+        player.playRow(0);
+        QCOMPARE(net->hits("/tracks/4901"),1);
+        QCOMPARE(net->hits("/stream/a"),1);
+        QCOMPARE(player.pendingTrackKey(),t.key());
+        player.toggle();
+        stream->complete(net->response(stream->url()));
+        QVERIFY(!player.resolving() && player.currentKey().isEmpty());
+        QCOMPARE(output.size(),0);
+    }
+
     void streamFallback() {
         Cloud cloud;
         auto *net=FixtureNetwork::attach(cloud);
@@ -1400,6 +1678,36 @@ private slots:
         QCOMPARE(player.pendingLikes(),0);
         QCOMPARE(notices.size(),1);
         QCOMPARE(notices.first().first().toString(),"like_verification");
+    }
+
+    void cancelledVerificationReleasesNextWrite() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        FixtureNetwork::attach(player);
+        auto &cloud=FixtureNetwork::session(player);
+        QList<Cloud::LikeReply> replies;
+        cloud.setWriteTransport([&](QUrl,QByteArray,QVariantMap,QString,QString,Cloud::LikeReply reply) {
+            replies.append(std::move(reply));
+            return true;
+        });
+        const auto track=Track::fromCloud({{"id",7},{"title","Echo"}});
+        player.library()->replace({track});
+        QSignalSpy offered(&player,&Player::likePageAvailable);
+        QSignalSpy notices(&player,&Player::notice);
+        player.toggleLike(0);
+        QString followError;
+        cloud.follow("12",true,[&](QVariant,QString error) { followError=error; });
+        QCOMPARE(replies.size(),1);
+        replies.takeFirst()(403,{},"verification_cancelled");
+        QCOMPARE(player.pendingLikes(),0);
+        QVERIFY(!player.isLiked(track.key()));
+        QCOMPARE(notices.size(),1);
+        QCOMPARE(notices.first().first().toString(),"verification_cancelled");
+        QVERIFY(offered.isEmpty());
+        QCOMPARE(replies.size(),1);
+        replies.takeFirst()(403,{},"verification_required");
+        QCOMPARE(followError,"verification_required");
+        QVERIFY(replies.isEmpty());
     }
 
     void likeRefusalKeepsOriginalTrack() {
@@ -2635,6 +2943,39 @@ private slots:
         QTest::qWait(50);
         QCOMPARE(attempts,2);
     }
+    void hoverPreparedTransition() {
+        QTemporaryDir first,second;
+        const auto url=QUrl::fromLocalFile(createWave(first.path(),4,48000));
+        const auto other=QUrl::fromLocalFile(createWave(second.path(),4,48000,0));
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Audio audio(nullptr,&output);
+        audio.prime(other,4000);
+        audio.prime(url,4000,Preparation::Hover);
+        QTest::qWait(60);
+        QCOMPARE(output.size(),0);
+        QVERIFY(!audio.loaded());
+        int completed=0;
+        const auto done=[&](bool ok) {
+            QVERIFY(ok);
+            QVERIFY(output.size()>0);
+            ++completed;
+        };
+        QVERIFY(!audio.stagePrepared(500,false,done,Preparation::Hover));
+        QVERIFY(audio.stagePrepared(0,false,done,Preparation::Hover));
+        QCOMPARE(completed,0);
+        QTRY_COMPARE(completed,1);
+        QCOMPARE(audio.currentSource(),url);
+        QVERIFY(output.data().count(char(0))<output.size());
+        audio.stop();
+        audio.prime(url,4000,Preparation::Hover);
+        QVERIFY(audio.stagePrepared(0,false,done,Preparation::Hover));
+        audio.cancelStage();
+        QTest::qWait(60);
+        QCOMPARE(completed,1);
+        QVERIFY(!audio.playing());
+    }
+
     void manualPreparedTransition() {
         QTemporaryDir tmp;
         const auto url=QUrl::fromLocalFile(createWave(tmp.path(),4,48000));

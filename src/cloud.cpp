@@ -147,6 +147,7 @@ bool Cloud::renewSession(const QString &value,const QString &id,const QString &a
     ++credentialVersion;
     checkedUntil=0;
     recent.clear();
+    variants.clear();
     if (!avatar.isEmpty() && avatar!=avatarUrl) {
         avatarUrl=avatar;
         emit avatarChanged();
@@ -248,8 +249,10 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
         if (code==429)
             limitedUntil[bucket]=(std::max)(limitedUntil.value(bucket),retryDeadline(retryAfter));
         if (code<200 || code>=300) {
-            if (like && code==403 && bytes=="verification_required")
-                done({},"like_verification");
+            if (code==403 && bytes=="verification_cancelled")
+                done({},"verification_cancelled");
+            else if (code==403 && bytes=="verification_required")
+                done({},like ? "like_verification" : "verification_required");
             else if (like && code>=400 && code<500 && code!=401 && code!=408 && code!=429 && code!=499)
                 done({},QStringLiteral("like_web_%1").arg(code));
             else done({},networkError(code));
@@ -695,6 +698,22 @@ void Cloud::waveform(const Track &track,Url done) {
     });
 }
 
+void Cloud::trackByLink(const QString &link,Result done) {
+    const auto canonical=soundCloudTrackPermalink(link);
+    if (canonical.isEmpty()) { done({},"unavailable"); return; }
+    QUrl url(origin+"/resolve");
+    QUrlQuery query;
+    query.addQueryItem("url",canonical);
+    url.setQuery(query);
+    fetch(url,[done,canonical](QVariant data,QString error) {
+        if (!error.isEmpty()) { done({},error); return; }
+        auto tracks=mapTracks({data});
+        if (data.toMap().value("kind")!="track" || tracks.size()!=1 ||
+            tracks.front().permalink!=canonical) { done({},"unavailable"); return; }
+        done(std::move(tracks),{});
+    });
+}
+
 void Cloud::resolve(const Track &track,Url done,Probe probe,std::function<bool()> current) {
     if (!track.valid()) { done({},"no_track"); return; }
     if (track.local()) { done(QUrl::fromLocalFile(track.path),{}); return; }
@@ -720,8 +739,15 @@ void Cloud::resolve(const Track &track,Url done,Probe probe,std::function<bool()
         }
         done=complete;
     }
-    const auto fresh=[this,id=track.id,previous=track.streamEndpoints,done,probe,current](QString originalError) {
-        fetchStream(QUrl(origin+"/tracks/"+id),[this,previous,done,originalError,probe,current](QVariant value,QString err) {
+    // Profile snapshots omit transient API endpoints. Reuse those learned
+    // this session, including when a click overtakes a speculative request.
+    auto endpoints=track.streamEndpoints;
+    if (endpoints.isEmpty()) {
+        if (const auto *known=variants.object(track.id)) endpoints=*known;
+    } else variants.insert(track.id,new QList<QUrl>(endpoints));
+    const auto fresh=[this,id=track.id,previous=endpoints,done,probe,current](QString originalError) {
+        variants.remove(id);
+        fetchStream(QUrl(origin+"/tracks/"+id),[this,id,previous,done,originalError,probe,current](QVariant value,QString err) {
             if (current && !current()) return;
             if (!err.isEmpty()) { done({},err); return; }
             const auto info=value.toMap();
@@ -730,13 +756,14 @@ void Cloud::resolve(const Track &track,Url done,Probe probe,std::function<bool()
                 return;
             }
             auto options=streams(info);
+            if (!options.isEmpty()) variants.insert(id,new QList<QUrl>(options));
             options.removeIf([&](const QUrl &url) { return previous.contains(url); });
             if (options.isEmpty() && !originalError.isEmpty()) { done({},originalError); return; }
             tryStream(std::move(options),done,probe,current);
         });
     };
-    if (track.streamEndpoints.isEmpty()) { fresh({}); return; }
-    tryStream(track.streamEndpoints,[fresh,done](QUrl url,QString error) {
+    if (endpoints.isEmpty()) { fresh({}); return; }
+    tryStream(std::move(endpoints),[fresh,done](QUrl url,QString error) {
         if (error=="unavailable" || error=="denied") fresh(error);
         else done(std::move(url),std::move(error));
     },probe,current);

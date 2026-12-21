@@ -30,6 +30,7 @@ public:
 
     explicit Media(Cancel cancel,HlsNetwork *network=nullptr,const std::atomic_bool *seeking=nullptr);
     ~Media();
+    void setReadAhead(bool enabled);
     bool open(const QUrl &source, qint64 startMs = 0);
     bool seek(qint64 startMs);
     qint64 duration() const;

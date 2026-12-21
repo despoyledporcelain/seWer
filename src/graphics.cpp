@@ -1,4 +1,5 @@
 #include "graphics.h"
+#include "dotaui.h"
 #include "track.h"
 #include <QFile>
 #include <QJsonArray>
@@ -264,6 +265,12 @@ Cover::Cover(QQuickItem *parent):QQuickPaintedItem(parent) {
     connect(this,&Cover::pixelsChanged,this,[this]{ load(true); });
     if (auto *player=StudioPlayer::instance) {
         connect(player,&Player::releaseCovers,this,[this,player] {
+            // The overlay stays on screen after the main window is minimized.
+            // trimVisuals also cancels pending decodes, so resume an unfinished one.
+            if (overlayArtwork()) {
+                if (!ready() && !url.isEmpty()) load(true);
+                return;
+            }
             // Keep the one shared sleeve for an immediate first frame after
             // restore. Drop thumbnails, unmounted artwork and oversized images.
             if (pixels==900 && isVisible() && ready() && art.sizeInBytes()<=4*1024*1024 &&
@@ -277,11 +284,15 @@ Cover::Cover(QQuickItem *parent):QQuickPaintedItem(parent) {
             }
         });
         auto resume=[this,player] {
-            if (deferred && isVisible() && !player->background()) load(true);
+            if (deferred && isVisible() && (!player->background() || overlayArtwork())) load(true);
         };
         connect(player,&Player::backgroundChanged,this,resume);
         connect(this,&QQuickItem::visibleChanged,this,resume);
+        connect(this,&QQuickItem::windowChanged,this,resume);
     }
+}
+bool Cover::overlayArtwork() const {
+    return pixels>0 && pixels<=128 && qobject_cast<DotaHud *>(window());
 }
 QColor Cover::glowColor() const { return ready() ? glow : QColor(Qt::transparent); }
 void Cover::setSource(QUrl next) {
@@ -299,7 +310,8 @@ void Cover::load(bool resizing) {
         update();
     }
     auto *player=StudioPlayer::instance;
-    deferred=player && player->background() && !url.isEmpty();
+    const bool overlay=overlayArtwork();
+    deferred=player && player->background() && !url.isEmpty() && !overlay;
     if (!player || url.isEmpty() || deferred) return;
     player->requestCover(url,pixels,this,[this,id=serial](const QImage &image,QColor color) {
         if (serial!=id) return;
@@ -311,7 +323,7 @@ void Cover::load(bool resizing) {
         glow=color;
         emit readyChanged();
         update();
-    });
+    },overlay);
 }
 
 namespace {

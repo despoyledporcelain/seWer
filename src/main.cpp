@@ -129,6 +129,7 @@ int main(int argc,char **argv) {
     QMenu menu;
     auto *open=menu.addAction("seWer",[window]{bringToFront(window);});
     menu.setDefaultAction(open);
+    auto *victoryStop=menu.addAction("",player.victory(),&DotaVictory::stop);
     auto *toggle=menu.addAction("",&player,&Player::toggle);
     auto *prev=menu.addAction("",&player,&Player::previous);
     auto *next=menu.addAction("",&player,&Player::next);
@@ -141,6 +142,8 @@ int main(int argc,char **argv) {
     auto refresh=[&] {
         const auto prefs=player.options();
         const bool ru=prefs.value("language")=="RU";
+        victoryStop->setVisible(player.victory()->active());
+        victoryStop->setText(ru ? "Остановить музыку победы" : "Stop victory music");
         toggle->setText(ru ? "Воспроизведение / пауза" : "Play / pause");
         prev->setText(ru ? "Предыдущий трек" : "Previous track");
         next->setText(ru ? "Следующий трек" : "Next track");
@@ -149,6 +152,7 @@ int main(int argc,char **argv) {
         window->setProperty("trayEnabled",tray.isVisible());
     };
     QObject::connect(&player,&Player::optionsChanged,&app,refresh);
+    QObject::connect(player.victory(),&DotaVictory::changed,&menu,refresh);
     QObject::connect(&player,&Player::trackChanged,&app,[&] {
         tray.setToolTip(player.track().value("title").toString().left(120));
     });
@@ -162,7 +166,7 @@ int main(int argc,char **argv) {
         autoStart=enabled;
     });
     refresh();
-    player.start();
+    player.start(QGuiApplication::platformName()=="windows");
     if (!files.isEmpty()) player.addPaths(files,true);
     auto result=app.exec();
     app.removeEventFilter(&keys);

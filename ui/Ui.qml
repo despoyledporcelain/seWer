@@ -175,6 +175,8 @@ QtObject {
     // behind it intact while its rows are displayed in either player dock.
     property bool feedPanel: false
     property bool openingTrack: false
+    // Don't create rows in the player's dock for the other tab's catalog.
+    property bool switchingSource: false
     readonly property string sidebarSource: feedPanel ? "feed" : Player.source
     readonly property bool contextualSource: !["local", "sc"].includes(sidebarSource)
     property real feedOffset: 0
@@ -372,6 +374,7 @@ QtObject {
     }
     signal redirectFlight(bool reverse)
     signal returningToLibrary()
+    signal changingCatalog(bool grid)
     signal leavingSource()
     onPageChanged: {
         locatePending = false
@@ -396,8 +399,11 @@ QtObject {
         if (displayedPage === "player" && !fullText && !reduced && !transfer &&
             (page === "playlists" || (page === "tracks" && ["local","sc","favorites","history"].includes(Player.source))))
             returningToLibrary()
+        const restore = page === "player" && !openingTrack
+        if (restore && !transfer) switchingSource = true
         displayedPage = page
-        if (page === "player" && !openingTrack) feedPanel = Player.restorePlayerSource()
+        if (restore) feedPanel = Player.restorePlayerSource()
+        switchingSource = false
     }
     signal closeEditor()
     signal folderRequested()
@@ -456,15 +462,18 @@ QtObject {
         root.fullText = false
         if (id === "playlists")
             root.playlistCloud = Player.online && root.prefs.sourceMode === "sc"
-        if (id === "library" && Player.source === root.prefs.sourceMode) {
-            root.page = "tracks"
-            return
-        }
         if (id === "history" || id === "search" || id === "library") {
+            // These tabs share the "tracks" page. End a flight before its
+            // grid delegate disappears, even when pageChanged won't fire.
+            if (id !== "library" && transfer?.back) redirectFlight(false)
             if (id === "search" && Player.source === "artist") { artistOrigin = null; Player.backFromArtist() }
             if (id === "search" && fromSearch) { backToSearch(); return }
-            if (id !== "search" || Player.source !== "search")
-                Player.selectSource(id === "library" ? root.prefs.sourceMode : id)
+            const source = id === "library" ? root.prefs.sourceMode : id
+            if (Player.source !== source || (id === "history" && Player.query)) {
+                if (page === "tracks") changingCatalog(id === "library")
+                switchingSource = page === "player" && id !== "library"
+                Player.selectSource(source)
+            }
             root.page = "tracks"
         } else root.page = id
     }

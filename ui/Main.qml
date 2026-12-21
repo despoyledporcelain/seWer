@@ -6,6 +6,7 @@ ApplicationWindow {
     id: window
     objectName: "mainWindow"
     property bool trayEnabled: false
+    property bool launching: true
     property int materialId: 1
     function applyWindowSize(reposition: bool) {
         resizeMotion.stop()
@@ -52,7 +53,10 @@ ApplicationWindow {
         WindowTween { id: resizeWidth; property: "width" }
         WindowTween { id: resizeHeight; property: "height" }
     }
-    Component.onCompleted: applyWindowSize(false)
+    Component.onCompleted: {
+        applyWindowSize(false)
+        if (Ui.reduced) launching = false
+    }
     Connections {
         target: Ui
         function onReducedChanged() { if (Ui.reduced && resizeMotion.running) resizeMotion.complete() }
@@ -83,9 +87,17 @@ ApplicationWindow {
 
     Workspace {
         id: studio
+        visible: !Player.victory.active
+        enabled: visible
         anchors.fill: parent
         shell: window
         material: window.materialId
+    }
+    Loader {
+        anchors.fill: parent
+        z: 1
+        active: window.launching && !Ui.reduced
+        sourceComponent: LaunchLogo { onFinished: window.launching = false }
     }
     Connections {
         target: Ui.visual
@@ -175,6 +187,70 @@ ApplicationWindow {
                 initialLift: theater.initialLift
             }
         }
+    }
+    readonly property bool showVictoryHere: visible && visibility !== Window.Minimized
+    Connections {
+        target: Player.victory
+        function onChanged() {
+            if (Player.victory.active && Ui.visual.fullScreen) Ui.visual.fullScreen = false
+        }
+    }
+    Loader {
+        anchors.fill: parent
+        focus: active
+        z: 10000
+        active: Player.victory.active && window.showVictoryHere
+        sourceComponent: VictoryScene { shell: window; material: window.materialId }
+    }
+    DotaHud {
+        id: hud
+        objectName: "dotaHud"
+        transientParent: null
+        armed: !!Ui.prefs.dotaOverlay && !Player.victory.active
+        inGame: Player.victory.inGame
+        readonly property bool meterActive: visible && !Ui.reduced
+        onMeterActiveChanged: Player.setOverlayMeter(meterActive)
+        Connections {
+            target: Player
+            function onPlaybackChanged() {
+                if (hud.visible && hud.armed && !Player.playing && !Player.resolving)
+                    hud.raise()
+            }
+        }
+        expansion: interactive ? 1 : 0
+        Behavior on expansion {
+            enabled: hud.visible && !Ui.reduced
+            NumberAnimation { duration: 235; easing.type: Easing.OutCubic }
+        }
+        Loader {
+            id: miniPlayerLoader
+            anchors.fill: parent
+            active: hud.visible
+            sourceComponent: DotaMiniPlayer {
+                interactive: hud.interactive
+                expansion: hud.expansion
+            }
+        }
+        onVolumeStep: steps => {
+            if (miniPlayerLoader.status === Loader.Ready)
+                miniPlayerLoader.item.adjustVolume(steps)
+        }
+    }
+    // A standalone tool window also works when the main window is hidden in the tray.
+    Window {
+        id: toast
+        objectName: "victoryToast"
+        transientParent: null
+        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+        color: "transparent"
+        width: 356
+        height: 82
+        x: screen.virtualX + Math.max(0, screen.width - width - 28)
+        y: screen.virtualY + Math.round(screen.height * .115)
+        visible: Player.victory.active && (!window.showVictoryHere ||
+                 (!window.active && Qt.platform.pluginName !== "offscreen"))
+        onClosing: Player.victory.stop()
+        Loader { anchors.fill: parent; active: toast.visible; sourceComponent: VictoryCard {} }
     }
     PanelWindow { shell: window; left: true }
     PanelWindow { shell: window; left: false }

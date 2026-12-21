@@ -15,6 +15,7 @@
 #include <QTimer>
 #include <QUrlQuery>
 #include "webviewhandler.h"
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <wrl/client.h>
@@ -41,6 +42,8 @@ __CRT_UUID_DECL(ICoreWebView2WebResourceResponseReceivedEventHandler,0x7de9898a,
 __CRT_UUID_DECL(ICoreWebView2GetCookiesCompletedHandler,0x5a4f5069,0x5c15,0x47c3,0x86,0x46,0xf4,0xde,0x1c,0x11,0x66,0x70)
 __CRT_UUID_DECL(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,0x4e8a3389,0xc9d8,0x4bd2,0xb6,0xb5,0x12,0x4f,0xee,0x6c,0xc1,0x4d)
 __CRT_UUID_DECL(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,0x6c4819f3,0xc9b7,0x4260,0x81,0x27,0xc9,0xf5,0xbd,0xe7,0xf6,0x8c)
+
+__CRT_UUID_DECL(ICoreWebView2AcceleratorKeyPressedEventHandler,0xb29c7e28,0xfa79,0x41a8,0x8e,0x44,0x65,0x81,0x1c,0x76,0xdc,0xb2)
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -88,6 +91,10 @@ bool quietRecovery(const ComPtr<ICoreWebView2_2> &view,const ComPtr<ICoreWebView
 }
 
 struct SoundCloudLogin::Browser {
+    enum class Verification { None, Visible, WaitingForSite, Retried };
+    bool verifying() const { return verification==Verification::Visible; }
+    bool awaitingSite() const { return verification==Verification::WaitingForSite; }
+
     Browser(SoundCloudLogin *window,Candidate candidate,Ended ended)
         : window(window),candidate(std::move(candidate)),ended(std::move(ended)) {
         poll.setInterval(850);
@@ -217,11 +224,33 @@ struct SoundCloudLogin::Browser {
                 finishLike(0);
                 return;
             }
+            auto escape=handler<ICoreWebView2AcceleratorKeyPressedEventHandler,
+                ICoreWebView2Controller *,ICoreWebView2AcceleratorKeyPressedEventArgs *>(
+                [guard=QPointer(window)](auto *,auto *args) {
+                    if (!guard || !guard->browser->verifying()) return;
+                    UINT key=0;
+                    COREWEBVIEW2_KEY_EVENT_KIND kind = {};
+                    args->get_VirtualKey(&key);
+                    args->get_KeyEventKind(&kind);
+                    if (key!=VK_ESCAPE || kind!=COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN) return;
+                    args->put_Handled(TRUE);
+                    QTimer::singleShot(0,guard.data(),&SoundCloudLogin::cancelVerification);
+                });
+            EventRegistrationToken keyToken = {};
+            controller->add_AcceleratorKeyPressed(escape.Get(),&keyToken);
             auto loaded=handler<ICoreWebView2NavigationCompletedEventHandler,
                 ICoreWebView2 *,ICoreWebView2NavigationCompletedEventArgs *>(
-                [guard=QPointer(window)](auto *,auto *args) {
+                [guard=QPointer(window)](auto *sender,auto *args) {
                     if (!guard) return;
                     auto &browser=*guard->browser;
+                    if (browser.verifying() || browser.awaitingSite()) {
+                        // Some checks reload the SoundCloud document on completion.
+                        BOOL ok=FALSE;
+                        args->get_IsSuccess(&ok);
+                        if (ok && browser.onLikeOrigin(sender)) browser.resumeVerification();
+                        else browser.failVerification();
+                        return;
+                    }
                     if (!browser.active || browser.likeStarted) {
                         // The document was replaced. Do not lend it to another write.
                         browser.likePageLoaded=false;
@@ -349,6 +378,40 @@ struct SoundCloudLogin::Browser {
             source.port()==-1 && (source.host()=="soundcloud.com" || source.host()=="www.soundcloud.com");
     }
 
+    void failVerification() {
+        finishLike(403,{},"verification_required");
+    }
+
+    void hideVerification() {
+        if (!verifying()) return;
+        verification=Verification::None;
+        controller->put_IsVisible(FALSE);
+        if (verificationHost) {
+            QObject::disconnect(verificationHost,nullptr,window,nullptr);
+            controller->put_ParentWindow(reinterpret_cast<HWND>(window->winId()));
+            verificationHost.clear();
+            resize();
+        }
+        emit window->verificationChanged(false);
+    }
+
+    void resumeVerification() {
+        // Never replay an outstanding fetch. The site may already be retrying it.
+        if ((!verifying() && !awaitingSite()) || !canResume) {
+            failVerification();
+            return;
+        }
+        hideVerification();
+        verification=Verification::Retried;
+        ++likeOperation;
+        reading=false;
+        poll.stop();
+        likeDeadline.start(25000);
+        likeStarted=false;
+        verifyAccount=true;
+        startLikeMutation();
+    }
+
     void readLikeReply() {
         if (!active || reading) return;
         ComPtr<ICoreWebView2> view;
@@ -357,14 +420,45 @@ struct SoundCloudLogin::Browser {
             return;
         }
         auto ready=handler<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>(
-            [guard=QPointer(window)](HRESULT error,LPCWSTR result) {
-                if (!guard || !guard->browser->active) return;
+            [guard=QPointer(window),operation=likeOperation](HRESULT error,LPCWSTR result) {
+                if (!guard || !guard->browser->active || guard->browser->likeOperation!=operation) return;
                 auto &browser=*guard->browser;
                 browser.reading=false;
-                if (FAILED(error) || !result) { browser.finishLike(0); return; }
-                const auto reply=QJsonDocument::fromJson(QString::fromWCharArray(result).toUtf8()).array();
+                if (FAILED(error) || !result) {
+                    if (!browser.verifying() && !browser.awaitingSite()) browser.finishLike(0);
+                    return;
+                }
+                const auto document=QJsonDocument::fromJson(QString::fromWCharArray(result).toUtf8());
+                if (!document.isArray()) return;
+                const auto reply=document.array();
                 if (reply.size()!=3) return;
+                if (reply.at(0)=="challenge") {
+                    if (browser.verification==Verification::Retried) { browser.failVerification(); return; }
+                    browser.canResume=reply.at(1).toBool();
+                    if (!browser.verifying()) {
+                        browser.verification=Verification::Visible;
+                        browser.likeDeadline.start(300000);
+                        QTimer::singleShot(0,guard.data(),[guard] {
+                            if (guard && guard->browser->verifying()) emit guard->verificationChanged(true);
+                        });
+                    }
+                    return;
+                }
+                if (reply.at(0)=="resume") {
+                    browser.canResume=true;
+                    browser.resumeVerification();
+                    return;
+                }
+                if (reply.at(0)=="pending") {
+                    if (browser.verifying()) {
+                        browser.hideVerification();
+                        browser.verification=Verification::WaitingForSite;
+                        browser.likeDeadline.start(25000);
+                    }
+                    return;
+                }
                 const auto status=reply.at(0).toInt();
+                if ((browser.verifying() || browser.awaitingSite()) && !status) { browser.failVerification(); return; }
                 if ((status==401 || (status==0 && !browser.creatingPlaylist())) && !browser.likeRetried) {
                     browser.likeFailure=status;
                     browser.readSession();
@@ -379,7 +473,7 @@ struct SoundCloudLogin::Browser {
         reading=true;
         constexpr auto replyScript=LR"JS(
             (location.origin === "https://soundcloud.com" || location.origin === "https://www.soundcloud.com")
-                ? (window.seWerLikeReply ?? null) : [0, "", ""]
+                ? (window.seWerReadLike?.() ?? null) : [0, "", ""]
         )JS";
         if (FAILED(view->ExecuteScript(replyScript,ready.Get()))) finishLike(0);
     }
@@ -389,6 +483,7 @@ struct SoundCloudLogin::Browser {
         active=false;
         poll.stop();
         likeDeadline.stop();
+        hideVerification();
         likeToken.clear();
         likePageToken.clear();
         likeBody.clear();
@@ -469,7 +564,8 @@ struct SoundCloudLogin::Browser {
     void resize() {
         if (!controller) return;
         RECT area{};
-        if (GetClientRect(reinterpret_cast<HWND>(window->winId()),&area)) controller->put_Bounds(area);
+        const auto id=verificationHost ? verificationHost->winId() : window->winId();
+        if (GetClientRect(reinterpret_cast<HWND>(id),&area)) controller->put_Bounds(area);
     }
 
     void finish(QString error) {
@@ -486,6 +582,7 @@ struct SoundCloudLogin::Browser {
 
     void stop() {
         active=false;
+        hideVerification();
         poll.stop();
         likeDeadline.stop();
         ended={};
@@ -511,6 +608,9 @@ struct SoundCloudLogin::Browser {
     int likePageReads=0;
     int likeFailure=-1;
     bool likeStarted=false,likeRetried=false,likePageLoaded=false,verifyAccount=false;
+    Verification verification=Verification::None;
+    bool canResume=false;
+    QPointer<QWindow> verificationHost;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2CookieManager> cookies;
     QTimer poll;
@@ -564,20 +664,72 @@ void SoundCloudLogin::Browser::sendLike(ICoreWebView2 *view) {
         (([url, profile, body, clientHeaders, token, account, verify, method, graph]) => {
             if (location.origin !== "https://soundcloud.com" &&
                 location.origin !== "https://www.soundcloud.com") return false;
-            window.seWerLikeReply = null;
+            // Only present challenges rendered by the site. Keep challenge URLs in the page.
+            const challengeVisible = () => Array.from(document.querySelectorAll("iframe")).some(frame => {
+                let url;
+                try { url = new URL(frame.src); } catch { return false; }
+                if (url.protocol !== "https:") return false;
+                const host = url.hostname;
+                const matches = (host.endsWith(".captcha-delivery.com") && url.pathname.startsWith("/captcha/")) ||
+                    (host.endsWith(".hcaptcha.com") && /frame=challenge/.test(url.hash)) ||
+                    (["www.google.com", "www.recaptcha.net"].includes(host) && url.pathname.endsWith("/bframe")) ||
+                    ((host === "soundcloud.com" || host.endsWith(".soundcloud.com")) && /\/captcha\//.test(url.pathname));
+                if (!matches) return false;
+                const rect = frame.getBoundingClientRect();
+                return rect.width >= 200 && rect.height >= 100 && rect.bottom > 0 && rect.right > 0 &&
+                    rect.left < innerWidth && rect.top < innerHeight &&
+                    (frame.checkVisibility?.({checkOpacity:true, checkVisibilityCSS:true}) ?? true);
+            });
+            let reply = null, shown = false, missingSince = 0, rejectedAt = 0;
+            const beforeWrite = challengeVisible();
+            window.seWerReadLike = () => {
+                if (reply && reply[0] !== 403 && reply[0] !== 0) return reply;
+                if ((beforeWrite && !shown) || challengeVisible()) {
+                    shown = true;
+                    missingSince = 0;
+                    return ["challenge", beforeWrite || reply?.[0] === 403, ""];
+                }
+                if (shown) {
+                    // Allow a frame replacement or the site's own replay to finish.
+                    missingSince ||= Date.now();
+                    if (Date.now() - missingSince < 750) return null;
+                    if (beforeWrite || reply?.[0] === 403) return ["resume", true, ""];
+                    if (!reply) return ["pending", false, ""];
+                }
+                if (rejectedAt && Date.now() - rejectedAt < 1500) return null;
+                return reply;
+            };
+            if (beforeWrite) return true;
+            const rejected = async response => {
+                const message = (await response.text()).slice(0, 8192);
+                const challenge = /captcha|verify (?:that )?you are (?:a )?human/i.test(message);
+                rejectedAt = Date.now();
+                reply = [403, "", challenge ? "verification_required" : ""];
+                // Sites using the opt-in DataDome display API may return a URL
+                // without automatically mounting the verification iframe.
+                if (!shown && challenge && typeof window.displayDataDomeResponsePage === "function" && !challengeVisible()) {
+                    try {
+                        const url = new URL(JSON.parse(message).url);
+                        if (url.origin === "https://geo.captcha-delivery.com" && url.pathname === "/captcha/" &&
+                            !url.username && !url.password && !url.hash)
+                            window.displayDataDomeResponsePage(url.href, document.body, "block");
+                    } catch {}
+                }
+            };
             (async () => {
                 try {
                     const auth = { "Authorization": "OAuth " + token };
                     if (verify) {
                         const session = await fetch(profile, { headers: auth, redirect: "error" });
                         if (!session.ok) {
-                            window.seWerLikeReply = [session.status, session.headers.get("Retry-After") || "", ""];
+                            if (session.status === 403) await rejected(session);
+                            else reply = [session.status, session.headers.get("Retry-After") || "", ""];
                             return;
                         }
                         const user = await session.json();
                         const id = String(user.urn ?? user.id).replace(/^soundcloud:users:/, "");
                         if (id !== account) {
-                            window.seWerLikeReply = [401, "", ""];
+                            reply = [401, "", ""];
                             return;
                         }
                     }
@@ -590,11 +742,8 @@ void SoundCloudLogin::Browser::sendLike(ICoreWebView2 *view) {
                         options.body = JSON.stringify(body);
                     }
                     const response = await fetch(url, options);
-                    if (graph && response.status === 403) {
-                        const message = (await response.text()).slice(0, 8192);
-                        const challenge = /captcha|verify (?:that )?you are (?:a )?human/i.test(message);
-                        // Keep the response (including any verification URL) in the page.
-                        window.seWerLikeReply = [403, "", challenge ? "verification_required" : ""];
+                    if (response.status === 403) {
+                        await rejected(response);
                         return;
                     }
                     let text = response.ok ? await response.text() : "";
@@ -611,9 +760,9 @@ void SoundCloudLogin::Browser::sendLike(ICoreWebView2 *view) {
                                 ["UNAUTHENTICATED", "UNAUTHORIZED"].includes(error?.extensions?.code))) status = 401;
                         } catch {}
                     }
-                    window.seWerLikeReply = [status, response.headers.get("Retry-After") || "", text.slice(0, 8000)];
+                    reply = [status, response.headers.get("Retry-After") || "", text.slice(0, 8000)];
                 } catch {
-                    window.seWerLikeReply = [0, "", ""];
+                    reply = [0, "", ""];
                 }
             })();
             return true;
@@ -647,7 +796,8 @@ void SoundCloudLogin::startWrite(const QString &browserData,const QUrl &url,cons
     if (!reuse) {
         browser->likeDeadline.setSingleShot(true);
         connect(&browser->likeDeadline,&QTimer::timeout,this,[this] {
-            browser->finishLike(qMax(0,browser->likeFailure));
+            if (browser->verifying() || browser->awaitingSite()) browser->failVerification();
+            else browser->finishLike((std::max)(0,browser->likeFailure));
         });
     }
     ++browser->likeOperation;
@@ -656,6 +806,8 @@ void SoundCloudLogin::startWrite(const QString &browserData,const QUrl &url,cons
     browser->reading=false;
     browser->likeStarted=false;
     browser->likeRetried=false;
+    browser->verification=Browser::Verification::None;
+    browser->canResume=false;
     browser->verifyAccount=false;
     browser->likeFailure=-1;
     browser->likeReply=std::move(done);
@@ -667,6 +819,26 @@ void SoundCloudLogin::startWrite(const QString &browserData,const QUrl &url,cons
     browser->likeDeadline.start(25000);
     if (reuse) browser->startLikeMutation();
     else start(browserData,Mode::Like);
+}
+
+void SoundCloudLogin::showVerification(QWindow *host) {
+    if (!browser->verifying() || !host || browser->verificationHost) return;
+    auto &controller=browser->controller;
+    if (FAILED(controller->put_ParentWindow(reinterpret_cast<HWND>(host->winId())))) {
+        browser->failVerification();
+        return;
+    }
+    browser->verificationHost=host;
+    connect(host,&QWindow::widthChanged,this,[this] { browser->resize(); });
+    connect(host,&QWindow::heightChanged,this,[this] { browser->resize(); });
+    connect(host,&QObject::destroyed,this,&SoundCloudLogin::cancelVerification);
+    browser->resize();
+    if (FAILED(controller->put_IsVisible(TRUE))) browser->failVerification();
+    else controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+}
+
+void SoundCloudLogin::cancelVerification() {
+    if (browser->verifying()) browser->finishLike(403,{},"verification_cancelled");
 }
 
 void SoundCloudLogin::startTrackPage(const QString &browserData,const QUrl &url) {

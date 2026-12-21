@@ -1,4 +1,5 @@
 #include "qmltypes.h"
+#include "dotaui.h"
 #include "graphics.h"
 #include "fixture_network.h"
 #include <QApplication>
@@ -56,11 +57,13 @@ static bool createPulseTrack(const QString &path) {
 }
 
 static int runUi(int argc,char **argv) {
-    const bool welcome=argc>1 && QByteArray(argv[1])=="--welcome";
-    const bool native=argc>1 && QByteArray(argv[1])=="--visualizer-gpu";
-    const bool recap=argc>1 && QByteArray(argv[1])=="--recap";
-    const bool commands=argc>1 && QByteArray(argv[1])=="--commands";
-    const bool visuals=native || (argc>1 && QByteArray(argv[1])=="--visualizer");
+    const QByteArray mode=argc>1 ? QByteArray(argv[1]) : QByteArray();
+    const bool welcome=mode=="--welcome";
+    const bool navigation=mode=="--navigation" || mode=="--navigation-gpu";
+    const bool native=mode=="--visualizer-gpu" || mode=="--navigation-gpu";
+    const bool recap=mode=="--recap";
+    const bool commands=mode=="--commands";
+    const bool visuals=mode=="--visualizer-gpu" || mode=="--visualizer";
     if (!native) {
         qputenv("QT_QPA_PLATFORM","offscreen");
         qputenv("QT_QUICK_BACKEND","software");
@@ -91,18 +94,20 @@ static int runUi(int argc,char **argv) {
     sidecar.write("[00:00.01]First\n[00:02.30]<00:02.30>Second <00:04.20>word\n[01:32.50]Third");
     sidecar.close();
     const auto now=QDateTime::currentMSecsSinceEpoch();
-    for (int i=1;i<=7;++i) {
+    if (navigation) fixture.prefs["autoHideTopbar"]=false;
+    const int historySize=navigation ? 200 : 7;
+    for (int i=1;i<=historySize;++i) {
         Track entry;
         entry.title=QString("History %1").arg(i);
         entry.artist="Artist";
         entry.id=QString::number(i);
-        fixture.remember(entry,now-(7-i)*86400000LL);
+        fixture.remember(entry,now-(historySize-i)*(navigation ? 1LL : 86400000LL));
     }
     if (!welcome && !fixture.save()) return 7;
     if (!Profile::write(tmp.filePath("recent-searches.json"),QJsonDocument::fromVariant(QStringList{"Echo","Waves"}))) return 40;
     QBuffer pcm;
     if (commands && !pcm.open(QIODevice::WriteOnly)) return 414;
-    if ((visuals || recap) && (!pcm.open(QIODevice::WriteOnly) || !createPulseTrack(fixture.current.path))) return 222;
+    if ((visuals || recap || mode=="--victory") && (!pcm.open(QIODevice::WriteOnly) || !createPulseTrack(fixture.current.path))) return 222;
     if (recap) {
         for (int i=0;i<191;++i)
             fixture.remember(fixture.current,QDateTime::fromMSecsSinceEpoch(now).addDays(-90).toMSecsSinceEpoch()-i);
@@ -173,6 +178,165 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(100);
         return true;
     };
+    if (mode=="--victory") {
+        auto *hud=root->findChild<DotaHud *>("dotaHud");
+        if (!hud) return 579;
+        const auto frames=qEnvironmentVariable("SEWER_FRAME_DIR");
+        for (auto size:{QSize(1280,720),QSize(1920,1080),QSize(1280,960),QSize(3440,1440)}) {
+            const QRect client(QPoint(-size.width(),24),size);
+            const auto area=DotaHud::placement(client);
+            if (!client.contains(area) || area.left()<client.left()+size.width()/2 ||
+                area.top()<client.top()+size.height()*.09 || area.bottom()>client.top()+size.height()*.25) return 580;
+            const auto closed=DotaHud::placement(client,true,false);
+            const auto expanded=DotaHud::placement(client,true,true);
+            if (qAbs(closed.center().x()-client.center().x())>1 ||
+                qAbs(expanded.center().x()-client.center().x())>1 ||
+                expanded.top()<client.top()+size.height()*.12 || closed.top()>=expanded.top()) return 590;
+        }
+        const QRect client(0,0,1920,1080);
+        hud->present(client,false);
+        QTest::qWait(120);
+        if (!hud->isVisible() || hud->interactive() || !hud->flags().testFlag(Qt::WindowTransparentForInput)) return 581;
+        if (!frames.isEmpty()) hud->grabWindow().save(frames+"/dota-idle.png");
+        const auto small=hud->width();
+        hud->present(client,true);
+        if (!QTest::qWaitFor([&] { return hud->expansion()>=.999; },1200)) return 591;
+        if (!hud->interactive() || hud->flags().testFlag(Qt::WindowTransparentForInput) ||
+            !hud->flags().testFlag(Qt::WindowDoesNotAcceptFocus) || hud->width()<=small) return 582;
+        if (!frames.isEmpty()) hud->grabWindow().save(frames+"/dota-alt.png");
+        auto *play=findVisible(findVisible,hud->contentItem(),"hudToggle");
+        if (!play || !play->isEnabled()) return 583;
+        const auto initialVolume=player.options().value("volume").toDouble();
+        emit hud->volumeStep(initialVolume>.5 ? -1 : 1);
+        if (player.options().value("volume").toDouble()==initialVolume || !hud->isVisible() ||
+            !hud->interactive()) return 592;
+        auto buttonPoint=play->mapToScene(play->boundingRect().center()).toPoint();
+        QTest::mouseClick(hud,Qt::LeftButton,Qt::AltModifier,buttonPoint);
+        if (!QTest::qWaitFor([&] { return player.playing(); },2000)) return 584;
+        QTest::mouseClick(hud,Qt::LeftButton,Qt::AltModifier,buttonPoint);
+        if (player.playing()) return 585;
+        hud->present(client,false);
+        if (hud->interactive() || !hud->flags().testFlag(Qt::WindowTransparentForInput)) return 586;
+        hud->present({},false);
+        if (hud->isVisible()) return 587;
+        ui->setProperty("section","integrations");
+        ui->setProperty("page","settings");
+        QTest::qWait(950);
+        auto *dota=locateItem("dota");
+        if (!dota || !dota->setProperty("status","closeDota") || locateItem("dotaSteamAction")) return 593;
+        dota->setProperty("status","steamExit");
+        QTest::qWait(100);
+        frame("dota-settings");
+        if (!clickItem("dotaSteamAction") || !dota->property("confirmExit").toBool() ||
+            !clickItem("cancelSteamExit") || dota->property("confirmExit").toBool()) return 594;
+        dota->setProperty("status","waiting");
+        QTest::qWait(100);
+        if (!locateItem("dotaSteamAction") || locateItem("cancelSteamExit")) return 595;
+        frame("dota-ready");
+        dota->setProperty("status","connected");
+        QTest::qWait(100);
+        if (!clickItem("dotaDetails")) return 578;
+        auto *password=locateItem("victoryPassword");
+        if (!password) return 570;
+        password->setProperty("text","1336");
+        if (!clickItem("simulateVictory") || player.victory()->active()) return 571;
+        player.setOption("dotaTrackFile",QUrl::fromLocalFile(fixture.current.path));
+        password->setProperty("text","1337");
+        if (!clickItem("simulateVictory") || !QTest::qWaitFor([&]{
+                return player.victory()->phase()=="playing" && locateItem("stopVictory"); },3000)) return 572;
+        QTest::qWait(1100);
+        frame("dota-victory");
+        if (locateItem("settingsPane") || !locateItem("victoryScene") ||
+            locateItem("victoryScene")->size()!=shell->size()) return 588;
+        for (auto effect:{"acrylic","mica","hyperglass"}) {
+            shell->setProperty("materialId",QString(effect)=="acrylic" ? 3 : QString(effect)=="mica" ? 2 : 1);
+            player.setOption("windowEffect",effect);
+            shell->resize(740,540);
+            QTest::qWait(110);
+            frame("dota-"+QString(effect));
+            if (!locateItem("stopVictory") || !locateItem("victoryCrest") ||
+                locateItem("victoryScene")->size()!=shell->size()) return 589;
+        }
+        if (!clickItem("stopVictory") || player.victory()->active()) return 573;
+        shell->hide();
+        auto *toast=root->findChild<QQuickWindow *>("victoryToast");
+        if (!toast || !player.victory()->simulate("1337") ||
+            !QTest::qWaitFor([&] { return toast->isVisible() && player.victory()->phase()=="playing"; },2500)) return 574;
+        auto *stop=findVisible(findVisible,toast->contentItem(),"stopVictory");
+        if (!stop || shell->isVisible()) return 575;
+        QTest::mouseClick(toast,Qt::LeftButton,Qt::NoModifier,stop->mapToScene(stop->boundingRect().center()).toPoint());
+        if (!QTest::qWaitFor([&] { return !toast->isVisible() && !player.victory()->active(); },800)) return 576;
+        return warnings ? 577 : 0;
+    }
+    if (mode=="--verification" || mode.isEmpty()) {
+        player.verificationChanged(true);
+        if (!QTest::qWaitFor([&] { return locateItem("verificationContainer")!=nullptr; },1500)) return 560;
+        auto *container=locateItem("verificationContainer");
+        auto *host=container->property("window").value<QWindow *>();
+        frame("verification");
+        auto *studio=root->findChild<QQuickItem *>("workspace")->parentItem();
+        if (!host || !QTest::qWaitFor([&] { return host->parent()==shell && host->isVisible() &&
+                host->width()>=400 && host->height()>=350; },800) ||
+            !locateItem("cancelVerification") || !studio->property("shortcutsBlocked").toBool()) {
+            qWarning()<<"Verification host"<<host<<"size"<<(host ? host->size() : QSize())
+                      <<"container"<<container->size()<<"blocked"<<studio->property("shortcutsBlocked");
+            return 561;
+        }
+        player.verificationChanged(false);
+        if (!QTest::qWaitFor([&] { return !locateItem("cancelVerification") &&
+                !studio->property("shortcutsBlocked").toBool(); },1000)) return 562;
+        if (mode=="--verification") return warnings ? 563 : 0;
+    }
+    if (navigation) {
+        auto *mark=locateItem("launchMark");
+        if (!mark || mark->property("status").toInt()!=1) return 510;
+        frame("launch");
+        if (!QTest::qWaitFor([&] { return !locateItem("launchLogo"); },1200)) return 511;
+        FixtureNetwork::attach(player);
+        const auto cover=QPointer<QQuickItem>(locateItem("squareCover"));
+        auto *feed=locateItem("toggleFeed");
+        if (!cover || !feed) return 512;
+        const auto point=feed->mapToScene(feed->boundingRect().center()).toPoint();
+        if (!clickItem("toggleFeed") || !locateItem("feedList") ||
+            feed->mapToScene(feed->boundingRect().center()).toPoint()!=point) return 513;
+        QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,point);
+        if (ui->property("page")!="player" || !cover || cover!=locateItem("squareCover")) return 514;
+
+        // Interrupt each entry with another real top-bar click. Pages must
+        // accept input immediately, even while their contents are moving.
+        const auto visit=[&](const char *button, const char *target) {
+            if (!clickItem(button)) return false;
+            auto *item=locateItem(target);
+            if (!item || !item->isEnabled()) {
+                qWarning()<<button<<"did not activate"<<target<<ui->property("page")<<player.source();
+                return false;
+            }
+            return true;
+        };
+        player.library()->append(fixture.current);
+        if (!visit("nav-tracks","libraryGrid") || !locateItem("coverFlight") ||
+            !visit("nav-history","historyStrip") || locateItem("coverFlight") ||
+            !visit("nav-player","squareCover")) return 518;
+        for (const bool reduced : {false,true}) {
+            player.setOption("reduceMotion",reduced);
+            if (!visit("nav-history","historyStrip") || !visit("historyRecapToggle","historyRecap") ||
+                !visit("nav-search","query") || player.source()!="search" ||
+                !visit("nav-playlists","playlistsPane") || !visit("nav-tracks","libraryGrid") ||
+                !visit("toggleFeed","feedList") || !visit("nav-settings","settingsPane") ||
+                !visit("nav-player","playerPane")) return 515;
+            auto *settings=locateItem("settingsPane");
+            if (locateItem("launchLogo") || (settings && settings->isEnabled()) ||
+                (reduced && arrival()!=1)) return 516;
+            if (!visit("nav-playlists","playlistsPane") || !visit("nav-player","playerPane") ||
+                !visit("nav-history","historyStrip") || !visit("nav-player","playerPane")) return 517;
+            for (int i=0;i<3;++i) {
+                if (!visit("nav-search","query") || player.source()!="search" ||
+                    !visit("nav-tracks","libraryGrid") || player.source()!="local") return 519;
+            }
+            if (!visit("nav-player","playerPane")) return 520;
+        }
+        return warnings ? 6 : 0;
+    }
     if (welcome) {
         QTest::qWait(750);
         frame("welcome");

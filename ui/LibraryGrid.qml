@@ -88,6 +88,9 @@ Item {
         }
         Connections {
             target: Ui
+            function onChangingCatalog(toGrid) {
+                if (!toGrid) grid.model = null
+            }
             function onCaptureArtistScroll() {
                 if (Ui.page === "tracks") Ui.artistOrigin.offset = Math.max(0, grid.contentY - grid.originY)
             }

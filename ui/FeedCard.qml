@@ -56,6 +56,11 @@ Item {
         radius: Ui.radius
         color: Ui.alpha(Ui.tint("#1c1c22", Ui.accent, .055), Ui.clearGlass ? .76 : .90)
         border.color: card.current ? Ui.alpha(Ui.accent, .6) : Ui.alpha(Ui.ink, .11)
+        TrackWarmup {
+            trackKey: card.key
+            hovered: (coverHover.hovered || playButton.hovered || trackLink.hovered) &&
+                     !(card.ListView.view && card.ListView.view.moving)
+        }
 
         Art {
             id: art
@@ -66,7 +71,7 @@ Item {
             radius: Math.min(8, Ui.radius)
             pixels: 256
             TapHandler { onTapped: Ui.openRow(card.index, card.key, true) }
-            HoverHandler { cursorShape: Qt.PointingHandCursor }
+            HoverHandler { id: coverHover; cursorShape: Qt.PointingHandCursor }
         }
         ColumnLayout {
             anchors { left: art.right; leftMargin: 22; right: parent.right; rightMargin: 15
@@ -76,6 +81,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 14
                 Action {
+                    id: playButton
                     objectName: "feedPlay" + card.index
                     extent: 37
                     rounding: extent / 2

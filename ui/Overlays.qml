@@ -10,7 +10,7 @@ Item {
     property int rowIndex: -1
     readonly property bool menuOpen: menu.visible
     readonly property bool downloadOpen: download.active
-    readonly property bool dialogOpen: menuOpen || downloadOpen || edit.visible || spotifyDialog.active || commands.active || recapCard.active
+    readonly property bool dialogOpen: menuOpen || downloadOpen || edit.visible || spotifyDialog.active || commands.active || recapCard.active || verification.active
     property var trackInfo: ({})
     property string likePage: ""
     property string mode: ""
@@ -37,8 +37,9 @@ Item {
         "expired": Ui.t("Сеанс SoundCloud истёк. Войди снова", "SoundCloud session expired. Sign in again"),
         "denied": Ui.t("SoundCloud отклонил запрос", "SoundCloud denied the request"),
         "like_401": Ui.t("SoundCloud не принял авторизацию для лайка (401)", "SoundCloud refused like authorization (401)"),
-        "like_verification": Ui.t("SoundCloud просит пройти проверку на сайте (403). После закрытия окна лайки обновятся.",
-                                  "SoundCloud requires verification (403). Likes will refresh when you close the window."),
+        "like_verification": Ui.t("Не удалось завершить проверку. Открой трек в SoundCloud.", "Verification incomplete. Open the track on SoundCloud."),
+        "verification_required": Ui.t("Не удалось завершить проверку SoundCloud. Попробуй позже.", "SoundCloud verification incomplete. Try again later."),
+        "verification_cancelled": Ui.t("Проверка отменена", "Verification cancelled"),
         "limited": Ui.t("Слишком много запросов", "Too many requests"),
         "no_track": Ui.t("Выбери трек", "Choose a track"),
         "queued": Ui.t("Добавлено в очередь", "Added to queue"),
@@ -539,8 +540,24 @@ Item {
             }
         }
     }
+    Loader {
+        id: verification
+        active: false
+        sourceComponent: SoundCloudVerification {
+            onClosed: verification.active = false
+        }
+    }
     Connections {
         target: Player
+        function onVerificationChanged(active) {
+            if (active) {
+                if (Ui.visual.fullScreen) Ui.visual.fullScreen = false
+                verification.active = true
+                verification.item?.open()
+            } else {
+                verification.item?.close()
+            }
+        }
         function onStationOpened() {
             Ui.openTrackPlayer(false)
         }

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(SeWerNative
-    VERSION 1.2.2
+    VERSION 1.3.0
     LANGUAGES CXX
 )
 set(CMAKE_CXX_STANDARD 20)
@@ -58,6 +58,9 @@ qt_add_library(sewer_core STATIC
     src/account.cpp
     src/party.cpp
     src/discord.cpp
+    src/dotavictory.cpp
+    src/dotagsi.cpp
+    src/dotasteam.cpp
     src/player.cpp
     src/updater.cpp
     src/catalog.cpp
@@ -100,6 +103,10 @@ set(qml_files
     ui/CoverFlight.qml
     ui/DownloadDialog.qml
     ui/DiscordSettings.qml
+    ui/DotaSettings.qml
+    ui/VictoryCard.qml
+    ui/VictoryScene.qml
+    ui/DotaMiniPlayer.qml
     ui/PinnedTrack.qml
     ui/SearchHeader.qml
     ui/SearchPlaylistCard.qml
@@ -107,6 +114,7 @@ set(qml_files
     ui/SearchField.qml
     ui/ArtistHeader.qml
     ui/ResultRow.qml
+    ui/TrackWarmup.qml
     ui/LoadingRows.qml
     ui/Choice.qml
     ui/ColorField.qml
@@ -128,6 +136,7 @@ set(qml_files
     ui/LibraryCard.qml
     ui/LibrarySettings.qml
     ui/SpotifyDialog.qml
+    ui/SoundCloudVerification.qml
     ui/SpotifyMatches.qml
     ui/SpotifyCandidates.qml
     ui/LiquidScrollBar.qml
@@ -185,6 +194,8 @@ set(qml_files
     ui/WindowActions.qml
     ui/WindowPresets.qml
     ui/Workspace.qml
+    ui/LaunchLogo.qml
+    ui/WelcomeSky.qml
 )
 foreach(file IN LISTS qml_files)
     get_filename_component(name "${file}" NAME)
@@ -200,6 +211,7 @@ qt_add_qml_module(sewer_ui
     NO_CACHEGEN
     SOURCES
         src/qmltypes.h
+        src/dotaui.h src/dotaui.cpp
         src/recapexport.h src/recapexport.cpp
         src/graphics.h
         src/graphics.cpp
@@ -247,13 +259,15 @@ if(BUILD_TESTING)
     target_link_libraries(ui_smoke PRIVATE sewer_ui sewer_uiplugin Qt6::Widgets Qt6::Test)
     add_test(NAME ui_smoke COMMAND ui_smoke)
     add_test(NAME welcome COMMAND ui_smoke --welcome)
+    add_test(NAME navigation COMMAND ui_smoke --navigation)
     add_test(NAME history_recap COMMAND ui_smoke --recap)
+    add_test(NAME dota_victory COMMAND ui_smoke --victory)
     add_test(NAME commands COMMAND ui_smoke --commands)
     add_test(NAME spotify_ui COMMAND ui_smoke --spotify)
     add_test(NAME visualizer COMMAND ui_smoke --visualizer)
     # Keep animation timing checks isolated from audio and network stress tests.
-    set_tests_properties(ui_smoke welcome history_recap commands spotify_ui visualizer qml_components PROPERTIES RUN_SERIAL TRUE)
-    set_tests_properties(core ui_smoke welcome history_recap commands spotify_ui visualizer qml_components PROPERTIES
+    set_tests_properties(ui_smoke welcome navigation history_recap dota_victory commands spotify_ui visualizer qml_components PROPERTIES RUN_SERIAL TRUE)
+    set_tests_properties(core ui_smoke welcome navigation history_recap dota_victory commands spotify_ui visualizer qml_components PROPERTIES
         ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     qt_add_executable(audio_soak tests/soak.cpp)
     target_link_libraries(audio_soak PRIVATE sewer_core)

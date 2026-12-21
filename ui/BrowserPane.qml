@@ -598,8 +598,9 @@ Rectangle {
                     while (count < rows) append({ rowNumber: count })
                 }
             }
-            model: root.shared ? null : root.queued ? Player.queue : root.feed ? Player.feed : root.tab === 2 ?
-                   playlistRows : root.tab === 3 ? null : Player.library
+            model: root.shared || (root.sidebar && Ui.switchingSource) ? null :
+                   root.queued ? Player.queue : root.feed ? Player.feed :
+                   root.tab === 2 ? playlistRows : root.tab === 3 ? null : Player.library
             header: root.history && root.wide && list.count > 0 ? recentHeader :
                     root.searching && root.wide && (root.hasArtists || (root.tab === 0 && (list.count || root.hasLists))) ? searchHeader : null
             function fillShortPage() {
@@ -827,6 +828,11 @@ Rectangle {
     }
     Connections {
         target: Ui
+        // The shared model resets before Player.source notifies the page loader.
+        // Detach the outgoing list so it never builds rows for the grid.
+        function onChangingCatalog(grid) {
+            if (grid && root.wide) list.model = null
+        }
         function onLeavingSource() {
             if (root.wide && Ui.displayedPage === "tracks" && Ui.page === "player")
                 Ui.browsePosition = { source: Player.source, query: Player.query, key: Player.listName,

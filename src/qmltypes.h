@@ -80,6 +80,12 @@ public:
         return instance;
     }
 };
+struct StudioVictory {
+    Q_GADGET
+    QML_FOREIGN(DotaVictory)
+    QML_NAMED_ELEMENT(DotaVictory)
+    QML_UNCREATABLE("Owned by Player")
+};
 struct StudioFeed {
     Q_GADGET
     QML_FOREIGN(FeedModel)

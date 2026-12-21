@@ -16,6 +16,10 @@ ItemDelegate {
     objectName: best ? "bestResult" : "resultRow"
     implicitHeight: best ? 102 : 60
     hoverEnabled: true
+    TrackWarmup {
+        trackKey: row.model.trackKey ?? ""
+        hovered: row.hovered && !(row.ListView.view && row.ListView.view.moving)
+    }
     padding: best ? 10 : 6
     clip: best
     Accessible.name: (model.trackTitle || "") + " " + (model.artist || "")

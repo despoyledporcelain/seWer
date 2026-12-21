@@ -53,6 +53,10 @@ Item {
         height: tile.height - 18
         padding: 0
         hoverEnabled: true
+        TrackWarmup {
+            trackKey: tile.model.trackKey ?? ""
+            hovered: card.hovered && !tile.GridView.view.moving
+        }
         readonly property bool showOverlay: hovered || visualFocus || heart.hovered || heart.visualFocus
         Accessible.name: tile.model.trackTitle + " · " + tile.model.artist
         scale: Ui.reduced ? 1 : down ? 0.98 : showOverlay ? 1.018 : 1

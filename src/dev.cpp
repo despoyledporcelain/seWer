@@ -70,6 +70,7 @@ int main(int argc, char **argv) {
         applyProxy();
         QObject::connect(&player,&Player::optionsChanged,net,applyProxy);
         next->addImportPath(imports->path());
+        if (engine) next->setInitialProperties({{"launching",false}});
         next->load(QUrl::fromLocalFile(module.filePath("Main.qml")));
         if (next->rootObjects().isEmpty()) {
             qWarning()<<"Fix the QML error and save again.";
@@ -97,7 +98,7 @@ int main(int argc, char **argv) {
     QObject::connect(&watcher,&QFileSystemWatcher::directoryChanged,&app,changed);
     QObject::connect(&debounce,&QTimer::timeout,&app,reload);
     reload();
-    player.start();
+    player.start(QGuiApplication::platformName()=="windows");
     return app.exec();
 }
 

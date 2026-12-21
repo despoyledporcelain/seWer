@@ -1,5 +1,6 @@
 #include "media.h"
 #include "audio.h"
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QThread>
@@ -18,6 +19,48 @@ int main(int argc,char **argv) {
     clock.start();
     if (argc==3) {
         const QByteArray mode(argv[2]);
+        if (mode=="startup") {
+            QBuffer output;
+            if (!output.open(QIODevice::WriteOnly)) return 20;
+            Audio audio(nullptr,&output);
+            for (int lead : {0,90,350}) {
+                if (lead) {
+                    audio.prime(url,45000);
+                    QThread::msleep(lead);
+                }
+                bool ok=false,finished=false;
+                auto done=[&](bool success) { ok=success; finished=true; };
+                const auto before=output.size();
+                clock.restart();
+                const bool reused=lead && audio.stagePrepared(0,false,done);
+                if (!reused) {
+                    audio.discard();
+                    audio.stage(url,0,45000,false,done);
+                }
+                while ((!finished || output.size()==before) && clock.elapsed()<3000) {
+                    app.processEvents();
+                    if (output.size()==before) QThread::msleep(1);
+                }
+                if (!ok || output.size()==before) return 21;
+                std::printf("%d %lld %d\n",lead,static_cast<long long>(clock.elapsed()),int(reused));
+                audio.stop();
+            }
+            return 0;
+        }
+        if (mode=="hover" || mode=="pick") {
+            Mixer mixer;
+            mixer.prepare(url,45000,Preparation::Hover);
+            if (!mixer.takePrepared(0,Preparation::Hover)) return 22;
+            while (!mixer.stageReady() && clock.elapsed()<3000) QThread::msleep(2);
+            if (!mixer.stageReady() || mixer.ready() || mixer.prepared()) return 23;
+            QThread::msleep(150);
+            if (mode=="hover") return 0;
+            mixer.activate();
+            std::array<float,1920> data{};
+            if (mixer.render(data)<=0) return 24;
+            QThread::msleep(250);
+            return 0;
+        }
         if (mode=="denied") {
             if (!media.open(url)) return 11;
             while (media.next(pcm)) {}

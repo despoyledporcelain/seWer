@@ -11,6 +11,46 @@ void Player::resetPrime() {
     audio.discard();
 }
 
+void Player::resetHover() {
+    if (hoverKey.isEmpty()) return;
+    ++hoverSerial;
+    hoverExpiry.stop();
+    hoverKey.clear();
+    audio.discard(Preparation::Hover);
+}
+
+void Player::warmTrack(const QString &key) {
+    if (!online() || loading || inBackground || party.active() || !key.startsWith("sc:") ||
+        key==currentKey() || key==primed || key==hoverKey ||
+        (lastHover.isValid() && lastHover.elapsed()<1500)) return;
+    if (playing() && nextTrack().key()==key) {
+        primed=key;
+        resolvePrime(nextTrack(),++primeSerial,1);
+        return;
+    }
+    // Resolve the stable key again after the hover delay. List delegates can be recycled.
+    Track t;
+    if (const int row=visible.indexOfKey(key); row>=0) t=visible.tracks().at(row);
+    else if (const int row=upcoming.indexOfKey(key); row>=0) t=upcoming.tracks().at(row);
+    else if (const int row=feedModel.indexOfKey(key); row>=0)
+        t=feedModel.entries.at(feedModel.rows.at(row)).track;
+    if (!t.valid()) return;
+    resetHover();
+    lastHover.start();
+    hoverKey=key;
+    hoverExpiry.start(20000);
+    const auto current=[this,id=++hoverSerial] { return id==hoverSerial && !loading; };
+    cloud.resolve(t,[this,t,current](QUrl url,QString error) {
+        if (!current()) return;
+        // Avoid speculative progressive downloads. HLS buffers only the opening parts.
+        if (!error.isEmpty() || !url.path().endsWith(".m3u8",Qt::CaseInsensitive)) {
+            resetHover();
+            return;
+        }
+        audio.prime(url,t.duration,Preparation::Hover);
+    },{},current);
+}
+
 Track Player::item(int index) const {
     return index==-1 ? state.current : visible.tracks().value(index);
 }
@@ -233,6 +273,7 @@ void Player::clearHistory() {
 }
 
 void Player::toggle() {
+    if (dota.active()) { dota.stop(); return; }
     if (party.guest()) return;
     if (loading) {
         cancelChange();
@@ -290,9 +331,10 @@ void Player::cancelChange() {
 void Player::change(Track t,qint64 at,bool paused,bool remember,
                     std::function<void()> commit,std::function<void()> failed,bool resuming) {
     if (!t.valid()) return;
+    if (dota.active()) dota.stop();
     cancelChange();
     const auto request=++serial;
-    const bool match=!resuming && primed==t.key() && !party.active();
+    const bool canReuse=!resuming && !party.active();
     failedKey.clear();
     pendingKey=t.key();
     loading=true;
@@ -326,11 +368,6 @@ void Player::change(Track t,qint64 at,bool paused,bool remember,
         pendingRow=QPersistentModelIndex();
         emit playbackChanged();
     };
-    if (match && audio.stagePrepared(at,paused,[complete](bool ok){complete(ok,{});})) {
-        resetPrime();
-        return;
-    }
-    resetPrime();
     const auto resolved=[this,t,request,at,paused,complete](QUrl url,QString error) {
         if (request!=serial) return;
         auto finish=[complete,error](bool ok){complete(ok,error);};
@@ -373,11 +410,24 @@ void Player::change(Track t,qint64 at,bool paused,bool remember,
             resolve();
         });
     };
+    if (throughProxy && !resuming) playbackRetry=rediscover;
+    // Promote an in-flight decoder too. If it fails, run the usual variant
+    // selection and proxy recovery without committing the queue twice.
+    const auto prepared=[complete,current,resolve](bool ok) {
+        if (!current()) return;
+        if (ok) complete(true,{});
+        else resolve();
+    };
+    const bool reused=canReuse &&
+        ((primed==t.key() && audio.stagePrepared(at,paused,prepared)) ||
+         (hoverKey==t.key() && audio.stagePrepared(at,paused,prepared,Preparation::Hover)));
+    resetPrime();
+    resetHover();
+    if (reused) return;
     if (resuming && throughProxy) {
         rediscover();
         return;
     }
-    if (throughProxy) playbackRetry=rediscover;
     resolve();
 }
 
@@ -414,10 +464,11 @@ void Player::prime() {
         ((view=="search" && prefetchedOffset!=nextOffset) ||
          (view=="artist" && prefetchedArtist!=artistNext))) loadMore();
     if (duration()-position()>std::max(12000.,state.prefs.value("crossfade").toDouble()*1250+6500)
-        && (state.current.local() || position()<5000 || upcoming.count()==0)) return;
+        && (state.current.local() || position()<700 || upcoming.count()==0)) return;
     previewLoop();
     const auto t=nextTrack();
     if (!t.valid()) return;
+    if (hoverKey==t.key()) resetHover();
     primed=t.key();
     resolvePrime(t,++primeSerial,1);
 }
