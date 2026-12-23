@@ -9,6 +9,7 @@ public:
     LyricsQuery(const Track &track,bool manual);
     QList<Pair> searches;
     int match(const QString &title,const QString &artist,bool *sameVersion=nullptr) const;
+    int matchGenius(const QString &title,const QString &artist) const;
 private:
     struct Candidate {
         QSet<QString> titles;

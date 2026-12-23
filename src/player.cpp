@@ -269,6 +269,7 @@ Player::~Player() {
 void Player::configureDota() {
     // Only desktop sessions may write game files or Steam launch options.
     const auto &prefs=state.prefs;
+    dota.setCelebrationEnabled(prefs.value("dotaCelebration").toBool());
     dota.configure(manageDotaSettings && prefs.value("dotaVictory").toBool(),
                    prefs.value("dotaTrackFile").toString());
 }
@@ -397,7 +398,7 @@ void Player::setOption(const QString &name,const QVariant &value) {
         if (v.toInt()<1 || v.toInt()>65535) return;
         v=v.toInt();
     }
-    else if (name=="hyperglassFrost" || name=="hyperglassTint") v=qBound(0,v.toInt(),100);
+    else if (name=="hyperglassFrost" || name=="hyperglassTint" || name=="dotaTransparency") v=qBound(0,v.toInt(),100);
     else if (name=="acrylicTransparency" || name=="coverTransparency") v=qBound(0,v.toInt(),60);
     else if (name=="coverTint") v=qBound(0.,v.toDouble(),1.);
     else if (name=="volume") v=qBound(0.,v.toDouble(),1.);
@@ -407,7 +408,7 @@ void Player::setOption(const QString &name,const QVariant &value) {
     else if (name=="crossfadeIntro") v=qBound(0.,v.toDouble(),10.);
     else if (name=="minDuration") v=qBound(0,v.toInt(),3600);
     else if (name=="interfaceFontSize") v=qBound(90,v.toInt(),110);
-    else if (name=="liquidScroll") v=v.toBool();
+    else if (name=="liquidScroll" || name=="hyperglassBlur") v=v.toBool();
     else if (name=="liquidStrength") v=qBound(10,v.toInt(),200);
     else if (name=="liquidReturnSpeed") v=qBound(50,v.toInt(),200);
     else if (name=="sideWidth") v=qBound(184,v.toInt(),420);
@@ -422,8 +423,9 @@ void Player::setOption(const QString &name,const QVariant &value) {
     if (m.value(name)==v) return;
     m.insert(name,v);
     if (name=="dotaVictory" || name=="dotaTrackFile") configureDota();
+    if (name=="dotaCelebration") dota.setCelebrationEnabled(v.toBool());
     if (name=="windowEffect" || name=="accentMode" || name=="ambientGlow" ||
-        name=="acrylicTransparency" || name=="hyperglassFrost" || name=="hyperglassTint" ||
+        name=="acrylicTransparency" || name=="hyperglassFrost" || name=="hyperglassTint" || name=="hyperglassBlur" ||
         name=="coverEffect" || name=="coverTransparency" || name.startsWith("coverTint")) {
         auto theme=m.value("theme").toMap();
         theme["preset"]="";
@@ -589,7 +591,7 @@ void Player::setBackground(bool hidden) {
     if (!hidden) {
         if (lyricsDeferred) requestLyrics(true);
         else if (wantsLyrics) updateLine();
-        if (!accent.isValid()) updateArt();
+        if (!hasColor()) updateArt();
         updateWaveform();
         emit progress();
     }
@@ -614,12 +616,12 @@ void Player::trimVisuals() {
 void Player::updateArt() {
     const QUrl url(state.current.art);
     const auto *known=coverColors.object(url);
-    accent=known ? *known : QColor();
+    artworkPalette=known ? *known : Media::CoverPalette{};
     emit colorChanged();
     if (known || inBackground || url.isEmpty()) return;
-    requestCover(url,900,this,[this,url](const QImage &,QColor color) {
-        if (url!=QUrl(state.current.art) || !color.isValid()) return;
-        accent=color;
+    requestCover(url,900,this,[this,url](const QImage &,Media::CoverPalette palette) {
+        if (url!=QUrl(state.current.art) || !palette.accent.isValid()) return;
+        artworkPalette=palette;
         emit colorChanged();
     });
 }
@@ -629,7 +631,7 @@ void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallbac
     const auto key=QString::number(pixels)+":"+url.toString(QUrl::FullyEncoded);
     if (auto *cached=covers.object(key)) {
         const auto copy=*cached;
-        callback(copy.image,copy.accent);
+        callback(copy.image,copy.palette);
         return;
     }
     auto &subscribers=coverRequests[key];
@@ -651,16 +653,19 @@ void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallbac
             if (generation!=artGeneration) return;
             const auto callbacks=coverRequests.take(key);
             if (watch->isCanceled()) return;
-            const auto result=watch->result();
+            auto result=watch->result();
             if (!result.image.isNull()) {
+                // A thumbnail and the full sleeve can finish out of order.
+                // Publish one palette per URL, including to both image caches.
+                if (const auto *known=coverColors.object(url)) result.palette=*known;
+                else if (result.palette.accent.isValid()) coverColors.insert(url,new Media::CoverPalette(result.palette));
                 if (!inBackground) covers.insert(key,new CoverImage(result),int(result.image.sizeInBytes()/1024)+1);
-                if (result.accent.isValid()) coverColors.insert(url,new QColor(result.accent));
             }
             for (const auto &[owner,callback] : callbacks)
-                if (owner) callback(result.image,result.accent);
+                if (owner) callback(result.image,result.palette);
         });
         const auto *cached=coverColors.object(url);
-        const QColor known=cached ? *cached : QColor();
+        const auto known=cached ? *cached : Media::CoverPalette{};
         watch->setFuture(QtConcurrent::run(&artPool,[data=std::move(data),path=std::move(path),pixels,known] {
             QBuffer buffer;
             QImageReader reader;
@@ -675,7 +680,7 @@ void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallbac
                 reader.setScaledSize(size.scaled(pixels,pixels,Qt::KeepAspectRatioByExpanding));
             auto image=reader.read();
             if (image.isNull()) return CoverImage{};
-            return CoverImage{image,known.isValid() ? known : Media::accent(image)};
+            return CoverImage{image,known.accent.isValid() ? known : Media::coverPalette(image)};
         }));
     };
     if (url.isLocalFile()) decode({},url.toLocalFile());

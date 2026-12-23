@@ -111,22 +111,9 @@ Rectangle {
         active: Ui.clearGlass
         sourceComponent: GlassSurface {}
     }
-    ThemeBackdrop {
-        visible: !Ui.clearGlass
+    WindowBackdrop {
         anchors.fill: parent
-        mode: root.material > 1 ? "default" : Ui.prefs.theme.bgMode
-        startColor: Ui.windowColor(root.material)
-        endColor: Ui.prefs.theme.bgColor2
-        accent: Ui.accent
-        glowStrength: (Ui.prefs.theme.bgGlow ?? 100) / 100
-        Rectangle {
-            anchors.fill: parent
-            visible: !Ui.translucentSettings
-            color: Ui.alpha("#000000", (Ui.prefs.theme.bgShade ?? 0) / 100)
-            radius: Ui.radius
-        }
-        angle: Ui.prefs.theme.bgAngle
-        radius: Ui.radius
+        material: root.material
     }
     onLyricsShownChanged: Player.requestLyrics(lyricsShown)
     onShowBarChanged: if (showBar) hideTimer.restart()

@@ -6,12 +6,13 @@ Action {
     extent: 36
     textSize: 13
     rounding: Math.min(14, Ui.radius)
-    paint: primary ? "#151518" : Ui.ink
-    surface: selected ? Ui.selected : Ui.clearGlass ? "#40091018" : Ui.acrylic ? "#1cffffff" : "#12ffffff"
+    paint: primary ? (Ui.monochrome ? "#151515" : "#151518") : Ui.ink
+    surface: selected ? Ui.highlightSurface : Ui.fill
     background: Rectangle {
         radius: button.rounding
-        color: button.down ? "#38ffffff" : button.hovered ? Qt.tint(button.surface, "#13ffffff") : button.surface
-        border.color: button.visualFocus ? Ui.ink : "transparent"
+        color: button.down ? Qt.tint(button.surface, Ui.highlightSurface) :
+               button.hovered ? Qt.tint(button.surface, Ui.hover) : button.surface
+        border.color: button.visualFocus ? Ui.ink : button.selected || button.hovered ? Ui.glassEdge : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 120 } }
         Rectangle {
             visible: button.primary
@@ -19,8 +20,8 @@ Action {
             antialiasing: true
             radius: parent.radius
             gradient: Gradient {
-                GradientStop { position: 0; color: button.hovered ? "#ffffff" : "#f4f4f6" }
-                GradientStop { position: 1; color: button.down ? "#aaaaae" : "#ceced2" }
+                GradientStop { position: 0; color: Ui.tint(Ui.glassLight, Ui.ink, button.hovered ? .62 : .32) }
+                GradientStop { position: 1; color: Ui.tint(Ui.glassLight, Ui.glassReflection, button.down ? .92 : .52) }
             }
             border.color: button.visualFocus ? Ui.accent : "transparent"
         }

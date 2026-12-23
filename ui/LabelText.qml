@@ -11,5 +11,6 @@ Text {
     style: Ui.clearGlass ? Text.Raised : Text.Normal
     styleColor: "#b0000000"
     textFormat: Text.PlainText
-    renderType: Text.QtRendering
+    // Keep glyph edges neutral on displays using RGB subpixel antialiasing.
+    renderType: Ui.monochrome ? Text.CurveRendering : Text.QtRendering
 }

@@ -19,8 +19,8 @@ SettingGroup {
             targetItem: choices.count > Ui.windowPresetIndex ? choices.itemAt(Ui.windowPresetIndex) : null
             reduced: Ui.reduced
             radius: Math.min(14 + wave * 4, Ui.radius)
-            color: Ui.translucentSettings ? Ui.alpha(Ui.bright, Ui.clearGlass ? 0.30 : 0.21) :
-                                          Ui.tint("#38383e", Ui.bright, 0.11)
+            color: Ui.highlightSurface
+            border.color: Ui.glassEdge
         }
         RowLayout {
             anchors.fill: parent

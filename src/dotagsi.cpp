@@ -64,7 +64,7 @@ DotaGsi::DotaGsi() {
             if (s->bytesAvailable()) receive(s);
         }
     });
-    steamRetry.setInterval(3000);
+    steamRetry.setInterval(750);
     connect(&steamRetry,&QTimer::timeout,this,&DotaGsi::updateSteam);
     heartbeat.setSingleShot(true);
     connect(&heartbeat,&QTimer::timeout,this,[this] { setInGame(false); clearMatch(); setStatus("waiting"); });
@@ -72,8 +72,11 @@ DotaGsi::DotaGsi() {
 
 void DotaGsi::updateSteam() {
     const auto result=steam.update();
-    if (result!="steamExit" && result!="closeDota") steamRetry.stop();
-    else if (!steamRetry.isActive()) steamRetry.start();
+    if (result=="steamExit" || result=="closeDota" || result=="steamAccount") {
+        const int interval=result=="steamExit" ? 750 : 2000;
+        if (steamRetry.interval()!=interval) steamRetry.setInterval(interval);
+        if (!steamRetry.isActive()) steamRetry.start();
+    } else steamRetry.stop();
     setStatus(result);
 }
 
@@ -85,11 +88,16 @@ void DotaGsi::configure(bool enabled,const QString &cfgDir) {
     setInGame(false);
     clearMatch();
     if (!enabled) {
-        // The Steam launch flag is permanent. Only remove our own GSI endpoint.
+        // Dota keeps the original key in memory until the game exits. Park our
+        // file outside the *.cfg glob so re-enabling restores that same key.
         QFile old(configPath);
         if (!configPath.isEmpty() && old.open(QIODevice::ReadOnly) && old.read(4096)==configuration(token,previousPort)) {
             old.close();
-            if (!old.remove()) { setStatus("write"); return; }
+            if (!old.rename(configPath+".disabled")) {
+                token.clear();
+                setStatus("write");
+                return;
+            }
         }
         token.clear();
         configPath.clear();
@@ -103,6 +111,33 @@ void DotaGsi::configure(bool enabled,const QString &cfgDir) {
     if (!server.listen(QHostAddress::LocalHost,cfgDir.isEmpty() ? port : 0)) { setStatus("port"); return; }
     const auto path=dir+"/gamestate_integration/gamestate_integration_sewer.cfg";
     QFile existing(path);
+    QFile parked(path+".disabled");
+    if (!existing.exists() && parked.exists()) {
+        const auto bytes=parked.open(QIODevice::ReadOnly) ? parked.read(4096) : QByteArray{};
+        parked.close();
+        const auto text=QString::fromUtf8(bytes);
+        const auto key=QRegularExpression("[0-9a-f]{32}").match(text).captured();
+        const auto oldPort=QRegularExpression(":(\\d+)/victory").match(text).captured(1).toUShort();
+        if (key.isEmpty() || !oldPort || bytes!=configuration(key,oldPort) ||
+            (cfgDir.isEmpty() && oldPort!=port)) {
+            server.close();
+            setStatus("write");
+            return;
+        }
+        if (oldPort==server.serverPort()) {
+            if (!parked.rename(path)) { server.close(); setStatus("write"); return; }
+        } else {
+            // Fixture servers use ephemeral ports.
+            QSaveFile restored(path);
+            const auto updated=configuration(key,server.serverPort());
+            if (!restored.open(QIODevice::WriteOnly) || restored.write(updated)!=updated.size() ||
+                !restored.commit() || !parked.remove()) {
+                server.close();
+                setStatus("write");
+                return;
+            }
+        }
+    }
     if (existing.exists()) {
         const auto bytes=existing.open(QIODevice::ReadOnly) ? existing.read(4096) : QByteArray{};
         const auto key=QRegularExpression("[0-9a-f]{32}").match(QString::fromUtf8(bytes)).captured();
@@ -119,7 +154,7 @@ void DotaGsi::configure(bool enabled,const QString &cfgDir) {
     }
     configPath=path;
     if (cfgDir.isEmpty()) {
-        steam.setup(steamRoot);
+        steam.setup(steamRoot,token);
         updateSteam();
     } else setStatus("waiting");
 }
@@ -170,8 +205,9 @@ void DotaGsi::clearMatch() {
 
 bool DotaGsi::acceptState(const QJsonObject &data) {
     const auto provider=data["provider"].toObject();
-    if (token.isEmpty() || data["auth"].toObject()["token"].toString()!=token ||
+    if (!server.isListening() || token.isEmpty() || data["auth"].toObject()["token"].toString()!=token ||
         provider["appid"].toInt()!=570) return false;
+    if (state!="connected") steam.confirmConnection();
     steamRetry.stop();
     heartbeat.start(35000);
     const auto map=data["map"].toObject(),player=data["player"].toObject();

@@ -8,7 +8,8 @@ Rectangle {
     id: strip
     objectName: "bottomStrip"
     radius: Math.min(16, Ui.radius)
-    color: Ui.playerSurface
+    color: "transparent"
+    GlassSurface { anchors.fill: parent; inset: true; corner: parent.radius; z: -1 }
     implicitHeight: Ui.contextualSource ? 108 : 68
     Loader {
         anchors.top: parent.top

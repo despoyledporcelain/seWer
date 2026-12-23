@@ -13,14 +13,16 @@ Rectangle {
     readonly property real t: Ui.visual.time
     readonly property vector4d camera: Ui.visual.camera
     readonly property real zoom: 1 + camera.z
-    readonly property color light: Ui.tint(preset === 0 ? "#65dffa" : preset === 1 ? "#ff869e" :
-                                            preset === 3 ? "#ff984a" : preset === 4 ? "#a3caff" : "#f7deaf",
-                                            Ui.visual.tint, Ui.visual.amount)
+    readonly property color light: Ui.visual.dualTone ? Ui.tint(Ui.visual.tint,"white",.30) :
+        Ui.tint(preset === 0 ? "#65dffa" : preset === 1 ? "#ff869e" :
+                preset === 3 ? "#ff984a" : preset === 4 ? "#a3caff" : "#f7deaf", Ui.visual.tint, Ui.visual.amount)
+    readonly property color reflection: Ui.visual.dualTone ? Ui.tint(Ui.visual.secondary,"white",.24) : light
+    readonly property real shade: Ui.coverTheme ? Math.max(0,1-glass/.84) : 1-glass
     radius: corner
     gradient: Gradient {
-        GradientStop { position: 0; color: Ui.alpha(Ui.tint("#070818","#090909",Ui.visual.amount), 1-scene.glass) }
-        GradientStop { position: .52; color: Ui.alpha(Ui.tint(Ui.tint("#1c1236","#1d1d1d",Ui.visual.amount), scene.light, .18), 1-scene.glass) }
-        GradientStop { position: 1; color: Ui.alpha(Ui.tint("#100920","#101010",Ui.visual.amount), 1-scene.glass) }
+        GradientStop { position: 0; color: Ui.alpha(Ui.tint("#070818","#090909",Ui.visual.amount), scene.shade) }
+        GradientStop { position: .52; color: Ui.alpha(Ui.tint(Ui.tint("#1c1236","#1d1d1d",Ui.visual.amount), scene.light, .18), scene.shade) }
+        GradientStop { position: 1; color: Ui.alpha(Ui.visual.dualTone ? Ui.tint("#090912",scene.reflection,.09) : Ui.tint("#100920","#101010",Ui.visual.amount), scene.shade) }
     }
     Repeater {
         model: scene.preset === 1 ? 17 : scene.preset < 3 ? 5 : 0
@@ -33,8 +35,18 @@ Rectangle {
             width: scene.side * scene.zoom * (.66 + .11*Math.sin(phase) + .09*Ui.visual.beat)
             height: width * (scene.preset === 0 ? .8 : scene.preset === 1 ? .36 : .52)
             radius: height / 2
-            color: Ui.alpha(scene.light, scene.preset === 0 ? .095 : .014)
-            border.color: Ui.alpha(scene.light,.32 + .24*Ui.visual.drums.y)
+            readonly property color tone: Ui.tint(scene.light,scene.reflection,index/(scene.preset === 1 ? 16 : 4))
+            color: Ui.alpha(tone, scene.preset === 0 ? .095 : .014)
+            border.color: Ui.alpha(tone,(Ui.visual.dualTone ? .61 : .32) + .24*Ui.visual.drums.y)
+            gradient: Ui.visual.dualTone && scene.preset === 0 && index === 0 ? pearl : null
+            Gradient {
+                id: pearl
+                GradientStop { position: 0; color: Ui.tint(scene.light,"white",.95) }
+                GradientStop { position: .15; color: scene.light }
+                GradientStop { position: .48; color: Ui.alpha(Ui.visual.tint,.3) }
+                GradientStop { position: .78; color: Ui.alpha(scene.reflection,.8) }
+                GradientStop { position: 1; color: Ui.tint(scene.reflection,"white",.85) }
+            }
             rotation: Math.sin(phase * .57) * 55
         }
     }
@@ -68,7 +80,7 @@ Rectangle {
                     height: width*(.10+.031*Math.sin(scene.t+index))
                     radius: height/2
                     color: "transparent"
-                    border.color: Ui.alpha(scene.light,.19+index*.047)
+                    border.color: Ui.alpha(Ui.tint(scene.light,scene.reflection,index/9),.19+index*.047)
                     border.width: Math.max(1,height*.065)
                 }
             }
@@ -90,7 +102,7 @@ Rectangle {
                     rotation: index*3
                     color: "transparent"
                     border.width: Math.max(1,parent.width*.024)
-                    border.color: Ui.tint("#0c1020",Ui.tint(scene.light,"white",.64),
+                    border.color: Ui.tint("#0c1020",Ui.tint(Ui.tint(scene.light,scene.reflection,index/17),"white",.64),
                                           .52+.48*Math.cos(index*.94+phase))
                 }
             }

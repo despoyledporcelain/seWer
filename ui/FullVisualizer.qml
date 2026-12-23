@@ -45,7 +45,8 @@ Rectangle {
         height: stage.origin.height * stage.remaining + stage.height * stage.progress
         corner: Ui.radius * stage.remaining
         edgeFade: stage.fromScene && Ui.prefs.playerCoverMode !== "full"
-                  ? stage.origin.width * 0.16 * stage.remaining : 0
+                  ? stage.origin.width * Ui.visual.feather * stage.remaining : 0
+        glass: stage.fromScene ? Ui.visual.backdrop * stage.remaining : 0
         lift: stage.initialLift * stage.remaining
         opacity: Math.min(1, stage.progress * (stage.fromScene ? 8 : 2.4))
     }

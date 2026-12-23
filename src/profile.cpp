@@ -47,6 +47,7 @@ QVariantMap Profile::appearance(const QVariantMap &raw) {
     const auto color=QColor::fromString(raw.value("coverTintColor").toString());
     if (color.isValid()) result["coverTintColor"]=color.name();
     if (raw.contains("ambientGlow")) result["ambientGlow"]=raw.value("ambientGlow").toBool();
+    result["hyperglassBlur"]=raw.value("hyperglassBlur",false).toBool();
     return result;
 }
 
@@ -72,6 +73,7 @@ QVariantMap Profile::defaults() {
         {"crossfadeSmart",true},{"crossfadeIntro",0.0},{"defaultRepeat",false},{"repeat",0},
         {"autoplay",false},{"autoHideTopbar",false},{"minimizeToTray",false},
         {"dotaVictory",true},{"dotaTrackFile",""},{"dotaOverlay",true},
+        {"dotaCelebration",true},{"dotaGradient",true},{"dotaTransparency",25},
         {"musicFolder",""},{"downloadsFolder",""},{"minDuration",30},{"sourceMode","local"},
         {"customTitles",QVariantMap{}},{"scTitles",QVariantMap{}},{"playerLayout","v2"},
         {"playerLibrarySide","right"},{"playerCoverMode","square"},{"lyricsPlacement","sidebar"},
@@ -84,7 +86,7 @@ QVariantMap Profile::defaults() {
             {"preset","cover"},{"accent","#7cf7ff"}})},
         {"coverTint",.45},{"coverTintMode","off"},{"coverTransparency",35},{"coverEffect","off"},
         {"cleanCoverDefaults",true},
-        {"coverTintColor","#000000"},{"windowEffect","off"},{"acrylicTransparency",45},{"hyperglassFrost",0},{"hyperglassTint",0},
+        {"coverTintColor","#000000"},{"windowEffect","off"},{"acrylicTransparency",45},{"hyperglassFrost",0},{"hyperglassTint",0},{"hyperglassBlur",false},
         {"reduceMotion",false},{"ambientGlow",true},{"discordRpc",false},{"discordCover",true},
         {"discordTimestamp","progress"},{"discordPause","show"},
         {"speed",1.},{"shiftPitch",true},{"pitch",0},{"eqOn",false},
@@ -142,6 +144,7 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     const int port=prefs["scLocalProxyPort"].toInt();
     if (port<1 || port>65535) prefs["scLocalProxyPort"]=10809;
     prefs["sideWidth"]=qBound(184,prefs["sideWidth"].toInt(),420);
+    prefs["dotaTransparency"]=qBound(0,prefs["dotaTransparency"].toInt(),100);
     if (!QStringList{"theme","cover","color","original"}.contains(prefs["visualPalette"].toString()))
         prefs["visualPalette"]="theme";
     if (!QColor::fromString(prefs["visualColor"].toString()).isValid()) prefs["visualColor"]="#9382ff";

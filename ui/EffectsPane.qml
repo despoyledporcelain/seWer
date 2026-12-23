@@ -9,7 +9,8 @@ Rectangle {
     objectName: "effectsPane"
     property bool inSidebar: false
     radius: Ui.radius
-    color: Ui.playerSurface
+    color: "transparent"
+    GlassSurface { anchors.fill: parent; inset: true; z: -1 }
     readonly property var space: Ui.prefs.spatial
     readonly property var presets: ["flat","bass","vocal","treble","punch","air","rock","electro"]
     readonly property var names: [Ui.t("Сброс","Reset"),Ui.t("Бас","Bass"),Ui.t("Вокал","Vocal"),

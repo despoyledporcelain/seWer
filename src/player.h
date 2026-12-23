@@ -87,6 +87,8 @@ class Player : public QObject {
     Q_PROPERTY(QString playingList READ playingList NOTIFY queueChanged)
     Q_PROPERTY(QString playingSource READ playingSource NOTIFY queueChanged)
     Q_PROPERTY(QColor coverColor READ coverColor NOTIFY colorChanged)
+    Q_PROPERTY(QColor coverSecondary READ coverSecondary NOTIFY colorChanged)
+    Q_PROPERTY(QVariantList coverLights READ coverLights NOTIFY colorChanged)
     Q_PROPERTY(bool hasColor READ hasColor NOTIFY colorChanged)
     Q_PROPERTY(QVariantList lines READ lines NOTIFY lyricsChanged)
     Q_PROPERTY(QVariantMap lyricsQuery READ lyricsQuery NOTIFY lyricQueryChanged)
@@ -108,7 +110,7 @@ public:
     void trimVisuals();
     Q_INVOKABLE void showVerification(QWindow *host);
     Q_INVOKABLE void cancelVerification();
-    using CoverCallback=std::function<void(const QImage &,QColor)>;
+    using CoverCallback=std::function<void(const QImage &,Media::CoverPalette)>;
     void requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallback callback,bool overlay=false);
     using ArtworkCallback=std::function<void(QByteArray)>;
     void loadArtwork(const QUrl &url,QObject *owner,ArtworkCallback callback);
@@ -179,8 +181,10 @@ public:
     QString playingList() const { return state.origin.playlist() ? state.origin.key : QString{}; }
     QString playingSource() const { return state.origin.source; }
     QVariantList localLists() const;
-    QColor coverColor() const { return accent; }
-    bool hasColor() const { return accent.isValid(); }
+    QColor coverColor() const { return artworkPalette.accent; }
+    QColor coverSecondary() const { return artworkPalette.secondary; }
+    QVariantList coverLights() const { return artworkPalette.lights; }
+    bool hasColor() const { return artworkPalette.accent.isValid(); }
     QVariantList lines() const { return text; }
     QVariantMap lyricsQuery() const;
     QVariantList lyricSources() const { return lyrics.sources(); }
@@ -445,11 +449,11 @@ private:
     Discord discord;
     bool inBackground=false,lyricsDeferred=false;
     int artGeneration=0;
-    struct CoverImage { QImage image; QColor accent; };
+    struct CoverImage { QImage image; Media::CoverPalette palette; };
     QThreadPool artPool;
     QSet<QFutureWatcher<CoverImage> *> artJobs;
     QCache<QString,CoverImage> covers{32*1024};
-    QCache<QUrl,QColor> coverColors{512};
+    QCache<QUrl,Media::CoverPalette> coverColors{512};
     QHash<QString,QList<std::pair<QPointer<QObject>,CoverCallback>>> coverRequests;
     QNetworkAccessManager artwork;
     QHash<QUrl,QList<std::pair<QPointer<QObject>,ArtworkCallback>>> artRequests;
@@ -517,7 +521,7 @@ private:
     QStringList likeOrder;
     QString writingLike;
     QSet<QString> likedKeys,changedDuringRead;
-    QColor accent;
+    Media::CoverPalette artworkPalette;
     int serial=0,primeSerial=0,viewSerial=0,likeSerial=0;
     int titleRevision=0;
     int line=-1,sorting=0;

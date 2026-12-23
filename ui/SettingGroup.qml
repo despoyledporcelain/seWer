@@ -15,22 +15,34 @@ Rectangle {
     readonly property var entry: Ui.settingsCatalog.groups[objectName]
     property string heading: entry ? entry[Ui.ru ? 1 : 2] : ""
     property string icon: ""
+    property Component trailing
     readonly property int inset: width < 510 ? 16 : 20
     default property alias content: controls.data
     Layout.fillWidth: true
     implicitHeight: controls.implicitHeight + 2 * inset
     radius: Math.min(26, Ui.radius * 1.2)
-    color: Ui.translucentSettings ? Ui.settingsPanel : "#b0121216"
+    color: Ui.settingsPanel
+    border.color: Ui.alpha(Ui.glassLight, Ui.clearGlass ? .105 : .05)
     Rectangle {
         anchors.fill: parent
         radius: parent.radius
         gradient: Gradient {
-            GradientStop {
-                position: 0
-                color: Ui.alpha(Ui.bright, Ui.clearGlass ? 0.035 + 0.08 * Ui.settingsFrost :
-                                Ui.acrylic ? 0.125 : Ui.prefs.theme.surfaceStyle === "flat" ? 0.035 : 0.078)
-            }
-            GradientStop { position: 1; color: Ui.clearGlass ? "#01ffffff" : Ui.acrylic ? "#0effffff" : "#07ffffff" }
+            GradientStop { position: 0; color: Ui.alpha(Ui.glassLight, Ui.clearGlass ? .075 + .03 * Ui.settingsFrost :
+                                                                              Ui.translucentSettings ? .08 : Ui.coverTheme ? .055 : .035) }
+            GradientStop { position: .67; color: Ui.alpha(Ui.glassLight, .009) }
+            GradientStop { position: 1; color: Ui.alpha(Ui.glassReflection, Ui.clearGlass ? .03 : .016) }
+        }
+    }
+    Rectangle {
+        anchors.top: parent.top
+        x: card.radius
+        width: Math.max(0, card.width - 2 * x)
+        height: 1
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: "transparent" }
+            GradientStop { position: .12; color: Ui.alpha(Ui.glassLight, Ui.clearGlass ? .28 : .13) }
+            GradientStop { position: .64; color: "transparent" }
         }
     }
     function highlight() { pulse.restart() }
@@ -71,6 +83,11 @@ Rectangle {
                 text: card.heading
                 size: 17
                 font.weight: Font.Bold
+            }
+            Loader {
+                visible: active
+                active: !!card.trailing
+                sourceComponent: card.trailing
             }
         }
     }

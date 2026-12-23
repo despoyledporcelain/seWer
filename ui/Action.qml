@@ -6,6 +6,8 @@ Button {
     id: control
     property string symbol: ""
     property string label: text
+    property string hint: !text && symbol ? label : ""
+    property string keyText: ""
     property int iconSize: 21
     property int extent: 38
     property bool selected: false
@@ -24,6 +26,7 @@ Button {
     padding: 0
     Accessible.name: label
     Accessible.role: Accessible.Button
+    ActionHint { button: control; caption: control.hint; keyText: control.keyText }
     Behavior on motion { NumberAnimation { duration: Ui.reduced ? 0 : 360; easing.type: Easing.OutCubic } }
     background: Rectangle {
         radius: control.rounding

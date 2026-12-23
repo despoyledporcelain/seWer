@@ -9,6 +9,7 @@ TextField {
     rightPadding: 12
     font.family: Ui.family
     font.pixelSize: Math.round(13 * Ui.scale)
+    renderType: Ui.monochrome ? TextInput.CurveRendering : TextInput.QtRendering
     color: Ui.ink
     placeholderTextColor: Ui.muted
     selectionColor: Ui.accent

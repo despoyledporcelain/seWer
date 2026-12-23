@@ -95,6 +95,7 @@ class ThemeBackdrop : public QQuickPaintedItem {
     Q_PROPERTY(QColor startColor MEMBER startColor NOTIFY changed)
     Q_PROPERTY(QColor endColor MEMBER endColor NOTIFY changed)
     Q_PROPERTY(QColor accent MEMBER accent NOTIFY changed)
+    Q_PROPERTY(QVariantList lights MEMBER lights NOTIFY changed)
     Q_PROPERTY(qreal glowStrength MEMBER glowStrength NOTIFY changed)
     Q_PROPERTY(qreal angle MEMBER angle NOTIFY changed)
     Q_PROPERTY(qreal radius MEMBER radius NOTIFY changed)
@@ -106,6 +107,7 @@ signals:
 private:
     QString mode;
     QColor startColor,endColor,accent;
+    QVariantList lights;
     qreal angle=145,radius=12,glowStrength=1;
 };
 

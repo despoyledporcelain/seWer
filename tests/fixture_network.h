@@ -90,6 +90,11 @@ public:
         emit player.trackChanged();
         emit player.progress();
     }
+    static void replaceArtwork(Player &player,const QString &url) {
+        player.state.current.art=url;
+        player.updateArt();
+        emit player.trackChanged();
+    }
     static void interruptStream(Player &player,const Track &track,qint64 at) {
         player.state.current=track;
         player.cloud.recent.insert(track.id,{QUrl("https://cf.sndcdn.com/stale.m3u8"),
@@ -153,7 +158,7 @@ public:
         if (path=="/stream/b") return R"({"url":"https://cf.sndcdn.com/b"})";
         if (path=="/stream/proxied") return R"({"url":"https://cf.sndcdn.com/test.m3u8"})";
         if (path=="/api/search") return R"([{"trackName":"Echo","artistName":"Band","plainLyrics":"Alternate"}])";
-        if (path=="/api/search/multi") return R"({"response":{"sections":[{"type":"song","hits":[{"result":{"id":2,"title":"Echo","primary_artist_names":"Other"}},{"result":{"id":3,"title":"Echo","primary_artist_names":"Band"}}]}]}})";
+        if (path=="/api/search/song") return R"({"response":{"sections":[{"type":"song","hits":[{"result":{"id":2,"title":"Echo","primary_artist_names":"Other"}},{"result":{"id":3,"title":"Echo","primary_artist_names":"Band"}}]}]}})";
         if (path=="/songs/3") return R"(<div data-lyrics-container="true"><div data-exclude-from-selection="true"><div>Hidden</div></div>[A]<br/>One &amp; two</div><div data-lyrics-container="true">Three&#x21;</div>)";
         if (path=="/playlists/301")
             return R"({"id":301,"track_count":2,"tracks":[{"id":81,"title":"Nightfall"},{"id":82,"title":"Blue"}]})";

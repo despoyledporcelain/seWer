@@ -57,7 +57,7 @@ private:
     int bestScore=0;
     QVariantList bestLrc;
     bool lrcError=false;
-    QString geniusId;
+    QString geniusId,geniusPath;
     int geniusScore=0;
     QVariantMap legacyCache;
     bool cacheRead=false;

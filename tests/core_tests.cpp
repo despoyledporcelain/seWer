@@ -193,9 +193,19 @@ private slots:
         map["win_team"]="dire";
         QVERIFY(gsi.acceptState(packet()));
         QCOMPARE(wins.count(),1);
+        const auto livePacket=packet();
+        const auto liveKey=gsi.token;
         gsi.configure(false);
         QVERIFY(!QFile::exists(config));
         QVERIFY(!gsi.server.isListening());
+        QVERIFY(!gsi.acceptState(livePacket));
+        gsi.configure(true,tmp.path());
+        QCOMPARE(gsi.status(),"waiting");
+        QCOMPARE(gsi.token,liveKey);
+        QVERIFY(gsi.acceptState(livePacket));
+        QCOMPARE(gsi.status(),"connected");
+        QCOMPARE(wins.count(),1);
+        gsi.configure(false);
     }
 
     void dotaMusic() {
@@ -429,6 +439,7 @@ private slots:
             player.setOption("windowEffect","hyperglass");
             player.setOption("hyperglassTint",37);
             player.setOption("hyperglassFrost",82);
+            player.setOption("hyperglassBlur",true);
             player.setOption("coverTintMode","color");
             player.setOption("coverTintColor","#1299ff");
             player.setOption("coverTint",.3);
@@ -436,6 +447,9 @@ private slots:
             player.saveTheme("Glass");
             id=player.options()["theme"].toMap()["preset"].toString();
             player.applyTheme("hyperglass");
+            QCOMPARE(player.options()["hyperglassBlur"],false);
+            QCOMPARE(player.options()["hyperglassTint"],55);
+            QCOMPARE(player.options()["hyperglassFrost"],38);
             player.save();
         }
         Player restored(tmp.path(),{});
@@ -444,6 +458,7 @@ private slots:
         QCOMPARE(prefs["windowEffect"],"hyperglass");
         QCOMPARE(prefs["hyperglassTint"],37);
         QCOMPARE(prefs["hyperglassFrost"],82);
+        QCOMPARE(prefs["hyperglassBlur"],true);
         QCOMPARE(prefs["coverTintMode"],"color");
         QCOMPARE(prefs["coverTintColor"],"#1299ff");
         QCOMPARE(prefs["coverTint"].toDouble(),.3);
@@ -1069,6 +1084,54 @@ private slots:
         QCOMPARE(words[0].first,1250);
         QCOMPARE(words[1].first,1720);
         QCOMPARE(finish,2500);
+    }
+    void lyricsGeniusNames() {
+        auto track=Track::fromCloud({{"id",4},{"title","горьких снов (prod. tewiq)"}});
+        track.artist="3umph archive";
+        LyricsQuery archive(track,false);
+        QCOMPARE(archive.searches.first().first,"3umph");
+        QCOMPARE(archive.searches.first().second,"горьких снов");
+        QVERIFY(archive.match("горьких снов (bitter dreams)","3umph")>=90);
+        QCOMPARE(archive.match("горьких снов (bitter dreams)","Other"),0);
+        track.artist="айшитеру";
+        track.title="кости";
+        LyricsQuery manual(track,true);
+        QVERIFY(manual.match("кости (bones)","айшитеру (ayshiteru)")>=90);
+        QCOMPARE(manual.match("кости (bones)","Other"),0);
+        bool same=true;
+        QVERIFY(manual.match("кости (Remix)","айшитеру",&same)<90);
+        QVERIFY(!same);
+        track.artist="tryavoid #backspace";
+        track.title="200 банкнот (nobody1, rayx)";
+        LyricsQuery credit(track,false);
+        QVERIFY(credit.matchGenius("200 банкнот","tryavoid")>=90);
+        QCOMPARE(credit.matchGenius("200 банкнот","Other"),0);
+        track.title="200 банкнот";
+        QCOMPARE(LyricsQuery(track,false).matchGenius(track.title,"Other"),0);
+        track.title="счастливым";
+        QVERIFY(LyricsQuery(track,false).matchGenius("счастливым (happy)","tryavoid")>=90);
+        track.artist.clear();
+        QVERIFY(LyricsQuery(track,true).matchGenius("счастливым (happy)","tryavoid")>0);
+    }
+    void lyricsPartialCache() {
+        QTemporaryDir tmp;
+        Lyrics lyrics;
+        auto *net=FixtureNetwork::attach(lyrics);
+        auto track=Track::fromCloud({{"id",4},{"title","Echo"}});
+        track.artist="Band";
+        QSignalSpy spy(&lyrics,&Lyrics::result);
+        lyrics.fetch(track,tmp.path(),true,false,{},false,{"lrclib"});
+        QTRY_COMPARE(spy.size(),2);
+        const auto count=net->requests.size();
+        lyrics.fetch(track,tmp.path(),true,false,{},false,{"lrclib","genius"});
+        QCOMPARE(spy.size(),3);
+        QCOMPARE(spy.last().first().toList().first().toMap().value("text"),"Alternate");
+        QTRY_VERIFY(lyrics.sources().last().toMap().value("available").toBool());
+        QCOMPARE(net->requests.size(),count+2);
+        QCOMPARE(net->requests.at(count).path(),"/api/search/song");
+        QCOMPARE(spy.size(),3);
+        lyrics.select("genius");
+        QCOMPARE(spy.last().first().toList().size(),2);
     }
     void lyricsSources() {
         QTemporaryDir tmp;
@@ -3267,8 +3330,20 @@ private slots:
     void cover() {
         QImage img(100,100,QImage::Format_RGB32);
         img.fill(QColor("#aa6633"));
-        QCOMPARE(Media::accent(img),QColor("#aa6633"));
-        QVERIFY(!Media::accent(QImage()).isValid());
+        const auto plain=Media::coverPalette(img);
+        QCOMPARE(plain.accent,QColor("#aa6633"));
+        QVERIFY(!plain.secondary.isValid());
+        QVERIFY(!Media::coverPalette(QImage()).accent.isValid());
+        for (int y=0;y<25;++y)
+            for (int x=0;x<100;++x) img.setPixelColor(x,y,QColor("#3399bb"));
+        const auto duo=Media::coverPalette(img);
+        QCOMPARE(duo.accent,plain.accent);
+        QCOMPARE(duo.secondary,QColor("#3399bb"));
+        QCOMPARE(duo.lights.size(),9);
+        QVERIFY(duo.lights.first().value<QColor>().blue()>duo.lights.last().value<QColor>().blue());
+        QCOMPARE(duo.lights.last().value<QColor>(),plain.accent);
+        img.fill(Qt::gray);
+        QVERIFY(!Media::coverPalette(img).secondary.isValid());
     }
     void cloud() {
         QCOMPARE(cloudAsset("https://i1.sndcdn.com/test.jpg?a=b"),"https://i1.sndcdn.com/test.jpg");

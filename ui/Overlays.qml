@@ -115,6 +115,7 @@ Item {
             input.text = initial
             edit.open()
             if (input.visible) { input.forceActiveFocus(); input.selectAll() }
+            else if (edit.clearing) cancelEdit.forceActiveFocus(Qt.TabFocusReason)
         }
     }
     ListEditor { messages: root.messages }
@@ -492,6 +493,11 @@ Item {
     Popup {
         id: edit
         objectName: "editDialog"
+        readonly property bool clearing: root.mode === "clearQueue" || root.mode === "clearRoomQueue" || root.mode === "clearHistory"
+        readonly property bool validTarget: root.mode === "clearRoomQueue" ?
+            Player.room.active && !Player.room.guest && Player.room.state.code === root.initial && Player.room.state.queue?.length > 0 :
+            root.mode !== "clearQueue" || (!Player.room.active && Player.canClearQueue)
+        onValidTargetChanged: if (visible && !validTarget) close()
         anchors.centerIn: parent
         width: 360
         padding: 20
@@ -503,12 +509,24 @@ Item {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 size: 16
-                text: root.mode === "clearHistory" ? Ui.t("Очистить историю?","Clear history?") :
+                text: root.mode === "clearRoomQueue" ? Ui.t("Очистить очередь комнаты?", "Clear the room queue?") :
+                      root.mode === "clearQueue" ? Ui.t("Очистить очередь?", "Clear the queue?") :
+                      root.mode === "clearHistory" ? Ui.t("Очистить историю?","Clear history?") :
                       root.mode === "publish" ? Ui.t("Создать приватную копию в SoundCloud?","Create a private copy on SoundCloud?") :
                       root.mode === "leave" ? Ui.t("Выйти из комнаты?","Leave the room?") :
                       root.mode === "deleteTheme" ? Ui.t("Удалить тему?","Delete theme?") :
                       root.mode === "delete" ? Ui.t("Удалить плейлист?","Delete playlist?") :
                       root.mode === "list" ? Ui.t("Название плейлиста","Playlist name") : Ui.t("Название трека","Track title")
+            }
+            LabelText {
+                visible: edit.clearing
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Ui.settingsHint
+                text: root.mode === "clearRoomQueue" ? Ui.t("Следующие треки исчезнут из очереди у всех участников.", "Upcoming tracks will be removed for everyone in the room.") :
+                      root.mode === "clearHistory" ? Ui.t("История прослушиваний и статистика за всё время будут удалены.", "This will delete your listening history and all-time statistics.") :
+                      Ui.hasTrack ? Ui.t("В очереди останется только текущий трек.", "Only the current track will remain.") :
+                      Ui.t("Все треки будут убраны из очереди.", "All tracks will be removed from the queue.")
             }
             Field {
                 id: input
@@ -519,12 +537,13 @@ Item {
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
-                Action { text: Ui.t("Отмена","Cancel"); onClicked: edit.close() }
+                Action { id: cancelEdit; objectName: "cancelEdit"; text: Ui.t("Отмена","Cancel"); onClicked: edit.close() }
                 Action {
                     id: confirm
+                    objectName: "confirmEdit"
                     primary: true
-                    enabled: !input.visible || !!input.text.trim()
-                    text: Ui.t("Подтвердить","Confirm")
+                    enabled: edit.validTarget && (!input.visible || !!input.text.trim())
+                    text: edit.clearing ? Ui.t("Очистить","Clear") : Ui.t("Подтвердить","Confirm")
                     onClicked: {
                         if (root.mode === "list") Player.saveList(input.text, root.initial)
                         if (root.mode === "track" && Player.rowInfo(root.rowIndex).key === root.trackInfo.key)
@@ -533,6 +552,7 @@ Item {
                         if (root.mode === "deleteTheme") Player.deleteTheme(root.initial)
                         if (root.mode === "publish") Player.publishList(root.initial)
                         if (root.mode === "clearHistory") Player.clearHistory()
+                        if ((root.mode === "clearQueue" || root.mode === "clearRoomQueue") && edit.validTarget) Player.clearQueue()
                         if (root.mode === "leave") Player.room.leave()
                         edit.close()
                     }

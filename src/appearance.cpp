@@ -64,8 +64,10 @@ void Player::applyTheme(const QString &id) {
         accent="off";
         if (id!="default") effect=id;
         if (id=="hyperglass") {
-            m["hyperglassFrost"]=0;
-            m["hyperglassTint"]=70;
+            v["radius"]=20;
+            m["hyperglassFrost"]=38;
+            m["hyperglassTint"]=55;
+            m["hyperglassBlur"]=false;
         }
     } else if (id=="cover") {
         v={{"bgMode","cover"},{"accent","#7cf7ff"},{"radius",20}};

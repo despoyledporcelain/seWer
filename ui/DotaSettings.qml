@@ -1,13 +1,12 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Dialogs as Native
 import SeWer
 
 SettingGroup {
     id: card
     objectName: "dota"
     property string status: Player.victory.status
-    readonly property string file: Ui.prefs.dotaTrackFile || ""
+    readonly property bool ready: status === "waiting" || status === "connected"
     readonly property bool linked: !!Ui.prefs.dotaVictory
     readonly property bool problem: ["port", "write", "steamAccount", "steamConfig"].includes(status)
     property bool confirmExit: false
@@ -39,24 +38,25 @@ SettingGroup {
             implicitHeight: 8
             radius: 4
             color: card.problem ? "#ffa482" : card.status === "steamExit" || card.status === "closeDota" ? "#ffd892" :
-                   card.status === "connected" ? "#70e3ad" : card.linked ? Ui.accent : Ui.muted
+                   card.ready ? "#70e3ad" : card.linked ? Ui.accent : Ui.muted
         }
         LabelText {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            size: 14
+            size: card.ready ? 13 : 14
+            color: card.ready ? "#70e3ad" : Ui.ink
             font.weight: Font.DemiBold
             text: {
                 switch (card.status) {
-                case "connected": return Ui.t("Игра подключена", "Game connected")
-                case "waiting": return Ui.t("Готово к запуску Dota 2", "Ready for Dota 2")
+                case "connected": return Ui.t("Dota 2 подключена", "Dota 2 connected")
+                case "waiting": return Ui.t("Готово", "Ready")
                 case "closeDota": return Ui.t("После матча закрой Dota 2", "Close Dota 2 after the match")
                 case "steamExit": return exitPending.running ? Ui.t("Ожидаю выхода из Steam…", "Waiting for Steam to exit…") :
-                    Ui.t("Нужен один перезапуск Steam", "Restart Steam once")
+                    Ui.t("Заверши настройку Steam", "Finish Steam setup")
                 case "missing": return Ui.t("Dota 2 не найдена", "Dota 2 not found")
                 case "port": return Ui.t("Порт 38657 занят", "Port 38657 is busy")
                 case "write": return Ui.t("Нет доступа к настройкам Dota 2", "Cannot update Dota 2 settings")
-                case "steamAccount": return Ui.t("Проверь аккаунт Steam", "Check your Steam account")
+                case "steamAccount": return Ui.t("Ожидаю входа в Steam…", "Waiting for Steam sign-in…")
                 case "steamConfig": return Ui.t("Не удалось обновить параметры запуска", "Could not update launch options")
                 default: return Ui.t("Интеграция выключена", "Integration off")
                 }
@@ -65,13 +65,12 @@ SettingGroup {
     }
     LabelText {
         Layout.fillWidth: true
+        visible: !card.ready && card.status !== "off"
         wrapMode: Text.Wrap
         size: 13
         color: Ui.settingsHint
         text: {
             switch (card.status) {
-            case "connected": return Ui.t("seWer получает события матча. Плеер можно свернуть.", "seWer is receiving match events. You can minimize the player.")
-            case "waiting": return Ui.t("Оставь seWer открытым и запусти Dota 2. Если игра уже открыта, перезапусти её.", "Keep seWer running and start Dota 2. Restart the game if it is already open.")
             case "closeDota": return Ui.t("Мини-плеер работает и без событий матча. Когда игра закроется, здесь появится кнопка выхода из Steam.",
                                           "The mini player works without match events. Once the game closes, you can exit Steam here.")
             case "steamExit":
@@ -81,12 +80,12 @@ SettingGroup {
                                                       "Keep seWer open. Wait for the ready message before restarting Steam.")
                 if (card.exitFailed) return Ui.t("Steam ещё работает. Заверши выход через меню Steam → Выход или попробуй снова.",
                                                  "Steam is still running. Select Steam → Exit or try again.")
-                return Ui.t("Оставь seWer открытым и выйди из Steam. seWer добавит -gamestateintegration к параметрам Dota 2. Он сохранится даже при отключении интеграции.",
-                            "Keep seWer open and exit Steam. seWer will add -gamestateintegration to Dota 2 launch options. It stays there even if you disable the integration.")
+                return Ui.t("Выйди из Steam и оставь seWer открытым до статуса «Готово». Параметр -gamestateintegration сохранится для Dota 2.",
+                            "Exit Steam and keep seWer open until you see Ready. The -gamestateintegration option will be saved for Dota 2.")
             case "missing": return Ui.t("После установки Dota 2 в Steam перезапусти seWer для автоматического подключения.", "After installing Dota 2 in Steam, restart seWer to connect automatically.")
             case "port": return Ui.t("Закрой другие копии seWer и повтори подключение.", "Close other instances of seWer and try again.")
             case "write": return Ui.t("Проверь права доступа к папке конфигурации игры.", "Check permissions for the game's configuration folder.")
-            case "steamAccount": return Ui.t("Войди в нужный аккаунт Steam и повтори подключение.", "Sign in to the correct Steam account and try again.")
+            case "steamAccount": return Ui.t("После входа настройка продолжится автоматически.", "Setup will continue automatically after sign-in.")
             case "steamConfig": return Ui.t("В Steam открой свойства Dota 2 и проверь параметр -gamestateintegration. Остальные параметры оставь как есть.", "Check -gamestateintegration in Dota 2 properties in Steam. Keep your other options unchanged.")
             default: return Ui.t("seWer не получает события матча. Если параметр -gamestateintegration уже добавлен, он останется в Steam.",
                                  "seWer is not receiving match events. If already added, -gamestateintegration stays in Steam.")
@@ -101,7 +100,7 @@ SettingGroup {
             objectName: "dotaSteamAction"
             Layout.fillWidth: true
             extent: 40
-            primary: !card.confirmExit
+            primary: card.status === "steamExit" && !card.confirmExit
             enabled: card.status === "waiting" || (!exitPending.running && (!card.confirmExit || !confirmDelay.running))
             text: card.status === "waiting" ? Ui.t("Запустить Dota 2", "Launch Dota 2") :
                   card.confirmExit ? Ui.t("Да, выйти", "Yes, exit") :
@@ -168,9 +167,9 @@ SettingGroup {
         wrapMode: Text.Wrap
         size: 12
         color: Ui.settingsHint
-        visible: Ui.prefs.dotaOverlay
-        text: Ui.t("В режиме без рамки зажми Alt для управления. Колесо над плеером меняет громкость. Пока нет событий матча, плеер остаётся справа вверху. С подключённой игрой в матче и тренировке он перемещается под таймер.",
-                   "In borderless mode, hold Alt to use the controls and scroll over the player for volume. The player stays at the top right until it receives match events, then moves below the timer in matches and practice.")
+        visible: card.details && Ui.prefs.dotaOverlay
+        text: Ui.t("В режиме без рамки зажми Alt для управления. Колесо меняет громкость.",
+                   "In borderless mode, hold Alt for controls and scroll to adjust volume.")
     }
     DotaMiniPlayer {
         visible: card.details && Ui.prefs.dotaOverlay
@@ -179,44 +178,37 @@ SettingGroup {
         Layout.preferredHeight: 64
         Layout.alignment: Qt.AlignHCenter
     }
-    Rectangle { visible: card.details; Layout.fillWidth: true; implicitHeight: 1; color: Ui.fill }
-    LabelText {
+    SwitchRow {
         visible: card.details
-        text: Ui.t("Музыка победы", "Victory music")
-        font.weight: Font.Bold
-        size: 14
+        label: Ui.t("Градиент мини-плеера", "Mini player gradient")
+        checked: Ui.prefs.dotaGradient
+        onToggle: Player.setOption("dotaGradient", !checked)
     }
-    RowLayout {
+    SettingRail {
         visible: card.details
-        Layout.fillWidth: true
-        spacing: 8
-        SettingButton {
-            Layout.fillWidth: true
-            Layout.minimumWidth: 80
-            text: card.file ? Ui.t("Файл  ·  00:15", "File  ·  00:15") : "SoundCloud  ·  00:15"
-            onClicked: card.file ? files.open() : Qt.openUrlExternally(Player.victory.link)
-        }
-        SettingButton {
-            text: card.file ? "SoundCloud" : Ui.t("Своя копия", "Local copy")
-            onClicked: card.file ? Player.setOption("dotaTrackFile", "") : files.open()
-        }
+        label: Ui.t("Прозрачность фона", "Background transparency")
+        number: Ui.prefs.dotaTransparency
+        defaultValue: 25
+        unit: "%"
+        onChange: v => Player.setOption("dotaTransparency", v)
+    }
+    Rectangle { visible: card.details; Layout.fillWidth: true; implicitHeight: 1; color: Ui.fill }
+    SwitchRow {
+        visible: card.details
+        label: Ui.t("Экран и музыка победы", "Victory screen and music")
+        checked: Ui.prefs.dotaCelebration
+        onToggle: Player.setOption("dotaCelebration", !checked)
     }
     LabelText {
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         size: 12
-        visible: !Player.online && !card.file && (card.details || card.linked)
-        text: Ui.t("Для музыки войди в SoundCloud или выбери файл в разделе «Дополнительно».", "For music, sign in to SoundCloud or select a file under Advanced.")
+        visible: card.details && Ui.prefs.dotaCelebration && !Player.online && !Ui.prefs.dotaTrackFile
+        text: Ui.t("Для музыки победы войди в SoundCloud.", "Sign in to SoundCloud for victory music.")
         color: Ui.settingsHint
     }
-    Native.FileDialog {
-        id: files
-        title: Ui.t("Локальная копия победного трека", "Local copy of the victory track")
-        nameFilters: ["Audio (*.mp3 *.m4a *.flac *.ogg *.opus *.wav *.aac)"]
-        onAccepted: Player.setOption("dotaTrackFile", selectedFile)
-    }
     RowLayout {
-        visible: card.details
+        visible: card.details && Ui.prefs.dotaCelebration
         Layout.fillWidth: true
         spacing: 8
         Field {
@@ -238,7 +230,7 @@ SettingGroup {
         }
     }
     LabelText {
-        visible: card.details && card.rejected
+        visible: card.details && Ui.prefs.dotaCelebration && card.rejected
         text: Ui.t("Неверный пароль", "Incorrect password")
         color: "#ffac94"
         size: 12

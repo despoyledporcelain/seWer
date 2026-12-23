@@ -6,35 +6,87 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     float radiusPx;
     float frost;
-    float shade;
+    float insetPane;
+    float compactPane;
+    float hyper;
+    float strength;
     vec2 dimensions;
+    vec2 pointerPos;
     vec4 base;
-    vec4 accent;
+    vec4 lightTone;
+    vec4 bounceTone;
 };
+
+vec4 coat(vec4 under, vec3 tint, float opacity) {
+    return mix(under, vec4(tint, 1.0), opacity);
+}
+
+float spot(vec2 v) { return exp2(-dot(v, v)); }
 
 void main() {
     vec2 uv = qt_TexCoord0;
     vec2 p = uv * dimensions;
-    float r = min(radiusPx, min(dimensions.x, dimensions.y) * 0.5);
-    vec2 q = abs(p - dimensions * 0.5) - dimensions * 0.5 + r;
-    float inside = r - length(max(q, vec2(0.0))) - min(max(q.x, q.y), 0.0);
-    float aa = max(fwidth(inside), 0.2);
-    float coverage = smoothstep(-0.5 * aa, 0.5 * aa, inside);
-    float bevel = 1.0 - smoothstep(0.45, 1.0 + aa, inside);
-    vec2 a = (uv - vec2(0.11, -0.07)) * vec2(1.05, 1.32);
-    vec2 b = (uv - vec2(0.96, 1.05)) * vec2(1.42, 1.14);
-    float bloom = max(0.0, 1.0 - dot(a,a));
-    float bounce = max(0.0, 1.0 - dot(b,b));
-    float haze = smoothstep(0.0, 1.0, frost);
-    float light = 0.093 * haze * (1.0 - 0.45 * shade);
-    float rim = bevel * (0.045 + 0.21 * (1.0 - uv.y) * (1.0 - uv.x));
-    float edgeLight = exp(-max(0.0, inside) / 4.5);
-    float reflected = 0.5 + 0.5 * cos(5.2 * (uv.x + uv.y) - 0.6);
-    rim += edgeLight * (0.024 + 0.108 * reflected) * (1.0 - 0.35 * haze);
-    float grain = fract(52.982 * fract(dot(floor(p), vec2(0.06711056, 0.00583715)))) - 0.5;
-    vec3 rgb = base.rgb + (accent.rgb * bloom * bloom + accent.bgr * bounce * bounce * 0.53) * light;
-    rgb += vec3(haze * (grain * 0.025 + 0.082) + rim);
-    float film = haze * (0.51 + 0.09 * bloom + 0.05 * bounce);
-    float alpha = 1.0 - (1.0 - base.a) * (1.0 - film) * (1.0 - rim);
-    fragColor = vec4(clamp(rgb, vec3(0.0), vec3(alpha)), alpha) * (coverage * qt_Opacity);
+    vec2 center = p - dimensions * .5;
+    float r = min(radiusPx, min(dimensions.x, dimensions.y) * .5);
+    vec2 q = abs(center) - dimensions * .5 + r;
+    vec2 corner = max(q, vec2(0.0));
+    float arc = length(corner);
+    float inside = r - arc - min(max(q.x, q.y), 0.0);
+    float aa = max(fwidth(inside), .18);
+    float coverage = smoothstep(-.5 * aa, .5 * aa, inside);
+    float depth = max(inside, 0.0);
+    vec2 axis = q.x > q.y ? vec2(1,0) : vec2(0,1);
+    vec2 normal = sign(center) * (arc > .001 ? corner / max(arc, .001) : axis);
+
+    float haze = frost * (1.30 - .30 * frost);
+    float film = haze * mix(.49, .14, insetPane);
+    vec3 pearl = mix(vec3(.408), lightTone.rgb, .08);
+    vec4 result = coat(base, pearl, film);
+    float windowLight = clamp(base.a + haze, 0., 1.);
+    float face = mix(windowLight, 1., insetPane);
+    vec3 cool = lightTone.rgb;
+    vec3 warm = bounceTone.rgb;
+
+    // Keep controls legible on a bright desktop without boxing in the artwork.
+    float ends = smoothstep(.16, .48, abs(uv.y - .5));
+    result = coat(result, vec3(.026),
+                  (1.0 - insetPane) * base.a * (.09 + .24 * ends));
+
+    // The light pools move out towards the corners as the diffusion decreases.
+    float falloff = mix(1.0, .73, haze);
+    float upper = spot((uv - vec2(.09, -.12)) * vec2(1.86, 3.18) * falloff);
+    float lower = spot((uv - vec2(1.07, .96)) * vec2(2.4, 3.56) * falloff);
+    float tint = mix(.038, .074, insetPane) + .022 * hyper;
+    result = coat(result, cool, face * (upper * tint + .011 * insetPane));
+    result = coat(result, warm, face * (lower * tint * .71 + .007 * haze));
+
+    // Two softbox reflections on the same curved lip. Fade to a hairline
+    // between highlights so the glass does not look outlined.
+    float incidence = dot(normal, vec2(-.52, -.854));
+    float key = max(incidence, 0.);
+    float bounce = max(-incidence, 0.);
+    float nearEdge = exp2(-depth * mix(.33, .71, compactPane));
+    float rim = 1.0 - smoothstep(.44, .64 + aa, depth);
+    float shine = spot((uv - vec2(.17, .01)) * vec2(4.0, 7.0));
+    float echo = spot((uv - vec2(.82, 1.03)) * vec2(3.9, 6.0));
+    float specular = .062 + key * (.155 + .26 * shine) +
+                     bounce * (.05 + .215 * echo);
+    float concentration = (key * key + bounce * bounce) * .5;
+    float focus = exp2(-abs(depth - 2.25) * 1.15);
+    float lip = nearEdge * (.016 + .068 * (shine + echo) + .055 * concentration);
+    float lens = 1.0 - .41 * compactPane - .17 * haze;
+    float glow = (rim * specular + lip + focus * .034 * concentration) * lens;
+    vec3 reflection = mix(warm, cool, .5 + .5 * incidence);
+    result = coat(result, mix(reflection, vec3(1), .39 * rim), glow);
+    result = coat(result, mix(cool, warm, key), focus * .042 * (shine + echo) * lens);
+
+    if (strength > .001) {
+        float hit = strength * spot((p - pointerPos) / vec2(126., 108.));
+        result = coat(result, cool, hit * (.026 + rim * .32 + nearEdge * .105));
+    }
+    // Static, screen-density grain. The unpainted centre stays truly clear at 0/0.
+    vec2 pixel = floor(p / max(fwidth(p),vec2(.1)));
+    float grain = fract(52.982 * fract(dot(pixel, vec2(.06711056, .00583715)))) - .5;
+    result.rgb += grain * (.034 * haze + .004 * face) * mix(1., .48, insetPane);
+    fragColor = vec4(clamp(result.rgb, vec3(0.), vec3(result.a)), result.a) * (coverage * qt_Opacity);
 }

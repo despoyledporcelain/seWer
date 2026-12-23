@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(SeWerNative
-    VERSION 1.3.0
+    VERSION 1.3.1
     LANGUAGES CXX
 )
 set(CMAKE_CXX_STANDARD 20)
@@ -92,6 +92,7 @@ target_compile_options(sewer_core PRIVATE -Wall -Wextra)
 set(qml_files
     ui/AboutPane.qml
     ui/Action.qml
+    ui/ActionHint.qml
     ui/AppearanceSettings.qml
     ui/Art.qml
     ui/BrowserPane.qml
@@ -119,6 +120,7 @@ set(qml_files
     ui/Choice.qml
     ui/ColorField.qml
     ui/EffectsPane.qml
+    ui/EmptyState.qml
     ui/PanelSwitch.qml
     ui/PanelWave.qml
     ui/EqualizerGraph.qml
@@ -193,6 +195,7 @@ set(qml_files
     ui/BrandStar.qml
     ui/WindowActions.qml
     ui/WindowPresets.qml
+    ui/WindowBackdrop.qml
     ui/Workspace.qml
     ui/LaunchLogo.qml
     ui/WelcomeSky.qml
@@ -256,8 +259,9 @@ if(BUILD_TESTING)
     add_test(NAME qml_components COMMAND "${qt_bin}/qmltestrunner.exe"
         -input "${CMAKE_CURRENT_SOURCE_DIR}/tests" -o -,txt)
     qt_add_executable(ui_smoke tests/ui_smoke.cpp)
-    target_link_libraries(ui_smoke PRIVATE sewer_ui sewer_uiplugin Qt6::Widgets Qt6::Test)
+    target_link_libraries(ui_smoke PRIVATE sewer_ui sewer_uiplugin Qt6::Widgets Qt6::Test dwmapi)
     add_test(NAME ui_smoke COMMAND ui_smoke)
+    add_test(NAME cover_theme COMMAND ui_smoke --theme)
     add_test(NAME welcome COMMAND ui_smoke --welcome)
     add_test(NAME navigation COMMAND ui_smoke --navigation)
     add_test(NAME history_recap COMMAND ui_smoke --recap)
@@ -266,8 +270,8 @@ if(BUILD_TESTING)
     add_test(NAME spotify_ui COMMAND ui_smoke --spotify)
     add_test(NAME visualizer COMMAND ui_smoke --visualizer)
     # Keep animation timing checks isolated from audio and network stress tests.
-    set_tests_properties(ui_smoke welcome navigation history_recap dota_victory commands spotify_ui visualizer qml_components PROPERTIES RUN_SERIAL TRUE)
-    set_tests_properties(core ui_smoke welcome navigation history_recap dota_victory commands spotify_ui visualizer qml_components PROPERTIES
+    set_tests_properties(ui_smoke cover_theme welcome navigation history_recap dota_victory commands spotify_ui visualizer qml_components PROPERTIES RUN_SERIAL TRUE)
+    set_tests_properties(core ui_smoke cover_theme welcome navigation history_recap dota_victory commands spotify_ui visualizer qml_components PROPERTIES
         ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     qt_add_executable(audio_soak tests/soak.cpp)
     target_link_libraries(audio_soak PRIVATE sewer_core)

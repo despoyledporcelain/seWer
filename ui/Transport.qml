@@ -15,18 +15,23 @@ Item {
     readonly property real buttonSize: sizeAt(width)
     readonly property real stacked: stackAt(width)
     implicitHeight: heightAt(width)
+    component Skip: Action {
+        anchors.verticalCenter: parent.verticalCenter
+        extent: 48
+        iconSize: 32
+        rounding: extent / 2
+        flatStyle: true
+        enabled: !Player.room.guest
+        paint: hovered || visualFocus ? Ui.glassReflection : Ui.glassLight
+    }
     Row {
         anchors.horizontalCenter: parent.horizontalCenter
         y: (1 - root.stacked) * (root.height - height) / 2
-        spacing: 4
-        Action {
-            anchors.verticalCenter: parent.verticalCenter
-            extent: 48; iconSize: 30
+        spacing: 7
+        Skip {
             symbol: "player/previous"
-            flatStyle: true
             label: Ui.previous
-            enabled: !Player.room.guest
-            paint: Ui.bright
+            keyText: "Ctrl+←"
             onClicked: Player.previous()
         }
         Action {
@@ -36,14 +41,38 @@ Item {
             iconSize: root.buttonSize * 0.52
             rounding: width / 2
             primary: true
-            paint: "#17171b"
-            background: Rectangle {
-                radius: width / 2
-                scale: play.visualFocus ? 1.06 : 1
-                gradient: Gradient {
-                    GradientStop { position: 0; color: "#ffffff" }
-                    GradientStop { position: 0.5; color: Ui.tint("#f2f2f5", Ui.accent, 0.09) }
-                    GradientStop { position: 1; color: Ui.tint("#c4c4ca", Ui.accent, 0.26) }
+            paint: Ui.tint(Ui.monochrome ? "#101010" : "#10101b", Ui.accent, .11)
+            scale: Ui.reduced ? 1 : down ? .95 : hovered ? 1.035 : 1
+            Behavior on scale { NumberAnimation { duration: Ui.reduced ? 0 : play.down ? 85 : 165; easing.type: Easing.OutCubic } }
+            background: Item {
+                ThemeBackdrop {
+                    visible: Ui.prefs.ambientGlow && (Ui.prefs.accentMode !== "off" || Ui.clearGlass)
+                    anchors.centerIn: parent
+                    width: parent.width * 2.45
+                    height: width
+                    mode: "glow"
+                    startColor: "transparent"
+                    accent: Ui.glassLight
+                    opacity: play.hovered ? 1 : .72
+                    Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: -4
+                    radius: width / 2
+                    color: Ui.alpha(Ui.glassLight, play.hovered ? .16 : .085)
+                    border.color: play.visualFocus ? Ui.glassReflection : Ui.glassEdge
+                    border.width: play.visualFocus ? 2 : 1
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    radius: width / 2
+                    border.color: Ui.alpha(Ui.glassReflection, .55)
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: Ui.tint(Ui.glassLight, Ui.monochrome ? "white" : "#fffaff", .62) }
+                        GradientStop { position: .48; color: Ui.glassLight }
+                        GradientStop { position: 1; color: Ui.tint(Ui.glassReflection, Ui.glassLight, .38) }
+                    }
                 }
             }
             contentItem: Item {
@@ -52,6 +81,8 @@ Item {
                     width: play.iconSize
                     height: width
                     visible: !Player.resolving
+                    readonly property color ink: play.paint
+                    onInkChanged: requestPaint()
                     property real blend: Player.playing ? 1 : 0
                     Behavior on blend { NumberAnimation { duration: Ui.reduced ? 0 : 260; easing.type: Easing.InOutCubic } }
                     onBlendChanged: requestPaint()
@@ -61,7 +92,7 @@ Item {
                         const c = getContext("2d"), t = blend
                         c.reset()
                         c.scale(width / 36, height / 36)
-                        c.fillStyle = c.strokeStyle = play.paint
+                        c.fillStyle = c.strokeStyle = ink
                         c.lineJoin = "round"
                         c.lineWidth = 4
                         function half(left, right, a, b) {
@@ -102,16 +133,14 @@ Item {
             }
             enabled: !Player.room.guest
             label: Player.resolving ? Ui.t("Отменить загрузку", "Cancel loading") : Ui.play
+            hint: label
+            keyText: Ui.t("Пробел", "Space")
             onClicked: Player.toggle()
         }
-        Action {
-            anchors.verticalCenter: parent.verticalCenter
-            extent: 48; iconSize: 30
+        Skip {
             symbol: "player/next"
-            flatStyle: true
             label: Ui.next
-            enabled: !Player.room.guest
-            paint: Ui.bright
+            keyText: "Ctrl+→"
             onClicked: Player.next()
         }
     }
@@ -121,23 +150,34 @@ Item {
         y: (1 + root.stacked) * (root.height - height) / 2
         spacing: 1
         Mode { symbol: Player.liked ? "heart1" : "heart0"; label: Ui.like; enabled: Ui.hasTrack; selected: Player.liked; onClicked: Player.toggleLike() }
-        Mode { symbol: "player/shuffle"; label: Ui.t("Перемешать", "Shuffle"); selected: Ui.prefs.shuffle; onClicked: Player.setOption("shuffle", !selected) }
+        Mode { symbol: "player/shuffle"; label: selected ? Ui.t("Выключить перемешивание", "Turn shuffle off") : Ui.t("Перемешать", "Shuffle"); selected: Ui.prefs.shuffle; onClicked: Player.setOption("shuffle", !selected) }
         Mode {
             symbol: Ui.prefs.repeat === 2 ? "player/repeat-one" : "player/repeat"
-            label: Ui.t("Повтор", "Repeat")
+            label: Ui.prefs.repeat === 2 ? Ui.t("Выключить повтор", "Turn repeat off") :
+                   selected ? Ui.t("Повторять трек", "Repeat track") : Ui.t("Повторять очередь", "Repeat queue")
             selected: Ui.prefs.repeat !== 0
             onClicked: Player.setOption("repeat", (Ui.prefs.repeat + 1) % 3)
         }
-        Mode { objectName: "toggleLyrics"; symbol: "player/lyrics"; label: Ui.lyrics; selected: Ui.showLyrics; onClicked: Ui.togglePanel("lyrics") }
+        Mode {
+            objectName: "toggleLyrics"
+            symbol: "player/lyrics"
+            label: Ui.lyrics
+            keyText: Ui.placement("lyrics") === "sidebar" ? "Ctrl+T" : ""
+            selected: Ui.showLyrics
+            onClicked: Ui.togglePanel("lyrics")
+        }
     }
     component Mode: Action {
         flatStyle: true
         rounding: Math.min(10, Ui.radius)
         id: mode
-        paint: selected ? Ui.tint(Ui.bright, Ui.ink, .25) : Ui.ink
+        iconSize: 23
+        paint: selected || hovered || visualFocus ? Ui.glassReflection : Ui.tint(Ui.ink, Ui.glassLight, .38)
         background: Rectangle {
             radius: mode.rounding
-            color: Ui.alpha(Ui.bright, mode.visualFocus || mode.down ? .18 : mode.hovered ? .12 : 0)
+            color: Ui.alpha(Ui.glassLight, mode.down ? .18 : mode.hovered ? .12 : mode.selected ? .075 : 0)
+            border.color: mode.visualFocus ? Ui.glassReflection : "transparent"
+            Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 115 } }
             Rectangle {
                 id: indicator
                 property real reveal: mode.selected ? 1 : 0
@@ -155,13 +195,13 @@ Item {
                 width: 14 * reveal
                 opacity: Math.min(1, reveal * 1.5)
                 height: 3; radius: 1.5
-                color: Ui.bright
+                color: Ui.glassReflection
                 Rectangle {
                     anchors.centerIn: parent
                     width: parent.width * 1.3
                     height: 7 + 18 * indicator.pulse
                     radius: height / 2
-                    color: Ui.alpha(Ui.bright, .17 + indicator.pulse * 1.25)
+                    color: Ui.alpha(Ui.glassLight, .17 + indicator.pulse * 1.25)
                 }
             }
         }
@@ -201,14 +241,14 @@ Item {
                 width: volume.availableWidth
                 height: 6
                 radius: height / 2
-                color: Ui.alpha(Ui.ink, .18)
+                color: Ui.alpha(Ui.glassLight, .20)
                 Rectangle {
                     width: parent.width * volume.visualPosition
                     height: parent.height; radius: parent.radius
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: Ui.tint(Ui.accent, Ui.ink, .50) }
-                        GradientStop { position: 1; color: Ui.bright }
+                        GradientStop { position: 0; color: Ui.tint(Ui.accent, Ui.glassLight, .44) }
+                        GradientStop { position: 1; color: Ui.tint(Ui.endAccent, Ui.glassReflection, .65) }
                     }
                 }
             }
@@ -221,11 +261,11 @@ Item {
                     width: 12
                     height: 12
                     radius: height / 2
-                    color: Ui.ink
+                    color: Ui.glassReflection
                     Rectangle {
                         anchors.fill: parent; anchors.margins: -4
                         radius: height / 2
-                        color: Ui.alpha(Ui.bright, volume.engaged ? .16 : 0)
+                        color: Ui.alpha(Ui.glassLight, volume.engaged ? .22 : .07)
                     }
                 }
             }
@@ -234,8 +274,10 @@ Item {
             extent: 36
             Layout.preferredWidth: 40
             text: Ui.prefs.muted ? "0%" : qsTr("%1%").arg(Math.round(Math.pow(Ui.prefs.volume, 1 / 2.2) * 100))
-            label: Ui.t("Выключить или вернуть звук", "Toggle mute")
-            paint: Ui.settingsHint
+            label: Ui.prefs.muted ? Ui.t("Включить звук", "Unmute") : Ui.t("Выключить звук", "Mute")
+            hint: label
+            keyText: Ui.shortcuts.mute[0]
+            paint: Ui.prefs.muted ? Ui.settingsHint : Ui.glassLight
             onClicked: Player.setOption("muted", !Ui.prefs.muted)
         }
     }

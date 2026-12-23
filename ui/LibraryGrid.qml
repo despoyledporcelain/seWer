@@ -122,43 +122,44 @@ Item {
                 anchors.rightMargin: 9
                 anchors.topMargin: 6
                 anchors.bottomMargin: 22
-                spacing: 14
+                spacing: 12
                 Column {
+                    Layout.minimumWidth: 85 * Ui.scale
                     spacing: 2
                     LabelText {
-                        text: root.cloud ? Ui.t("ЛАЙКИ","LIKES") : Player.source === "favorites" ? Ui.t("ИЗБРАННОЕ","FAVORITES") : Ui.t("ВСЕ ТРЕКИ","ALL TRACKS")
-                        size: 10
-                        font.letterSpacing: 1.1
-                        color: "#60ffffff"
+                        text: root.cloud ? Ui.t("Лайки","Likes") : Player.source === "favorites" ? Ui.t("Избранное","Favorites") : Ui.t("Все треки","All tracks")
+                        size: 13
+                        font.weight: Font.Bold
                     }
                     LabelText {
-                        text: root.loading ? Ui.t("Загрузка…","Loading…") : String(Player.libraryTotal)
-                        size: 10
-                        color: "#50ffffff"
+                        text: root.loading ? Ui.t("Загрузка…","Loading…") :
+                              Player.query ? Ui.t("%1 из %2", "%1 of %2").arg(grid.count).arg(Player.libraryTotal) : String(Player.libraryTotal)
+                        size: 11
+                        color: Ui.settingsHint
                     }
                 }
                 Item {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 50
                     Layout.fillHeight: true
-                    Field {
+                    SearchField {
                         id: query
                         objectName: "libraryQuery"
                         anchors.centerIn: parent
                         width: Math.min(400,parent.width)
-                        horizontalAlignment: Text.AlignHCenter
+                        horizontalAlignment: Text.AlignLeft
                         leftPadding: 32
                         rightPadding: 32
-                        placeholderText: Ui.t("поиск  (Ctrl+F)", "search  (Ctrl+F)")
+                        placeholderText: width < 205 * Ui.scale ? Ui.search : Ui.t("Поиск в библиотеке", "Search library")
+                        showShortcut: true
                         text: Player.query
                         onTextEdited: Player.search(text)
                         Keys.onEscapePressed: { Player.search(""); focus = false }
-                        background: Rectangle { radius: 13; color: query.activeFocus ? "#11ffffff" : "#0affffff" }
                         Glyph {
                             anchors.left: parent.left
                             anchors.leftMargin: 13
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 12; height: 12; name: "search"; ink: "#70ffffff"
+                            width: 13; height: 13; name: "search"; ink: query.activeFocus ? Ui.bright : Ui.settingsHint
                         }
                         Action {
                             visible: !!query.text
@@ -179,31 +180,21 @@ Item {
                         }
                     }
                 }
-                Row {
+                Choice {
+                    objectName: "librarySorting"
                     visible: !root.cloud
-                    spacing: 3
-                    Repeater {
-                        model: [Ui.t("ПО ДАТЕ","BY DATE"),Ui.t("ПО АРТИСТУ","BY ARTIST"),Ui.t("ПО НАЗВАНИЮ","BY TITLE"),Ui.t("ПО ДЛИНЕ","BY LENGTH")]
-                        delegate: Action {
-                            required property int index
-                            required property string modelData
-                            readonly property int mode: [0,2,1,3][index]
-                            extent: 23
-                            rounding: 6
-                            text: modelData
-                            textSize: 9.5
-                            selected: Player.order === mode
-                            surface: selected ? "#12ffffff" : "transparent"
-                            paint: selected || hovered ? "#aaffffff" : "#60ffffff"
-                            onClicked: Player.sortBy(mode)
-                        }
-                    }
+                    Layout.preferredWidth: Math.round(332 * Ui.scale)
+                    Layout.preferredHeight: 38
+                    readonly property var modes: [0, 2, 1, 3]
+                    labels: [Ui.t("Исходный","Original"), Ui.t("Артист","Artist"), Ui.t("Название","Title"), Ui.t("Длина","Length")]
+                    selected: modes.indexOf(Player.order)
+                    onChosen: index => Player.sortBy(modes[index])
                 }
                 Action {
                     enabled: Player.libraryTotal > 0
                     selected: Ui.prefs.shuffle
-                    text: !root.cloud && grid.width < 755 ? "" : Ui.t("Случайно","Shuffle")
-                    label: Ui.t("Случайно","Shuffle")
+                    text: !root.cloud && grid.width < 760 * Ui.scale ? "" : Ui.t("Случайно","Shuffle")
+                    label: selected ? Ui.t("Выключить перемешивание", "Turn shuffle off") : Ui.t("Перемешать","Shuffle")
                     textSize: 11; symbol: "player/shuffle"; iconSize: 13; rounding: 12
                     surface: selected ? Ui.alpha(Ui.accent,0.10) : Ui.fill
                     paint: selected ? Ui.accent : Ui.muted
@@ -212,20 +203,24 @@ Item {
             }
         }
     }
-    ColumnLayout {
-        anchors.centerIn: parent
+    EmptyState {
+        id: empty
         visible: !grid.count && !welcome.active
-        spacing: 18
-        LabelText {
+        readonly property bool filtered: !root.loading && !Player.fetchFailed && !!Player.query
+        symbol: filtered ? "search" : root.loading ? "" : root.cloud ? "heart0" : "topbar/tracks"
+        title: root.loading ? Ui.t("Загрузка…","Loading…") : Player.fetchFailed ? Ui.t("Не удалось загрузить","Could not load") :
+               filtered ? Ui.t("Треки не найдены","No tracks found") : root.cloud ? Ui.t("Лайков пока нет","No likes yet") : Ui.t("Треков пока нет","No tracks yet")
+        detail: filtered ? Ui.t("Попробуй другое название или имя артиста.", "Try another title or artist name.") : ""
+        Action {
+            objectName: "resetLibrarySearch"
             Layout.alignment: Qt.AlignHCenter
-            size: 14
-            color: Ui.muted
-            text: root.loading ? Ui.t("Загрузка…","Loading…") : Player.fetchFailed ? Ui.t("Не удалось загрузить","Could not load") :
-                  Player.query ? Ui.t("ничего не найдено","nothing found") : root.cloud ? Ui.t("лайков нет","no likes") : Ui.t("Треков пока нет","No tracks yet")
+            visible: empty.filtered
+            text: Ui.t("Сбросить поиск", "Clear search")
+            onClicked: { Player.search(""); Ui.searchRequested() }
         }
         Action {
             Layout.alignment: Qt.AlignHCenter
-            visible: Player.fetchFailed
+            visible: !root.loading && Player.fetchFailed
             text: Ui.t("Повторить","Retry")
             onClicked: Player.refresh()
         }

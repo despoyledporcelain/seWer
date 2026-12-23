@@ -9,7 +9,8 @@ Rectangle {
     readonly property var room: Player.room
     readonly property var stateData: room.state
     radius: Ui.radius
-    color: Ui.playerSurface
+    color: "transparent"
+    GlassSurface { anchors.fill: parent; inset: true; z: -1 }
     property DockMotion dockMotion
     PanelGrip {
         id: handle

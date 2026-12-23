@@ -19,6 +19,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 response; // sustained low end, density, irregularity, force
     mat4 dropsA;
     mat4 dropsB;
+    vec4 secondary; // second sleeve hue, enabled only for the adaptive palette
 };
 
 // Project a plane at a relative depth. The mask and transport stay fixed.
@@ -45,6 +46,19 @@ float pulse(float distanceAlong) {
 // keep the selected hue and the brightest speculars roll gently into white.
 vec3 grade(vec3 source) {
     float lum = dot(source,vec3(.25,.62,.13));
+    if (secondary.a > .5) {
+        // Follow each scene's own cool and warm reflections. A luminance-only
+        // colour ramp flattens the metal and erases the glints on liquid.
+        float energy = max(source.r,max(source.g,source.b));
+        float warm = (source.r-source.b)/max(.08,energy);
+        float key = smoothstep(-.46,.38,warm);
+        vec3 dye = mix(pigment.rgb,secondary.rgb,key);
+        dye /= max(.38,max(dye.r,max(dye.g,dye.b)));
+        float value = mix(lum,energy,.62);
+        vec3 lit = dye*value*(1.32-.33*dot(dye,vec3(.25,.62,.13)));
+        float highlight = smoothstep(.5,.99,lum);
+        return mix(lit,vec3(.92+.08*lum),highlight);
+    }
     float peak = max(pigment.r,max(pigment.g,pigment.b));
     float chroma = peak-min(pigment.r,min(pigment.g,pigment.b));
     vec3 hue = pigment.rgb/max(.001,peak);
@@ -509,6 +523,10 @@ void main() {
     float mask = corner < .5 ? 1. : smoothstep(-.44,max(.78,edgeFade),distanceToEdge);
     // Reveal the window backdrop in shadows while keeping bright details solid.
     float peak = max(rgb.r,max(rgb.g,rgb.b));
-    float alpha = 1.0-glass*(1.0-smoothstep(.12,.65,peak));
+    float transmission = glass;
+    // Keep the black centre of the eclipse and the metal's deep recesses.
+    if (surface.w > 2.5 && (secondary.a > .5 || glass > .6))
+        transmission *= smoothstep(.32,.93,length(p));
+    float alpha = 1.0-transmission*(1.0-smoothstep(.12,.65,peak));
     fragColor = vec4(rgb*alpha,alpha)*(mask*qt_Opacity);
 }

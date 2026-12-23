@@ -12,11 +12,10 @@ ListView {
     model: details.queue
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: LiquidScrollBar { id: queueScroll; view: queue }
-    LabelText {
+    EmptyState {
         visible: !queue.count
-        anchors.centerIn: parent
-        color: Ui.muted
-        text: Ui.t("Очередь пуста", "Queue is empty")
+        symbol: "queue/toggle"
+        title: Ui.t("Очередь пуста", "Queue is empty")
     }
     delegate: ColumnLayout {
         id: entry

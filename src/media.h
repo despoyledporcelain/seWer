@@ -26,7 +26,12 @@ public:
     static ScanResult scan(const QString &folder, const QString &cache, int minimum,
                            const Cancel &cancel, const QStringList &extra = {},
                            std::function<void(Tracks)> preview = {});
-    static QColor accent(const QImage &image);
+    struct CoverPalette {
+        QColor accent, secondary;
+        // Nine local averages, in row order, for the light around the artwork.
+        QVariantList lights;
+    };
+    static CoverPalette coverPalette(const QImage &image);
 
     explicit Media(Cancel cancel,HlsNetwork *network=nullptr,const std::atomic_bool *seeking=nullptr);
     ~Media();

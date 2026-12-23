@@ -17,6 +17,13 @@ QtObject {
     required property bool reduced
     required property string mode
     required property color tint
+    required property bool dualTone
+    required property color secondary
+    required property real backdrop
+    readonly property real feather: backdrop > 0 ? .23 : .16
+    Behavior on secondary {
+        ColorAnimation { duration: state.reduced ? 0 : state.choosing ? 130 : 1050 }
+    }
     required property real amount
     Behavior on tint {
         ColorAnimation { duration: state.reduced ? 0 : state.choosing ? 130 : 1050 }

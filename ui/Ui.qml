@@ -47,9 +47,13 @@ QtObject {
     }
     readonly property FontLoader nunitoBlack: FontLoader { source: root.fontPath + "nunito-black.ttf" }
     readonly property string family: prefs.interfaceFont || "Nunito"
-    readonly property color ink: "#ededf4"
-    readonly property color muted: "#a7adb9"
-    readonly property color subtle: "#828592"
+    readonly property bool monochrome: (clearGlass || acrylic || (!mica && prefs.theme.bgMode === "default")) &&
+                                       prefs.accentMode === "off" && !prefs.theme.accentGrad
+    // Window materials transmit desktop colors. Only the controls take a custom accent.
+    readonly property bool neutralGlass: monochrome || clearGlass || acrylic
+    readonly property color ink: clearGlass ? "#fafafa" : monochrome ? "#efefef" : coverTheme ? "#faf9ff" : "#ededf4"
+    readonly property color muted: clearGlass ? "#d8d8d8" : monochrome ? "#adadad" : coverTheme ? "#c5c6d4" : "#a7adb9"
+    readonly property color subtle: monochrome ? "#858585" : coverTheme ? "#a4a6b6" : "#828592"
     readonly property bool clearGlass: prefs.windowEffect === "hyperglass"
     readonly property bool acrylic: prefs.windowEffect === "acrylic"
     readonly property bool mica: prefs.windowEffect === "mica"
@@ -58,25 +62,80 @@ QtObject {
     readonly property real settingsFrost: clearGlass ? prefs.hyperglassFrost / 100 : 0
     readonly property real settingsShade: clearGlass ? 0.30 - 0.22 * prefs.hyperglassTint / 100 :
                                            acrylic ? 0.32 - 0.18 * prefs.acrylicTransparency / 60 : mica ? 0.23 : 0
-    readonly property color settingsPanel: alpha(tint("#101015", accent, acrylic ? 0.09 : 0.02), settingsShade)
-    readonly property color settingsHint: clearGlass ? "#f0f0f5" : acrylic ? "#d6d6df" : muted
-    readonly property color settingsWell: clearGlass ? "#6206090e" : acrylic ? "#3d08080b" : "#49000000"
-    readonly property color panel: clearGlass ? "transparent" : prefs.theme.surfaceStyle === "flat" ? "#09ffffff" : classic ? "#0cffffff" : "#10ffffff"
-    readonly property color fill: "#0dffffff"
-    readonly property color playerSurface: clearGlass ? "transparent" : fill
-    readonly property color hover: "#1fffffff"
-    readonly property color base: prefs.theme.bgMode === "default" ? "#07070a" : prefs.theme.bgColor || "#07070a"
+    readonly property color settingsPanel: clearGlass || acrylic ? alpha("#181818", settingsShade) :
+                                           mica ? alpha(tint("#101119", accent, .045), settingsShade) :
+                                           monochrome ? alpha("#181818", .72) :
+                                           prefs.theme.bgMode === "default" ? alpha(tint("#151519", accent, .018), .72) : panel
+    readonly property color settingsHint: clearGlass ? "#f1f1f1" : acrylic ? "#d7d7d7" : muted
+    readonly property color settingsWell: alpha(neutralGlass ? "#080808" : "#080812", clearGlass ? .23 : .16)
+    readonly property bool coverTheme: !translucentSettings && prefs.theme.bgMode === "cover"
+    readonly property var fallbackPalette: ({ main: "#8773ec", edge: "#50bdce", lights: [] })
+    readonly property var trackPalette: {
+        // Keep saturation for the light, then lift the same hues for small controls.
+        if (!Player.hasColor) return null
+        const c = Player.coverColor
+        if (c.hsvSaturation < .10) return { main: "#949ab2", edge: "#73728e", lights: Player.coverLights }
+        const second = Player.coverSecondary
+        const hue = c.hsvHue
+        const saturation = Math.min(.89, .32 + .65 * c.hsvSaturation)
+        const hasSecond = second.hsvHue >= 0 && second.hsvSaturation > .1
+        return {
+            lights: Player.coverLights,
+            main: Qt.hsva(hue, saturation, .91, 1),
+            edge: hasSecond ? Qt.hsva(second.hsvHue, Math.min(.86, .32 + .64 * second.hsvSaturation), .86, 1) :
+                  Qt.hsva((hue + (hue < .28 ? .91 : .10)) % 1, saturation * .94, .88, 1)
+        }
+    }
+    // Don't flash the fallback while the next local sleeve is decoding.
+    property var coverPalette: trackPalette ?? fallbackPalette
+    readonly property Timer paletteDelay: Timer {
+        interval: 220
+        onTriggered: root.coverPalette = root.trackPalette ?? root.fallbackPalette
+    }
+    onTrackPaletteChanged: {
+        if (!trackPalette && !reduced && Player.track.coverUrl) {
+            paletteDelay.restart()
+        } else {
+            paletteDelay.stop()
+            coverPalette = trackPalette ?? fallbackPalette
+        }
+    }
+    // Use the two ends of the sleeve for reflections. Keep custom accents intact.
+    readonly property bool sleeveLight: coverTheme && fromCover &&
+                                        hasTrack && prefs.ambientGlow && prefs.theme.bgGlow > 0
+    property color glassLight: monochrome ? "#e1e1e1" : sleeveLight ? tint(coverPalette.main, "#f5f4ff", .73) :
+                               prefs.accentMode === "off" ? "#d6deff" : tint(accent, "#f4f4ff", .64)
+    property color glassReflection: monochrome ? "#c6c6c6" : sleeveLight ? tint(coverPalette.edge, "#f6eaff", .59) :
+                                    prefs.accentMode === "off" ? "#d3bdf9" : tint(endAccent, "#ecdeff", .52)
+    Behavior on glassLight { enabled: !root.monochrome; ColorAnimation { duration: root.reduced ? 0 : 480; easing.type: Easing.InOutCubic } }
+    Behavior on glassReflection { enabled: !root.monochrome; ColorAnimation { duration: root.reduced ? 0 : 480; easing.type: Easing.InOutCubic } }
+    readonly property color glassEdge: alpha(glassLight, clearGlass ? .22 : .14)
+    readonly property color controlTone: tint(ink, glassLight, .45)
+    readonly property color panel: coverTheme ? alpha(tint("#10111c", glassLight, .085), .22) :
+                                   alpha(controlTone, clearGlass ? .035 : prefs.theme.surfaceStyle === "flat" ? .034 : .052)
+    readonly property color fill: alpha(controlTone, clearGlass ? .09 : coverTheme ? .078 : .065)
+    readonly property color highlightSurface: alpha(glassLight, clearGlass ? .25 : .20)
+    readonly property color highlightEdge: alpha(glassLight, .24)
+    readonly property color hover: alpha(bright, .11)
+    readonly property color base: neutralGlass ? "#080808" : prefs.theme.bgMode === "default" ? "#07070a" : prefs.theme.bgColor || "#07070a"
     readonly property bool fromCover: prefs.accentMode === "cover"
     readonly property SystemPalette palette: SystemPalette {}
-    readonly property color accent: fromCover && Player.hasColor ? Player.coverColor :
+    readonly property bool adaptiveAccent: coverTheme && fromCover
+    readonly property color accent: adaptiveAccent ? tint(coverPalette.main, "#ffffff", .48) :
+                                    fromCover && Player.hasColor ? Player.coverColor :
                                     (prefs.accentMode === "windows" ? palette.highlight : prefs.accentMode === "color" ? prefs.theme.accent : "#b2b2b2")
-    readonly property color endAccent: prefs.theme.accentGrad ? prefs.theme.accent2 : accent
+    readonly property color endAccent: prefs.theme.accentGrad ? prefs.theme.accent2 :
+                                       adaptiveAccent ? tint(coverPalette.edge, "#ffffff", .45) : accent
     readonly property VisualizerState visual: VisualizerState {
         reduced: root.reduced
         mode: root.prefs.visualPalette ?? "theme"
         readonly property bool neutral: root.acrylic || root.prefs.coverEffect === "acrylic"
         readonly property bool tinted: root.prefs.coverTintMode !== "off" && root.prefs.coverTint > 0
+        dualTone: root.coverTheme && (mode === "cover" || (mode === "theme" && root.fromCover && !neutral && !tinted))
+        backdrop: root.coverTheme ? (root.prefs.playerCoverMode === "full" ? .38 : .84) : 0
+        secondary: mode === "theme" && root.prefs.theme.accentGrad ? root.prefs.theme.accent2 : root.coverPalette.edge
         tint: {
+            if (dualTone) return root.coverPalette.main
             if (mode === "color") return root.prefs.visualColor ?? "#9382ff"
             if (mode === "cover") return Player.hasColor ? Player.coverColor : root.accent
             if (neutral) return "#c0c0c0"
@@ -89,11 +148,10 @@ QtObject {
     }
     readonly property color bright: tint(ink, accent, 0.26)
     readonly property color selected: alpha(accent, 0.19)
-    readonly property color foreground: accent.r * 0.30 + accent.g * 0.59 + accent.b * 0.11 > 0.55 ? "#111116" : "#ffffff"
+    readonly property color foreground: monochrome ? "#111111" :
+                                        accent.r * 0.30 + accent.g * 0.59 + accent.b * 0.11 > 0.55 ? "#111116" : "#ffffff"
     readonly property color orange: "#ff9452"
     readonly property real radius: Math.max(0, Math.min(28, prefs.theme.radius ?? 12))
-    readonly property color background: prefs.theme.bgMode === "cover" && Player.hasColor ?
-                                        tint(base, Player.coverColor, 0.23) : base
     readonly property real coverOpacity: prefs.coverEffect === "acrylic" ? 1 - prefs.coverTransparency / 100 : 1
     property color artworkTone: {
         if (prefs.coverTintMode === "color") return prefs.coverTintColor
@@ -110,7 +168,7 @@ QtObject {
         NumberAnimation { duration: root.reduced ? 0 : 300; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.25,0.1,0.25,1,1,1] }
     }
     readonly property color coverTint: artworkStrength > 0 ? alpha(artworkTone, artworkStrength) : "transparent"
-    readonly property color popup: tint("#202025", accent, 0.08)
+    readonly property color popup: tint(monochrome ? "#2a2a2a" : "#282a34", accent, .07)
     readonly property bool hasTrack: Player.currentKey.length > 0
     readonly property bool emptyLibrary: Player.source === "local" && !Player.online &&
         !prefs.musicFolder && !Player.libraryTotal && !Player.scanning

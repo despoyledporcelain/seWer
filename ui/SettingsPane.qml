@@ -56,7 +56,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: Ui.radius
-        color: "#99070709"
+        color: Ui.monochrome ? "#99070707" : "#99070709"
         visible: !Ui.translucentSettings && (Ui.prefs.windowEffect !== "off" ||
                  ["color","gradient"].includes(Ui.prefs.theme.bgMode))
     }
@@ -172,7 +172,7 @@ Item {
                     LabelText {
                         width: parent.width
                         text: caption.subtitle
-                        color: Ui.translucentSettings ? Ui.settingsHint : "#bcbcc4"
+                        color: Ui.translucentSettings ? Ui.settingsHint : Ui.monochrome ? "#bcbcbc" : "#bcbcc4"
                         size: 13
                         wrapMode: Text.WordWrap
                     }

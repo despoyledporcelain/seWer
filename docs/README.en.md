@@ -34,6 +34,10 @@ seWer searches SoundCloud for matching recordings. Some tracks may be missing or
 
 Click the title above the artwork to locate the current track. Open the [equalizer](../media/equalizer.png) to adjust seven frequency bands or choose a preset. For [synced lyrics](../media/lyrics.png), place an LRC file next to the audio file with the same base name, or enable online lookup in Settings → Lyrics.
 
+## New in 1.3.1
+
+The player and track list now have glass edges in all five themes. Standard, Acrylic and HyperGlass use grayscale controls when accents are off. In **Settings → Appearance**, HyperGlass has a separate switch for background blur.
+
 ## New in 1.3.0
 
 The Dota 2 mini player is enabled by default. Hold **Alt** and scroll over the player for volume. For match stats and victory music, open **Settings → Integrations → Dota 2**. If prompted, close your games, select **Exit Steam** and confirm. Leave seWer running until **Launch Dota 2** appears. The launch option stays in Steam even when the integration is off.

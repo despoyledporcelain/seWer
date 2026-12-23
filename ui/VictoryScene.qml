@@ -48,16 +48,10 @@ Item {
         active: Ui.clearGlass
         sourceComponent: GlassSurface {}
     }
-    ThemeBackdrop {
+    WindowBackdrop {
         anchors.fill: parent
-        visible: !Ui.clearGlass
-        mode: scene.material > 1 ? "default" : Ui.prefs.theme.bgMode
-        radius: Ui.radius
-        startColor: Ui.windowColor(scene.material)
-        endColor: Ui.prefs.theme.bgColor2
-        angle: Ui.prefs.theme.bgAngle
-        accent: Ui.accent
-        glowStrength: (Ui.prefs.theme.bgGlow ?? 100) / 100
+        material: scene.material
+        dimmed: false
     }
     Rectangle {
         anchors.fill: parent

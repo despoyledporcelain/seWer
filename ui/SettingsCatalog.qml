@@ -28,7 +28,7 @@ QtObject {
         sources: ["lyrics","Источники текста","Lyrics lookup","искать сеть источники онлайн порядок lrclib genius online sources search"],
         presets: ["appearance","Готовые темы","Theme presets","стандарт обложка default cover mica acrylic hyperglass",0],
         accent: ["appearance","Акцент","Accent","цвет обложка второй градиент windows color cover gradient",0],
-        material: ["appearance","Материал окна","Window material","стекло матовость затемнение прозрачность glass frost tint transparency mica acrylic hyperglass",0],
+        material: ["appearance","Материал окна","Window material","стекло матовость затемнение размытие за окном прозрачность glass frost tint blur behind window transparency mica acrylic hyperglass",0],
         background: ["appearance","Фон","Background","цвет градиент угол обложка подсветка затемнение color gradient angle cover",0],
         saved: ["appearance","Мои темы","My themes","сохранить название удалить save delete name",0],
         layout: ["appearance","Шкала воспроизведения","Progress bar","интерфейс классика волна soundcloud interface classic live wave",1],

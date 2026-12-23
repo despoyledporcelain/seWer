@@ -63,13 +63,17 @@ Item {
         anchors.centerIn: parent
         scale: Math.min(hud.width / width, hud.height / height)
         radius: Math.max(14, Math.min(22, Ui.radius + 6))
-        gradient: Gradient {
+        readonly property real backgroundAlpha: 1 - (Ui.prefs.dotaTransparency ?? 25) / 100
+        color: Ui.alpha("#090a11", backgroundAlpha)
+        gradient: Ui.prefs.dotaGradient ? coverGradient : null
+        Gradient {
+            id: coverGradient
             orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: Ui.alpha(Ui.tint("#090a11", hud.tone, .32), .76) }
-            GradientStop { position: .39; color: Ui.alpha(Ui.tint("#090a11", hud.tone, .07), .78) }
-            GradientStop { position: 1; color: Ui.alpha(Ui.tint("#080910", hud.tone, .12), .69) }
+            GradientStop { position: 0; color: Ui.alpha(Ui.tint("#090a11", hud.tone, .32), surface.backgroundAlpha) }
+            GradientStop { position: .39; color: Ui.alpha(Ui.tint("#090a11", hud.tone, .07), surface.backgroundAlpha) }
+            GradientStop { position: 1; color: Ui.alpha(Ui.tint("#080910", hud.tone, .12), surface.backgroundAlpha) }
         }
-        border.color: Ui.alpha(hud.accent, .23)
+        border.color: Ui.alpha(hud.accent, .30 * backgroundAlpha)
         WheelHandler {
             target: null
             onWheel: wheel => {
@@ -196,26 +200,36 @@ Item {
             anchors.leftMargin: 8
             anchors.verticalCenter: timeline.verticalCenter
             height: 14; spacing: 2
-            property var levels: []
-            // The main player's progress notifications sleep in the tray.
-            Timer {
-                interval: 60
+            // Read the latest snapshot on the HUD's frame clock, including in the tray.
+            FrameAnimation {
                 running: meter.visible && Player.playing && !Ui.reduced
-                repeat: true
-                triggeredOnStart: true
-                onTriggered: meter.levels = Player.levels
+                onTriggered: {
+                    const levels = Player.levels
+                    const dt = Math.min(.05, frameTime)
+                    for (let i = 0; i < bands.count; ++i) {
+                        const bar = bands.itemAt(i)
+                        if (!bar) continue
+                        const goal = Math.sqrt(Math.min(1, Math.max(0, levels[i] || 0)))
+                        const rate = goal > bar.level ? 22 : 7
+                        bar.level += (goal - bar.level) * (1 - Math.exp(-rate * dt))
+                    }
+                }
             }
             Repeater {
+                id: bands
                 model: 5
                 Rectangle {
                     required property int index
-                    anchors.verticalCenter: parent.verticalCenter
+                    property real level: 0
+                    y: (meter.height - height) / 2
+                    antialiasing: true
                     width: 3; radius: 1.5
                     color: Ui.tint(hud.brightTone, "#ffffff", .48 - Math.abs(index - 2) * .19)
                     height: !Player.playing ? 3 : Ui.reduced ? [6, 12, 9, 14, 7][index]
-                            : 3 + 11 * Math.min(1, Math.sqrt(meter.levels[index] || 0))
+                            : 3 + 11 * level
                     Behavior on height {
-                        NumberAnimation { duration: Ui.reduced ? 0 : 95; easing.type: Easing.OutQuad }
+                        enabled: !Player.playing && !Ui.reduced
+                        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
                     }
                 }
             }

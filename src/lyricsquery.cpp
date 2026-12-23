@@ -30,12 +30,38 @@ QString latin(const QString &s,bool shortH) {
 QSet<QString> forms(const QString &s) {
     return {norm(s),norm(latin(s,false)),norm(latin(s,true))};
 }
+// Genius often appends an English gloss or a romanized artist name.
+QString withoutGloss(const QString &s,QString *alias=nullptr) {
+    static const Re gloss(R"(^(.+?)\s*[\(\[]([^\[\](),]+)[\)\]]$)");
+    static const Re cyrillic(R"(\p{Cyrillic})"),latinLetter(R"(\p{Latin})");
+    const auto m=gloss.match(s);
+    if (!m.hasMatch()) return s;
+    const auto main=m.captured(1).trimmed(),note=m.captured(2);
+    if ((main.contains(cyrillic) && note.contains(latinLetter) && !note.contains(cyrillic)) ||
+        (main.contains(latinLetter) && note.contains(cyrillic) && !note.contains(latinLetter))) {
+        if (alias) *alias=note.trimmed();
+        return main;
+    }
+    return s;
+}
 QStringList artists(QString s) {
-    static const Re archive(R"(\s*\((?:unofficial(?: \d+)?|archive)\)$)",Re::CaseInsensitiveOption);
+    static const Re archive(R"((?:\s+|\s*[\(\[])(?:unofficial(?: \d+)?|archive|архив)[\)\]]?$)",Re::CaseInsensitiveOption);
     static const Re split(R"(\s+(?:[&+×x]|feat\.?|ft\.?|with)\s+|\s*,\s*)",Re::CaseInsensitiveOption);
     s=clean(s);
-    QStringList names{s,QString(s).remove(archive)};
-    names.append(s.split(split,Qt::SkipEmptyParts));
+    if (s.startsWith('@')) s.remove(0,1);
+    const auto main=QString(s).remove(archive).trimmed();
+    QStringList names{main};
+    names.append(main.split(split,Qt::SkipEmptyParts));
+    names.append(s);
+    const auto originals=names;
+    for (const auto &name : originals) {
+        QString alias;
+        const auto plain=withoutGloss(name,&alias);
+        if (!alias.isEmpty()) {
+            names.append(plain);
+            names.append(alias);
+        }
+    }
     names.removeAll("");
     names.removeDuplicates();
     return names;
@@ -44,7 +70,7 @@ const Re credit(R"(\s+(?:[(\[]\s*@|[(\[]?\s*(?:feat(?:uring)?|ft|prod(?:uced)?(?
 QString baseTitle(QString title,QString *version=nullptr) {
     static const Re open(R"([(\[][^)\]]*$)");
     static const Re tail(R"((?:\s*[(\[]([^)\]]*)[)\]]|\s+[-–—]\s+([^-–—]+))$)");
-    static const Re variant(R"(\b(?:remix|rmx|rework|edit|vip|bootleg|mash[\s-]?up|nightcore|cover|mix)\s*$|^(?:sped[\s-]*up|slowed|nightcore|live|acoustic|instrumental|karaoke|demo|radio edit|extended|remaster(?:ed)?)\b)",Re::CaseInsensitiveOption);
+    static const Re variant(R"(\b(?:remix|rmx|rework|edit|vip|bootleg|mash[\s-]?up|nightcore|cover|mix|ремикс|кавер)\s*$|^(?:sped[\s-]*up|slowed|nightcore|live|acoustic|instrumental|karaoke|demo|radio edit|extended|remaster(?:ed)?)\b)",Re::CaseInsensitiveOption|Re::UseUnicodePropertiesOption);
     for (const auto &m : credit.globalMatch(title)) {
         auto prefix=title.left(m.capturedStart()).trimmed();
         if (!prefix.contains(open)) { title=prefix; break; }
@@ -54,7 +80,7 @@ QString baseTitle(QString title,QString *version=nullptr) {
         if (version) *version=norm(suffix.captured());
         title.truncate(suffix.capturedStart());
     }
-    return title.trimmed();
+    return withoutGloss(title.trimmed());
 }
 }
 
@@ -63,8 +89,8 @@ LyricsQuery::LyricsQuery(const Track &track,bool manual) {
     const bool embedded=!track.local() && !manual;
     const auto title=clean(track.title);
     auto names=artists(track.artist);
-    const auto base=baseTitle(title);
     QStringList broad;
+    QList<Pair> alternatives;
     QSet<QString> seen;
     auto add=[&](const QString &name,const QString &raw,bool uploader=false) {
         const auto key=norm(name)+QChar(1)+norm(raw);
@@ -75,31 +101,48 @@ LyricsQuery::LyricsQuery(const Track &track,bool manual) {
         candidates.append(Candidate{forms(raw),forms(name),version,uploader});
         const auto a=latin(name,false),t=latin(raw,false);
         const auto alt=latin(raw,true);
-        const QList<Pair> pairs{{name,raw},{a,t},{latin(name,true),alt},{a,raw},{name,t}};
+        if (!name.isEmpty() && !raw.isEmpty()) searches.append({name,raw});
+        const QList<Pair> pairs{{a,t},{latin(name,true),alt},{a,raw},{name,t}};
         for (const auto &pair : pairs)
-            if (!pair.first.isEmpty() && !pair.second.isEmpty() && !searches.contains(pair)) searches.append(pair);
-        for (const auto &v : {raw,t,alt}) if (!v.isEmpty() && !broad.contains(v)) broad.append(v);
+            if (!pair.first.isEmpty() && !pair.second.isEmpty() && !alternatives.contains(pair)) alternatives.append(pair);
+        if (!broad.contains(raw)) broad.append(raw);
+    };
+    auto addSong=[&](const QString &name,const QString &raw,bool uploader=false) {
+        QString version;
+        const auto base=baseTitle(raw,&version);
+        // Keep explicit versions first, but search without production credits first.
+        if (version.isEmpty()) add(name,base,uploader);
+        add(name,raw,uploader);
+        if (!version.isEmpty()) add(name,base,uploader);
+        if (embedded && version.isEmpty()) {
+            static const Re note(R"(\s+[\(\[][^\[\]()]+[\)\]]$)");
+            const auto shortTitle=QString(base).remove(note);
+            if (shortTitle!=base && !name.isEmpty()) add(name,shortTitle);
+        }
     };
     auto parts=title.split(dash);
     const auto prefix=parts.takeFirst(),suffix=parts.join(" - ");
-    if (embedded && !suffix.isEmpty() && base!=prefix && prefix.size()<=60 &&
+    if (embedded && !suffix.isEmpty() && baseTitle(title)!=prefix && prefix.size()<=60 &&
         credit.match(" "+suffix).capturedStart()!=0) {
         const bool reversed=std::any_of(names.cbegin(),names.cend(),[&](const QString &name){return norm(name)==norm(suffix);});
         const auto song=reversed ? prefix : suffix;
         for (const auto &name : artists(reversed ? suffix : prefix)) {
-            add(name,song);
-            add(name,baseTitle(song));
+            addSong(name,song);
         }
     }
     if (names.isEmpty()) names.append("");
     for (const auto &name : names) {
-        add(name,title,embedded && !track.publisherArtist);
-        add(name,base,embedded && !track.publisherArtist);
+        addSong(name,title,embedded && !track.publisherArtist);
         if (embedded && !suffix.isEmpty() && norm(name)==norm(prefix)+" archive") add(name,prefix);
     }
-    int at=qMin(3,int(searches.size()));
-    for (const auto &song : broad.mid(0,2)) searches.insert(at++,Pair{{},song});
-    searches=searches.mid(0,9);
+    int at=qMin(2,int(searches.size()));
+    if (!broad.isEmpty()) searches.insert(at++,Pair{{},broad.first()});
+    for (const auto &pair : std::as_const(alternatives)) {
+        if (!searches.contains(pair)) searches.insert(at++,pair);
+        if (at>=4) break;
+    }
+    if (broad.size()>1) searches.insert(at,Pair{{},broad.at(1)});
+    searches=searches.mid(0,7);
 }
 
 int LyricsQuery::match(const QString &title,const QString &artist,bool *sameVersion) const {
@@ -111,8 +154,9 @@ int LyricsQuery::match(const QString &title,const QString &artist,bool *sameVers
     int best=0;
     for (int i=0;i<candidates.size();++i) {
         const auto &c=candidates.at(i);
-        const bool exact=c.titles.intersects(full);
         const bool by=c.artists.intersects(credits);
+        const bool exact=c.titles.intersects(full) ||
+            ((by || c.artists.contains("")) && version.isEmpty() && c.titles.intersects(shortNames));
         if (!exact && !(by && c.titles.intersects(shortNames))) continue;
         if (!by && !c.artists.contains("") && !(c.uploader && exact && norm(name).contains(' '))) continue;
         const int score=(by ? 60 : 0)+(exact ? 35 : 20)-qMin(i,14);
@@ -121,4 +165,11 @@ int LyricsQuery::match(const QString &title,const QString &artist,bool *sameVers
         if (sameVersion) *sameVersion=version==c.version && version==candidates.first().version && (by || c.artists.contains(""));
     }
     return best;
+}
+
+int LyricsQuery::matchGenius(const QString &title,const QString &artist) const {
+    // Unlike LRCLIB, Genius cannot verify an uploader-only match by duration.
+    const auto score=match(title,artist);
+    if (score<60 && !searches.isEmpty() && !searches.first().first.isEmpty()) return 0;
+    return score;
 }

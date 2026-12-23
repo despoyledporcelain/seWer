@@ -9,6 +9,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRegularExpression>
+#include <algorithm>
 #include <cmath>
 #include <QtMath>
 
@@ -196,6 +197,42 @@ void SignalBar::paint(QPainter *p) {
     }
 }
 
+namespace {
+// Diffuse the artwork's local colours on a small surface. This is evaluated
+// when a sleeve changes, never by the visualizer's frame clock.
+QImage coverWash(QColor base,QColor first,QColor second,const QVariantList &lights,qreal strength) {
+    QImage wash(192,144,QImage::Format_RGB32);
+    wash.fill(base);
+    QPainter painter(&wash);
+    painter.setCompositionMode(QPainter::CompositionMode_Plus);
+    painter.scale(wash.width(),wash.height());
+    auto pool=[&](double x,double y,double radius,QColor tone,double intensity) {
+        const double luma=.21*tone.red()+.72*tone.green()+.07*tone.blue();
+        const double gain=std::min(1.,118./std::max(1.,luma))*strength*intensity;
+        QRadialGradient light(x,y,radius);
+        for (auto [at,weight] : {std::pair{0.,1.},{.2,.88},{.4,.56},{.6,.24},{.8,.055},{1.,0.}}) {
+            tone.setAlphaF(std::min(1.,weight*gain));
+            light.setColorAt(at,tone);
+        }
+        painter.fillRect(QRectF(0,0,1,1),light);
+    };
+    if (lights.size()==9) {
+        for (int i=0;i<9;++i) {
+            const auto sample=lights[i].value<QColor>();
+            const double value=sample.valueF()*sample.alphaF();
+            if (value<.025) continue;
+            const double saturation=sample.hsvSaturationF();
+            const QColor tone=saturation<.10 ? QColor("#abb1ca") :
+                QColor::fromHsvF(sample.hsvHueF(),std::min(.95,saturation*1.35),1.);
+            pool((i%3+.5)/3.,(i/3+.5)/3.,.56,tone,.25*value);
+        }
+    }
+    pool(.14,.28,.66,first,.27);
+    pool(.88,.66,.65,second,.22);
+    return wash;
+}
+}
+
 ThemeBackdrop::ThemeBackdrop(QQuickItem *parent):QQuickPaintedItem(parent) {
     connect(this,&ThemeBackdrop::changed,this,[this]{update();});
 }
@@ -206,6 +243,26 @@ void ThemeBackdrop::paint(QPainter *p) {
     p->setRenderHint(QPainter::Antialiasing);
     QPainterPath edge;
     edge.addRoundedRect(rect,radius,radius);
+    if (mode=="sleeve") {
+        // Distance to a rounded 120-unit square. Generate a small texture
+        // instead of blurring or re-decoding the artwork.
+        QImage bloom(192,192,QImage::Format_ARGB32_Premultiplied);
+        for (int y=0;y<192;++y) {
+            auto *line=reinterpret_cast<QRgb *>(bloom.scanLine(y));
+            const double dy=std::max(0.,std::abs(y-95.5)-52);
+            for (int x=0;x<192;++x) {
+                const double dx=std::max(0.,std::abs(x-95.5)-52);
+                const double distance=std::max(0.,std::sqrt(dx*dx+dy*dy)-8);
+                const int alpha=qRound(78*std::exp(-distance*distance/188));
+                const double t=std::clamp((y+.36*x-72)/116.,0.,1.);
+                auto mix=[t](int a,int b) { return qRound(a+(b-a)*t); };
+                line[x]=qPremultiply(qRgba(mix(accent.red(),endColor.red()),mix(accent.green(),endColor.green()),
+                                          mix(accent.blue(),endColor.blue()),alpha));
+            }
+        }
+        p->drawImage(rect,bloom);
+        return;
+    }
     if (mode=="gradient") {
         const double a=qDegreesToRadians(angle);
         QPointF dir(std::sin(a),-std::cos(a));
@@ -214,6 +271,12 @@ void ThemeBackdrop::paint(QPainter *p) {
         gradient.setColorAt(0,startColor);
         gradient.setColorAt(1,endColor);
         p->fillPath(edge,gradient);
+        return;
+    }
+    if (mode=="cover" && glowStrength>0) {
+        p->setRenderHint(QPainter::SmoothPixmapTransform);
+        p->setClipPath(edge);
+        p->drawImage(rect,coverWash(startColor,accent,endColor,lights,glowStrength));
         return;
     }
     p->fillPath(edge,startColor);
@@ -240,23 +303,6 @@ void ThemeBackdrop::paint(QPainter *p) {
         p->fillPath(edge,gradient);
         return;
     }
-    if (mode!="cover") return;
-    p->setClipPath(edge);
-    auto glow=[&](double x,double y,double sx,double sy,double alpha) {
-        p->save();
-        p->translate(width()*x,height()*y);
-        p->scale(width()*sx,height()*sy);
-        QRadialGradient gradient(0,0,.62);
-        QColor color=accent;
-        color.setAlphaF(alpha*glowStrength);
-        gradient.setColorAt(0,color);
-        color.setAlpha(0);
-        gradient.setColorAt(1,color);
-        p->fillRect(QRectF(-.62,-.62,1.24,1.24),gradient);
-        p->restore();
-    };
-    glow(.18,0,1.3,1,.28);
-    glow(.86,1,1,.85,.17);
 }
 
 Cover::Cover(QQuickItem *parent):QQuickPaintedItem(parent) {
@@ -313,14 +359,14 @@ void Cover::load(bool resizing) {
     const bool overlay=overlayArtwork();
     deferred=player && player->background() && !url.isEmpty() && !overlay;
     if (!player || url.isEmpty() || deferred) return;
-    player->requestCover(url,pixels,this,[this,id=serial](const QImage &image,QColor color) {
+    player->requestCover(url,pixels,this,[this,id=serial](const QImage &image,Media::CoverPalette palette) {
         if (serial!=id) return;
         if (image.isNull()) {
             emit loadFailed();
             return;
         }
         art=image;
-        glow=color;
+        glow=palette.accent;
         emit readyChanged();
         update();
     },overlay);

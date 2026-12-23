@@ -21,7 +21,7 @@ Rectangle {
     property bool tint: true
     property real imageOpacity: tint ? Ui.coverOpacity : 1
     radius: 8
-    color: ready ? "transparent" : Ui.tint("#111116", Ui.accent, 0.06)
+    color: ready ? "transparent" : Ui.tint(Ui.monochrome ? "#111111" : "#111116", Ui.accent, 0.06)
     Glyph {
         visible: !cover.ready
         anchors.centerIn: parent

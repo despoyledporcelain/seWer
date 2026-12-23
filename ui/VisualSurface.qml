@@ -46,6 +46,8 @@ Item {
             property vector4d motion: Ui.visual.movement
             property vector4d bands: Ui.visual.sound
             property vector4d pigment: Ui.visual.palette
+            property vector4d secondary: Qt.vector4d(Ui.visual.secondary.r, Ui.visual.secondary.g,
+                                                    Ui.visual.secondary.b, Ui.visual.dualTone ? 1 : 0)
             property vector4d ripples: Ui.visual.ripples
             property vector2d currents: Qt.vector2d(Ui.visual.flow.z, Ui.visual.flow.w)
             property vector2d drums: Ui.visual.drums

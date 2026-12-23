@@ -12,9 +12,14 @@ DotaVictory::DotaVictory(Cloud &source,QIODevice *sink) : cloud(source),pcmOut(s
     connect(&idle,&QTimer::timeout,this,&DotaVictory::releaseIdle);
     connect(&gsi,&DotaGsi::changed,this,&DotaVictory::statusChanged);
     connect(&gsi,&DotaGsi::inGameChanged,this,&DotaVictory::inGameChanged);
-    connect(&gsi,&DotaGsi::matchStarted,this,[this] { if (!active()) prepare(); });
+    connect(&gsi,&DotaGsi::matchStarted,this,[this] { if (celebrationEnabled && !active()) prepare(); });
     connect(&gsi,&DotaGsi::matchEnded,this,[this] { if (!active()) reset(); });
     connect(&gsi,&DotaGsi::won,this,&DotaVictory::celebrate);
+}
+
+void DotaVictory::setCelebrationEnabled(bool enabled) {
+    celebrationEnabled=enabled;
+    if (!enabled) stop();
 }
 
 void DotaVictory::configure(bool enabled,const QString &file) {
@@ -45,13 +50,13 @@ Audio &DotaVictory::output() {
 }
 
 bool DotaVictory::simulate(const QString &password) {
-    if (password!="1337") return false;
+    if (!celebrationEnabled || password!="1337") return false;
     celebrate("radiant",38,29,"13 / 3 / 7");
     return true;
 }
 
 void DotaVictory::celebrate(QString team,int radiant,int dire,QString kda) {
-    if (active()) return;
+    if (!celebrationEnabled || active()) return;
     side=team;
     radiantKills=radiant;
     direKills=dire;

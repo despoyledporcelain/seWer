@@ -183,6 +183,7 @@ void Lyrics::cancel() {
     states.clear();
     variants.clear();
     geniusId.clear();
+    geniusPath.clear();
     geniusScore=bestScore=0;
     bestLrc.clear();
     lrcError=false;
@@ -273,8 +274,7 @@ void Lyrics::fetch(const Track &t, const QString &dir, bool online, bool refresh
             variants[name]=rows;
             states[name]="cached";
         }
-        if (!variants.isEmpty()) { publish(); return; }
-        if (list.isEmpty() && !legacyDir.isEmpty()) {
+        if (variants.isEmpty() && list.isEmpty() && !legacyDir.isEmpty()) {
             if (!cacheRead) {
                 legacyCache=Profile::read(legacyDir+"/settings.json").object()
                     .value("lyricsCache").toObject().toVariantMap();
@@ -289,15 +289,20 @@ void Lyrics::fetch(const Track &t, const QString &dir, bool online, bool refresh
                 const auto path=name=="genius" ? cachePath+".genius.json" : file;
                 Profile::write(path,QJsonDocument(QJsonObject{{"lines",QJsonArray::fromVariantList(rows)}}));
             }
-            if (!variants.isEmpty()) { publish(); return; }
-            list=fromLegacy(legacyCache,t,QStringLiteral(""));
+            if (variants.isEmpty()) list=fromLegacy(legacyCache,t,QStringLiteral(""));
             if (!list.isEmpty()) Profile::write(file,QJsonDocument(QJsonObject{{"legacy",true},{"lines",QJsonArray::fromVariantList(list)}}));
         }
-        if (!list.isEmpty()) { emit result(list,{}); return; }
+        if (!variants.isEmpty()) {
+            publish();
+            if (!online || variants.size()==order.size()) return;
+        } else if (!list.isEmpty()) { emit result(list,{}); return; }
     }
     if (!online) { emit result({},"no_lyrics"); return; }
     query=LyricsQuery(t,manual);
-    if (query.searches.isEmpty()) { emit result({},"no_lyrics"); return; }
+    if (query.searches.isEmpty()) {
+        if (variants.isEmpty()) emit result({},"no_lyrics");
+        return;
+    }
     for (const auto &[artist,title] : std::as_const(query.searches)) {
         const auto term=(artist+" "+title).simplified();
         if (!geniusQueries.contains(term)) geniusQueries.append(term);
@@ -318,11 +323,12 @@ void Lyrics::fetch(const Track &t, const QString &dir, bool online, bool refresh
         lrcUrls.prepend(direct);
     }
     deadline=QDeadlineTimer(9000);
-    for (const auto &name : std::as_const(order)) states[name]="searching";
-    emit result({},"loading");
+    for (const auto &name : std::as_const(order))
+        if (!variants.contains(name)) states[name]="searching";
+    if (variants.isEmpty()) emit result({},"loading");
     emit sourcesChanged();
-    if (order.contains("lrclib")) lookupLrc(0);
-    if (order.contains("genius")) lookupGenius(0);
+    if (states.value("lrclib")=="searching") lookupLrc(0);
+    if (states.value("genius")=="searching") lookupGenius(0);
 }
 
 QStringList Lyrics::cleanSources(const QStringList &sources) {
@@ -395,7 +401,7 @@ void Lyrics::get(const QUrl &url,std::function<void(QByteArray,bool)> done) {
     if (lrc) req.setRawHeader("Lrclib-Client",req.rawHeader("User-Agent"));
     auto *reply=net->get(req);
     requests.append(reply);
-    QTimer::singleShot(int(qMin<qint64>(deadline.remainingTime(),lrc ? 2200 : 3500)),
+    QTimer::singleShot(int(qMin<qint64>(deadline.remainingTime(),lrc ? 2200 : 4000)),
                        reply,[reply] { if (!reply->isFinished()) reply->abort(); });
     connect(reply,&QNetworkReply::readyRead,reply,[reply] {
         if (reply->bytesAvailable()>4*1024*1024) reply->abort();
@@ -420,7 +426,7 @@ void Lyrics::lookupLrc(int index) {
         const auto doc=QJsonDocument::fromJson(bytes);
         auto rows=doc.toVariant().toList();
         if (doc.isObject()) rows.append(doc.toVariant());
-        lrcError|=failed;
+        lrcError|=failed || (!bytes.isEmpty() && doc.isNull());
         for (const auto &row : rows) {
             const auto record=row.toMap();
             if (record.value("instrumental").toBool()) continue;
@@ -443,7 +449,8 @@ void Lyrics::lookupLrc(int index) {
             score+=(timed ? 18 : 0)+qRound(qMax(0.,5-delta));
             if (!lines.isEmpty() && score>bestScore) { bestScore=score; bestLrc=lines; }
         }
-        if (bestScore>=107 || failed) complete("lrclib",bestLrc,lrcError);
+        const bool direct=lrcUrls.at(index).path()=="/api/get";
+        if (bestScore>=107 || (failed && !direct)) complete("lrclib",bestLrc,lrcError);
         else lookupLrc(index+1);
     });
 }
@@ -504,9 +511,11 @@ void Lyrics::lookupGenius(int index) {
         return;
     }
     const auto term=QUrl::toPercentEncoding(geniusQueries.at(index));
-    get(QUrl::fromEncoded("https://genius.com/api/search/multi?q="+term),[this,index](QByteArray data,bool failed) {
-        const auto obj=QJsonDocument::fromJson(data).object();
-        const auto sections=obj["response"]["sections"].toArray();
+    get(QUrl::fromEncoded("https://genius.com/api/search/song?q="+term),[this,index](QByteArray data,bool failed) {
+        const auto doc=QJsonDocument::fromJson(data);
+        const auto response=doc.object().value("response");
+        failed|=!response["sections"].isArray();
+        const auto sections=response["sections"].toArray();
         for (const auto &raw : sections) {
             const auto section=raw.toObject();
             if (section["type"].toString()!="song") continue;
@@ -514,17 +523,25 @@ void Lyrics::lookupGenius(int index) {
             for (const auto &hit : hits) {
                 const auto song=hit.toObject()["result"].toObject();
                 const auto id=song["id"].toInteger();
-                if (id<=0) continue;
+                if (id<=0 || song["lyrics_state"].toString()=="instrumental" ||
+                    song["lyrics_state"].toString()=="unreleased") continue;
                 auto artist=song["primary_artist_names"].toString();
                 if (artist.isEmpty()) artist=song["primary_artist"]["name"].toString();
-                const auto score=query.match(song["title"].toString(),artist);
+                int score=query.matchGenius(song["title"].toString(),artist);
+                const auto primary=song["primary_artist"]["name"].toString();
+                if (!primary.isEmpty() && primary!=artist)
+                    score=qMax(score,query.matchGenius(song["title"].toString(),primary));
                 if (score>geniusScore) {
                     geniusScore=score;
                     geniusId=QString::number(id);
+                    const auto path=song["path"].toString();
+                    static const QRegularExpression slug(R"(^/[a-zA-Z0-9_-]+-lyrics$)");
+                    geniusPath=slug.match(path).hasMatch() ? path : "/songs/"+geniusId;
                 }
             }
         }
-        if (geniusScore>=90 || (failed && !geniusId.isEmpty())) readSong(geniusId);
+        if (geniusScore>=90 || (failed && !geniusId.isEmpty()) ||
+            (geniusScore>0 && query.searches.first().first.isEmpty())) readSong(geniusId);
         else if (failed) complete("genius",{},true);
         else lookupGenius(index+1);
     });
@@ -539,12 +556,13 @@ void Lyrics::readSong(const QString &id) {
         }
         return lines;
     };
-    get(QUrl("https://genius.com/songs/"+id),[this,id,plain](QByteArray html,bool error) {
+    get(QUrl("https://genius.com"+geniusPath),[this,id,plain](QByteArray html,bool error) {
         const auto text=geniusText(QString::fromUtf8(html));
         if (!text.isEmpty()) { complete("genius",plain(text),false); return; }
         get(QUrl("https://genius.com/api/songs/"+id),[this,error,plain](QByteArray bytes,bool failed) {
-            const auto obj=QJsonDocument::fromJson(bytes).object();
-            complete("genius",plain(cleanGeniusText(obj["response"]["song"]["lyrics"].toString())),error || failed);
+            const auto doc=QJsonDocument::fromJson(bytes);
+            const auto lyrics=doc.object().value("response")["song"]["lyrics"];
+            complete("genius",plain(cleanGeniusText(lyrics.toString())),error || failed || !lyrics.isString());
         });
     });
 }

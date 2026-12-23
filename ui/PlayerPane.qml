@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import SeWer
 
-Rectangle {
+Item {
     id: root
     objectName: "playerPane"
     readonly property bool full: Ui.prefs.playerCoverMode === "full" && Ui.hasTrack
@@ -118,8 +118,7 @@ Rectangle {
     }
     readonly property real inset: Math.max(16, Ui.radius)
     readonly property real upper: full ? 0 : Ui.classic ? 1 : dockReveal
-    radius: Ui.radius
-    color: Ui.playerSurface
+    readonly property real radius: Ui.radius
     Item {
         id: fullArtStack
         anchors.fill: parent
@@ -180,9 +179,10 @@ Rectangle {
         scale: root.full || Ui.reduced ? 1 : .94 + .06 * root.visualization
         z: root.full ? .5 : 1
         sourceComponent: VisualSurface {
-            glass: Ui.acrylic && Window.window?.materialId === 3 ? Ui.prefs.acrylicTransparency / 100 : 0
+            glass: Ui.acrylic && Window.window?.materialId === 3 ? Ui.prefs.acrylicTransparency / 100 :
+                   Ui.visual.backdrop
             corner: root.radius
-            edgeFade: root.full ? 0 : width * 0.16
+            edgeFade: root.full ? 0 : width * Ui.visual.feather
             lift: root.full ? Math.min(height * .2, Math.max(0, height / 2 - root.inset - below.y / 2)) : 0
             TapHandler { onDoubleTapped: Ui.visual.fullScreen = true }
         }
@@ -195,8 +195,18 @@ Rectangle {
         gradient: Gradient {
             GradientStop { position: 0; color: Qt.rgba(0,0,0,0.6 * root.lyricMix) }
             GradientStop { position: 0.5; color: Qt.rgba(0,0,0,0.1 + 0.57 * root.lyricMix) }
-            GradientStop { position: 1; color: "#ec08080d" }
+            GradientStop { position: 1; color: Ui.monochrome ? "#ec080808" : "#ec08080d" }
         }
+    }
+    // Keep the glass above full-bleed artwork and below the captions and controls.
+    GlassSurface {
+        objectName: "playerGlass"
+        anchors.fill: parent
+        z: 1
+        inset: true
+        corner: root.radius
+        // Keep the rim when both HyperGlass sliders are at zero.
+        bodyOpacity: Ui.clearGlass ? Math.min(1, (frostLevel + darkness) * 4) : 1
     }
     VisualPicker {
         id: visualPicker
@@ -232,6 +242,28 @@ Rectangle {
             amount: 1 - root.upper
             y: stage.available - height - 5 * (1 - amount)
             transformOrigin: Item.Bottom
+        }
+        Loader {
+            anchors.fill: parent
+            anchors.margins: 1 - root.inset
+            z: -1
+            active: Ui.coverTheme && Ui.prefs.ambientGlow && !root.full && !!root.shownUrl &&
+                    !cover.flying && root.visualization < 1 && root.lyricMix < 1 && Ui.prefs.theme.bgGlow > 0
+            clip: true
+            opacity: (1 - root.visualization) * (1 - root.lyricMix) * (1 - root.artPull) *
+                     Math.min(1, Ui.prefs.theme.bgGlow / 100) * Ui.coverOpacity
+            sourceComponent: Item {
+                ThemeBackdrop {
+                    width: 192; height: width
+                    x: (parent.width - width) / 2
+                    y: root.inset - 1 + center.y + (center.height - height) / 2
+                    scale: squareHome.width / 120
+                    mode: "sleeve"
+                    startColor: "transparent"
+                    accent: Ui.coverPalette.main
+                    endColor: Ui.coverPalette.edge
+                }
+            }
         }
         Item {
             id: center
@@ -315,6 +347,14 @@ Rectangle {
                     color: "black"
                     radius: cover.artRadius
                 }
+                Rectangle {
+                    anchors.fill: parent
+                    visible: Ui.hasTrack && !cover.flying && !Ui.transfer && !root.outgoing
+                    radius: cover.artRadius
+                    color: "transparent"
+                    border.color: Ui.alpha(Ui.glassLight, .15)
+                    z: 2
+                }
                 Image {
                     anchors.fill: parent
                     visible: !Ui.hasTrack
@@ -359,8 +399,9 @@ Rectangle {
                 maximumLineCount: 1
                 horizontalAlignment: Text.AlignHCenter
                 text: Ui.title
-                color: Ui.tint(Ui.ink, Ui.bright, 0.35)
+                color: Ui.tint(Ui.ink, Ui.glassLight, .14)
                 font.weight: Font.ExtraBold
+                font.letterSpacing: -0.35 * Ui.scale
                 size: Math.max(22, Math.min(38, caption.referenceWidth * 0.053))
                 fontSizeMode: Text.HorizontalFit
                 minimumPixelSize: Math.round(19 * Ui.scale)
@@ -383,7 +424,7 @@ Rectangle {
                 horizontalAlignment: Text.AlignHCenter
                 visible: !!text
                 text: Ui.artist
-                color: artistLink.containsMouse ? Ui.bright : Ui.alpha(Ui.ink, 0.72)
+                color: artistLink.containsMouse ? Ui.ink : Ui.tint(Ui.glassLight, Ui.ink, Ui.clearGlass ? .56 : .14)
                 font.weight: Font.DemiBold
                 size: Math.max(14, Math.min(20, caption.referenceWidth * 0.029))
                 MouseArea {

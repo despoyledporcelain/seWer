@@ -11,14 +11,20 @@ Button {
     hoverEnabled: true
     readonly property string heading: Ui.t("Визуализация", "Visualizer")
     Accessible.name: heading
-    ToolTip.visible: hovered && !picker.visible
-    ToolTip.text: heading
-    ToolTip.delay: 450
+    ActionHint { button: control; caption: picker.visible ? "" : control.heading }
     onClicked: picker.visible ? picker.close() : picker.open()
-    background: Rectangle {
-        radius: width/2
-        color: picker.visible || Ui.visual.cover ? Ui.selected :
-               control.hovered || control.visualFocus ? Ui.hover : "#36070710"
+    background: GlassSurface {
+        inset: true
+        compact: true
+        corner: width / 2
+        Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            color: picker.visible || Ui.visual.cover ? Ui.highlightSurface :
+                   control.hovered || control.visualFocus ? Ui.hover : "transparent"
+            border.color: control.visualFocus ? Ui.ink : "transparent"
+            Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 125 } }
+        }
     }
     contentItem: Item {
         Row {
@@ -75,9 +81,8 @@ Button {
                     anchors.right: parent.right
                     extent: 30; iconSize: 17; rounding: 10
                     symbol: "lyrics/fullscreen"
-                    label: Ui.t("На весь экран", "Full screen") + " · F11"
-                    ToolTip.visible: hovered
-                    ToolTip.text: label
+                    label: Ui.t("На весь экран", "Full screen")
+                    keyText: "F11"
                     onClicked: { picker.close(); Ui.visual.fullScreen = true }
                 }
             }

@@ -55,7 +55,10 @@ public:
         qGuiApp->installNativeEventFilter(this);
         auto refresh=[this,&player] {
             const auto prefs=player.options();
-            select(prefs.value("windowEffect").toString(),prefs.value("theme").toMap().value("radius").toInt());
+            const auto effect=prefs.value("windowEffect").toString();
+            // Only the backing surface changes. HyperGlass keeps its own optics and artwork.
+            const bool blur=effect=="hyperglass" && prefs.value("hyperglassBlur").toBool();
+            select(blur ? QStringLiteral("acrylic") : effect,prefs.value("theme").toMap().value("radius").toInt());
         };
         connect(&player,&Player::optionsChanged,this,refresh);
         refresh();

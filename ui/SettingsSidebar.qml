@@ -14,15 +14,8 @@ Rectangle {
         search.focus = false
     }
     radius: Math.min(26, Ui.radius * 1.3)
-    color: "#700b0b0e"
-    gradient: Gradient {
-        GradientStop {
-            position: 0
-            color: Ui.translucentSettings ? Ui.alpha(Ui.tint("#1b1b20", Ui.accent, Ui.acrylic ? 0.16 : 0.045),
-                                                      Ui.settingsShade + 0.12) : "#98232328"
-        }
-        GradientStop { position: 1; color: Ui.translucentSettings ? Ui.settingsPanel : "#98111115" }
-    }
+    color: "transparent"
+    GlassSurface { anchors.fill: parent; inset: true; corner: parent.radius; z: -1 }
     Connections {
         target: Ui
         function onSearchRequested() {
@@ -36,8 +29,8 @@ Rectangle {
     component LinkFace: RowLayout {
         id: face
         required property var button
-        required property bool dark
-        readonly property color foreground: dark ? "#161619" : button.paint
+        required property bool highlighted
+        readonly property color foreground: highlighted ? Ui.ink : button.paint
         Accessible.ignored: true
         spacing: 10
         transform: Translate { x: 3 * face.button.pulse }
@@ -45,7 +38,7 @@ Rectangle {
             Layout.leftMargin: 12
             Layout.preferredWidth: 21
             Layout.preferredHeight: 21
-            ink: face.foreground
+            ink: face.highlighted ? Ui.glassLight : face.foreground
             scale: 1 + 0.10 * face.button.pulse
             name: face.button.details[2]
             progress: face.button.motion
@@ -60,7 +53,7 @@ Rectangle {
             size: 14
             text: face.button.label
             color: face.foreground
-            style: Ui.clearGlass && !face.dark ? Text.Raised : Text.Normal
+            style: Ui.clearGlass && !face.highlighted ? Text.Raised : Text.Normal
         }
     }
 
@@ -80,7 +73,7 @@ Rectangle {
             NumberAnimation { duration: Ui.reduced ? 0 : 360; easing.type: Easing.InOutCubic }
         }
         readonly property real pulse: Ui.reduced ? 0 : 4 * emphasis * (1 - emphasis)
-        paint: hovered ? "#ffffff" : Ui.translucentSettings ? Ui.settingsHint : "#c4c4cb"
+        paint: hovered ? Ui.ink : Ui.tint(Ui.settingsHint, Ui.ink, .24)
         onClicked: root.go(page)
         background: Rectangle {
             radius: Math.min(16, Ui.radius)
@@ -92,10 +85,10 @@ Rectangle {
             LinkFace {
                 anchors.fill: parent
                 button: link
-                dark: false
+                highlighted: false
                 visible: mask.height < height || marker.opacity < 1
             }
-            // Only invert the part of the text and icon under the moving pearl.
+            // Brighten only the portion covered by the sliding selection.
             Item {
                 id: mask
                 readonly property real topEdge: marker.y - links.y - link.y
@@ -107,7 +100,7 @@ Rectangle {
                 clip: true
                 LinkFace {
                     button: link
-                    dark: true
+                    highlighted: true
                     y: -mask.y
                     width: link.width
                     height: link.height
@@ -129,11 +122,21 @@ Rectangle {
         opacity: root.query ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 130 } }
         gradient: Gradient {
-            GradientStop { position: 0; color: "#ffffff" }
-            GradientStop { position: 0.62; color: "#e9e9eb" }
-            GradientStop { position: 1; color: "#c5c5c9" }
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: Ui.alpha(Ui.glassLight, .29) }
+            GradientStop { position: .5; color: Ui.highlightSurface }
+            GradientStop { position: 1; color: Ui.alpha(Ui.glassReflection, .12) }
         }
-        border.color: targetItem?.visualFocus ? Ui.accent : "transparent"
+        border.color: targetItem?.visualFocus ? Ui.ink : Ui.highlightEdge
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            x: 1
+            width: 3
+            height: Math.min(16, parent.height * .45)
+            radius: 1.5
+            color: Ui.glassLight
+            opacity: 1 - .5 * marker.wave
+        }
     }
 
     ColumnLayout {
@@ -161,6 +164,7 @@ Rectangle {
                 textSize: 11
                 extent: 26
                 label: Ui.t("Быстрые команды", "Quick commands")
+                hint: label
                 onClicked: Ui.commandsRequested()
             }
         }
@@ -173,6 +177,7 @@ Rectangle {
             rightPadding: 30
             placeholderText: Ui.search
             placeholderTextColor: Ui.settingsHint
+            showShortcut: true
             Accessible.name: Ui.t("Поиск по настройкам","Search settings")
             onAccepted: root.submit()
             Keys.onEscapePressed: root.clearSearch()
@@ -193,15 +198,6 @@ Rectangle {
                 iconSize: 15
                 flatStyle: true
                 onClicked: root.clearSearch()
-            }
-            LabelText {
-                visible: !search.text && !search.activeFocus
-                anchors.right: parent.right
-                anchors.rightMargin: 12
-                anchors.verticalCenter: parent.verticalCenter
-                text: "Ctrl+F"
-                size: 11
-                color: Ui.translucentSettings ? Ui.settingsHint : Ui.subtle
             }
         }
         Link { id: libraryLink; page: "library" }

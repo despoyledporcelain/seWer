@@ -26,7 +26,8 @@ Rectangle {
         easing.type: Easing.OutQuad
     }
     property bool inlineMode: false
-    color: full || inlineMode ? "transparent" : Ui.playerSurface
+    color: "transparent"
+    GlassSurface { anchors.fill: parent; inset: true; visible: !parent.full && !parent.inlineMode; z: -1 }
     radius: Ui.radius
     property DockMotion dockMotion
     property bool dockLeft: false

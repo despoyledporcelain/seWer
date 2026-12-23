@@ -34,8 +34,9 @@ ItemDelegate {
     readonly property int lastRow: (queued ? manual ? Player.manualCount : Player.queue.count : Player.library.count) - 1
     readonly property real headingHeight: sectionStart ? 27 : 0
     readonly property bool libraryRow: !queued && !history
+    readonly property bool sideTrack: libraryRow && !wide
     readonly property bool failed: libraryRow && Player.failedTrackKey === model.trackKey
-    readonly property int rowHeight: queued ? 42 : history ? 60 : 50
+    readonly property int rowHeight: queued ? 42 : history ? 60 : sideTrack && !pinned ? 54 : 50
     readonly property int step: rowHeight + (libraryRow ? 0 : 2)
     property bool waiting: false
     Timer {
@@ -61,16 +62,16 @@ ItemDelegate {
         trackKey: row.model.trackKey ?? ""
         hovered: row.hovered && !row.pinned && !row.lifted && !(row.ListView.view && row.ListView.view.moving)
     }
-    padding: libraryRow ? 8 : 5
-    topPadding: (libraryRow ? 8 : 5) + headingHeight
+    padding: sideTrack ? 7 : libraryRow ? 8 : 5
+    topPadding: padding + headingHeight
     topInset: headingHeight
     LabelText {
         visible: row.sectionStart
         x: 4
         height: row.headingHeight
         width: row.width - 8
-        color: Ui.muted
-        size: 11
+        color: Ui.settingsHint
+        size: 12
         font.bold: true
         text: row.manual ? Ui.t("Вручную", "Added manually") : Ui.t("Далее", "Up next")
         y: grip.active ? -row.offset : -row.gap
@@ -115,13 +116,26 @@ ItemDelegate {
     }
     background: Rectangle {
         visible: !row.lifted
-        color: grip.active ? Ui.popup : row.current ? Ui.alpha(Ui.accent, 0.12) :
-               row.loading ? Ui.alpha(Ui.accent, 0.08) :
-               row.hovered || row.visualFocus ? Ui.alpha(Ui.ink, 0.065) : "transparent"
-        radius: row.libraryRow ? 9 : 8
-        border.width: row.visualFocus || grip.active ? 1 : 0
-        border.color: Ui.alpha(Ui.ink, 0.52)
+        color: grip.active ? Ui.popup : row.down && !row.lifted ? Ui.hover :
+               row.current && !row.sideTrack ? Ui.alpha(Ui.glassLight, .12) :
+               row.loading ? Ui.alpha(Ui.glassLight, .08) :
+               row.hovered || row.visualFocus ? Ui.alpha(Ui.ink, .06) : "transparent"
+        radius: row.sideTrack ? Math.min(13, Ui.radius) : row.libraryRow ? 9 : 8
+        border.color: row.visualFocus || grip.active ? Ui.alpha(Ui.ink, .52) :
+                      row.sideTrack && row.current ? Ui.glassEdge : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 120 } }
+        Loader {
+            anchors.fill: parent
+            active: row.sideTrack && row.current
+            sourceComponent: Rectangle {
+                radius: Math.min(13, Ui.radius)
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: Ui.alpha(Ui.glassLight, .19) }
+                    GradientStop { position: 1; color: Ui.alpha(Ui.glassReflection, .065) }
+                }
+            }
+        }
         Loader {
             id: flash
             anchors.fill: parent
@@ -132,7 +146,7 @@ ItemDelegate {
                 objectName: "trackHighlight"
                 property real phase
                 readonly property real pulse: Math.sin(Math.PI * Math.pow(phase, 0.65))
-                radius: row.libraryRow ? 9 : 8
+                radius: row.background.radius
                 color: Ui.alpha(Ui.accent, 0.22)
                 border.color: Ui.alpha(Ui.bright, 0.62)
                 opacity: Ui.reduced ? 0 : pulse
@@ -155,7 +169,7 @@ ItemDelegate {
     }
     contentItem: RowLayout {
         visible: !row.lifted
-        spacing: 9
+        spacing: row.sideTrack ? 10 : 9
         Item {
             objectName: row.queued ? "queueGrip" + row.index : ""
             visible: row.draggable
@@ -184,28 +198,76 @@ ItemDelegate {
             }
         }
         Art {
-            Layout.preferredWidth: row.libraryRow ? 33 : row.rowHeight - 12
-            Layout.preferredHeight: row.libraryRow ? 33 : row.rowHeight - 12
+            Layout.preferredWidth: row.sideTrack ? Math.min(40, row.height - 14) : row.libraryRow ? 33 : row.rowHeight - 12
+            Layout.preferredHeight: Layout.preferredWidth
             url: row.model.artwork
-            radius: row.queued || row.libraryRow ? 6 : 8
+            radius: row.sideTrack ? Math.min(Ui.radius, 9) : row.queued || row.libraryRow ? 6 : 8
             Rectangle {
-                visible: row.current && !row.pinned
+                id: artShade
+                readonly property bool actionable: row.sideTrack && row.tools && !row.loading && !Player.room.guest
+                readonly property bool metering: row.current && !row.pinned && (!row.sideTrack || Player.playing)
+                visible: actionable || metering
                 anchors.fill: parent
                 radius: parent.radius
-                color: "#70000000"
-                Row {
+                color: Ui.monochrome ? "#80080808" : "#80070812"
+                Loader {
+                    active: artShade.actionable
                     anchors.centerIn: parent
-                    spacing: 3
-                    height: 20
-                    Repeater {
-                        model: 3
-                        Rectangle {
-                            required property int index
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 3
-                            height: !row.current || !Player.playing ? 5 : Ui.reduced ? 10 + (index % 2) * 5 : 4 + 16 * (Player.levels[index] || 0)
-                            radius: 2
-                            color: Ui.accent
+                    sourceComponent: Glyph {
+                        width: 17; height: width
+                        name: row.current && Player.playing ? "pause" : "play"
+                        ink: Ui.monochrome ? "white" : "#f9f9ff"
+                        scale: row.down && !Ui.reduced ? .88 : 1
+                    }
+                }
+                Loader {
+                    active: row.current && !row.pinned
+                    visible: !artShade.actionable
+                    anchors.centerIn: parent
+                    sourceComponent: Item {
+                        id: bars
+                        implicitWidth: 15
+                        implicitHeight: 20
+                        property vector3d envelope: Qt.vector3d(0, 0, 0)
+                        property vector3d motion: Qt.vector3d(0, 0, 0)
+                        readonly property bool moving: motion.x + motion.y + motion.z > .002
+                        FrameAnimation {
+                            running: bars.visible && !Player.background && !Ui.reduced &&
+                                     (Player.playing || bars.moving)
+                            function follow(value: real, goal: real, dt: real): real {
+                                const rate = goal > value ? 31 : 9
+                                return goal + (value - goal) * Math.exp(-rate * dt)
+                            }
+                            onTriggered: {
+                                const dt = Math.min(frameTime, .05)
+                                const a = Player.playing ? Player.levels : null
+                                const e = bars.envelope
+                                const p = bars.motion
+                                // Bass leads in the middle. Let mids and highs trail on either side.
+                                const low = a ? Math.min(1, a[0] * .8 + a[1] * .4) : 0
+                                const mid = a ? Math.min(1, a[2] * .9 + a[1] * .32) : 0
+                                const high = a ? Math.min(1, a[3] * .85 + a[4] * .65 + low * .16) : 0
+                                bars.envelope = Qt.vector3d(follow(e.x, mid, dt), follow(e.y, low, dt),
+                                                           follow(e.z, high, dt))
+                                bars.motion = Qt.vector3d(e.x + (p.x - e.x) * Math.exp(-18 * dt),
+                                                         e.y + (p.y - e.y) * Math.exp(-26 * dt),
+                                                         e.z + (p.z - e.z) * Math.exp(-15 * dt))
+                            }
+                        }
+                        Repeater {
+                            model: 3
+                            Rectangle {
+                                required property int index
+                                readonly property real level: Ui.reduced ? (Player.playing ? .65 : 0) :
+                                    index === 0 ? bars.motion.x : index === 1 ? bars.motion.y : bars.motion.z
+                                x: index * 6
+                                width: 3
+                                height: 4 + (index === 1 ? 16 : 13) * level
+                                y: (bars.height - height) / 2 - (index === 1 ? 0 : level)
+                                radius: 1.5
+                                antialiasing: true
+                                color: Ui.glassLight
+                            }
                         }
                     }
                 }
@@ -214,20 +276,22 @@ ItemDelegate {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 20
-            spacing: row.libraryRow ? 2 : 1
+            spacing: 1
             LabelText {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 text: row.model.trackTitle
                 color: Ui.ink
-                font.bold: row.current
-                size: row.queued ? 12 : row.wide && !row.libraryRow ? 15 : 13
+                font.weight: row.current ? Font.Bold : row.sideTrack ? Font.DemiBold : Font.Normal
+                size: row.queued ? 12 : row.wide && !row.libraryRow ? 15 : row.sideTrack && row.width >= 210 ? 14 : 13
             }
             LabelText {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 text: row.loading && (!row.libraryRow || row.waiting) ? Ui.t("Загрузка трека…", "Loading track…") :
                        (row.model.artist || Ui.t("Неизвестно", "Unknown")).replace(/\s*,\s*/g, ", ")
-                color: Ui.muted
-                size: row.wide && !row.libraryRow ? 12 : 11
+                color: row.sideTrack ? Ui.settingsHint : Ui.muted
+                size: row.sideTrack || (row.wide && !row.libraryRow) ? 12 : 11
             }
         }
         LabelText {
@@ -242,7 +306,7 @@ ItemDelegate {
             text: !visible ? "" : row.failed ? Ui.t("недоступен", "unavailable") :
                   (row.history ? row.model.playedTime : row.model.timeText) ?? ""
             size: 11
-            color: row.failed ? "#ffa698" : Ui.muted
+            color: row.failed ? "#ffa698" : row.current ? Ui.glassLight : Ui.muted
             horizontalAlignment: Text.AlignRight
             Layout.rightMargin: row.libraryRow ? 0 : 5
         }

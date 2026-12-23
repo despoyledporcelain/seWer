@@ -30,6 +30,7 @@ public:
     int direScore() const { return direKills; }
     QString link() const { return QStringLiteral("https://soundcloud.com/dishnored/vse-5-v-potoke-x-go-mando"); }
     void configure(bool enabled,const QString &file);
+    void setCelebrationEnabled(bool enabled);
     Q_INVOKABLE bool requestSteamExit() const { return gsi.requestSteamExit(); }
     void setVolume(double volume);
     Q_INVOKABLE bool simulate(const QString &password);
@@ -59,5 +60,5 @@ private:
     int radiantKills=-1,direKills=-1;
     double gain=.7;
     quint64 generation=0;
-    bool preparing=false,ready=false;
+    bool preparing=false,ready=false,celebrationEnabled=true;
 };

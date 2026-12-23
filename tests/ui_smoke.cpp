@@ -2,6 +2,7 @@
 #include "dotaui.h"
 #include "graphics.h"
 #include "fixture_network.h"
+#include "windowmaterials.h"
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
@@ -60,10 +61,11 @@ static int runUi(int argc,char **argv) {
     const QByteArray mode=argc>1 ? QByteArray(argv[1]) : QByteArray();
     const bool welcome=mode=="--welcome";
     const bool navigation=mode=="--navigation" || mode=="--navigation-gpu";
-    const bool native=mode=="--visualizer-gpu" || mode=="--navigation-gpu";
+    const bool native=mode=="--visualizer-gpu" || mode=="--navigation-gpu" || mode=="--theme-gpu";
     const bool recap=mode=="--recap";
     const bool commands=mode=="--commands";
     const bool visuals=mode=="--visualizer-gpu" || mode=="--visualizer";
+    if (native) QQuickWindow::setDefaultAlphaBuffer(true);
     if (!native) {
         qputenv("QT_QPA_PLATFORM","offscreen");
         qputenv("QT_QUICK_BACKEND","software");
@@ -88,6 +90,7 @@ static int runUi(int argc,char **argv) {
     fixture.current.title="Song";
     fixture.current.artist="Test";
     fixture.current.duration=120000;
+    if (mode=="--theme" || mode=="--theme-gpu") fixture.position=47000;
     fixture.prefs["lyricsOnline"]=false;
     QFile sidecar(tmp.filePath("Song.lrc"));
     if (!sidecar.open(QIODevice::WriteOnly)) return 11;
@@ -117,6 +120,10 @@ static int runUi(int argc,char **argv) {
     }
     Player player(tmp.path(),{},nullptr,pcm.isOpen() ? &pcm : nullptr);
     StudioPlayer::instance=&player;
+#ifdef Q_OS_WIN
+    std::unique_ptr<WindowMaterials> materials;
+    if (mode=="--theme-gpu") materials=std::make_unique<WindowMaterials>(player);
+#endif
     QQmlApplicationEngine engine;
     int warnings=0;
     QObject::connect(&engine,&QQmlEngine::warnings,&app,[&](const QList<QQmlError> &errors){
@@ -178,6 +185,212 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(100);
         return true;
     };
+    if (mode=="--theme" || mode=="--theme-gpu") {
+        if (native) {
+            const auto graphics=shell->rendererInterface()->graphicsApi();
+            qInfo()<<"Theme renderer"<<graphics;
+            if (graphics==QSGRendererInterface::Software || graphics==QSGRendererInterface::Unknown) return 617;
+        }
+        player.applyTheme("cover");
+        if (!QTest::qWaitFor([&]{return player.hasColor();}) || !ui->property("coverTheme").toBool()) return 601;
+        QTest::qWait(700);
+        frame("silver");
+        QImage art(512,512,QImage::Format_RGB32);
+        {
+            QPainter p(&art);
+            QLinearGradient sky(0,0,90,512);
+            sky.setColorAt(0,QColor("#111827"));
+            sky.setColorAt(.38,QColor("#3669ee"));
+            sky.setColorAt(.64,QColor("#fa6757"));
+            sky.setColorAt(1,QColor("#271232"));
+            p.fillRect(art.rect(),sky);
+            p.drawImage(QRect(90,90,332,332),QImage(":/sewer/assets/settings-star.png"));
+        }
+        const QString path=tmp.filePath("duo.png");
+        if (!art.save(path)) return 602;
+        const auto url=QUrl::fromLocalFile(path).toString();
+        FixtureNetwork::replaceArtwork(player,url);
+        if (!QTest::qWaitFor([&]{return player.coverSecondary().isValid();})) return 603;
+        const auto primary=ui->property("accent").value<QColor>();
+        if (primary==ui->property("endAccent").value<QColor>()) return 604;
+        QTest::qWait(720);
+        const auto glassCoversPlayer=[&] {
+            return !bounds("playerGlass").isEmpty() && bounds("playerGlass")==bounds("playerPane");
+        };
+        if (!glassCoversPlayer()) return 622;
+        frame("duo");
+        player.setOption("reduceMotion",true);
+        player.setOption("playerCoverMode","full");
+        QTest::qWait(100);
+        if (!glassCoversPlayer() || !locateItem("playerPane")->property("full").toBool()) return 623;
+        frame("duo-full");
+        player.setOption("playerCoverMode","square");
+        QTest::qWait(100);
+        auto *visual=ui->property("visual").value<QObject *>();
+        if (!visual || !visual->property("dualTone").toBool() ||
+            visual->property("secondary").value<QColor>()==visual->property("tint").value<QColor>()) return 610;
+        visual->setProperty("cover",true);
+        for (int i=0;i<5;++i) {
+            visual->setProperty("preset",i);
+            QTest::qWait(45);
+            if (!QTest::qWaitFor([&]{
+                return locateItem("coverVisualizer") && !bounds("squareCover").isEmpty() &&
+                       bounds("squareCover")==bounds("coverVisualizer");
+            },500)) {
+                qWarning()<<"Preset"<<i<<"cover"<<bounds("squareCover")<<"visualizer"<<bounds("coverVisualizer");
+                return 611;
+            }
+            frame(QString("mode-%1").arg(i));
+        }
+        for (auto palette : {"original","color","cover","theme"}) {
+            player.setOption("visualPalette",palette);
+            const bool adaptive=QString(palette)=="cover" || QString(palette)=="theme";
+            if (visual->property("dualTone").toBool()!=adaptive) return 612;
+        }
+        visual->setProperty("cover",false);
+        FixtureNetwork::replaceArtwork(player,{});
+        if (player.hasColor() || ui->property("accent").value<QColor>()==primary) return 605;
+        QTest::qWait(80);
+        frame("empty");
+        FixtureNetwork::replaceArtwork(player,url);
+        if (ui->property("accent").value<QColor>()!=primary) return 606;
+        if (!qEnvironmentVariableIsEmpty("SEWER_FRAME_DIR")) {
+            shell->resize(900,900);
+            player.setOption("playerOrnaments",true);
+            QTest::qWait(150);
+            frame("tall");
+            player.setOption("playerOrnaments",false);
+            shell->resize(900,700);
+        }
+        const auto neutralPlayer=[&](const QString &theme) {
+            for (auto name : {"base","ink","muted","glassLight","glassReflection","accent","endAccent","panel","fill"}) {
+                const auto color=ui->property(name).value<QColor>();
+                if (!color.isValid() || color.red()!=color.green() || color.green()!=color.blue()) {
+                    qWarning()<<theme<<"non-neutral color"<<name<<color;
+                    return false;
+                }
+            }
+            // Check the drawn controls, including the progress fill, independently of the palette.
+            const auto image=shell->grabWindow();
+            const auto area=bounds("playerPane");
+            const auto artArea=bounds("squareCover").adjusted(-2,-2,2,2);
+            const auto dpr=shell->devicePixelRatio();
+            if (image.isNull() || bounds("squareCover").isEmpty()) return false;
+            for (int y=int(area.top()*dpr);y<int(area.bottom()*dpr);++y) {
+                for (int x=int(area.left()*dpr);x<int(area.right()*dpr);++x) {
+                    if (artArea.contains(QPointF(x/dpr,y/dpr))) continue;
+                    const auto c=image.pixelColor(x,y);
+                    if (c.red()!=c.green() || c.green()!=c.blue()) {
+                        qWarning()<<theme<<"non-neutral player pixel"<<x<<y<<c;
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+        player.applyTheme("default");
+        if (ui->property("coverTheme").toBool() || !glassCoversPlayer()) return 607;
+        QTest::qWait(100);
+        frame("standard");
+        if (!neutralPlayer("standard")) return 624;
+        for (const QString preset : {"mica","acrylic"}) {
+            player.applyTheme(preset);
+            QTest::qWait(120);
+            if (!glassCoversPlayer()) return 627;
+            if (native) qInfo()<<preset<<"backdrop"<<shell->property("materialId");
+            frame(preset);
+            if (preset=="acrylic" && !neutralPlayer(preset)) return 625;
+        }
+        player.applyTheme("default");
+        player.setThemeField("bgMode","cover");
+        player.setOption("accentMode","color");
+        player.setThemeField("accent","#ffaa00");
+        if (!ui->property("coverTheme").toBool() || ui->property("accent").value<QColor>()!=QColor("#ffaa00")) return 609;
+        player.applyTheme("cover");
+        ui->setProperty("page",QString("settings"));
+        ui->setProperty("section",QString("appearance"));
+        QTest::qWait(450);
+        frame("presets");
+        player.applyTheme("hyperglass");
+        if (player.options()["hyperglassFrost"].toInt()!=38 || player.options()["hyperglassTint"].toInt()!=55 ||
+            player.options()["theme"].toMap()["radius"].toInt()!=20) return 618;
+        // Keep the swapchain transparent throughout this test. Simulate a desktop
+        // underneath the scene without changing the native window's alpha format.
+        ThemeBackdrop desktop(shell->contentItem());
+        desktop.setSize(shell->size());
+        desktop.setZ(-100);
+        desktop.setProperty("mode","gradient");
+        desktop.setProperty("radius",20.);
+        desktop.setProperty("angle",128.);
+        desktop.setProperty("startColor",QColor("#828282"));
+        desktop.setProperty("endColor",QColor("#242424"));
+        QTest::qWait(100);
+        frame("glass-settings");
+        auto *settings=locateItem("settingsPane");
+        if (!settings || !QMetaObject::invokeMethod(settings,"reveal",Q_ARG(QString,QString("material")))) return 619;
+        QTest::qWait(350);
+        frame("glass-controls");
+        if (native) {
+            desktop.setVisible(false);
+            if (!clickItem("glassSystemBlur") || !player.options()["hyperglassBlur"].toBool()) return 620;
+            qInfo()<<"HyperGlass backdrop"<<shell->property("materialId");
+            if (!clickItem("glassSystemBlur") || player.options()["hyperglassBlur"].toBool() ||
+                shell->property("materialId").toInt()!=1) return 621;
+            desktop.setVisible(true);
+        }
+        ui->setProperty("page","player");
+        ui->setProperty("panelName","tracks");
+        QTest::qWait(100);
+        auto *pane=locateItem("browserPane");
+        if (!pane || !glassCoversPlayer()) return 615;
+        frame("glass-preset");
+        if (!neutralPlayer("hyperglass")) return 626;
+        const auto sample=(pane->mapToScene(QPointF(pane->width()/2,pane->height()*.7))*shell->devicePixelRatio()).toPoint();
+        player.setOption("hyperglassFrost",0);
+        QTest::qWait(100);
+        const auto clearPane=shell->grabWindow().pixelColor(sample);
+        frame("glass-clear");
+        player.setOption("hyperglassFrost",65);
+        QTest::qWait(90);
+        const auto mattePane=shell->grabWindow().pixelColor(sample);
+        if (mattePane.lightness()<=clearPane.lightness()) return 616;
+        frame("glass-matte");
+        if (!qEnvironmentVariableIsEmpty("SEWER_FRAME_DIR")) {
+            // Check the list on a busy surface, including ellipsis and scroll clipping.
+            for (int i=0;i<14;++i) {
+                Track entry=t;
+                entry.id=QString::number(100+i);
+                entry.title=i%3==0 ? "A long track title that reaches the duration" : QString("Track %1").arg(i+2);
+                entry.artist=QString("Artist %1").arg(i+1);
+                entry.art=i%2==0 ? url : fixture.current.art;
+                entry.duration=139000+i*7000;
+                player.library()->append(entry);
+            }
+            QTest::qWait(300);
+            frame("glass-library");
+            desktop.setProperty("startColor",QColor("#faf1ea"));
+            desktop.setProperty("endColor",QColor("#ffffff"));
+            QTest::qWait(100);
+            frame("glass-light");
+            desktop.setProperty("startColor",QColor("#080712"));
+            desktop.setProperty("endColor",QColor("#151220"));
+            QTest::qWait(100);
+            frame("glass-dark");
+            player.setOption("hyperglassTint",0);
+            player.setOption("hyperglassFrost",0);
+            desktop.setProperty("startColor",QColor("#285556"));
+            desktop.setProperty("endColor",QColor("#1c3757"));
+            QTest::qWait(90);
+            frame("glass-zero");
+            desktop.setVisible(false);
+            player.applyTheme("default");
+            shell->resize(740,540);
+            player.setOption("interfaceFontSize",110);
+            QTest::qWait(180);
+            frame("standard-small");
+        }
+        return warnings ? 608 : 0;
+    }
     if (mode=="--victory") {
         auto *hud=root->findChild<DotaHud *>("dotaHud");
         if (!hud) return 579;
@@ -335,6 +548,50 @@ static int runUi(int argc,char **argv) {
             }
             if (!visit("nav-player","playerPane")) return 520;
         }
+        auto *play=locateItem("playPause");
+        if (!play) return 521;
+        QTest::mouseMove(shell,play->mapToScene(play->boundingRect().center()).toPoint());
+        if (locateItem("actionHintText") || !QTest::qWaitFor([&]{return locateItem("actionHintText")!=nullptr;},1200)) return 522;
+        frame("transport-hint");
+        QTest::mouseMove(shell,QPoint(3,3));
+        if (!QTest::qWaitFor([&]{return !locateItem("actionHintText");},500)) return 523;
+
+        for (const bool history : {false,true}) {
+            if (!visit(history ? "nav-history" : "nav-tracks",history ? "historyStrip" : "libraryGrid")) return 524;
+            player.search("no such song");
+            const auto reset=history ? "resetTrackSearch" : "resetLibrarySearch";
+            if (!QTest::qWaitFor([&]{return locateItem(reset)!=nullptr;},1000)) return 525;
+            frame(history ? "empty-history" : "empty-library");
+            if (!clickItem(reset) || !player.query().isEmpty()) return 526;
+            auto *query=locateItem(history ? "query" : "libraryQuery");
+            if (!query || !query->hasActiveFocus() || locateItem(reset)) return 527;
+            if (!history) {
+                const auto size=shell->size();
+                player.setOption("interfaceFontSize",110);
+                shell->resize(740,540);
+                QTest::qWait(100);
+                const auto sort=bounds("librarySorting");
+                if (sort.isEmpty() || query->width()<110 || sort.intersects(bounds("libraryQuery"))) return 532;
+                QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,
+                                  QPointF(sort.x()+sort.width()*3/8,sort.center().y()).toPoint());
+                if (player.order()!=2) return 533;
+                QTest::qWait(80);
+                frame("library-small");
+                shell->resize(size);
+                player.setOption("interfaceFontSize",100);
+            }
+        }
+        if (!visit("nav-player","playerPane")) return 528;
+        ui->setProperty("panelName","queue");
+        QTest::qWait(100);
+        const auto queued=player.queue()->tracks();
+        const auto current=player.currentKey();
+        if (queued.isEmpty() || !clickItem("clearQueue") || player.queue()->tracks()!=queued) return 529;
+        frame("confirm-queue");
+        if (!clickItem("cancelEdit") || player.queue()->tracks()!=queued) return 530;
+        if (!clickItem("clearQueue") || !clickItem("confirmEdit") ||
+            player.queue()->count() || player.currentKey()!=current) return 531;
+        frame("empty-queue");
         return warnings ? 6 : 0;
     }
     if (welcome) {
@@ -670,9 +927,13 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(300);
         if (state->property("amount").toReal()!=0) return 249;
         if (!clickItem("visualPreset0")) return 224;
-        QTest::qWait(400);
-        auto *cover=locateItem("coverVisualizer");
-        if (!cover || !cover->property("active").toBool() || bounds("squareCover")!=bounds("coverVisualizer")) {
+        // The last frame of the scale-in can arrive after the 390 ms animation.
+        QQuickItem *cover=nullptr;
+        if (!QTest::qWaitFor([&]{
+            cover=locateItem("coverVisualizer");
+            return cover && cover->property("active").toBool() && cover->scale()==1 &&
+                   bounds("squareCover")==bounds("coverVisualizer");
+        },1200)) {
             qWarning()<<"Visualizer placement"<<bounds("squareCover")<<bounds("coverVisualizer")<<state->property("cover");
             frame("visual-placement");
             return 225;

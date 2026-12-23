@@ -100,7 +100,13 @@ Rectangle {
         Player.source === "station" ? Ui.t("Станция", "Station") + " · " + (Player.collection.title || "") :
         Player.source === "cloudList" ? (root.remoteList?.title || Ui.playlists) : Player.listName
     radius: Ui.radius
-    color: resultsPage || (!wide && Ui.classic && !queued) ? "transparent" : wide ? Ui.panel : Ui.playerSurface
+    color: wide && !resultsPage ? Ui.panel : "transparent"
+    GlassSurface {
+        anchors.fill: parent
+        visible: !root.wide && (!Ui.classic || root.queued || Ui.clearGlass)
+        inset: true
+        z: -1
+    }
     Action {
         visible: root.profile && root.wide
         objectName: "artistBack"
@@ -116,7 +122,7 @@ Rectangle {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: root.wide ? 18 : root.sidebar ? 12 : 10
-        anchors.topMargin: root.sidebar ? 4 + (root.showGrip ? handle.height : 0) : anchors.margins
+        anchors.topMargin: root.sidebar && root.showGrip ? handle.height + 2 : anchors.margins
         anchors.bottomMargin: root.sidebar ? 8 : anchors.margins
         anchors.leftMargin: root.resultsPage ? Math.max(root.profile ? 52 : 34, (root.width - 760) / 2) : anchors.margins
         anchors.rightMargin: anchors.leftMargin
@@ -128,10 +134,13 @@ Rectangle {
             sourceComponent: ArtistHeader { }
         }
         Loader {
-            active: root.sidebar && Ui.contextualSource
+            active: root.sidebar
             visible: active
             Layout.fillWidth: true
-            sourceComponent: SourceHeader { }
+            sourceComponent: SourceHeader {
+                trackCount: list.count
+                hasMore: root.more
+            }
         }
         RowLayout {
             visible: !root.resultsPage && (root.wide || root.queued)
@@ -159,7 +168,8 @@ Rectangle {
                 Layout.minimumWidth: 0
                 text: root.shared ? Ui.room : root.queued ? Ui.queue : root.heading
                 color: root.currentPlaylist ? Ui.accent : Ui.ink
-                size: root.wide ? 22 : 15
+                size: root.wide ? 22 : root.width < 225 ? 15 : 17
+                font.weight: root.queued ? Font.ExtraBold : Font.Normal
             }
             Action {
                 objectName: "playCollection"
@@ -206,13 +216,16 @@ Rectangle {
                 onClicked: root.showingRecap = !root.showingRecap
             }
             Action {
+                objectName: root.queued ? "clearQueue" : "clearHistory"
                 visible: root.shared ? !Player.room.guest && roomQueue.count > 0 : root.queued ? Player.canClearQueue : root.history && !root.showingRecap
                 text: Ui.t("Очистить", "Clear")
                 extent: 29
                 textSize: root.queued ? 11 : 12
                 flatStyle: root.queued
+                paint: root.queued && !hovered ? Ui.settingsHint : Ui.ink
                 enabled: root.shared ? roomQueue.count > 0 : root.queued ? Player.canClearQueue : list.count > 0
-                onClicked: root.queued ? Player.clearQueue() : Ui.editRequested("clearHistory", -1, "")
+                onClicked: Ui.editRequested(root.shared ? "clearRoomQueue" : root.queued ? "clearQueue" : "clearHistory",
+                                            -1, root.shared ? Player.room.state.code : "")
             }
             Action {
                 visible: !root.queued && Player.source === "local"
@@ -272,23 +285,24 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 30
                 text: Player.query
-                implicitHeight: root.resultsPage ? 46 + 8 * searchBar.expansion : root.sidebar ? 34 : 38
-                font.pixelSize: Math.round((root.resultsPage ? 15 + 2 * searchBar.expansion : root.sidebar ? 12 : 13) * Ui.scale)
+                implicitHeight: root.resultsPage ? 46 + 8 * searchBar.expansion : root.sidebar ? 36 : 38
+                font.pixelSize: Math.round((root.resultsPage ? 15 + 2 * searchBar.expansion : 13) * Ui.scale)
                 horizontalAlignment: Text.AlignLeft
-                leftPadding: root.resultsPage ? 46 + 6 * searchBar.expansion : root.sidebar ? 27 : 13
+                leftPadding: root.resultsPage ? 46 + 6 * searchBar.expansion : root.sidebar ? 34 : 13
                 Glyph {
                     visible: root.resultsPage || root.sidebar
                     name: "search"
-                    ink: query.activeFocus ? Ui.bright : Ui.settingsHint
+                    ink: query.activeFocus ? Ui.glassLight : Ui.settingsHint
                     anchors.left: parent.left
-                    anchors.leftMargin: root.sidebar ? 8 : 18 + 4 * searchBar.expansion
+                    anchors.leftMargin: root.sidebar ? 11 : 18 + 4 * searchBar.expansion
                     anchors.verticalCenter: parent.verticalCenter
-                    width: root.sidebar ? 12 : 16 + 2 * searchBar.expansion
+                    width: root.sidebar ? 15 : 16 + 2 * searchBar.expansion
                     height: width
                 }
-                placeholderText: root.sidebar && root.searching ? Ui.t("Поиск в SoundCloud", "Search SoundCloud") :
+                placeholderText: root.sidebar && root.searching && width > 186 * Ui.scale ? Ui.t("Поиск в SoundCloud", "Search SoundCloud") :
                                  root.history ? Ui.t("Поиск в истории", "Search history") :
-                                 root.sidebar ? Ui.t("поиск  (Ctrl+F)", "search  (Ctrl+F)") : root.searching ? Ui.t("Трек, плейлист или артист", "Track, playlist or artist") : Ui.search
+                                 root.sidebar ? Ui.search : root.searching ? Ui.t("Трек, плейлист или артист", "Track, playlist or artist") : Ui.search
+                showShortcut: true
                 rightPadding: root.resultsPage ? query.leftPadding : clearButton.visible ? 32 : 10
                 onTextEdited: Player.search(text)
                 onAccepted: if (root.searching && Player.online) Player.refresh()
@@ -307,16 +321,6 @@ Rectangle {
                     label: Ui.t("Очистить поиск", "Clear search")
                     onClicked: { Player.search(""); query.forceActiveFocus() }
                 }
-            }
-            Action {
-                visible: root.sidebar && !Ui.contextualSource
-                objectName: "libraryQueue"
-                extent: 32
-                iconSize: 17
-                symbol: "queue/toggle"
-                selected: Ui.queueHasEntries
-                label: Ui.queue
-                onClicked: Ui.panelName = "queue"
             }
             Action {
                 visible: root.sidebar && Ui.classic
@@ -361,7 +365,6 @@ Rectangle {
         }
         Loader {
             Layout.fillWidth: true
-            Layout.preferredHeight: 42
             active: root.queued && Ui.hasTrack
             visible: active
             sourceComponent: QueueCurrent { }
@@ -470,6 +473,8 @@ Rectangle {
             layer.effect: MultiEffect {
                 maskEnabled: true
                 maskSource: listMask
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
             }
             MouseArea {
                 id: reorder
@@ -698,20 +703,19 @@ Rectangle {
                 active: root.resultsPage && !list.count && root.loading && !root.hasArtists && !root.hasLists
                 sourceComponent: LoadingRows { }
             }
-            ColumnLayout {
+            EmptyState {
+                id: empty
                 visible: !list.count && !pinned.active && !root.hasArtists && !root.hasLists && !root.more &&
                          !(root.resultsPage && root.loading) && !(root.idle && Player.online)
-                anchors.centerIn: parent
-                width: parent.width - 12
-                spacing: 12
-                LabelText {
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignHCenter
-                    color: Ui.muted
-                    wrapMode: Text.Wrap
-                    text: root.loading ? Ui.t("Загрузка…", "Loading…") :
-                          root.queued ? Ui.hasTrack ? Ui.t("В очереди больше нет треков", "No more tracks in the queue") :
-                          Ui.t("Нажми правой кнопкой на трек и выбери «В очередь».", "Right-click a track and choose “Add to queue”.") :
+                readonly property bool needsLogin: root.cloud && (!Player.online || Player.sessionState === "expired")
+                readonly property bool filtered: !root.queued && !root.feed && !root.loading && !root.failed &&
+                                                 !needsLogin && !!Player.query.trim()
+                symbol: root.loading ? "" : root.queued ? "queue/toggle" : filtered ? "search" :
+                        root.history ? "topbar/history" : "topbar/tracks"
+                detail: root.queued ? Ui.t("Нажми правой кнопкой на трек и выбери «В очередь».", "Right-click a track and choose “Add to queue”.") :
+                        filtered && !root.searching ? Ui.t("Попробуй другое название или имя артиста.", "Try another title or artist name.") : ""
+                title: root.loading ? Ui.t("Загрузка…", "Loading…") :
+                          root.queued ? Ui.t("Очередь пуста", "Queue is empty") :
                           root.cloud && !Player.online ? Ui.t("Войди, чтобы открыть библиотеку SoundCloud", "Sign in to browse SoundCloud") :
                           root.failed ? Ui.t("Ошибка загрузки", "Could not load results") :
                           root.feed ? Ui.t("Нет треков под этот фильтр", "No tracks match this filter") :
@@ -721,7 +725,27 @@ Rectangle {
                           root.tab === 3 ? Ui.t("Артисты не найдены", "No artists found") :
                           root.tab === 1 ? Ui.t("Треки не найдены", "No tracks found") :
                           root.profile ? Ui.t("Ничего не найдено", "No matches") :
-                          Player.query ? Ui.t("Ничего не найдено", "No matches") : Ui.t("Здесь пока нет треков", "No tracks yet")
+                          Player.query ? Ui.t("Ничего не найдено", "No matches") :
+                          root.history ? Ui.t("История пока пуста", "No listening history yet") : Ui.t("Здесь пока нет треков", "No tracks yet")
+                Action {
+                    visible: root.queued && list.height >= 205 * Ui.scale
+                    Layout.alignment: Qt.AlignHCenter
+                    text: Ui.t("Выбрать треки", "Choose tracks")
+                    extent: 33
+                    paint: Ui.glassLight
+                    surface: Ui.highlightSurface
+                    onClicked: Ui.panelName = "tracks"
+                }
+                Action {
+                    objectName: "resetTrackSearch"
+                    visible: empty.filtered && !root.searching
+                    Layout.alignment: Qt.AlignHCenter
+                    text: Ui.t("Сбросить поиск", "Clear search")
+                    onClicked: {
+                        if (root.history) root.historySearch = true
+                        Player.search("")
+                        if (query.visible) query.forceActiveFocus()
+                    }
                 }
                 Action {
                     visible: !root.loading && !root.queued && Player.online && Player.sessionState !== "expired" && (root.failed || (root.searching && !!Player.query.trim()))
@@ -737,7 +761,7 @@ Rectangle {
                     }
                 }
                 Action {
-                    visible: !root.loading && !root.queued && root.cloud && (!Player.online || Player.sessionState === "expired")
+                    visible: !root.loading && !root.queued && empty.needsLogin
                     enabled: !Player.signingIn
                     Layout.alignment: Qt.AlignHCenter
                     text: Ui.t("Войти в SoundCloud", "Sign in to SoundCloud")

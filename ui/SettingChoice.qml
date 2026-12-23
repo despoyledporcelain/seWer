@@ -15,7 +15,7 @@ ColumnLayout {
     LabelText {
         visible: !!group.label
         text: group.label
-        color: Ui.translucentSettings ? Ui.settingsHint : "#c5c5ce"
+        color: Ui.settingsHint
         Layout.fillWidth: true
     }
     Rectangle {
@@ -29,8 +29,12 @@ ColumnLayout {
             targetItem: group.selected >= 0 && group.selected < options.count ? options.itemAt(group.selected) : null
             reduced: Ui.reduced
             radius: Math.min(12 + wave * 4, Ui.radius * (1 + wave * 0.4))
-            color: Ui.translucentSettings ? Ui.alpha(Ui.bright, Ui.clearGlass ? 0.34 : 0.23) :
-                                          Ui.tint("#38383e", Ui.bright, 0.11)
+            gradient: Gradient {
+                GradientStop { position: 0; color: Ui.alpha(Ui.glassLight, .285 + .04 * marker.wave) }
+                GradientStop { position: .65; color: Ui.highlightSurface }
+                GradientStop { position: 1; color: Ui.alpha(Ui.glassReflection, .18) }
+            }
+            border.color: Ui.glassEdge
         }
         GridLayout {
             id: cells
@@ -51,10 +55,12 @@ ColumnLayout {
                     extent: 32
                     label: group.label ? group.label + " · " + modelData : modelData
                     selected: group.selected === index
+                    Accessible.checkable: true
+                    Accessible.checked: selected
                     onClicked: group.chosen(index)
                     background: Rectangle {
                         radius: Math.min(12, Ui.radius)
-                        color: option.hovered && !option.selected ? "#15ffffff" : "transparent"
+                        color: option.down ? Ui.hover : option.hovered && !option.selected ? Ui.fill : "transparent"
                         border.color: option.visualFocus ? Ui.ink : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 140 } }
                     }
@@ -66,7 +72,7 @@ ColumnLayout {
                         font.weight: option.selected ? Font.Bold : Font.DemiBold
                         text: option.modelData
                         Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 145 } }
-                        color: option.selected || option.hovered ? "#ffffff" : Ui.translucentSettings ? Ui.settingsHint : "#b4b4bd"
+                        color: option.selected || option.hovered ? Ui.ink : Ui.tint(Ui.settingsHint, Ui.ink, .24)
                         size: 13
                     }
                 }

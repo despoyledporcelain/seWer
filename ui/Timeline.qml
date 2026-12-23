@@ -42,8 +42,11 @@ Item {
         from: 0
         to: Math.max(1, Player.duration)
         enabled: Player.duration > 0 && !Player.room.guest
-        accent: Ui.tint(Ui.accent, Ui.ink, 0.42)
-        thickness: hovered ? 8 : 6
+        accent: Ui.tint(Ui.accent, Ui.glassLight, .44)
+        readonly property color tip: Ui.tint(Ui.endAccent, Ui.glassReflection, .65)
+        trackColor: Ui.alpha(Ui.glassLight, .20)
+        thickness: hovered || pressed || visualFocus ? 8 : 6
+        Behavior on thickness { NumberAnimation { duration: timeline.animate ? 130 : 0; easing.type: Easing.OutCubic } }
         thumb: !timeline.bars && (hovered || pressed || visualFocus)
         reduced: Ui.reduced
         label: Ui.t("Перемотка", "Seek")
@@ -65,11 +68,11 @@ Item {
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
                         GradientStop { position: 0; color: seek.accent }
-                        GradientStop { position: 1; color: Ui.tint(Ui.endAccent, Ui.ink, 0.64) }
+                        GradientStop { position: 1; color: seek.tip }
                     }
                 }
             }
-            HoverHandler { id: wavePointer; blocking: false; enabled: timeline.wave }
+            HoverHandler { id: pointer; blocking: false; enabled: seek.enabled }
             SignalBar {
                 id: waveform
                 objectName: "waveProgress"
@@ -77,7 +80,7 @@ Item {
                 visible: timeline.bars
                 live: timeline.live
                 ink: seek.accent
-                endInk: Ui.tint(Ui.endAccent, Ui.ink, 0.64)
+                endInk: seek.tip
                 property real smoothPosition: seek.position
                 Behavior on smoothPosition {
                     enabled: timeline.animate && timeline.wave && Player.playing && !seek.pressed
@@ -116,14 +119,15 @@ Item {
             }
             Rectangle {
                 id: preview
-                visible: timeline.wave && (wavePointer.hovered || seek.pressed || seek.visualFocus)
-                readonly property real fraction: seek.pressed || !wavePointer.hovered ? seek.position
-                    : Math.max(0, Math.min(1, wavePointer.point.position.x / Math.max(1, parent.width)))
+                visible: seek.enabled && (pointer.hovered || seek.pressed || (timeline.bars && seek.visualFocus))
+                         && (timeline.bars || !seek.pressed)
+                readonly property real fraction: seek.pressed || !pointer.hovered ? seek.position
+                    : Math.max(0, Math.min(1, pointer.point.position.x / Math.max(1, parent.width)))
                 readonly property int count: Math.max(1, Math.min(Player.waveform.length, Math.floor(parent.width / 3)))
                 readonly property real pitch: parent.width / count
                 readonly property real stroke: Math.max(1.5, Math.min(4.5, pitch * 0.64))
                 readonly property real span: {
-                    if (!visible) return 0
+                    if (!visible || !timeline.wave) return 0
                     const pos = Math.max(0, Math.min(count - 1, fraction * count - 0.5))
                     const i = Math.floor(pos)
                     const values = Player.waveform
@@ -135,13 +139,31 @@ Item {
                     return (amplitude(i) * (1 - pos + i) + amplitude(Math.min(count - 1, i + 1)) * (pos - i))
                         * Math.max(0, parent.height - stroke - 4)
                 }
-                width: stroke + 1
-                height: 2 + stroke + 0.93 * span
+                width: timeline.wave ? stroke + 1 : 3
+                height: timeline.wave ? 2 + stroke + 0.93 * span : timeline.bars ? parent.height * .76 : 14
                 x: Math.max(0, Math.min(parent.width - width, fraction * parent.width - width / 2))
                 y: (parent.height - height) / 2 - 0.035 * span
                 radius: width / 2
-                color: "white"
+                color: Ui.glassReflection
                 Accessible.ignored: true
+            }
+            Rectangle {
+                visible: seek.enabled && (pointer.hovered || seek.pressed)
+                width: previewTime.implicitWidth + 18
+                height: previewTime.implicitHeight + 8
+                x: Math.max(0, Math.min(parent.width - width, preview.fraction * parent.width - width / 2))
+                y: -height - 3
+                radius: Math.min(10, height / 2)
+                color: Ui.alpha(Ui.tint(Ui.monochrome ? "#141414" : "#141421", Ui.accent, .17), .94)
+                border.color: Ui.glassEdge
+                LabelText {
+                    id: previewTime
+                    anchors.centerIn: parent
+                    text: visible ? Ui.time(preview.fraction * seek.to) : ""
+                    size: 12
+                    font.weight: Font.Bold
+                    color: Ui.glassReflection
+                }
             }
         }
         onMoved: if (!pressed) Player.seek(value)
@@ -158,20 +180,20 @@ Item {
             }
         }
     }
-    LabelText {
-        anchors.left: parent.left
+    component TimeLabel: LabelText {
         anchors.bottom: timeline.beside ? undefined : parent.bottom
         anchors.verticalCenter: timeline.beside ? parent.verticalCenter : undefined
-        text: Ui.time(seek.pressed ? seek.position * seek.to : Player.position)
-        color: Ui.muted
+        font.weight: Font.DemiBold
         size: 12
     }
-    LabelText {
+    TimeLabel {
+        anchors.left: parent.left
+        text: Ui.time(seek.pressed ? seek.position * seek.to : Player.position)
+        color: Ui.clearGlass ? Ui.ink : Ui.glassLight
+    }
+    TimeLabel {
         anchors.right: parent.right
-        anchors.bottom: timeline.beside ? undefined : parent.bottom
-        anchors.verticalCenter: timeline.beside ? parent.verticalCenter : undefined
         text: "−" + Ui.time(Player.duration - (seek.pressed ? seek.position * seek.to : Player.position))
-        color: Ui.muted
-        size: 12
+        color: Ui.clearGlass ? Ui.settingsHint : Ui.alpha(Ui.glassLight, .82)
     }
 }

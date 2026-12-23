@@ -29,6 +29,18 @@ ColumnLayout {
     SettingGroup {
         visible: Ui.appearanceTab === 0
         objectName: "accent"
+        trailing: Rectangle {
+            implicitWidth: 48
+            implicitHeight: 8
+            radius: 4
+            Accessible.ignored: true
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Ui.accent }
+                GradientStop { position: 1; color: Ui.endAccent }
+            }
+            border.color: Ui.alpha(Ui.ink, .18)
+        }
         SettingChoice {
             Layout.fillWidth: true
             labels: [Ui.t("Свой цвет","Custom"),Ui.t("Из обложки","Cover"),"Windows"]
@@ -58,7 +70,8 @@ ColumnLayout {
             onPicked: hex => { Player.setOption("accentMode","color"); Player.setThemeField("accent",hex) }
         }
         SwitchRow {
-            label: Ui.t("Градиент акцентного цвета","Second accent")
+            label: Ui.adaptiveAccent ? Ui.t("Свой второй оттенок", "Custom second color") :
+                                       Ui.t("Градиент акцентного цвета","Second accent")
             checked: Ui.prefs.theme.accentGrad
             onToggle: Player.setThemeField("accentGrad",!checked)
         }
@@ -79,7 +92,7 @@ ColumnLayout {
             onChosen: i => Player.setOption("windowEffect",["off","mica","acrylic","hyperglass"][i])
         }
         SettingRail {
-            defaultValue: 0
+            defaultValue: 38
             visible: Ui.prefs.windowEffect === "hyperglass"
             label: Ui.t("Матовость", "Glass frost")
             number: Ui.prefs.hyperglassFrost
@@ -87,12 +100,28 @@ ColumnLayout {
             onChange: v => Player.setOption("hyperglassFrost", v)
         }
         SettingRail {
-            defaultValue: Ui.prefs.theme.preset === "hyperglass" ? 70 : 0
+            defaultValue: 55
             visible: Ui.prefs.windowEffect === "hyperglass"
             label: Ui.t("Затемнение стекла", "Glass tint")
             number: Ui.prefs.hyperglassTint
             unit: "%"
             onChange: v => Player.setOption("hyperglassTint", v)
+        }
+        SwitchRow {
+            objectName: "glassSystemBlur"
+            visible: Ui.clearGlass && Qt.platform.os === "windows"
+            label: Ui.t("Размытие за окном", "Blur behind window")
+            checked: !!Ui.prefs.hyperglassBlur
+            onToggle: Player.setOption("hyperglassBlur", !checked)
+        }
+        LabelText {
+            visible: Ui.clearGlass && !!Ui.prefs.hyperglassBlur && Window.window?.materialId !== 3
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: Ui.settingsHint
+            size: 12
+            text: Ui.t("Системное размытие недоступно. Стекло остаётся прозрачным.",
+                       "System blur is unavailable. The glass stays transparent.")
         }
         SettingRail {
             defaultValue: 45
@@ -406,7 +435,7 @@ ColumnLayout {
         visible: Ui.appearanceTab === 1
         objectName: "controls"
         SettingRail {
-            defaultValue: ["default","mica","acrylic","hyperglass"].includes(Ui.prefs.theme.preset) ? 12 : 20
+            defaultValue: ["default","mica","acrylic"].includes(Ui.prefs.theme.preset) ? 12 : 20
             label: Ui.t("Радиус углов","Corner radius")
             number: Ui.radius; end: 28; unit: " px"
             onChange: v => Player.setThemeField("radius",v)

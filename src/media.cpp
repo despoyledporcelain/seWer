@@ -268,10 +268,16 @@ ScanResult Media::scan(const QString &folder, const QString &cache, int minimum,
     return result;
 }
 
-QColor Media::accent(const QImage &image) {
+Media::CoverPalette Media::coverPalette(const QImage &image) {
     if (image.isNull()) return {};
     auto small = image.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    struct Bucket { int count=0, red=0, green=0, blue=0, score=0; };
+    struct Bucket {
+        int count=0, red=0, green=0, blue=0, score=0;
+        QColor color() const {
+            double scale=std::max(1.0/count,270.0/(red+green+blue));
+            return QColor(qMin(255,qRound(red*scale)),qMin(255,qRound(green*scale)),qMin(255,qRound(blue*scale)));
+        }
+    };
     struct Pass { int sat, lo, hi, count; };
     for (const auto &p : {Pass{28,38,222,3},Pass{14,22,235,2},Pass{6,12,244,1},Pass{0,18,245,1}}) {
         Bucket buckets[512] = {};
@@ -286,8 +292,29 @@ QColor Media::accent(const QImage &image) {
         const auto &b=*std::max_element(std::begin(buckets), std::end(buckets),
                                          [](auto &a, auto &b){return a.score<b.score;});
         if (b.count<p.count) continue;
-        double scale=std::max(1.0/b.count,270.0/(b.red+b.green+b.blue));
-        return QColor(qMin(255,qRound(b.red*scale)),qMin(255,qRound(b.green*scale)),qMin(255,qRound(b.blue*scale)));
+        CoverPalette palette{b.color(),{},{}};
+        const auto zones=small.scaled(3,3,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+        for (int y=0;y<3;++y)
+            for (int x=0;x<3;++x) palette.lights.append(zones.pixelColor(x,y));
+        // Prefer a distinct hue from the same sample. Ignore isolated pixels
+        // and near-duplicates created by compression or shading.
+        if (p.sat && palette.accent.hsvSaturationF() > .1) {
+            double best=0;
+            for (const auto &other : buckets) {
+                if (other.count<4 || other.score<b.score*.035) continue;
+                const QColor color=other.color();
+                if (color.hsvSaturationF()<.14) continue;
+                const int delta=std::abs(color.hsvHue()-palette.accent.hsvHue());
+                const int distance=std::min(delta,360-delta);
+                if (distance<28) continue;
+                const double score=other.score*std::min(distance,90);
+                if (score>best) {
+                    best=score;
+                    palette.secondary=color;
+                }
+            }
+        }
+        return palette;
     }
     return {};
 }
