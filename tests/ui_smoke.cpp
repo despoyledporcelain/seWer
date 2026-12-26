@@ -176,6 +176,11 @@ static int runUi(int argc,char **argv) {
         return nullptr;
     };
     auto locateItem=[&](const QString &name) {return findVisible(findVisible,currentWindow()->contentItem(),name);};
+    auto transparentSearch=[&](const QString &name) {
+        auto *field=locateItem(name);
+        auto *background=field ? field->property("background").value<QQuickItem *>() : nullptr;
+        return background && background->property("color").value<QColor>().alpha()==0;
+    };
     auto clickItem=[&](const QString &name) {
         auto *item=locateItem(name);
         if (!item) { qWarning()<<"Not visible"<<name; return false; }
@@ -302,7 +307,11 @@ static int runUi(int argc,char **argv) {
             if (preset=="acrylic" && !neutralPlayer(preset)) return 625;
         }
         player.applyTheme("default");
+        player.setThemeField("bgColor","#caff21");
         player.setThemeField("bgMode","cover");
+        const auto coverBase=ui->property("base").value<QColor>();
+        player.setThemeField("bgColor","#ff2233");
+        if (coverBase!=ui->property("base").value<QColor>() || coverBase==QColor("#caff21")) return 630;
         player.setOption("accentMode","color");
         player.setThemeField("accent","#ffaa00");
         if (!ui->property("coverTheme").toBool() || ui->property("accent").value<QColor>()!=QColor("#ffaa00")) return 609;
@@ -330,6 +339,19 @@ static int runUi(int argc,char **argv) {
         if (!settings || !QMetaObject::invokeMethod(settings,"reveal",Q_ARG(QString,QString("material")))) return 619;
         QTest::qWait(350);
         frame("glass-controls");
+        if (!native) {
+            ui->setProperty("appearanceTab",1);
+            QTest::qWait(100);
+            if (!QMetaObject::invokeMethod(settings,"reveal",Q_ARG(QString,QString("controls")))) return 655;
+            QTest::qWait(100);
+            if (!clickItem("glassPanels") || player.options()["glassPanels"].toBool() ||
+                player.options()["windowEffect"]!="hyperglass") return 656;
+            auto *controls=locateItem("controls");
+            auto *surface=controls ? controls->findChild<QObject *>("settingsCardGlass") : nullptr;
+            if (!surface || !surface->property("plain").toBool()) return 657;
+            QTest::qWait(750);
+            frame("plain-settings");
+        }
         if (native) {
             desktop.setVisible(false);
             if (!clickItem("glassSystemBlur") || !player.options()["hyperglassBlur"].toBool()) return 620;
@@ -343,6 +365,33 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(100);
         auto *pane=locateItem("browserPane");
         if (!pane || !glassCoversPlayer()) return 615;
+        if (!native) {
+            auto *surface=locateItem("playerGlass");
+            if (!surface || !surface->property("plain").toBool()) return 658;
+            frame("plain-player");
+            for (const QString preset : {"default","cover","mica","acrylic","hyperglass"}) {
+                player.applyTheme(preset);
+                player.setOption("accentMode","color");
+                player.setThemeField("accent","#408aff");
+                QTest::qWait(60);
+                const auto plain=ui->property("panel").value<QColor>();
+                if (!surface->property("plain").toBool() || plain.blue()<=plain.red()) return 659;
+                frame("plain-blue-"+preset);
+                player.setOption("glassPanels",true);
+                QTest::qWait(60);
+                const auto blue=surface->property("baseColor").value<QColor>();
+                if (surface->property("plain").toBool() || blue.blue()<=blue.red()) return 660;
+                frame("glass-blue-"+preset);
+                player.setThemeField("accent","#ff7040");
+                QTest::qWait(60);
+                const auto orange=surface->property("baseColor").value<QColor>();
+                if (orange.red()<=orange.blue() || blue.alpha()!=orange.alpha()) return 661;
+                player.setOption("glassPanels",false);
+            }
+            player.applyTheme("hyperglass");
+            player.setOption("glassPanels",true);
+            QTest::qWait(100);
+        }
         frame("glass-preset");
         if (!neutralPlayer("hyperglass")) return 626;
         const auto sample=(pane->mapToScene(QPointF(pane->width()/2,pane->height()*.7))*shell->devicePixelRatio()).toPoint();
@@ -558,6 +607,66 @@ static int runUi(int argc,char **argv) {
 
         for (const bool history : {false,true}) {
             if (!visit(history ? "nav-history" : "nav-tracks",history ? "historyStrip" : "libraryGrid")) return 524;
+            if (!history) {
+                for (int size : {3,520}) {
+                    Tracks tracks{fixture.current};
+                    for (int i=1;i<size;++i) {
+                        Track row;
+                        row.title=QString("Echo %1").arg(i);
+                        row.path=tmp.filePath(row.title+".wav");
+                        tracks.append(row);
+                    }
+                    FixtureNetwork::setLocalTracks(player,std::move(tracks));
+                    player.setOption("reduceMotion",size==3);
+                    auto *grid=locateItem("libraryGrid");
+                    if (!grid) return 631;
+                    grid->setProperty("currentIndex",size-1);
+                    if (size>500) QMetaObject::invokeMethod(grid,"positionViewAtEnd");
+                    QTest::qWait(70);
+                    if (!transparentSearch("libraryQuery")) return 631;
+                    QPointer<QQuickItem> field=locateItem("libraryQuery");
+                    if (size>500) {
+                        if (field->opacity()!=0 || locateItem("librarySorting")) return 646;
+                        frame("library-scrolled");
+                        if (!QMetaObject::invokeMethod(grid,"flick",Q_ARG(qreal,0.),Q_ARG(qreal,1200.)) ||
+                            !QTest::qWaitFor([&]{return field->opacity()>.98;},1100) ||
+                            locateItem("librarySorting") || field->hasActiveFocus()) return 652;
+                        QMetaObject::invokeMethod(grid,"cancelFlick");
+                        frame("library-peek");
+                        if (!QMetaObject::invokeMethod(grid,"flick",Q_ARG(qreal,0.),Q_ARG(qreal,-1100.)) ||
+                            !QTest::qWaitFor([&]{return field->opacity()==0;},1100)) return 653;
+                        QTest::keyClick(shell,Qt::Key_F,Qt::ControlModifier);
+                        QTest::qWait(320);
+                        if (!field->hasActiveFocus() || field->opacity()<.99 || locateItem("librarySorting") ||
+                            field->property("overlayAmount").toReal()<.99 || transparentSearch("libraryQuery") ||
+                            !bounds("libraryGrid").contains(bounds("libraryQuery"))) return 647;
+                        frame("library-overlay");
+                    } else if (!clickItem("libraryQuery")) return 631;
+                    QString typed;
+                    for (char c : QByteArray("songx")) {
+                        typed+=QChar::fromLatin1(c);
+                        QTest::keyClick(shell,c);
+                        if (!QTest::qWaitFor([&]{return player.library()->count()==(c=='x' ? 0 : 1);},800)) return 632;
+                        QTest::qWait(30);
+                        if (!field || !field->hasActiveFocus() || player.query()!=typed || field->property("text")!=typed) {
+                            qWarning()<<"Library focus lost after"<<typed<<field.data()<<shell->activeFocusItem()<<player.query();
+                            return 633;
+                        }
+                    }
+                    QTest::keyClick(shell,Qt::Key_Backspace);
+                    if (!QTest::qWaitFor([&]{return player.library()->count()==1;},800) ||
+                        !field || !field->hasActiveFocus() || player.query()!="song") return 634;
+                    frame("library-typing");
+                    if (!clickItem("libraryQueryClear") || !player.query().isEmpty() ||
+                        !field || !field->hasActiveFocus() || player.library()->count()!=size) return 635;
+                    QTest::keyClick(shell,Qt::Key_Escape);
+                    QTest::qWait(270);
+                    if (!field || field->hasActiveFocus() || !locateItem("librarySorting") ||
+                        !transparentSearch("libraryQuery")) return 645;
+                }
+                FixtureNetwork::setLocalTracks(player,{});
+                player.setOption("reduceMotion",true);
+            }
             player.search("no such song");
             const auto reset=history ? "resetTrackSearch" : "resetLibrarySearch";
             if (!QTest::qWaitFor([&]{return locateItem(reset)!=nullptr;},1000)) return 525;
@@ -1063,7 +1172,30 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(180);
         if (!locateItem("feedWave0") || !locateItem("feedByline1") ||
             !locateItem("feedByline1")->property("text").toString().contains("3umph")) return 202;
+        for (auto *name : {"feedByline0","feedByline1","feedAuthor1"}) {
+            auto *link=locateItem(name);
+            auto *caption=link ? link->property("contentItem").value<QQuickItem *>() : nullptr;
+            if (!caption || caption->property("truncated").toBool()) return 654;
+        }
         frame("feed");
+        auto *glass=locateItem("feedGlass1");
+        if (!glass || !glass->property("inset").toBool() ||
+            glass->parentItem()->property("color").value<QColor>().alpha()!=0) return 648;
+        const auto playingKey=player.currentKey();
+        const auto visitProfile=[&](const char *name,const char *id) {
+            if (!clickItem(name) || player.source()!="artist" || player.artist()["id"]!=id ||
+                player.currentKey()!=playingKey || !locateItem("artistHeader")) return false;
+            if (!clickItem("artistBack") || ui->property("page")!="feed" ||
+                !locateItem("feedList") || player.currentKey()!=playingKey) return false;
+            QTest::qWait(360);
+            return true;
+        };
+        if (!visitProfile("feedByline0","151")) return 649;
+        locateItem("feedList")->setProperty("contentY",100);
+        QTest::qWait(70);
+        if (!visitProfile("feedByline1","152") || !visitProfile("feedAuthor1","153") ||
+            qAbs(locateItem("feedList")->property("contentY").toReal()-100)>2) return 650;
+        if (feed->openProfile(0,true) || feed->openProfile(3,true) || feed->openProfile(-1,false)) return 651;
         if (!clickItem("feedFilter0") || feed->rowCount()!=3 ||
             !clickItem("feedFilter2") || feed->rowCount()!=1 ||
             !clickItem("feedFilter3") || feed->rowCount()!=1 ||
@@ -1237,6 +1369,8 @@ static int runUi(int argc,char **argv) {
     shell->resize(740,540);
     player.setOption("sideWidth",420);
     if (!separate()) return 46;
+    if (locateItem("librarySource") || !locateItem("libraryQueue") || !locateItem("query")) return 662;
+    frame("likes-sidebar");
     shell->resize(1260,820);
     if (!separate()) return 47;
     player.setOption("sideWidth",252);
@@ -1365,8 +1499,17 @@ static int runUi(int argc,char **argv) {
     if (!recents || recents->property("count").toInt()!=2) return 41;
     QTest::qWait(550);
     frame("search-idle");
-    if (!locateItem("query") || locateItem("query")->hasActiveFocus()) return 230;
+    if (!transparentSearch("query") || locateItem("query")->hasActiveFocus()) return 230;
     if (!clickItem("query") || !locateItem("query")->hasActiveFocus()) return 231;
+    QTest::keyClick(shell,Qt::Key_Down);
+    QTest::keyClick(shell,Qt::Key_Down);
+    QTest::qWait(180);
+    if (recents->property("choice").toInt()!=1 || locateItem("query")->property("focusAmount").toReal()<.95) return 636;
+    frame("search-focus");
+    QTest::keyClick(shell,Qt::Key_Return);
+    if (player.query()!="Waves" || !clickItem("queryClear") || !player.query().isEmpty() ||
+        !locateItem("query")->hasActiveFocus()) return 637;
+    QTest::qWait(450);
     QTest::mouseClick(shell,Qt::LeftButton,Qt::NoModifier,QPoint(35,145));
     if (locateItem("query")->hasActiveFocus()) return 232;
     const auto idleField=bounds("query");
@@ -1700,12 +1843,38 @@ static int runUi(int argc,char **argv) {
                 shell->setColor(originalColor);
                 shell->setProperty("materialId",1);
                 player.applyTheme("default");
-                if (material->property("color").value<QColor>().alphaF()<0.6) return 122;
+                auto *glass=material->findChild<QObject *>("settingsCardGlass");
+                const auto lightPanel=[&] {
+                    return glass && glass->property("inset").toBool() &&
+                           material->property("color").value<QColor>().alpha()==0 &&
+                           glass->property("baseColor").value<QColor>().alphaF()<0.05;
+                };
+                if (!lightPanel() || locateItem("backgroundColor")) return 122;
+                player.setThemeField("bgColor","#29390f");
+                player.setThemeField("bgColor2","#0e1804");
+                player.setThemeField("bgMode","color");
+                QTest::qWait(80);
+                if (!lightPanel() || !locateItem("backgroundColor") || locateItem("backgroundColor2")) return 122;
+                frame("settings-color");
                 player.setThemeField("bgMode","gradient");
                 player.setThemeField("accentGrad",true);
                 player.setOption("coverTintMode","color");
                 QTest::qWait(40);
                 auto *save=root->findChild<QObject *>("saveTheme");
+                if (!lightPanel() || !locateItem("backgroundColor") || !locateItem("backgroundColor2")) return 122;
+                frame("settings-gradient");
+                auto *modeChoice=locateItem("backgroundMode");
+                auto *appearanceScroll=locateItem("settingsScroll");
+                if (!modeChoice || !appearanceScroll ||
+                    !QMetaObject::invokeMethod(modeChoice,"chosen",Q_ARG(int,3))) return 638;
+                QTest::qWait(100);
+                if (locateItem("backgroundColor") || locateItem("backgroundColor2") ||
+                    ui->property("base").value<QColor>()==QColor("#29390f")) return 639;
+                appearanceScroll->setProperty("contentY",bounds("background").top()-bounds("settingsScroll").top()-8);
+                QTest::qWait(460);
+                frame("settings-cover-background");
+                if (!QMetaObject::invokeMethod(modeChoice,"chosen",Q_ARG(int,2)) ||
+                    ui->property("base").value<QColor>()!=QColor("#29390f")) return 640;
                 if (!save || !QMetaObject::invokeMethod(save,"clicked") ||
                     player.options().value("userThemes").toList().size()!=1) return 22;
                 player.applyTheme("cover");
@@ -1722,13 +1891,30 @@ static int runUi(int argc,char **argv) {
                 frame("settings-small");
                 auto *search=locateItem("settingsSearch");
                 if (!search || !QMetaObject::invokeMethod(ui,"showSearch") || !search->hasActiveFocus()) return 115;
+                if (!transparentSearch("settingsSearch")) return 641;
+                search->setProperty("text","gradient");
+                QTest::qWait(80);
+                QTest::keyClick(shell,Qt::Key_Down);
+                QTest::qWait(50);
+                if (!locateItem("result-background") || !locateItem("result-background")->property("selected").toBool()) return 642;
+                frame("settings-search");
+                QTest::keyClick(shell,Qt::Key_Return);
+                QTest::qWait(100);
+                if (!bounds("settingsScroll").intersects(bounds("background")) ||
+                    !QMetaObject::invokeMethod(ui,"showSearch") || !search->hasActiveFocus()) return 643;
+                search->setProperty("text","xyz");
+                if (!clickItem("settingsSearchClear") || !search->hasActiveFocus() || !search->property("text").toString().isEmpty()) return 644;
                 search->setProperty("text","TTF");
                 QTest::qWait(60);
                 if (!clickItem("result-type") || ui->property("section")!="appearance" ||
                     ui->property("appearanceTab")!=1 || !search->property("text").toString().isEmpty()) return 116;
                 auto *scroll=locateItem("settingsScroll");
                 if (!scroll || scroll->property("contentY").toReal()<=0 ||
-                    !bounds("settingsScroll").intersects(bounds("type"))) return 117;
+                    !bounds("settingsScroll").intersects(bounds("type"))) {
+                    qWarning()<<"Search destination"<<bounds("type")<<bounds("settingsScroll")
+                              <<(scroll ? scroll->property("contentY") : QVariant());
+                    return 117;
+                }
                 frame("settings-fonts");
                 const auto savedY=scroll->property("contentY").toReal();
                 if (!navigate("player")) return 266;

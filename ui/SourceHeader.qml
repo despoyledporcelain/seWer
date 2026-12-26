@@ -7,6 +7,7 @@ RowLayout {
     id: root
     property int trackCount: -1
     property bool hasMore: false
+    property bool queueOnly: false
     readonly property string source: Ui.sidebarSource
     readonly property bool compact: width < 206
     readonly property bool library: !Ui.contextualSource
@@ -23,6 +24,7 @@ RowLayout {
 
     Action {
         id: open
+        visible: !root.queueOnly
         objectName: root.library ? "librarySource" : Ui.collectionOpen ? "collectionSource" : "sidebarSource"
         extent: 32
         flatStyle: true
@@ -64,7 +66,7 @@ RowLayout {
         }
     }
     Action {
-        visible: !root.library
+        visible: !root.queueOnly && !root.library
         objectName: "sidebarClose"
         extent: root.compact ? 28 : 32
         iconSize: 14

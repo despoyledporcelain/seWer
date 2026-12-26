@@ -4,10 +4,50 @@ import SeWer
 Field {
     id: field
     property bool showShortcut: false
+    property real overlayAmount: 0
+    property bool clearable: true
+    property real iconSize: 16
+    property real iconMargin: 12
+    signal clearRequested()
+    implicitWidth: 160
+    readonly property bool showIcon: width >= 112
+    leftPadding: showIcon ? iconMargin + iconSize + 9 : 10
+    rightPadding: clearButton.visible ? clearButton.width + 9 : 12
+    placeholderTextColor: Ui.settingsHint
     hoverEnabled: true
     property real focusAmount: activeFocus ? 1 : 0
     Behavior on focusAmount { NumberAnimation { duration: Ui.reduced ? 0 : 210; easing.type: Easing.OutCubic } }
     onVisibleChanged: if (!visible) focus = false
+    Glyph {
+        visible: field.showIcon
+        anchors.left: parent.left
+        anchors.leftMargin: field.iconMargin
+        anchors.verticalCenter: parent.verticalCenter
+        width: field.iconSize
+        height: width
+        name: "search"
+        ink: field.activeFocus || field.hovered ? Ui.bright : Ui.settingsHint
+        Accessible.ignored: true
+    }
+    Action {
+        id: clearButton
+        objectName: field.objectName + "Clear"
+        visible: field.clearable && !!field.text
+        anchors.right: parent.right
+        anchors.rightMargin: 4
+        anchors.verticalCenter: parent.verticalCenter
+        extent: Math.min(32, field.height - 6)
+        rounding: extent / 2
+        iconSize: 15
+        symbol: "player/search-clear"
+        flatStyle: true
+        focusPolicy: Qt.TabFocus
+        label: Ui.t("Очистить поиск", "Clear search")
+        onClicked: {
+            field.clearRequested()
+            field.forceActiveFocus()
+        }
+    }
     TextMetrics {
         id: prompt
         font: field.font
@@ -34,16 +74,16 @@ Field {
     }
     background: Rectangle {
         radius: Math.min(height / 2, Ui.radius * .76)
-        color: Ui.alpha(Ui.monochrome ? "#090909" : "#070919", (Ui.clearGlass ? .25 : .16) - field.focusAmount * .06)
-        border.color: Ui.alpha(Ui.glassLight, .09 + .34 * field.focusAmount + (field.hovered ? .06 : 0))
-        Behavior on border.color { ColorAnimation { duration: Ui.reduced ? 0 : 110 } }
+        color: Ui.alpha(Ui.neutralGlass ? "#111111" : "#10121c", .68 * field.overlayAmount)
+        border.color: Ui.alpha(Ui.glassLight, .14 + .36 * field.focusAmount + (field.hovered ? .06 : 0))
         Rectangle {
             anchors.fill: parent
             anchors.margins: 1
             radius: Math.max(0, parent.radius - 1)
+            opacity: field.focusAmount
             gradient: Gradient {
-                GradientStop { position: 0; color: Ui.alpha(Ui.glassLight, .048 + .07 * field.focusAmount) }
-                GradientStop { position: 1; color: Ui.alpha(Ui.glassReflection, .018 + .035 * field.focusAmount) }
+                GradientStop { position: 0; color: Ui.alpha(Ui.glassLight, .11) }
+                GradientStop { position: 1; color: Ui.alpha(Ui.glassReflection, .045) }
             }
         }
         Rectangle {

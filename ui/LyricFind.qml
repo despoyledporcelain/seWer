@@ -48,6 +48,7 @@ RowLayout {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         maximumLength: 160
+        clearable: false
         implicitHeight: 34
         rightPadding: count.visible ? count.implicitWidth + 18 : 12
         placeholderText: Ui.t("Найти в тексте", "Find in lyrics")
@@ -63,7 +64,8 @@ RowLayout {
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             visible: !!finder.needle
-            text: finder.matches.length ? (finder.cursor + 1) + " / " + finder.matches.length : Ui.t("Нет совпадений", "No matches")
+            text: finder.matches.length ? (finder.cursor + 1) + " / " + finder.matches.length :
+                  field.width < 240 * Ui.scale ? "0" : Ui.t("Нет совпадений", "No matches")
             color: Ui.settingsHint
             size: 12
         }

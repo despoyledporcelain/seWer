@@ -9,13 +9,15 @@ Rectangle {
     property alias searchText: search.text
     signal go(string page)
     signal submit()
+    signal stepResult(int step)
+    readonly property bool searchFocused: search.activeFocus
     function clearSearch() {
         search.clear()
         search.focus = false
     }
     radius: Math.min(26, Ui.radius * 1.3)
     color: "transparent"
-    GlassSurface { anchors.fill: parent; inset: true; corner: parent.radius; z: -1 }
+    GlassSurface { anchors.fill: parent; inset: true; corner: parent.radius; bodyOpacity: Ui.panelBodyOpacity; z: -1 }
     Connections {
         target: Ui
         function onSearchRequested() {
@@ -173,31 +175,17 @@ Rectangle {
             objectName: "settingsSearch"
             Layout.fillWidth: true
             Layout.bottomMargin: root.compact ? 7 : 14
-            leftPadding: 36
-            rightPadding: 30
             placeholderText: Ui.search
-            placeholderTextColor: Ui.settingsHint
             showShortcut: true
             Accessible.name: Ui.t("Поиск по настройкам","Search settings")
             onAccepted: root.submit()
+            onClearRequested: search.clear()
             Keys.onEscapePressed: root.clearSearch()
-            Glyph {
-                x: 11
-                anchors.verticalCenter: parent.verticalCenter
-                width: 18; height: 18
-                name: "topbar/search"
-                ink: search.activeFocus ? Ui.bright : Ui.settingsHint
-            }
-            Action {
-                visible: search.text.length > 0
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                extent: 30
-                symbol: "player/search-clear"
-                label: Ui.t("Очистить поиск","Clear search")
-                iconSize: 15
-                flatStyle: true
-                onClicked: root.clearSearch()
+            Keys.onUpPressed: event => moveResult(event, -1)
+            Keys.onDownPressed: event => moveResult(event, 1)
+            function moveResult(event, step) {
+                event.accepted = !!root.query && !inputMethodComposing && event.modifiers === Qt.NoModifier
+                if (event.accepted) root.stepResult(step)
             }
         }
         Link { id: libraryLink; page: "library" }

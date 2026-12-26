@@ -7,6 +7,7 @@ Item {
     required property int index
     required property var song
     required property string actor
+    required property string actorId
     required property bool repost
     required property bool liked
     required property var samples
@@ -15,7 +16,7 @@ Item {
     readonly property bool pausedIcon: current && Player.playing && !Player.room.guest
     readonly property bool pending: Player.pendingTrackKey === key
     readonly property bool failed: Player.failedTrackKey === key
-    readonly property string author: song.artist || song.uploaderUsername || "SoundCloud"
+    readonly property string author: song.uploaderUsername || song.artist || "SoundCloud"
     readonly property real artSize: Math.min(120, Math.floor(width * .18))
     implicitHeight: body.y + body.height
     function loadWave() {
@@ -23,6 +24,31 @@ Item {
     }
     Component.onCompleted: Qt.callLater(loadWave)
     ListView.onReused: Qt.callLater(loadWave)
+
+    component ProfileLink: Action {
+        id: link
+        Layout.minimumWidth: 0
+        implicitWidth: Math.ceil(caption.implicitWidth) + leftPadding + rightPadding + 1
+        implicitHeight: Math.max(22, caption.implicitHeight)
+        opacity: 1
+        flatStyle: true
+        Accessible.role: enabled ? Accessible.Link : Accessible.StaticText
+        label: enabled ? Ui.t("Открыть профиль %1", "Open %1’s profile").arg(text) : text
+        background: Rectangle {
+            color: "transparent"
+            border.color: link.visualFocus ? Ui.bright : "transparent"
+            radius: 4
+        }
+        contentItem: LabelText {
+            id: caption
+            text: link.text
+            size: 13
+            font.weight: Font.DemiBold
+            font.underline: link.enabled && (link.hovered || link.visualFocus)
+            color: font.underline ? Ui.bright : Ui.settingsHint
+        }
+        HoverHandler { enabled: link.enabled; cursorShape: Qt.PointingHandCursor }
+    }
 
     RowLayout {
         id: byline
@@ -38,13 +64,19 @@ Item {
             name: "player/repeat"
             ink: Ui.muted
         }
-        LabelText {
+        ProfileLink {
             objectName: "feedByline" + card.index
+            visible: !!text
+            text: card.repost ? card.actor : card.actor || card.author
+            enabled: !!card.actorId
+            onClicked: Ui.openFeedProfile(card.index, card.repost)
+        }
+        LabelText {
             Layout.fillWidth: true
             size: 12
             color: Ui.settingsHint
-            text: card.repost ? (card.actor ? Ui.t("%1 сделал репост", "%1 reposted").arg(card.actor) : Ui.t("Репост", "Repost")) :
-                Ui.t("%1 выложил трек", "%1 posted a track").arg(card.actor || card.author)
+            text: card.repost ? (card.actor ? Ui.t("сделал репост", "reposted") : Ui.t("Репост", "Repost")) :
+                Ui.t("выложил трек", "posted a track")
         }
     }
 
@@ -54,8 +86,21 @@ Item {
         y: byline.height + 10
         height: Math.max(174, 136 + 38 * Ui.scale)
         radius: Ui.radius
-        color: Ui.alpha(Ui.tint("#1c1c22", Ui.accent, .055), Ui.clearGlass ? .76 : .90)
-        border.color: card.current ? Ui.alpha(Ui.accent, .6) : Ui.alpha(Ui.ink, .11)
+        color: "transparent"
+        GlassSurface {
+            objectName: "feedGlass" + card.index
+            anchors.fill: parent
+            inset: true
+            corner: body.radius
+            bodyOpacity: Ui.panelBodyOpacity
+        }
+        Rectangle {
+            visible: card.current
+            anchors.fill: parent
+            radius: body.radius
+            color: "transparent"
+            border.color: Ui.alpha(Ui.accent, .6)
+        }
         TrackWarmup {
             trackKey: card.key
             hovered: (coverHover.hovered || playButton.hovered || trackLink.hovered) &&
@@ -93,30 +138,43 @@ Item {
                     enabled: !card.pending
                     onClicked: Player.feed.play(card.index)
                 }
-                Action {
-                    id: trackLink
-                    objectName: "feedTrack" + card.index
+                ColumnLayout {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    label: card.song.title + " · " + card.author
-                    extent: Math.max(38, details.implicitHeight)
-                    onClicked: Ui.openRow(card.index, card.key, true)
-                    background: Rectangle {
-                        color: "transparent"
-                        border.color: trackLink.visualFocus ? Ui.bright : "transparent"
-                        radius: 5
-                    }
-                    contentItem: ColumnLayout {
-                        id: details
-                        spacing: 2
-                        LabelText {
-                            Layout.fillWidth: true
-                            color: Ui.muted
-                            size: 12
+                    spacing: 0
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 5
+                        ProfileLink {
+                            objectName: "feedAuthor" + card.index
+                            enabled: !!card.song.artistId
                             text: card.author
+                            onClicked: Ui.openFeedProfile(card.index, false)
                         }
                         LabelText {
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            size: 12
+                            color: Ui.settingsHint
+                            text: card.song.artist && card.song.artist !== card.author ? "· " + card.song.artist : ""
+                        }
+                    }
+                    Action {
+                        id: trackLink
+                        objectName: "feedTrack" + card.index
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        label: card.song.title + " · " + card.author
+                        extent: Math.max(24, title.implicitHeight)
+                        onClicked: Ui.openRow(card.index, card.key, true)
+                        background: Rectangle {
+                            color: "transparent"
+                            border.color: trackLink.visualFocus ? Ui.bright : "transparent"
+                            radius: 5
+                        }
+                        contentItem: LabelText {
+                            id: title
                             size: 16
                             font.weight: Font.ExtraBold
                             color: trackLink.hovered ? Ui.bright : Ui.ink

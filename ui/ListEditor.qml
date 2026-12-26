@@ -174,10 +174,11 @@ Popup {
                     selected: root.ed.tab
                     onChosen: i => root.ed.find("",i)
                 }
-                Field {
+                SearchField {
                     Layout.fillWidth: true
                     visible: root.ed.tab !== 2
                     text: root.ed.query
+                    onClearRequested: root.ed.find("", root.ed.tab)
                     placeholderText: root.ed.tab === 1 ? Ui.search + " · SoundCloud" : Ui.t("Фильтр библиотеки","Filter library")
                     onTextEdited: root.ed.find(text, root.ed.tab)
                 }

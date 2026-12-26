@@ -34,8 +34,9 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
-        Field {
+        SearchField {
             id: query
+            onClearRequested: query.clear()
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             text: root.original.replace(/ · \d+:\d\d$/, "").replace(" — ", " ")

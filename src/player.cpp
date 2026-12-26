@@ -408,7 +408,7 @@ void Player::setOption(const QString &name,const QVariant &value) {
     else if (name=="crossfadeIntro") v=qBound(0.,v.toDouble(),10.);
     else if (name=="minDuration") v=qBound(0,v.toInt(),3600);
     else if (name=="interfaceFontSize") v=qBound(90,v.toInt(),110);
-    else if (name=="liquidScroll" || name=="hyperglassBlur") v=v.toBool();
+    else if (name=="liquidScroll" || name=="hyperglassBlur" || name=="glassPanels") v=v.toBool();
     else if (name=="liquidStrength") v=qBound(10,v.toInt(),200);
     else if (name=="liquidReturnSpeed") v=qBound(50,v.toInt(),200);
     else if (name=="sideWidth") v=qBound(184,v.toInt(),420);

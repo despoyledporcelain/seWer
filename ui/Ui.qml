@@ -49,7 +49,7 @@ QtObject {
     readonly property string family: prefs.interfaceFont || "Nunito"
     readonly property bool monochrome: (clearGlass || acrylic || (!mica && prefs.theme.bgMode === "default")) &&
                                        prefs.accentMode === "off" && !prefs.theme.accentGrad
-    // Window materials transmit desktop colors. Only the controls take a custom accent.
+    // Keep a neutral starting color before applying the accent to the window material.
     readonly property bool neutralGlass: monochrome || clearGlass || acrylic
     readonly property color ink: clearGlass ? "#fafafa" : monochrome ? "#efefef" : coverTheme ? "#faf9ff" : "#ededf4"
     readonly property color muted: clearGlass ? "#d8d8d8" : monochrome ? "#adadad" : coverTheme ? "#c5c6d4" : "#a7adb9"
@@ -60,12 +60,7 @@ QtObject {
     readonly property bool translucentSettings: clearGlass || acrylic || mica
     // Workspace already paints the material. Limit extra shading to the controls.
     readonly property real settingsFrost: clearGlass ? prefs.hyperglassFrost / 100 : 0
-    readonly property real settingsShade: clearGlass ? 0.30 - 0.22 * prefs.hyperglassTint / 100 :
-                                           acrylic ? 0.32 - 0.18 * prefs.acrylicTransparency / 60 : mica ? 0.23 : 0
-    readonly property color settingsPanel: clearGlass || acrylic ? alpha("#181818", settingsShade) :
-                                           mica ? alpha(tint("#101119", accent, .045), settingsShade) :
-                                           monochrome ? alpha("#181818", .72) :
-                                           prefs.theme.bgMode === "default" ? alpha(tint("#151519", accent, .018), .72) : panel
+    readonly property real panelBodyOpacity: clearGlass ? Math.min(1, (settingsFrost + prefs.hyperglassTint / 100) * 4) : 1
     readonly property color settingsHint: clearGlass ? "#f1f1f1" : acrylic ? "#d7d7d7" : muted
     readonly property color settingsWell: alpha(neutralGlass ? "#080808" : "#080812", clearGlass ? .23 : .16)
     readonly property bool coverTheme: !translucentSettings && prefs.theme.bgMode === "cover"
@@ -106,18 +101,32 @@ QtObject {
     property color glassLight: monochrome ? "#e1e1e1" : sleeveLight ? tint(coverPalette.main, "#f5f4ff", .73) :
                                prefs.accentMode === "off" ? "#d6deff" : tint(accent, "#f4f4ff", .64)
     property color glassReflection: monochrome ? "#c6c6c6" : sleeveLight ? tint(coverPalette.edge, "#f6eaff", .59) :
-                                    prefs.accentMode === "off" ? "#d3bdf9" : tint(endAccent, "#ecdeff", .52)
+                                    prefs.accentMode === "off" && !prefs.theme.accentGrad ? "#d3bdf9" : tint(endAccent, "#ecdeff", .52)
     Behavior on glassLight { enabled: !root.monochrome; ColorAnimation { duration: root.reduced ? 0 : 480; easing.type: Easing.InOutCubic } }
     Behavior on glassReflection { enabled: !root.monochrome; ColorAnimation { duration: root.reduced ? 0 : 480; easing.type: Easing.InOutCubic } }
     readonly property color glassEdge: alpha(glassLight, clearGlass ? .22 : .14)
     readonly property color controlTone: tint(ink, glassLight, .45)
-    readonly property color panel: coverTheme ? alpha(tint("#10111c", glassLight, .085), .22) :
-                                   alpha(controlTone, clearGlass ? .035 : prefs.theme.surfaceStyle === "flat" ? .034 : .052)
+    readonly property bool tintedPanels: prefs.accentMode !== "off" || prefs.theme.accentGrad
+    property color panelAccent: tint(accent, endAccent, .35)
+    Behavior on panelAccent {
+        enabled: root.tintedPanels && !root.reduced
+        ColorAnimation { duration: 360; easing.type: Easing.InOutCubic }
+    }
+    readonly property color panelTone: tintedPanels ? tint(controlTone, panelAccent, .65) : controlTone
+    readonly property color panel: coverTheme || translucentSettings ?
+        alpha(tint(monochrome ? "#141414" : "#10111c", panelTone, tintedPanels ? .27 : .07), .34) :
+        alpha(panelTone, prefs.theme.surfaceStyle === "flat" ? .078 : .095)
     readonly property color fill: alpha(controlTone, clearGlass ? .09 : coverTheme ? .078 : .065)
     readonly property color highlightSurface: alpha(glassLight, clearGlass ? .25 : .20)
     readonly property color highlightEdge: alpha(glassLight, .24)
     readonly property color hover: alpha(bright, .11)
-    readonly property color base: neutralGlass ? "#080808" : prefs.theme.bgMode === "default" ? "#07070a" : prefs.theme.bgColor || "#07070a"
+    readonly property bool manualBackground: !translucentSettings &&
+                                             (prefs.theme.bgMode === "color" || prefs.theme.bgMode === "gradient")
+    function coverBase(colors: var): color {
+        return tint("#07070a", tint(colors.main, colors.edge, .5), .055)
+    }
+    readonly property color base: neutralGlass ? "#080808" : coverTheme ? coverBase(coverPalette) :
+                                  manualBackground ? prefs.theme.bgColor : "#07070a"
     readonly property bool fromCover: prefs.accentMode === "cover"
     readonly property SystemPalette palette: SystemPalette {}
     readonly property bool adaptiveAccent: coverTheme && fromCover
@@ -335,6 +344,13 @@ QtObject {
     property var artistOrigin: null
     signal captureArtistScroll()
     signal restoreBrowseScroll(real offset)
+    function openFeedProfile(row: int, repost: bool) {
+        const origin = { page, panel: panelName, source: Player.source, feed: feedPanel, offset: 0 }
+        if (!Player.feed.openProfile(row, repost)) return
+        artistOrigin = origin
+        fullText = false
+        page = "tracks"
+    }
     function openArtist(index: int, fromSearch: bool) {
         const previous = Player.source
         if (previous !== "artist") {
@@ -498,9 +514,11 @@ QtObject {
     }
     function alpha(c: color, value: real): color { return Qt.rgba(c.r, c.g, c.b, value) }
     function windowColor(material: int): color {
-        if (material === 3) return alpha(base, 1 - prefs.acrylicTransparency / 100)
-        if (material === 2) return alpha(base, 0.12)
-        return mica ? tint("#202024", palette.highlight, 0.12) : base
+        const tone = tintedPanels && !manualBackground && !coverTheme
+            ? tint(base, panelAccent, mica ? .48 : acrylic ? .15 : .075) : base
+        if (material === 3) return alpha(tone, 1 - prefs.acrylicTransparency / 100)
+        if (material === 2) return alpha(tone, 0.12)
+        return mica ? tint("#202024", tintedPanels ? panelAccent : palette.highlight, 0.12) : tone
     }
     function tint(c: color, overlay: color, amount: real): color {
         return Qt.rgba(c.r + (overlay.r - c.r) * amount, c.g + (overlay.g - c.g) * amount,

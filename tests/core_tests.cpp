@@ -428,6 +428,8 @@ private slots:
         QString id;
         {
             Player player(tmp.path(),{});
+            QCOMPARE(player.options()["glassPanels"],true);
+            player.setOption("glassPanels",false);
             player.setOption("coverTintMode","color");
             player.applyTheme("cover");
             QCOMPARE(player.options()["coverTintMode"],"off");
@@ -447,14 +449,18 @@ private slots:
             player.saveTheme("Glass");
             id=player.options()["theme"].toMap()["preset"].toString();
             player.applyTheme("hyperglass");
+            QCOMPARE(player.options()["glassPanels"],false);
             QCOMPARE(player.options()["hyperglassBlur"],false);
             QCOMPARE(player.options()["hyperglassTint"],55);
             QCOMPARE(player.options()["hyperglassFrost"],38);
             player.save();
         }
         Player restored(tmp.path(),{});
+        QCOMPARE(restored.options()["glassPanels"],false);
+        restored.setOption("glassPanels",true);
         restored.applyTheme(id);
         const auto prefs=restored.options();
+        QCOMPARE(prefs["glassPanels"],true);
         QCOMPARE(prefs["windowEffect"],"hyperglass");
         QCOMPARE(prefs["hyperglassTint"],37);
         QCOMPARE(prefs["hyperglassFrost"],82);

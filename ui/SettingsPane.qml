@@ -8,6 +8,7 @@ Item {
     objectName: "settingsPane"
     readonly property bool searching: sidebar.query.length > 0
     readonly property var matches: Ui.settingsCatalog.find(sidebar.query)
+    property int resultIndex: 0
     readonly property var page: Ui.settingsCatalog.pages[Ui.section] ?? Ui.settingsCatalog.pages.system
 
     // The page loader releases its controls while the player is open.
@@ -45,20 +46,14 @@ Item {
     }
     function reveal(key: string) {
         if (!body.item) return
+        // A tab switch can reuse the same layout with a different set of visible rows.
+        body.item.ensurePolished()
         for (const child of body.item.children) {
             if (child.objectName !== key || !child.visible) continue
             scroll.contentY = Math.max(0, Math.min(scroll.contentHeight - scroll.height, body.y + child.y - 8))
             child.highlight()
             break
         }
-    }
-
-    Rectangle {
-        anchors.fill: parent
-        radius: Ui.radius
-        color: Ui.monochrome ? "#99070707" : "#99070709"
-        visible: !Ui.translucentSettings && (Ui.prefs.windowEffect !== "off" ||
-                 ["color","gradient"].includes(Ui.prefs.theme.bgMode))
     }
 
     RowLayout {
@@ -73,10 +68,26 @@ Item {
             Layout.preferredWidth: parent.width < 800 ? 198 : 222
             onGo: page => root.openPage(page, "")
             onSubmit: {
-                const key = root.matches[0]
+                const key = root.matches[root.resultIndex]
                 if (key) root.openPage(Ui.settingsCatalog.groups[key][0], key)
             }
-            onQueryChanged: scroll.resetPosition()
+            onStepResult: step => {
+                const count = root.matches.length
+                if (!count || !hits.item) return
+                root.resultIndex = (root.resultIndex + count + step) % count
+                const row = hits.item.rows.itemAt(root.resultIndex)
+                if (!row) return
+                scroll.cancelFlick()
+                const top = hits.y + row.y
+                const bottom = top + row.height + 8
+                if (!root.resultIndex) scroll.contentY = 0
+                else if (top < scroll.contentY) scroll.contentY = top - 8
+                else if (bottom > scroll.contentY + scroll.height) scroll.contentY = bottom - scroll.height
+            }
+            onQueryChanged: {
+                root.resultIndex = 0
+                scroll.resetPosition()
+            }
         }
         Flickable {
             id: scroll
@@ -116,9 +127,10 @@ Item {
                 height: root.height < 520 ? 82 : 102
                 readonly property int position: Object.keys(Ui.settingsCatalog.pages).indexOf(Ui.section)
                 readonly property string title: root.searching ? Ui.t("Результаты","Results") : root.page[Ui.ru ? 0 : 1]
-                readonly property string subtitle: root.searching ?
-                    Ui.t("Найдено групп — %1","Matching groups — %1").arg(root.matches.length) :
-                    root.page[Ui.ru ? 3 : 4]
+                readonly property string subtitle: !root.searching ? root.page[Ui.ru ? 3 : 4] :
+                    !root.matches.length ? Ui.t("Совпадений нет", "No matches") :
+                    Ui.t("Найдено %1   ·   ↑ ↓ выбрать   ·   Enter открыть",
+                         "%1 found   ·   ↑ ↓ select   ·   Enter open").arg(root.matches.length)
                 property int direction: 1
                 property int lastPosition: -1
                 property real phase: 1
@@ -314,28 +326,35 @@ Item {
     Component {
         id: results
         ColumnLayout {
-            spacing: 7
+            property alias rows: resultRows
+            spacing: 4
             LabelText {
                 visible: !root.matches.length
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.settingsHint
-                text: Ui.t("Ничего не найдено. Попробуйте другое слово.", "No matches. Try another word.")
+                text: Ui.t("Попробуй другое слово, например «фон», «шрифт» или «звук».",
+                           "Try a different word like “background”, “font” or “sound”.")
             }
             Repeater {
+                id: resultRows
                 model: root.matches
                 delegate: Action {
                     id: result
                     transform: Translate { y: settingsScroll.displacement(hits.y + result.y + result.height / 2) }
                     required property string modelData
+                    required property int index
                     readonly property var group: Ui.settingsCatalog.groups[modelData]
                     readonly property var info: Ui.settingsCatalog.pages[group[0]]
                     Layout.fillWidth: true
                     objectName: "result-" + modelData
-                    surface: Ui.translucentSettings ? Ui.settingsPanel : Ui.fill
+                    selected: sidebar.searchFocused && index === root.resultIndex
+                    surface: selected ? Ui.highlightSurface : "transparent"
+                    Accessible.selected: selected
+                    Accessible.name: label + " · " + info[Ui.ru ? 0 : 1]
                     label: group[Ui.ru ? 1 : 2]
                     rounding: Math.min(Ui.radius, 17)
-                    extent: 56
+                    extent: Math.max(56, Math.ceil(51 * Ui.scale))
                     onClicked: root.openPage(group[0], modelData)
                     contentItem: RowLayout {
                         spacing: 12
@@ -347,8 +366,33 @@ Item {
                             ink: Ui.bright
                             progress: result.motion
                         }
-                        LabelText { text: result.label; Layout.fillWidth: true; font.weight: Font.Bold }
-                        LabelText { text: result.info[Ui.ru ? 0 : 1]; color: Ui.settingsHint; Layout.rightMargin: 18 }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 1
+                            LabelText {
+                                text: result.label
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                font.weight: Font.Bold
+                                size: 14
+                            }
+                            LabelText {
+                                text: result.info[Ui.ru ? 0 : 1]
+                                color: Ui.settingsHint
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                size: 12
+                            }
+                        }
+                        Glyph {
+                            Layout.rightMargin: 17
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 14
+                            rotation: 180
+                            name: "party/back"
+                            ink: result.selected || result.hovered ? Ui.ink : Ui.settingsHint
+                        }
                     }
                 }
             }

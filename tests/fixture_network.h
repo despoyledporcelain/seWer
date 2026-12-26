@@ -65,6 +65,10 @@ public:
         emit player.accountChanged();
     }
     static Cloud &session(Player &player) { return player.cloud; }
+    static void setLocalTracks(Player &player, Tracks tracks) {
+        player.local=std::move(tracks);
+        player.applyFilter();
+    }
     static void showArtist(Player &player) {
         player.showArtist({{"id","42"},{"name","Band"},{"followers",10}});
     }
@@ -137,8 +141,8 @@ public:
                 return R"({"collection":[{"type":"track","track":{"id":45,"title":"Duplicate"}},
                         {"type":"track","track":{"id":50,"title":"Next page","duration":130000}}]})";
             return R"({"collection":[
-                {"type":"track","track":{"id":45,"title":"лишние воспоминания","user":{"username":"12.15"},"genre":"Hip-hop & Rap","duration":94000,"playback_count":29}},
-                {"type":"track-repost","user":{"username":"3umph"},"track":{"id":46,"title":"ночной эфир","user":{"username":"studio"},"genre":"Electronic","duration":910000,"playback_count":13200}},
+                {"type":"track","track":{"id":45,"title":"лишние воспоминания","user":{"id":151,"username":"12.15"},"genre":"Hip-hop & Rap","duration":94000,"playback_count":29}},
+                {"type":"track-repost","user":{"urn":"soundcloud:users:152","username":"3umph"},"track":{"id":46,"title":"ночной эфир","user":{"id":153,"username":"studio"},"genre":"Electronic","duration":910000,"playback_count":13200}},
                 {"type":"track","track":{"id":47,"title":"Ten","duration":600000}},
                 {"type":"track-repost","track":{"id":48,"title":"Fifteen","duration":900000}},
                 {"type":"track","track":{"urn":"soundcloud:tracks:49","title":"Unknown length"}},

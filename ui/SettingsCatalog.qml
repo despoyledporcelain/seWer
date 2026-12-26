@@ -35,7 +35,7 @@ QtObject {
         scroll: ["appearance","Прокрутка списков","Liquid scrolling","интерфейс жидкая скролл скроллинг расстояние возврат строк анимация сила расхождения скорость схождения треки interface spread strength return speed motion",1],
         type: ["appearance","Шрифт и размер","Font and size","интерфейс текст импорт ttf nunito inter comfortaa rubik ibm plex sans text import interface",1],
         panels: ["appearance","Размещение панелей","Panel placement","эквалайзер текст песни окно встроенная боковая lyrics equalizer window sidebar interface интерфейс",1],
-        controls: ["appearance","Элементы интерфейса","Interface elements","скругление автоматически скрывать верхнюю панель мини плеер история плейлисты вернуть radius corner auto hide top bar mini player history playlists show",1],
+        controls: ["appearance","Элементы интерфейса","Interface elements","стеклянные панели стекло обычные плоские блики скругление автоматически скрывать верхнюю панель мини плеер история плейлисты вернуть glass panels flat reflections radius corner auto hide top bar mini player history playlists show",1],
         artwork: ["appearance","Обложка в плеере","Player artwork","обложки квадрат на весь блок декор звёзды ленты cover square full panel decorations stars",2],
         tint: ["appearance","Тонировка обложек","Artwork tint","обложки цвет окраска windows color cover",2],
         transparency: ["appearance","Прозрачность обложек","Artwork transparency","обложки эффект прозрачные translucent cover effect",2],
@@ -63,11 +63,19 @@ QtObject {
         }).join("")
     }
     function matchGroups(terms: list<string>): list<string> {
-        return Object.keys(groups).filter(key => {
+        const query = terms.join(" ")
+        const exact = [], headings = [], other = []
+        for (const key of Object.keys(groups)) {
             const g = groups[key]
-            const text = normalize(pages[g[0]].slice(0,2).concat(g.slice(1,4)).join(" "))
-            return terms.every(term => text.includes(term))
-        })
+            const titles = [normalize(g[1]), normalize(g[2])]
+            if (titles.includes(query)) exact.push(key)
+            else if (titles.some(title => terms.every(term => title.includes(term)))) headings.push(key)
+            else {
+                const text = normalize(pages[g[0]].slice(0,2).concat(g.slice(1,4)).join(" "))
+                if (terms.every(term => text.includes(term))) other.push(key)
+            }
+        }
+        return exact.concat(headings, other)
     }
     function find(query: string): list<string> {
         const text = normalize(query)

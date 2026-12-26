@@ -79,6 +79,7 @@ Rectangle {
     readonly property bool currentPlaylist: playlist && Player.playingSource === Player.source && Player.playingList === Player.listName
     readonly property bool searching: !queued && !feed && Player.source === "search"
     readonly property bool sidebar: !wide && !queued
+    readonly property bool likesSidebar: sidebar && Ui.sidebarSource === "sc"
     readonly property bool resultsPage: wide && (searching || profile)
     readonly property bool idle: wide && searching && !Player.query.trim()
     readonly property int tab: wide && searching ? Ui.searchTab : 0
@@ -134,7 +135,7 @@ Rectangle {
             sourceComponent: ArtistHeader { }
         }
         Loader {
-            active: root.sidebar
+            active: root.sidebar && !root.likesSidebar
             visible: active
             Layout.fillWidth: true
             sourceComponent: SourceHeader {
@@ -288,38 +289,25 @@ Rectangle {
                 implicitHeight: root.resultsPage ? 46 + 8 * searchBar.expansion : root.sidebar ? 36 : 38
                 font.pixelSize: Math.round((root.resultsPage ? 15 + 2 * searchBar.expansion : 13) * Ui.scale)
                 horizontalAlignment: Text.AlignLeft
-                leftPadding: root.resultsPage ? 46 + 6 * searchBar.expansion : root.sidebar ? 34 : 13
-                Glyph {
-                    visible: root.resultsPage || root.sidebar
-                    name: "search"
-                    ink: query.activeFocus ? Ui.glassLight : Ui.settingsHint
-                    anchors.left: parent.left
-                    anchors.leftMargin: root.sidebar ? 11 : 18 + 4 * searchBar.expansion
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: root.sidebar ? 15 : 16 + 2 * searchBar.expansion
-                    height: width
-                }
+                iconSize: root.resultsPage ? 17 + 2 * searchBar.expansion : 16
+                iconMargin: root.resultsPage ? 17 + 3 * searchBar.expansion : 11
                 placeholderText: root.sidebar && root.searching && width > 186 * Ui.scale ? Ui.t("Поиск в SoundCloud", "Search SoundCloud") :
                                  root.history ? Ui.t("Поиск в истории", "Search history") :
                                  root.sidebar ? Ui.search : root.searching ? Ui.t("Трек, плейлист или артист", "Track, playlist or artist") : Ui.search
                 showShortcut: true
-                rightPadding: root.resultsPage ? query.leftPadding : clearButton.visible ? 32 : 10
+                onClearRequested: Player.search("")
                 onTextEdited: Player.search(text)
-                onAccepted: if (root.searching && Player.online) Player.refresh()
+                onAccepted: {
+                    if (root.recents && recentQueries.choice >= 0)
+                        recentQueries.openTerm(Player.recentSearches[recentQueries.choice])
+                    else if (root.searching && text.trim() && Player.online) Player.refresh()
+                }
+                Keys.onUpPressed: event => recentQueries.moveChoice(event, -1)
+                Keys.onDownPressed: event => recentQueries.moveChoice(event, 1)
                 Keys.onEscapePressed: { Player.search(""); root.historySearch = false; focus = false }
-                onActiveFocusChanged: if (!activeFocus && root.history) root.historySearch = false
-                Action {
-                    id: clearButton
-                    visible: !!query.text
-                    anchors.right: parent.right
-                    anchors.rightMargin: 5
-                    anchors.verticalCenter: parent.verticalCenter
-                    extent: 24
-                    iconSize: 15
-                    symbol: "player/search-clear"
-                    flatStyle: true
-                    label: Ui.t("Очистить поиск", "Clear search")
-                    onClicked: { Player.search(""); query.forceActiveFocus() }
+                onActiveFocusChanged: {
+                    if (!activeFocus && root.history) root.historySearch = false
+                    if (!activeFocus) recentQueries.choice = -1
                 }
             }
             Action {
@@ -330,6 +318,11 @@ Rectangle {
                 selected: Ui.prefs.shuffle
                 label: Ui.t("Перемешать", "Shuffle")
                 onClicked: Player.setOption("shuffle", !selected)
+            }
+            Loader {
+                active: root.likesSidebar
+                visible: active
+                sourceComponent: SourceHeader { queueOnly: true }
             }
             Action {
                 visible: root.wide && !root.history && !root.resultsPage
@@ -396,6 +389,20 @@ Rectangle {
             spacing: 4
             boundsBehavior: Flickable.StopAtBounds
             model: root.recents ? Player.recentSearches : []
+            property int choice: -1
+            onModelChanged: choice = -1
+            function moveChoice(event, step) {
+                event.accepted = visible && count > 0 && !query.inputMethodComposing && event.modifiers === Qt.NoModifier
+                if (!event.accepted) return
+                choice = choice < 0 && step < 0 ? count - 1 : (choice + step + count) % count
+                if (choice === 0) positionViewAtBeginning()
+                else positionViewAtIndex(choice, ListView.Contain)
+            }
+            function openTerm(term: string) {
+                Player.search(term)
+                if (Player.online) Player.refresh()
+                query.forceActiveFocus()
+            }
             header: RowLayout {
                 id: recentTitle
                 transform: Translate { y: recentScroll.displacement(recentTitle.y + recentTitle.height / 2) }
@@ -418,6 +425,9 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 32
                     flatStyle: true
+                    selected: recentQueries.choice === recent.index
+                    surface: selected ? Ui.highlightSurface : "transparent"
+                    Accessible.selected: selected
                     rounding: Math.min(13, Ui.radius)
                     label: recent.modelData
                     contentItem: RowLayout {
@@ -427,20 +437,15 @@ Rectangle {
                             Layout.preferredWidth: 16; Layout.preferredHeight: 16
                             name: "history"; ink: Ui.muted
                         }
-                        LabelText { text: recent.modelData; size: 14; Layout.fillWidth: true }
+                        LabelText { text: recent.modelData; size: 14; Layout.fillWidth: true; Layout.minimumWidth: 0 }
                     }
-                    onClicked: {
-                        const term = recent.modelData
-                        Player.search(term)
-                        if (Player.online) Player.refresh()
-                        query.forceActiveFocus()
-                    }
+                    onClicked: recentQueries.openTerm(recent.modelData)
                 }
                 Action {
                     extent: 28
                     iconSize: 14
                     symbol: "player/search-clear"
-                    label: Ui.t("Удалить", "Remove")
+                    label: Ui.t("Удалить запрос «%1»", "Remove “%1”").arg(recent.modelData)
                     flatStyle: true
                     onClicked: Player.forgetSearch(recent.modelData)
                 }

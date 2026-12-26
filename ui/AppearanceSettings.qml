@@ -135,6 +135,7 @@ ColumnLayout {
         visible: Ui.appearanceTab === 0
         objectName: "background"
         SettingChoice {
+            objectName: "backgroundMode"
             Layout.fillWidth: true
             labels: [Ui.t("Стандарт","Default"),Ui.t("Цвет","Color"),Ui.t("Градиент","Gradient"),Ui.t("Обложка","Cover")]
             selected: Ui.translucentSettings ? -1 : ["default","color","gradient","cover"].indexOf(Ui.prefs.theme.bgMode)
@@ -143,13 +144,51 @@ ColumnLayout {
                 Player.setThemeField("bgMode",["default","color","gradient","cover"][i])
             }
         }
+        LabelText {
+            visible: Ui.translucentSettings
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: Ui.settingsHint
+            size: 12
+            text: Ui.t("При выборе фона материал окна отключится.",
+                       "Choosing a background turns off the window material.")
+        }
+        RowLayout {
+            visible: Ui.coverTheme
+            Layout.fillWidth: true
+            spacing: 12
+            LabelText {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                wrapMode: Text.Wrap
+                color: Ui.settingsHint
+                size: 12
+                text: Player.hasColor ? Ui.t("Цвета фона меняются вместе с обложкой.",
+                                             "Background colors follow the artwork.") :
+                                        Ui.t("Без обложки используется стандартная палитра.",
+                                             "The default palette is used when artwork is missing.")
+            }
+            Rectangle {
+                Layout.preferredWidth: 64
+                Layout.preferredHeight: 8
+                radius: 4
+                Accessible.ignored: true
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: Ui.coverPalette.main }
+                    GradientStop { position: 1; color: Ui.coverPalette.edge }
+                }
+            }
+        }
         ColorField {
-            visible: !Ui.translucentSettings && Ui.prefs.theme.bgMode !== "default"
+            objectName: "backgroundColor"
+            visible: Ui.manualBackground
             label: Ui.t("Цвет фона","Background")
             value: Ui.prefs.theme.bgColor
             onPicked: hex => Player.setThemeField("bgColor",hex)
         }
         ColorField {
+            objectName: "backgroundColor2"
             visible: !Ui.translucentSettings && Ui.prefs.theme.bgMode === "gradient"
             label: Ui.t("Второй цвет","Second color")
             value: Ui.prefs.theme.bgColor2
@@ -163,7 +202,7 @@ ColumnLayout {
             onChange: v => Player.setThemeField("bgAngle",v)
         }
         SettingRail {
-            visible: !Ui.translucentSettings && Ui.prefs.theme.bgMode === "cover"
+            visible: Ui.coverTheme
             label: Ui.t("Сила подсветки", "Glow intensity")
             defaultValue: 100
             number: Ui.prefs.theme.bgGlow ?? 100
@@ -434,6 +473,12 @@ ColumnLayout {
     SettingGroup {
         visible: Ui.appearanceTab === 1
         objectName: "controls"
+        SwitchRow {
+            objectName: "glassPanels"
+            label: Ui.t("Стеклянные панели", "Glass panels")
+            checked: Ui.prefs.glassPanels !== false
+            onToggle: Player.setOption("glassPanels", !checked)
+        }
         SettingRail {
             defaultValue: ["default","mica","acrylic"].includes(Ui.prefs.theme.preset) ? 12 : 20
             label: Ui.t("Радиус углов","Corner radius")

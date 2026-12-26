@@ -636,15 +636,17 @@ Rectangle {
         contentItem: ColumnLayout {
             spacing: 10
             LabelText { text: Ui.t("Поиск текста", "Find lyrics"); size: 17 }
-            Field {
+            SearchField {
                 id: artist
+                onClearRequested: artist.clear()
                 Layout.fillWidth: true
                 placeholderText: Ui.t("Исполнитель", "Artist")
                 maximumLength: 240
                 onAccepted: title.forceActiveFocus()
             }
-            Field {
+            SearchField {
                 id: title
+                onClearRequested: title.clear()
                 Layout.fillWidth: true
                 placeholderText: Ui.t("Название трека", "Track title")
                 maximumLength: 240

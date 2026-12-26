@@ -9,6 +9,7 @@ struct FeedEntry {
     QString actor;
     bool repost=false;
     QVariantList samples;
+    QVariantMap reposter;
 };
 
 class FeedModel final : public QAbstractListModel {
@@ -35,6 +36,7 @@ public:
     Q_INVOKABLE void retry();
     Q_INVOKABLE void requestWaveform(int row);
     Q_INVOKABLE void play(int row,qint64 at=-1);
+    Q_INVOKABLE bool openProfile(int row,bool repost);
     Q_INVOKABLE void enqueue(int row);
     Q_INVOKABLE void toggleLike(int row);
 signals:
@@ -43,7 +45,7 @@ signals:
     void statusChanged();
 private:
     friend class Player;
-    enum Role { Song=Qt::UserRole+1, Actor, Repost, Samples, Liked, Key, Title, Artist, Artwork, Length };
+    enum Role { Song=Qt::UserRole+1, Actor, Repost, Samples, Liked, Key, Title, Artist, Artwork, Length, ActorId };
     void rebuild();
     bool matches(const FeedEntry &entry) const;
     void fetch(bool append);

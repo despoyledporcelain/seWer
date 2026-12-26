@@ -20,6 +20,16 @@ Item {
             compare(catalog.find("live wave").join(), "layout")
             compare(catalog.find("ызщешан").join(), "spotify")
             compare(catalog.find("ghjrcb").join(), "connection")
+            compare(catalog.find("стеклянные панели").join(), "controls")
+            compare(catalog.find("glass panels").join(), "controls")
+        }
+
+        function test_headingPriority() {
+            compare(catalog.find("Фон")[0], "background")
+            compare(catalog.find("Connection")[0], "connection")
+            compare(catalog.find("переход")[0], "fade")
+            compare(catalog.find("ИСТОРИЯ")[0], "releases")
+            compare(catalog.find("звук")[0], "equalizer")
         }
 
         function test_blankAndMissing() {

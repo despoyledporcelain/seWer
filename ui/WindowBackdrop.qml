@@ -43,7 +43,7 @@ ThemeBackdrop {
         active: !!root.previous
         sourceComponent: ThemeBackdrop {
             mode: "cover"
-            startColor: root.startColor
+            startColor: root.previous ? Ui.coverBase(root.previous) : root.startColor
             endColor: root.previous?.edge ?? "transparent"
             accent: root.previous?.main ?? "transparent"
             lights: root.previous?.lights ?? []

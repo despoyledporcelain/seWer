@@ -4,6 +4,14 @@
 #include <QtConcurrentRun>
 
 namespace {
+QVariantMap feedProfile(const QVariantMap &event) {
+    auto user=event.value("user").toMap();
+    if (user.isEmpty()) user=event.value("actor").toMap();
+    if (user.value("id").toString().isEmpty() && user.value("urn").toString().isEmpty())
+        user["id"]=event.value("user_id");
+    return Cloud::mapArtists({user}).value(0).toMap();
+}
+
 QList<FeedEntry> parseEntries(const QVariantList &events) {
     QList<FeedEntry> parsed;
     for (const auto &event : events) {
@@ -20,9 +28,14 @@ QList<FeedEntry> parseEntries(const QVariantList &events) {
         auto rows=Cloud::mapTracks({raw});
         if (rows.isEmpty()) continue;
         auto &track=rows.first();
-        const auto actor=repost ? activity.value("user").toMap().value("username").toString().trimmed()
+        auto author=feedProfile(raw);
+        if (!repost && author.isEmpty()) author=feedProfile(activity);
+        track.artistId=author.value("id").toString();
+        if (track.uploader.isEmpty()) track.uploader=author.value("name").toString();
+        const auto reposter=repost ? feedProfile(activity) : QVariantMap{};
+        const auto actor=repost ? reposter.value("name",activity.value("user").toMap().value("username")).toString()
                                 : track.uploader;
-        parsed.append({std::move(track),actor.left(160),repost,{}});
+        parsed.append({std::move(track),actor.trimmed().left(160),repost,{},reposter});
     }
     return parsed;
 }
@@ -41,7 +54,8 @@ int FeedModel::rowCount(const QModelIndex &parent) const {
 
 QHash<int,QByteArray> FeedModel::roleNames() const {
     return {{Song,"song"},{Actor,"actor"},{Repost,"repost"},{Samples,"samples"},{Liked,"liked"},
-            {Key,"trackKey"},{Title,"trackTitle"},{Artist,"artist"},{Artwork,"artwork"},{Length,"timeText"}};
+            {Key,"trackKey"},{Title,"trackTitle"},{Artist,"artist"},{Artwork,"artwork"},{Length,"timeText"},
+            {ActorId,"actorId"}};
 }
 
 int FeedModel::indexOfKey(const QString &key) const {
@@ -57,6 +71,7 @@ QVariant FeedModel::data(const QModelIndex &index,int role) const {
     switch (role) {
     case Song: return entry.track.snapshot();
     case Actor: return entry.actor;
+    case ActorId: return entry.repost ? entry.reposter.value("id").toString() : entry.track.artistId;
     case Repost: return entry.repost;
     case Samples: return entry.samples;
     case Liked: return player->isLiked(entry.track.key());
@@ -224,6 +239,17 @@ Tracks FeedModel::visibleTracks() const {
     order.reserve(rows.size());
     for (int i : rows) order.append(entries.at(i).track);
     return order;
+}
+
+bool FeedModel::openProfile(int row,bool repost) {
+    if (row<0 || row>=rows.size() || !player->online()) return false;
+    const auto &entry=entries.at(rows.at(row));
+    const auto &track=entry.track;
+    const auto profile=repost ? entry.reposter :
+        QVariantMap{{"id",track.artistId},{"name",track.uploader},{"avatar",track.avatar}};
+    if (profile.value("id").toString().isEmpty()) return false;
+    player->showArtist(profile);
+    return true;
 }
 
 void FeedModel::play(int row,qint64 at) {

@@ -21,29 +21,13 @@ Rectangle {
     Layout.fillWidth: true
     implicitHeight: controls.implicitHeight + 2 * inset
     radius: Math.min(26, Ui.radius * 1.2)
-    color: Ui.settingsPanel
-    border.color: Ui.alpha(Ui.glassLight, Ui.clearGlass ? .105 : .05)
-    Rectangle {
+    color: "transparent"
+    GlassSurface {
+        objectName: "settingsCardGlass"
         anchors.fill: parent
-        radius: parent.radius
-        gradient: Gradient {
-            GradientStop { position: 0; color: Ui.alpha(Ui.glassLight, Ui.clearGlass ? .075 + .03 * Ui.settingsFrost :
-                                                                              Ui.translucentSettings ? .08 : Ui.coverTheme ? .055 : .035) }
-            GradientStop { position: .67; color: Ui.alpha(Ui.glassLight, .009) }
-            GradientStop { position: 1; color: Ui.alpha(Ui.glassReflection, Ui.clearGlass ? .03 : .016) }
-        }
-    }
-    Rectangle {
-        anchors.top: parent.top
-        x: card.radius
-        width: Math.max(0, card.width - 2 * x)
-        height: 1
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: "transparent" }
-            GradientStop { position: .12; color: Ui.alpha(Ui.glassLight, Ui.clearGlass ? .28 : .13) }
-            GradientStop { position: .64; color: "transparent" }
-        }
+        inset: true
+        corner: card.radius
+        bodyOpacity: Ui.panelBodyOpacity
     }
     function highlight() { pulse.restart() }
     Rectangle {

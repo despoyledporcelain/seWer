@@ -34,6 +34,10 @@ seWer searches SoundCloud for matching recordings. Some tracks may be missing or
 
 Click the title above the artwork to locate the current track. Open the [equalizer](../media/equalizer.png) to adjust seven frequency bands or choose a preset. For [synced lyrics](../media/lyrics.png), place an LRC file next to the audio file with the same base name, or enable online lookup in Settings → Lyrics.
 
+## New in 1.3.2
+
+Panels and the window follow your accent color. Turn off glass panels under **Appearance → Interface**. Press **Ctrl+F** to search over the library artwork. Click an uploader or reposter’s name in the feed to open their profile.
+
 ## New in 1.3.1
 
 The player and track list now have glass edges in all five themes. Standard, Acrylic and HyperGlass use grayscale controls when accents are off. In **Settings → Appearance**, HyperGlass has a separate switch for background blur.

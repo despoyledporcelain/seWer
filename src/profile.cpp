@@ -79,7 +79,7 @@ QVariantMap Profile::defaults() {
         {"playerLibrarySide","right"},{"playerCoverMode","square"},{"lyricsPlacement","sidebar"},
         {"interfaceFont","Nunito"},{"interfaceFontSize",100},{"uiHidden",QVariantMap{}},
         {"windowPreset","legacy"},
-        {"playerOrnaments",false},{"liquidScroll",true},{"liquidStrength",40},{"liquidReturnSpeed",200},
+        {"playerOrnaments",false},{"glassPanels",true},{"liquidScroll",true},{"liquidStrength",40},{"liquidReturnSpeed",200},
         {"visualPalette","theme"},{"visualColor","#9382ff"},
         {"fxPlacement","sidebar"},{"partyPlacement","sidebar"},{"userThemes",QVariantList{}},
         {"accentMode","cover"},{"theme",theme({{"bgMode","cover"},{"radius",20},

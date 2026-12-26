@@ -12,16 +12,20 @@ Item {
     readonly property real frostLevel: previewPreset ? .38 : Ui.settingsFrost
     readonly property real darkness: previewPreset ? .55 : Ui.prefs.hyperglassTint / 100
     property real bodyOpacity: 1
-    readonly property bool neutral: Ui.neutralGlass || previewPreset
+    // The full-window material and the HyperGlass preset preview are independent of panel styling.
+    readonly property bool plain: inset && !previewPreset && Ui.prefs.glassPanels === false
+    readonly property bool tinted: !previewPreset && Ui.tintedPanels
+    readonly property bool neutral: previewPreset || (Ui.neutralGlass && !tinted)
     readonly property color keyLight: neutral ? "#e1e1e1" : Ui.glassLight
     readonly property color bounceLight: neutral ? "#c6c6c6" : Ui.glassReflection
-    readonly property color pigment: Ui.tint(neutral ? "#090909" : "#080912", keyLight, .035)
+    readonly property color pigment: tinted ? Ui.tint("#080912", Ui.panelAccent, inset ? .32 : .15) :
+                                    Ui.tint(neutral ? "#090909" : "#080912", keyLight, .035)
     readonly property color baseColor: {
         if (!inset) return Ui.alpha(pigment, darkness)
         if (compact) return Ui.alpha(pigment, previewPreset ? .26 : hyper ? .22 : .16)
         if (hyper) return Ui.alpha(pigment, (.26 - .12 * darkness) * bodyOpacity)
         if (Ui.coverTheme) return Ui.alpha(pigment, .21)
-        return Ui.translucentSettings ? Ui.alpha(pigment, .14) : Ui.alpha(Ui.controlTone, .026)
+        return Ui.translucentSettings ? Ui.alpha(pigment, .14) : Ui.alpha(Ui.panelTone, tinted ? .046 : .026)
     }
     readonly property real haze: frostLevel * (1.3 - .3 * frostLevel)
     readonly property color matte: Qt.tint(baseColor, Ui.alpha(Ui.tint("#686868", keyLight, .08),
@@ -35,7 +39,7 @@ Item {
     HoverHandler {
         id: hover
         parent: glass.parent
-        enabled: glass.inset && !glass.compact && !glass.fallback && glass.visible && !Ui.reduced && !Player.background
+        enabled: glass.inset && !glass.plain && !glass.compact && !glass.fallback && glass.visible && !Ui.reduced && !Player.background
         blocking: false
     }
     property real intensity: hover.hovered ? 1 : 0
@@ -46,7 +50,13 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: glass.corner
-        visible: glass.fallback
+        visible: glass.plain
+        color: Ui.panel
+    }
+    Rectangle {
+        anchors.fill: parent
+        radius: glass.corner
+        visible: !glass.plain && glass.fallback
         border.color: Ui.alpha(glass.keyLight, glass.compact ? .115 : glass.inset ? .14 : .19)
         Rectangle {
             x: glass.corner
@@ -72,7 +82,7 @@ Item {
     ShaderEffect {
         id: finish
         anchors.fill: parent
-        visible: !glass.fallback
+        visible: !glass.plain && !glass.fallback
         property vector2d dimensions: Qt.vector2d(width, height)
         property real radiusPx: glass.corner
         property real frost: glass.frostLevel

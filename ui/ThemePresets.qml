@@ -54,7 +54,7 @@ SettingGroup {
                         ThemeBackdrop {
                             anchors.fill: parent
                             mode: theme.sleeve ? "cover" : "gradient"
-                            startColor: theme.modelData[2]
+                            startColor: theme.sleeve ? Ui.coverBase(Ui.coverPalette) : theme.modelData[2]
                             endColor: theme.sleeve ? Ui.coverPalette.edge : theme.modelData[3]
                             angle: theme.glass ? 62 : 154
                             accent: Ui.coverPalette.main

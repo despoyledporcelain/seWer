@@ -206,7 +206,7 @@ Item {
         inset: true
         corner: root.radius
         // Keep the rim when both HyperGlass sliders are at zero.
-        bodyOpacity: Ui.clearGlass ? Math.min(1, (frostLevel + darkness) * 4) : 1
+        bodyOpacity: Ui.panelBodyOpacity
     }
     VisualPicker {
         id: visualPicker
