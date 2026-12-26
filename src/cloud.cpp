@@ -1,8 +1,10 @@
 #include "cloud.h"
+#include "hls.h"
 #include "media.h"
 #include "searchtext.h"
 #include <QCoreApplication>
 #include <QDebug>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QMetaMethod>
 #include <QNetworkReply>
@@ -14,6 +16,15 @@
 #include <QDir>
 #include <QTemporaryFile>
 #include <QTimer>
+#include <cstring>
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/opt.h>
+#include <libswresample/swresample.h>
+}
+#include <vector>
 
 namespace {
 const auto origin=QStringLiteral("https://api-v2.soundcloud.com");
@@ -308,9 +319,18 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
     connect(r,&QNetworkReply::readyRead,r,[r] {
         if (r->bytesAvailable()>32*1024*1024) r->abort();
     });
-    connect(r,&QNetworkReply::finished,this,[r,complete=std::move(complete),like,method] {
+    connect(r,&QNetworkReply::finished,this,[r,complete=std::move(complete),like,method,done,generation=serial,this] {
         r->deleteLater();
+        if (generation!=serial) return;
         auto code=r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        // Never forward the authenticated API request to the file host.
+        if (method=="GET" && r->url().path().endsWith("/download") &&
+            (code==301 || code==302 || code==303 || code==307 || code==308) &&
+            r->error()==QNetworkReply::NoError) {
+            const auto location=r->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
+            done(QVariantMap{{"redirectUri",r->url().resolved(location)}},{});
+            return;
+        }
         if (code>=200 && code<300 && r->error()!=QNetworkReply::NoError) code=0;
         if (like && (code<200 || code>=300) && QCoreApplication::applicationName()=="seWer Dev")
             qInfo().noquote()<<"[sc-like] qt"<<method<<code;
@@ -1017,66 +1037,719 @@ void Cloud::recommendations(const QString &id,Result done) {
           [done](QVariant rows,QString err){done(mapTracks(rows.toList()),err);});
 }
 
-void Cloud::downloadFormat(const QString &id,Json done) {
-    if (!validId(id)) { done({},"no_track"); return; }
-    // Only the original file made downloadable by the uploader.
-    fetch(QUrl(origin+"/tracks/"+id),[done](QVariant data,QString err) {
-        if (!err.isEmpty()) { done({},err); return; }
-        auto info=data.toMap();
-        if (!info.value("downloadable").toBool() || !info.value("has_downloads_left",true).toBool()) {
-            done({},"no_download"); return;
+Cloud::~Cloud() {
+    if (downloadCancel) downloadCancel->store(true);
+    if (downloadReply && !downloadReply->isFinished()) downloadReply->abort();
+    if (coverReply && !coverReply->isFinished()) coverReply->abort();
+    if (downloadThread.joinable()) downloadThread.join();
+}
+
+void Cloud::cancelDownload() {
+    if (downloadCancel) downloadCancel->store(true);
+    if (downloadReply && !downloadReply->isFinished()) downloadReply->abort();
+    if (coverReply && !coverReply->isFinished()) coverReply->abort();
+}
+
+namespace {
+bool supportedOriginal(const QString &extension) {
+    static const QRegularExpression format("^(mp3|wav|flac|ogg|opus|aac|wma|m4a|aiff|aif|alac|aifc|mp4)$");
+    return format.match(extension).hasMatch();
+}
+
+QString dispositionName(const QByteArray &value) {
+    const auto text=QString::fromLatin1(value);
+    static const QRegularExpression star(QStringLiteral("filename\\*\\s*=\\s*[^']*''([^;]+)"));
+    auto match=star.match(text);
+    if (!match.hasMatch()) {
+        static const QRegularExpression plain(QStringLiteral("filename\\s*=\\s*\"?([^\";]+)"));
+        match=plain.match(text);
+    }
+    return match.hasMatch() ? QUrl::fromPercentEncoding(match.captured(1).trimmed().toUtf8()) : QString{};
+}
+
+QString sniffExtension(const QByteArray &fileType,const QByteArray &disposition,
+                       const QByteArray &mime,const QByteArray &head) {
+    const auto valid=[](QString extension) {
+        extension=extension.trimmed().toLower();
+        if (extension.startsWith('.')) extension.remove(0,1);
+        return supportedOriginal(extension) ? extension : QString{};
+    };
+    if (const auto extension=valid(QString::fromLatin1(fileType)); !extension.isEmpty()) return extension;
+    const auto name=dispositionName(disposition);
+    const auto dot=name.lastIndexOf('.');
+    if (dot>=0) if (const auto extension=valid(name.mid(dot+1)); !extension.isEmpty()) return extension;
+    // Some hosts answer with a generic application/octet-stream; the bytes decide.
+    if (head.startsWith("fLaC")) return "flac";
+    if (head.size()>=12 && head.startsWith("RIFF") && head.mid(8,4)=="WAVE") return "wav";
+    if (head.startsWith("OggS")) return "ogg";
+    if (head.size()>=12 && head.mid(4,4)=="ftyp") return "m4a";
+    if (head.size()>=12 && head.startsWith("FORM") && (head.mid(8,4)=="AIFF" || head.mid(8,4)=="AIFC")) return "aiff";
+    if (head.size()>=2 && uchar(head.at(0))==0xFF && (uchar(head.at(1))&0xE0)==0xE0) return "mp3";
+    if (head.startsWith("ID3")) return "mp3";
+    if (head.size()>=4 && uchar(head.at(0))==0x30 && uchar(head.at(1))==0x26 &&
+        uchar(head.at(2))==0xB2 && uchar(head.at(3))==0x75) return "wma";
+    if (head.startsWith("ADIF")) return "aac";
+    static const QHash<QString,QString> types{
+        {"audio/mpeg","mp3"},{"audio/mp3","mp3"},{"audio/flac","flac"},{"audio/x-flac","flac"},
+        {"audio/wav","wav"},{"audio/x-wav","wav"},{"audio/wave","wav"},{"audio/ogg","ogg"},
+        {"audio/opus","opus"},{"audio/aac","aac"},{"audio/mp4","m4a"},{"audio/x-m4a","m4a"},
+        {"audio/aiff","aiff"},{"audio/x-aiff","aiff"},{"audio/x-ms-wma","wma"},{"audio/alac","m4a"}};
+    const auto kind=QString::fromLatin1(mime).section(';',0,0).trimmed().toLower();
+    return types.value(kind);
+}
+
+const AVCodec *mp3Encoder() {
+    for (const char *name : {"libmp3lame","libshine","mp3_mf"})
+        if (const auto *codec=avcodec_find_encoder_by_name(name)) return codec;
+    return avcodec_find_encoder(AV_CODEC_ID_MP3);
+}
+
+void putId3Frame(QByteArray &tag,const char *id,const QByteArray &payload) {
+    tag.append(id,4);
+    const quint32 size=quint32(payload.size());
+    tag.append(char((size>>24)&0xFF));
+    tag.append(char((size>>16)&0xFF));
+    tag.append(char((size>>8)&0xFF));
+    tag.append(char(size&0xFF));
+    tag.append('\0');
+    tag.append('\0');
+    tag.append(payload);
+}
+
+QByteArray id3Text(const QString &value) {
+    QByteArray payload;
+    payload.append(char(1));
+    payload.append(char(0xFF));
+    payload.append(char(0xFE));
+    payload.append(reinterpret_cast<const char *>(value.utf16()),value.size()*2);
+    return payload;
+}
+
+QByteArray id3Tag(const QString &title,const QString &artist,const QByteArray &cover,const QString &coverExt) {
+    QByteArray frames;
+    if (!title.isEmpty()) putId3Frame(frames,"TIT2",id3Text(title));
+    if (!artist.isEmpty()) putId3Frame(frames,"TPE1",id3Text(artist));
+    if (!cover.isEmpty() && (coverExt=="jpg" || coverExt=="png")) {
+        QByteArray payload;
+        payload.append(char(0));
+        payload.append(coverExt=="png" ? "image/png" : "image/jpeg");
+        payload.append('\0');
+        payload.append(char(3));
+        payload.append('\0');
+        payload.append(cover);
+        putId3Frame(frames,"APIC",payload);
+    }
+    if (frames.isEmpty()) return {};
+    QByteArray tag("ID3");
+    tag.append(char(3));
+    tag.append(char(0));
+    tag.append(char(0));
+    const quint32 size=quint32(frames.size());
+    tag.append(char((size>>21)&0x7F));
+    tag.append(char((size>>14)&0x7F));
+    tag.append(char((size>>7)&0x7F));
+    tag.append(char(size&0x7F));
+    tag.append(frames);
+    return tag;
+}
+
+// The MP3 variant always comes from a SoundCloud stream, never from the uploader's file.
+QUrl streamTranscoding(const QVariantMap &info,std::initializer_list<const char *> presets) {
+    const auto list=info.value("media").toMap().value("transcodings").toList();
+    for (const char *preset : presets) {
+        for (const auto &entry : list) {
+            const auto item=entry.toMap();
+            if (item.value("preset").toString()!=QLatin1String(preset)) continue;
+            if (item.value("snipped").toBool()) continue;
+            if (item.value("format").toMap().value("protocol").toString()!="hls") continue;
+            const auto url=item.value("url").toUrl();
+            if (url.isValid() && url.scheme()=="https" && url.userInfo().isEmpty() && !url.hasFragment() &&
+                url.host()=="api-v2.soundcloud.com" && url.port()==-1) return url;
         }
-        auto extension=info.value("original_format").toString().toLower();
-        static const QRegularExpression format("^(mp3|wav|flac|ogg|opus|aac|wma|m4a|aiff)$");
-        if (!format.match(extension).hasMatch()) { done({},"format"); return; }
-        done(extension,{});
+    }
+    return {};
+}
+}
+
+void Cloud::downloadOptions(const QString &id,Json done) {
+    if (!validId(id)) { done({},"no_track"); return; }
+    fetch(QUrl(origin+"/tracks/"+id),[this,id,done](QVariant data,QString err) {
+        if (!err.isEmpty()) { done({},err); return; }
+        const auto info=data.toMap();
+        trackTitle=info.value("title").toString();
+        trackArtist=info.value("user").toMap().value("username").toString();
+        trackCover=cloudAsset(info.value("artwork_url").toString()).replace("-large.","-t500x500.");
+        if (trackCover.isEmpty())
+            trackCover=cloudAsset(info.value("user").toMap().value("avatar_url").toString());
+        const bool original=info.value("downloadable").toBool() && info.value("has_downloads_left",true).toBool();
+        bool high=false,low=false;
+        for (const auto &entry : info.value("media").toMap().value("transcodings").toList()) {
+            const auto item=entry.toMap();
+            if (item.value("format").toMap().value("protocol").toString()!="hls" || item.value("snipped").toBool()) continue;
+            if (!validEndpoint(item.value("url").toUrl())) continue;
+            const auto preset=item.value("preset").toString();
+            if (preset=="aac_160k") high=true;
+            else if (preset=="aac_96k") low=true;
+        }
+        const bool mp3=(high || low) && mp3Encoder()!=nullptr;
+        auto state=std::make_shared<QVariantMap>(QVariantMap{{"mp3",mp3},{"original",original},{"high",high},{"low",low}});
+        const auto finish=[done,state](QString problem={}) {
+            if (problem.isEmpty()) { done(*state,{}); return; }
+            if (!state->value("original").toBool()) { done({},problem); return; }
+            // The original is optional: streams remain usable when it is unavailable.
+            (*state)["original"]=false;
+            if (state->value("high").toBool() || state->value("low").toBool() || state->value("mp3").toBool()) done(*state,{});
+            else done({},problem);
+        };
+        if (!original) { finish(high || low || mp3 ? QString{} : QStringLiteral("no_download")); return; }
+        fetch(QUrl(origin+"/tracks/"+id+"/download"),[this,id,state,finish](QVariant reply,QString err) {
+            const auto data=reply.toMap();
+            const auto url=data.value("redirectUri",data.value("redirect_uri")).toUrl();
+            if (!err.isEmpty() || !Media::validPlaybackUrl(url) || !url.host().endsWith(".sndcdn.com")) {
+                finish(err.isEmpty() ? QStringLiteral("no_download") : err); return;
+            }
+            // api-v2 omits original_format, so read the extension from the file host.
+            QNetworkRequest req(url);
+            req.setRawHeader("Range","bytes=0-4095");
+            req.setTransferTimeout(15000);
+            req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::UserVerifiedRedirectPolicy);
+            req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
+            req.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
+            req.setMaximumRedirectsAllowed(3);
+            auto *r=net->get(req);
+            connect(r,&QNetworkReply::redirected,r,[r](const QUrl &next) {
+                const auto target=r->url().resolved(next);
+                if (Media::validPlaybackUrl(target) && target.host().endsWith(".sndcdn.com")) r->redirectAllowed();
+                else r->abort();
+            });
+            connect(r,&QNetworkReply::readyRead,r,[r] { if (r->bytesAvailable()>65536) r->abort(); });
+            connect(r,&QNetworkReply::finished,this,[this,id,url,state,finish,r,generation=serial] {
+                r->deleteLater();
+                if (generation!=serial) return;
+                const int status=r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const auto error=r->error();
+                const bool ok=(status==200 || status==206) &&
+                              (error==QNetworkReply::NoError || error==QNetworkReply::OperationCanceledError);
+                const auto extension=ok ? sniffExtension(r->rawHeader("x-amz-meta-file-type"),
+                    r->rawHeader("Content-Disposition"),r->rawHeader("Content-Type"),r->read(4096)) : QString{};
+                if (extension.isEmpty()) { finish(ok ? QStringLiteral("format") : QStringLiteral("network")); return; }
+                originalId=id;
+                originalExtension=extension;
+                originalUrl=url;
+                (*state)["originalExtension"]=extension;
+                finish({});
+            });
+        });
     });
 }
 
-void Cloud::download(const QString &id,const QString &target,Json done,
+void Cloud::beginCover() {
+    if (coverReply && !coverReply->isFinished()) coverReply->abort();
+    coverReply.clear();
+    coverStarted=true;
+    coverDone=false;
+    coverBytes.clear();
+    coverExt.clear();
+    sidecarTarget.clear();
+    coverWaiters.clear();
+    const QUrl url(trackCover);
+    const auto host=url.host();
+    const bool allowed=url.isValid() && url.scheme()=="https" && url.userInfo().isEmpty() && url.port(-1)==-1 &&
+        (host=="sndcdn.com" || host.endsWith(".sndcdn.com") || host=="soundcloud.com" || host.endsWith(".soundcloud.com"));
+    if (!allowed) { coverDone=true; return; }
+    QNetworkRequest req(url);
+    req.setTransferTimeout(15000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setMaximumRedirectsAllowed(3);
+    auto *r=net->get(req);
+    coverReply=r;
+    auto bytes=std::make_shared<QByteArray>();
+    connect(r,&QNetworkReply::readyRead,this,[r,bytes] {
+        bytes->append(r->readAll());
+        if (bytes->size()>8*1024*1024) r->abort();
+    });
+    connect(r,&QNetworkReply::finished,this,[this,r,bytes,generation=serial] {
+        if (coverReply==r) coverReply.clear();
+        r->deleteLater();
+        if (generation!=serial) return;
+        bytes->append(r->readAll());
+        QByteArray data;
+        QString ext;
+        const int status=r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (r->error()==QNetworkReply::NoError && status==200 && bytes->size()<=8*1024*1024) {
+            if (bytes->startsWith("\xFF\xD8\xFF")) ext="jpg";
+            else if (bytes->startsWith("\x89PNG\r\n\x1a\n")) ext="png";
+            if (!ext.isEmpty()) data=*bytes;
+        }
+        coverBytes=data;
+        coverExt=ext;
+        coverDone=true;
+        const auto waiters=std::exchange(coverWaiters,{});
+        for (const auto &waiter : waiters) waiter(coverBytes,coverExt);
+        if (!sidecarTarget.isEmpty()) writeCoverSidecar(std::exchange(sidecarTarget,{}));
+    });
+}
+
+void Cloud::whenCoverReady(std::function<void(const QByteArray &,const QString &)> callback) {
+    if (coverDone) callback(coverBytes,coverExt);
+    else coverWaiters.append(std::move(callback));
+}
+
+void Cloud::writeCoverSidecar(const QString &target) {
+    if (!coverDone) { sidecarTarget=target; return; }
+    if (coverBytes.isEmpty() || coverExt.isEmpty()) return;
+    const QFileInfo file(target);
+    const auto path=file.dir().filePath(file.completeBaseName()+"."+coverExt);
+    if (QFileInfo::exists(path)) return;
+    QFile out(path);
+    if (out.open(QIODevice::WriteOnly)) out.write(coverBytes);
+}
+
+void Cloud::startMp3Download(const QUrl &playlist,const QString &target,const QString &title,
+                             const QString &artist,const QByteArray &cover,const QString &coverExt,
+                             Json done,std::function<void(qint64,qint64)> progress,
+                             std::shared_ptr<std::atomic_bool> cancelled) {
+    if (downloadThread.joinable()) downloadThread.join();
+    if (cancelled->load()) {
+        if (downloadCancel==cancelled) downloadCancel.reset();
+        done({},"cancelled");
+        return;
+    }
+    const int generation=serial;
+    downloadThread=std::thread([this,playlist,target,title,artist,cover,coverExt,done,progress,cancelled,generation] {
+        const auto report=[&](qint64 got,qint64 total) {
+            if (!progress) return;
+            std::function<void(qint64,qint64)> fn=progress;
+            QMetaObject::invokeMethod(this,[fn,got,total]{ fn(got,total); },Qt::QueuedConnection);
+        };
+        QString error;
+        qint64 streamMs=0;
+        QTemporaryFile packed(QDir::tempPath()+"/.sewer-stream-XXXXXX");
+        packed.setAutoRemove(true);
+        {
+            HlsNetwork network;
+            HlsStream stream(network,*cancelled,nullptr);
+            if (stream.open(playlist)!=HlsStream::Result::Ready)
+                error=cancelled->load() ? "cancelled" : "network";
+            if (error.isEmpty()) streamMs=stream.duration();
+            if (error.isEmpty() && !packed.open()) error="folder";
+            constexpr qint64 limit=2LL*1024*1024*1024;
+            qint64 received=0,reported=0;
+            const auto write=[&](const QByteArray &data) {
+                if (data.isEmpty()) { error=cancelled->load() ? "cancelled" : "network"; return false; }
+                if (received+data.size()>limit) { error="too_big"; return false; }
+                if (packed.write(data)!=data.size()) { error="folder"; return false; }
+                received+=data.size();
+                if (received-reported>=131072) { reported=received; report(received,0); }
+                return true;
+            };
+            if (error.isEmpty()) write(stream.initialization());
+            for (int i=0; error.isEmpty() && !cancelled->load() && i<stream.count(); ++i)
+                if (!write(stream.rawSegment(i))) break;
+            if (error.isEmpty() && cancelled->load()) error="cancelled";
+            if (error.isEmpty() && !packed.flush()) error="folder";
+        }
+        if (error.isEmpty() && cancelled->load()) error="cancelled";
+        if (error.isEmpty()) {
+            packed.seek(0);
+            const auto path=packed.fileName().toUtf8();
+            AVFormatContext *input=nullptr;
+            AVCodecContext *decoder=nullptr,*encoder=nullptr;
+            SwrContext *resample=nullptr;
+            AVPacket *packet=av_packet_alloc();
+            AVFrame *frame=av_frame_alloc();
+            const auto cleanup=[&] {
+                if (resample) swr_free(&resample);
+                if (decoder) avcodec_free_context(&decoder);
+                if (encoder) avcodec_free_context(&encoder);
+                if (input) avformat_close_input(&input);
+                av_packet_free(&packet);
+                av_frame_free(&frame);
+            };
+            const AVCodec *enc=mp3Encoder();
+            if (!enc) error="mp3_unavailable";
+            int audioIndex=-1;
+            if (error.isEmpty() && avformat_open_input(&input,path.constData(),nullptr,nullptr)<0) error="mp3";
+            if (error.isEmpty() && avformat_find_stream_info(input,nullptr)<0) error="mp3";
+            if (error.isEmpty()) {
+                audioIndex=av_find_best_stream(input,AVMEDIA_TYPE_AUDIO,-1,-1,nullptr,0);
+                if (audioIndex<0) error="mp3";
+            }
+            if (error.isEmpty()) {
+                const auto *dec=avcodec_find_decoder(input->streams[audioIndex]->codecpar->codec_id);
+                decoder=dec ? avcodec_alloc_context3(dec) : nullptr;
+                if (!decoder || avcodec_parameters_to_context(decoder,input->streams[audioIndex]->codecpar)<0 ||
+                    avcodec_open2(decoder,dec,nullptr)<0) error="mp3";
+            }
+            if (error.isEmpty()) {
+                encoder=avcodec_alloc_context3(enc);
+                if (!encoder) error="mp3";
+            }
+            if (error.isEmpty()) {
+                int rate=decoder->sample_rate>0 ? decoder->sample_rate : 44100;
+                if (enc->supported_samplerates) {
+                    int best=0;
+                    for (const int *p=enc->supported_samplerates; *p; ++p)
+                        if (!best || qAbs(*p-rate)<qAbs(best-rate)) best=*p;
+                    if (best) rate=best;
+                } else if (rate!=44100 && rate!=48000 && rate!=32000 && rate!=22050 && rate!=24000 &&
+                           rate!=16000 && rate!=11025) {
+                    rate=44100;
+                }
+                encoder->sample_rate=rate;
+                av_channel_layout_default(&encoder->ch_layout,decoder->ch_layout.nb_channels>=2 ? 2 : 1);
+                encoder->sample_fmt=enc->sample_fmts ? enc->sample_fmts[0] : AV_SAMPLE_FMT_S16P;
+                encoder->bit_rate=320000;
+                encoder->time_base={1,rate};
+                if (avcodec_open2(encoder,enc,nullptr)<0) error="mp3";
+            }
+            if (error.isEmpty() &&
+                (swr_alloc_set_opts2(&resample,&encoder->ch_layout,encoder->sample_fmt,encoder->sample_rate,
+                                     &decoder->ch_layout,decoder->sample_fmt,decoder->sample_rate,0,nullptr)<0 ||
+                 swr_init(resample)<0)) error="mp3";
+            QTemporaryFile out(QFileInfo(target).dir().filePath(".sewer-XXXXXX"));
+            if (error.isEmpty() && !out.open()) error="folder";
+            if (error.isEmpty()) {
+                const auto tag=id3Tag(title,artist,cover,coverExt);
+                if (!tag.isEmpty() && out.write(tag)!=tag.size()) error="folder";
+            }
+            if (error.isEmpty()) {
+                const bool planar=av_sample_fmt_is_planar(encoder->sample_fmt);
+                const int bytes=av_get_bytes_per_sample(encoder->sample_fmt);
+                const int channels=encoder->ch_layout.nb_channels;
+                const int sampleBytes=planar ? bytes : bytes*channels;
+                const int frameSize=encoder->frame_size>0 ? encoder->frame_size : 1152;
+                const int planes=planar ? channels : 1;
+                std::vector<QByteArray> pending;
+                pending.resize(static_cast<size_t>(planes));
+                qint64 pendingSamples=0,written=0,reported=0;
+                const qint64 totalSamples=streamMs>0 ? streamMs*encoder->sample_rate/1000 : 0;
+                const auto drain=[&] {
+                    while (true) {
+                        const int rc=avcodec_receive_packet(encoder,packet);
+                        if (rc==AVERROR(EAGAIN) || rc==AVERROR_EOF) return true;
+                        if (rc<0) return false;
+                        if (out.write(reinterpret_cast<const char *>(packet->data),packet->size)!=packet->size) return false;
+                        written+=packet->duration>0 ? packet->duration : frameSize;
+                        av_packet_unref(packet);
+                        if (written-reported>=encoder->sample_rate/2) {
+                            reported=written;
+                            report(written,totalSamples);
+                        }
+                    }
+                };
+                const auto emitFrame=[&](int samples) {
+                    AVFrame *sound=av_frame_alloc();
+                    if (!sound) return false;
+                    sound->nb_samples=samples;
+                    sound->format=encoder->sample_fmt;
+                    sound->sample_rate=encoder->sample_rate;
+                    if (av_channel_layout_copy(&sound->ch_layout,&encoder->ch_layout)<0 ||
+                        av_frame_get_buffer(sound,0)<0) { av_frame_free(&sound); return false; }
+                    for (int c=0; c<planes; ++c) {
+                        std::memcpy(sound->extended_data[c],pending[size_t(c)].constData(),
+                                    size_t(samples)*size_t(sampleBytes));
+                        pending[size_t(c)].remove(0,samples*sampleBytes);
+                    }
+                    pendingSamples-=samples;
+                    const int rc=avcodec_send_frame(encoder,sound);
+                    av_frame_free(&sound);
+                    return rc>=0 && drain();
+                };
+                const auto resampleFrame=[&](AVFrame *decoded) {
+                    int outSamples=swr_get_out_samples(resample,decoded ? decoded->nb_samples : 0);
+                    if (outSamples<0) outSamples=0;
+                    if (outSamples==0 && decoded) outSamples=frameSize;
+                    std::vector<std::vector<uint8_t>> buffers;
+                    buffers.resize(static_cast<size_t>(planes));
+                    for (auto &plane : buffers) plane.resize(size_t(outSamples)*size_t(sampleBytes));
+                    std::vector<uint8_t *> targets;
+                    targets.resize(static_cast<size_t>(planes));
+                    for (int c=0; c<planes; ++c) targets[size_t(c)]=buffers[size_t(c)].data();
+                    const uint8_t *sources[8]={};
+                    if (decoded)
+                        for (int c=0; c<qMin(decoded->ch_layout.nb_channels,8); ++c)
+                            sources[c]=decoded->extended_data[c];
+                    const int got=swr_convert(resample,targets.data(),outSamples,
+                                              decoded ? sources : nullptr,decoded ? decoded->nb_samples : 0);
+                    if (got<0) return false;
+                    for (int c=0; c<planes; ++c)
+                        pending[size_t(c)].append(reinterpret_cast<const char *>(buffers[size_t(c)].data()),got*sampleBytes);
+                    pendingSamples+=got;
+                    while (pendingSamples>=frameSize)
+                        if (!emitFrame(frameSize)) return false;
+                    return true;
+                };
+                bool ok=packet && frame;
+                while (ok && error.isEmpty()) {
+                    if (cancelled->load()) { error="cancelled"; break; }
+                    const int rc=av_read_frame(input,packet);
+                    if (rc==AVERROR_EOF) break;
+                    if (rc<0) { error="mp3"; break; }
+                    if (packet->stream_index!=audioIndex) { av_packet_unref(packet); continue; }
+                    ok=avcodec_send_packet(decoder,packet)>=0;
+                    av_packet_unref(packet);
+                    while (ok) {
+                        const int rr=avcodec_receive_frame(decoder,frame);
+                        if (rr==AVERROR(EAGAIN) || rr==AVERROR_EOF) break;
+                        if (rr<0) { ok=false; break; }
+                        ok=resampleFrame(frame);
+                        av_frame_unref(frame);
+                        if (cancelled->load()) { error="cancelled"; ok=false; break; }
+                    }
+                    if (!ok && error.isEmpty()) error="mp3";
+                }
+                if (error.isEmpty() && !cancelled->load()) {
+                    if (avcodec_send_packet(decoder,nullptr)<0) error="mp3";
+                    while (error.isEmpty()) {
+                        const int rr=avcodec_receive_frame(decoder,frame);
+                        if (rr==AVERROR(EAGAIN) || rr==AVERROR_EOF) break;
+                        if (rr<0) { error="mp3"; break; }
+                        if (!resampleFrame(frame)) error="mp3";
+                        av_frame_unref(frame);
+                    }
+                }
+                if (error.isEmpty() && !cancelled->load()) {
+                    if (!resampleFrame(nullptr)) error="mp3";
+                    while (error.isEmpty() && pendingSamples>0) {
+                        const int take=int(qMin<qint64>(pendingSamples,frameSize));
+                        if (!emitFrame(take)) error="mp3";
+                    }
+                    if (error.isEmpty() && avcodec_send_frame(encoder,nullptr)<0) error="mp3";
+                    if (error.isEmpty() && !drain()) error="mp3";
+                }
+                if (error.isEmpty() && cancelled->load()) error="cancelled";
+                if (error.isEmpty() && (!out.flush() || !out.seek(0))) error="folder";
+                if (error.isEmpty() && (!out.size() || out.peek(64).trimmed().startsWith('{'))) error="not_audio";
+                if (error.isEmpty()) {
+                    out.close();
+                    if (!out.rename(target)) error=QFileInfo::exists(target) ? "file_exists" : "folder";
+                    else out.setAutoRemove(false);
+                }
+            }
+            cleanup();
+        }
+        if (error.isEmpty() && cancelled->load()) error="cancelled";
+        QMetaObject::invokeMethod(this,[this,generation,target,error,done,cancelled] {
+            if (downloadCancel==cancelled) downloadCancel.reset();
+            if (generation!=serial) return;
+            if (error.isEmpty()) { writeCoverSidecar(target); done(target,{}); }
+            else done({},error);
+        },Qt::QueuedConnection);
+    });
+}
+
+void Cloud::startStreamDownload(const QUrl &playlist,const QString &target,Json done,
+                                std::function<void(qint64,qint64)> progress,
+                                std::shared_ptr<std::atomic_bool> cancelled) {
+    if (downloadThread.joinable()) downloadThread.join();
+    if (cancelled->load()) {
+        if (downloadCancel==cancelled) downloadCancel.reset();
+        done({},"cancelled");
+        return;
+    }
+    const int generation=serial;
+    downloadThread=std::thread([this,playlist,target,done,progress,cancelled,generation] {
+        HlsNetwork network;
+        HlsStream stream(network,*cancelled,nullptr);
+        QString error;
+        if (stream.open(playlist)!=HlsStream::Result::Ready)
+            error=cancelled->load() ? "cancelled" : "network";
+        QTemporaryFile out(QFileInfo(target).dir().filePath(".sewer-XXXXXX"));
+        if (error.isEmpty() && !out.open()) error="folder";
+        constexpr qint64 limit=2LL*1024*1024*1024;
+        qint64 received=0;
+        const auto write=[&](const QByteArray &data) {
+            if (data.isEmpty()) { error=cancelled->load() ? "cancelled" : "network"; return false; }
+            if (received+data.size()>limit) { error="too_big"; return false; }
+            if (out.write(data)!=data.size()) { error="folder"; return false; }
+            received+=data.size();
+            return true;
+        };
+        if (error.isEmpty() && write(stream.initialization()) && progress) {
+            std::function<void(qint64,qint64)> report=progress;
+            QMetaObject::invokeMethod(this,[report,received]{ report(received,0); },Qt::QueuedConnection);
+        }
+        for (int i=0; error.isEmpty() && !cancelled->load() && i<stream.count(); ++i) {
+            if (!write(stream.rawSegment(i))) break;
+            if (progress) {
+                std::function<void(qint64,qint64)> report=progress;
+                QMetaObject::invokeMethod(this,[report,received]{ report(received,0); },Qt::QueuedConnection);
+            }
+        }
+        if (error.isEmpty() && cancelled->load()) error="cancelled";
+        if (error.isEmpty() && (!out.flush() || !out.seek(0))) error="folder";
+        if (error.isEmpty()) {
+            const auto header=out.peek(256).trimmed();
+            if (!out.size() || header.startsWith('{') || header.startsWith('[') || header.startsWith('<'))
+                error="not_audio";
+        }
+        if (error.isEmpty()) {
+            out.close();
+            if (!out.rename(target)) error=QFileInfo::exists(target) ? "file_exists" : "folder";
+            else out.setAutoRemove(false);
+        }
+        QMetaObject::invokeMethod(this,[this,generation,target,error,done,cancelled] {
+            if (downloadCancel==cancelled) downloadCancel.reset();
+            if (generation!=serial) return;
+            if (error.isEmpty()) { writeCoverSidecar(target); done(target,{}); }
+            else done({},error);
+        },Qt::QueuedConnection);
+    });
+}
+
+void Cloud::download(const QString &id,const QString &target,const QString &mode,Json done,
                      std::function<void(qint64,qint64)> progress) {
     const QFileInfo file(target);
     if (!validId(id)) { done({},"no_track"); return; }
     if (!file.isAbsolute() || !file.dir().exists()) { done({},"folder"); return; }
     if (file.exists()) { done({},"file_exists"); return; }
-    fetch(QUrl(origin+"/tracks/"+id+"/download"),[this,target,done,progress](QVariant reply,QString err) {
-        auto url=reply.toMap().value("redirectUri").toUrl();
-        if (!err.isEmpty() || !Media::validPlaybackUrl(url) || !url.host().endsWith(".sndcdn.com")) {
-            done({},err.isEmpty() ? "no_download" : err);
-            return;
+    if (downloadThread.joinable()) downloadThread.join();
+    beginCover();
+    if (mode=="original") {
+        auto cancelled=std::make_shared<std::atomic_bool>(false);
+        auto tooBig=std::make_shared<std::atomic_bool>(false);
+        downloadCancel=cancelled;
+        const auto start=[this,target,done,progress,cancelled,tooBig](const QUrl &url) {
+            if (cancelled->load()) {
+                if (downloadCancel==cancelled) downloadCancel.reset();
+                done({},"cancelled");
+                return;
+            }
+            auto out=std::make_shared<QTemporaryFile>(QFileInfo(target).dir().filePath(".sewer-XXXXXX"));
+            if (!out->open()) {
+                if (downloadCancel==cancelled) downloadCancel.reset();
+                done({},"folder");
+                return;
+            }
+            QNetworkRequest req(url);
+            req.setTransferTimeout(30000);
+            req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::UserVerifiedRedirectPolicy);
+            req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
+            req.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
+            req.setMaximumRedirectsAllowed(3);
+            auto *r=net->get(req);
+            downloadReply=r;
+            connect(r,&QNetworkReply::redirected,r,[r](const QUrl &next) {
+                const auto target=r->url().resolved(next);
+                if (Media::validPlaybackUrl(target) && target.host().endsWith(".sndcdn.com")) r->redirectAllowed();
+                else r->abort();
+            });
+            connect(r,&QNetworkReply::downloadProgress,this,[progress,cancelled](qint64 got,qint64 total) {
+                if (!cancelled->load() && progress) progress(got,total);
+            });
+            connect(r,&QNetworkReply::readyRead,r,[r,out,cancelled,tooBig] {
+                auto bytes=r->readAll();
+                if (cancelled->load()) { r->abort(); return; }
+                if (out->size()+bytes.size()>2LL*1024*1024*1024) { tooBig->store(true); r->abort(); return; }
+                if (out->write(bytes)!=bytes.size()) r->abort();
+            });
+            connect(r,&QNetworkReply::finished,this,[this,generation=serial,r,done,out,target,cancelled,tooBig] {
+                r->deleteLater();
+                if (downloadReply==r) downloadReply.clear();
+                if (downloadCancel==cancelled) downloadCancel.reset();
+                if (generation!=serial) return;
+                if (cancelled->load()) { done({},"cancelled"); return; }
+                if (tooBig->load()) { done({},"too_big"); return; }
+                if (r->error()!=QNetworkReply::NoError ||
+                    r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()!=200) { done({},"network"); return; }
+                if (!out->flush() || !out->seek(0)) { done({},"folder"); return; }
+                const auto header=out->peek(256).trimmed();
+                if (!out->size() || header.startsWith('{') || header.startsWith('[') ||
+                    header.startsWith('<') || header.startsWith("#EXTM3U")) { done({},"not_audio"); return; }
+                out->close();
+                if (!out->rename(target)) { done({},QFileInfo::exists(target) ? "file_exists" : "folder"); return; }
+                out->setAutoRemove(false);
+                writeCoverSidecar(target);
+                done(target,{});
+            });
+        };
+        if (id==originalId && !originalUrl.isEmpty()) { start(originalUrl); return; }
+        fetch(QUrl(origin+"/tracks/"+id+"/download"),[this,start,cancelled,done](QVariant reply,QString err) {
+            if (cancelled->load()) {
+                if (downloadCancel==cancelled) downloadCancel.reset();
+                done({},"cancelled");
+                return;
+            }
+            const auto data=reply.toMap();
+            const auto url=data.value("redirectUri",data.value("redirect_uri")).toUrl();
+            if (!err.isEmpty() || !Media::validPlaybackUrl(url) || !url.host().endsWith(".sndcdn.com")) {
+                if (downloadCancel==cancelled) downloadCancel.reset();
+                done({},err.isEmpty() ? "no_download" : err); return;
+            }
+            start(url);
+        });
+        return;
+    }
+    if (mode=="mp3") {
+        auto cancelled=std::make_shared<std::atomic_bool>(false);
+        downloadCancel=cancelled;
+        const auto abort=[this,cancelled,done] {
+            if (downloadCancel==cancelled) downloadCancel.reset();
+            done({},"cancelled");
+        };
+        const auto title=trackTitle,artist=trackArtist;
+        fetch(QUrl(origin+"/tracks/"+id),[this,target,title,artist,done,progress,cancelled,abort](QVariant data,QString err) {
+            if (cancelled->load()) { abort(); return; }
+            if (!err.isEmpty()) {
+                if (downloadCancel==cancelled) downloadCancel.reset();
+                done({},err); return;
+            }
+            const auto option=streamTranscoding(data.toMap(),{"aac_160k","aac_96k"});
+            if (option.isEmpty()) {
+                if (downloadCancel==cancelled) downloadCancel.reset();
+                done({},"no_download"); return;
+            }
+            fetchStream(option,[this,target,title,artist,done,progress,cancelled,abort](QVariant reply,QString err) {
+                if (cancelled->load()) { abort(); return; }
+                const auto playlist=reply.toMap().value("url").toUrl();
+                if (!err.isEmpty() || !Media::validPlaybackUrl(playlist)) {
+                    if (downloadCancel==cancelled) downloadCancel.reset();
+                    done({},err.isEmpty() ? QStringLiteral("network") : err); return;
+                }
+                whenCoverReady([this,playlist,target,title,artist,done,progress,cancelled,abort]
+                               (const QByteArray &cover,const QString &ext) {
+                    if (cancelled->load()) { abort(); return; }
+                    startMp3Download(playlist,target,title,artist,cover,ext,done,progress,cancelled);
+                });
+            });
+        });
+        return;
+    }
+    if (mode!="high" && mode!="low") { done({},"format"); return; }
+    auto cancelled=std::make_shared<std::atomic_bool>(false);
+    downloadCancel=cancelled;
+    const auto abort=[this,cancelled,done] {
+        if (downloadCancel==cancelled) downloadCancel.reset();
+        done({},"cancelled");
+    };
+    fetch(QUrl(origin+"/tracks/"+id),[this,mode,target,done,progress,cancelled,abort](QVariant data,QString err) {
+        if (cancelled->load()) { abort(); return; }
+        if (!err.isEmpty()) {
+            if (downloadCancel==cancelled) downloadCancel.reset();
+            done({},err); return;
         }
-        auto out=std::make_shared<QTemporaryFile>(QFileInfo(target).dir().filePath(".sewer-XXXXXX"));
-        if (!out->open()) { done({},"folder"); return; }
-        QNetworkRequest req(url);
-        req.setTransferTimeout(30000);
-        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::UserVerifiedRedirectPolicy);
-        req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
-        req.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
-        req.setMaximumRedirectsAllowed(3);
-        auto *r=net->get(req);
-        connect(r,&QNetworkReply::redirected,r,[r](const QUrl &next) {
-            const auto target=r->url().resolved(next);
-            if (Media::validPlaybackUrl(target) && target.host().endsWith(".sndcdn.com")) r->redirectAllowed();
-            else r->abort();
-        });
-        connect(r,&QNetworkReply::downloadProgress,this,progress);
-        connect(r,&QNetworkReply::readyRead,r,[r,out] {
-            auto bytes=r->readAll();
-            if (out->size()+bytes.size()>512*1024*1024 || out->write(bytes)!=bytes.size()) r->abort();
-        });
-        connect(r,&QNetworkReply::finished,this,[this,generation=serial,r,done,out,target] {
-            r->deleteLater();
-            if (generation!=serial) return;
-            if (r->error()!=QNetworkReply::NoError ||
-                r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()!=200) { done({},"network"); return; }
-            if (!out->flush() || !out->seek(0)) { done({},"folder"); return; }
-            const auto header=out->peek(256).trimmed();
-            if (!out->size() || header.startsWith('{') || header.startsWith('[') ||
-                header.startsWith('<') || header.startsWith("#EXTM3U")) { done({},"not_audio"); return; }
-            out->close();
-            if (!out->rename(target)) { done({},QFileInfo::exists(target) ? "file_exists" : "folder"); return; }
-            out->setAutoRemove(false);
-            done(target,{});
+        const auto preset=mode=="high" ? QStringLiteral("aac_160k") : QStringLiteral("aac_96k");
+        QUrl option;
+        for (const auto &entry : data.toMap().value("media").toMap().value("transcodings").toList()) {
+            const auto item=entry.toMap();
+            if (item.value("preset").toString()!=preset || item.value("snipped").toBool() ||
+                item.value("format").toMap().value("protocol").toString()!="hls") continue;
+            const auto url=item.value("url").toUrl();
+            if (validEndpoint(url)) { option=url; break; }
+        }
+        if (option.isEmpty()) {
+            if (downloadCancel==cancelled) downloadCancel.reset();
+            done({},"no_download"); return;
+        }
+        fetchStream(option,[this,target,done,progress,cancelled,abort](QVariant reply,QString err) {
+            if (cancelled->load()) { abort(); return; }
+            const auto playlist=reply.toMap().value("url").toUrl();
+            if (!err.isEmpty() || !Media::validPlaybackUrl(playlist)) {
+                if (downloadCancel==cancelled) downloadCancel.reset();
+                done({},err.isEmpty() ? QStringLiteral("network") : err); return;
+            }
+            startStreamDownload(playlist,target,done,progress,cancelled);
         });
     });
 }

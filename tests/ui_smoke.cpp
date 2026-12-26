@@ -1572,10 +1572,12 @@ static int runUi(int argc,char **argv) {
     if (!qEnvironmentVariableIsEmpty("SEWER_FRAME_DIR")) QTest::qWait(280);
     frame("track-actions");
     if (!clickItem("downloadOriginal")) return 79;
+    if (!QTest::qWaitFor([&]{ auto *item=locateItem("downloadOriginal"); return item && item->isEnabled(); },3000)) return 82;
     auto *name=locateItem("downloadName");
     if (!name || !name->property("text").toString().contains("Hello")) return 80;
     name->setProperty("text","Test: file");
-    if (!clickItem("saveDownload") || locateItem("downloadName") || !QFile::exists(tmp.filePath("Test_ file.flac"))) return 81;
+    if (!clickItem("saveDownload") || !QTest::qWaitFor([&]{ return !locateItem("downloadName"); },3000) ||
+        !QFile::exists(tmp.filePath("Test_ file.flac"))) return 81;
     if (!clickItem("bestLike") || !player.isLiked("sc:7") || player.resolving()) return 72;
     if (!clickItem("artistCard0") || player.source()!="artist" || !locateItem("artistPlay")) return 73;
     if (!clickItem("tracksTab") || player.artist().value("popular").toBool()) return 74;

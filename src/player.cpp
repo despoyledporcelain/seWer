@@ -87,7 +87,8 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         if (online()) restoreLikes();
         ++downloadSerial;
         downloadId.clear();
-        downloadExtension.clear();
+        downloadOptions.clear();
+        cloud.cancelDownload();
         if (std::exchange(downloading,false)) emit downloadFinished("login");
     });
     for (const auto &t : state.lists.value(favorites)) if (t.local()) likedKeys.insert(t.key());

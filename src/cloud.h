@@ -2,13 +2,19 @@
 #include "track.h"
 #include <QCache>
 #include <QNetworkAccessManager>
+#include <QPointer>
 #include <QSet>
+#include <atomic>
 #include <functional>
+#include <thread>
+
+class QNetworkReply;
 
 class Cloud : public QObject {
     Q_OBJECT
 public:
     using QObject::QObject;
+    ~Cloud() override;
     using Result = std::function<void(Tracks,QString)>;
     using Json = std::function<void(QVariant,QString)>;
     using Url = std::function<void(QUrl,QString)>;
@@ -67,9 +73,10 @@ public:
     void recommendations(const QString &id,Result done);
     void playlistTracks(const QString &id, Result done);
     void savePlaylist(const QString &id, const QString &name, const Tracks &tracks, Json done);
-    void downloadFormat(const QString &id,Json done);
-    void download(const QString &id,const QString &target,Json done,
+    void downloadOptions(const QString &id,Json done);
+    void download(const QString &id,const QString &target,const QString &mode,Json done,
                   std::function<void(qint64,qint64)> progress);
+    void cancelDownload();
     static bool validEndpoint(const QUrl &url);
     static bool validLikeEndpoint(const QUrl &url);
     static QList<QUrl> streams(const QVariantMap &data);
@@ -107,6 +114,26 @@ private:
     int credentialVersion=0;
     qint64 checkedUntil=0;
     QHash<QString,qint64> limitedUntil;
+    void startStreamDownload(const QUrl &playlist,const QString &target,Json done,
+                             std::function<void(qint64,qint64)> progress,
+                             std::shared_ptr<std::atomic_bool> cancelled);
+    void startMp3Download(const QUrl &playlist,const QString &target,const QString &title,
+                          const QString &artist,const QByteArray &cover,const QString &coverExt,
+                          Json done,std::function<void(qint64,qint64)> progress,
+                          std::shared_ptr<std::atomic_bool> cancelled);
+    void beginCover();
+    void whenCoverReady(std::function<void(const QByteArray &,const QString &)> callback);
+    void writeCoverSidecar(const QString &target);
+    std::thread downloadThread;
+    std::shared_ptr<std::atomic_bool> downloadCancel;
+    QPointer<QNetworkReply> downloadReply,coverReply;
+    QString originalId,originalExtension;
+    QUrl originalUrl;
+    QString trackTitle,trackArtist,trackCover;
+    QByteArray coverBytes;
+    QString coverExt,sidecarTarget;
+    bool coverStarted=false,coverDone=false;
+    QList<std::function<void(const QByteArray &,const QString &)>> coverWaiters;
     WriteTransport writeTransport;
     QList<std::function<void()>> queuedWrites;
     bool writing=false;

@@ -1607,6 +1607,28 @@ private slots:
         QVERIFY(player.isLiked("sc:7"));
     }
 
+    void cloudDownloadOptions() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        QVariantMap options;
+        QString error="pending";
+        cloud.downloadOptions("7",[&](QVariant info,QString err){options=info.toMap();error=err;});
+        net->delayed.last()->complete(net->response(net->requests.last()));
+        QCOMPARE(net->requests.last().path(),QString("/tracks/7/download"));
+        net->delayed.last()->complete(net->response(net->requests.last()));
+        auto sniff=net->delayed.last().data();
+        QVERIFY(sniff);
+        QCOMPARE(sniff->url().path(),QString("/original.flac"));
+        QVERIFY(sniff->request().hasRawHeader("Range"));
+        sniff->complete("fLaC-test");
+        QVERIFY(error.isEmpty());
+        QCOMPARE(options.value("original").toBool(),true);
+        QCOMPARE(options.value("high").toBool(),true);
+        QCOMPARE(options.value("low").toBool(),true);
+        QCOMPARE(options.value("originalExtension").toString(),QString("flac"));
+    }
+
     void rejectPartialCloudDownload() {
         QTemporaryDir tmp;
         Cloud cloud;
@@ -1614,7 +1636,7 @@ private slots:
         net->delay=true;
         const auto target=tmp.filePath("file.flac");
         QString error="pending";
-        cloud.download("7",target,[&](QVariant,QString err){error=err;},[](qint64,qint64){});
+        cloud.download("7",target,"original",[&](QVariant,QString err){error=err;},[](qint64,qint64){});
         net->delayed.last()->complete(net->response(net->requests.last()));
         QCOMPARE(net->hits("/original.flac"),1);
         const auto req=net->delayed.last()->request();

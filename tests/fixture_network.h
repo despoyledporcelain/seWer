@@ -153,7 +153,7 @@ public:
         }
         if (path=="/users/91/likes")
             return R"({"collection":[{"track":{"id":987,"title":"Saved","artwork_url":"https://i1.sndcdn.com/test-large.jpg"}}]})";
-        if (path=="/tracks/7") return R"({"downloadable":true,"original_format":"FLAC"})";
+        if (path=="/tracks/7") return R"({"downloadable":true,"has_downloads_left":true,"media":{"transcodings":[{"preset":"aac_160k","format":{"protocol":"hls"},"snipped":false,"url":"https://api-v2.soundcloud.com/media/soundcloud:tracks:7/high/stream/hls"},{"preset":"aac_96k","format":{"protocol":"hls"},"snipped":false,"url":"https://api-v2.soundcloud.com/media/soundcloud:tracks:7/low/stream/hls"}]}})";
         if (path=="/tracks/7/download") return R"({"redirectUri":"https://cf.sndcdn.com/original.flac"})";
         if (path=="/original.flac") return "fLaC-test";
         if (path=="/stream/a") return R"({"url":"https://cf.sndcdn.com/a"})";

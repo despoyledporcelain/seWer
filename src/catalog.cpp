@@ -979,25 +979,32 @@ QString Player::fileStem(QString name) const {
 }
 
 void Player::prepareDownload(const QString &id) {
-    if (downloading) return;
+    if (downloading) { emit downloadReady({},QStringLiteral("busy")); return; }
     downloadId=id;
-    downloadExtension.clear();
-    cloud.downloadFormat(id,[this,request=++downloadSerial](QVariant ext,QString err) {
-        if (request!=downloadSerial) return;
-        downloadExtension=ext.toString();
-        emit downloadReady(downloadExtension,err);
+    downloadOptions.clear();
+    const auto request=++downloadSerial;
+    cloud.downloadOptions(id,[this,request,id](QVariant info,QString err) {
+        if (request!=downloadSerial || id!=downloadId) return;
+        downloadOptions=err.isEmpty() ? info.toMap() : QVariantMap{};
+        emit downloadReady(downloadOptions,err);
     });
 }
 
-void Player::download(const QString &id,const QString &name) {
+void Player::download(const QString &id,const QString &name,const QString &mode) {
     if (downloading) return;
-    if (id!=downloadId || downloadExtension.isEmpty()) { emit downloadFinished("no_download"); return; }
+    if (id!=downloadId) { emit downloadFinished("no_download"); return; }
     const auto stem=fileStem(name);
     if (stem.isEmpty()) { emit downloadFinished("file_name"); return; }
-    const auto suffix="."+downloadExtension;
+    QString extension;
+    if (mode=="original") extension=downloadOptions.value("originalExtension").toString();
+    else if (mode=="mp3") extension=QStringLiteral("mp3");
+    else if (mode=="high" || mode=="low") extension=QStringLiteral("m4a");
+    if (mode!="original" && !downloadOptions.value(mode).toBool()) { emit downloadFinished("no_download"); return; }
+    if (extension.isEmpty()) { emit downloadFinished("format"); return; }
+    const auto suffix="."+extension;
     const auto target=QDir(QDir::fromNativeSeparators(downloadFolder())).filePath(stem.endsWith(suffix,Qt::CaseInsensitive) ? stem : stem+suffix);
     downloading=true;
-    cloud.download(id,target,[this,request=downloadSerial](QVariant,QString err) {
+    cloud.download(id,target,mode,[this,request=downloadSerial](QVariant,QString err) {
         if (request!=downloadSerial) return;
         downloading=false;
         emit downloadFinished(err);
@@ -1005,6 +1012,10 @@ void Player::download(const QString &id,const QString &name) {
     },[this,request=downloadSerial](qint64 received,qint64 total) {
         if (request==downloadSerial) emit downloadProgress(received,total);
     });
+}
+
+void Player::cancelDownload() {
+    if (downloading) cloud.cancelDownload();
 }
 void Player::station(int index) {
     auto t=item(index);

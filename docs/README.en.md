@@ -36,6 +36,8 @@ Click the title above the artwork to locate the current track. Open the [equaliz
 
 ## New in 1.3.2
 
+Choose from the available SoundCloud downloads. Save the original file, convert a stream to MP3 or save AAC as M4A. You can cancel a download in progress.
+
 Panels and the window follow your accent color. Turn off glass panels under **Appearance → Interface**. Press **Ctrl+F** to search over the library artwork. Click an uploader or reposter’s name in the feed to open their profile.
 
 ## New in 1.3.1

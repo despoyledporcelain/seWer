@@ -250,7 +250,8 @@ public:
     Q_INVOKABLE void station(int index);
     Q_INVOKABLE void prepareDownload(const QString &id);
     Q_INVOKABLE QString fileStem(QString name) const;
-    Q_INVOKABLE void download(const QString &id,const QString &name);
+    Q_INVOKABLE void download(const QString &id,const QString &name,const QString &mode);
+    Q_INVOKABLE void cancelDownload();
     Q_INVOKABLE void playRow(int index);
     Q_INVOKABLE void warmTrack(const QString &key);
     Q_INVOKABLE void openRow(int index,bool feed);
@@ -295,7 +296,7 @@ signals:
     void pinChanged();
     void stationOpened();
     void playbackSourceReady();
-    void downloadReady(QString extension,QString error);
+    void downloadReady(QVariantMap options,QString error);
     void downloadProgress(qint64 received,qint64 total);
     void downloadFinished(QString error);
     void recentSearchesChanged();
@@ -479,7 +480,8 @@ private:
     Media::Cancel cancellation;
     Tracks local,likes,results,loopPreview;
     Track stationSeed;
-    QString downloadId,downloadExtension;
+    QString downloadId;
+    QVariantMap downloadOptions;
     int downloadSerial=0;
     bool downloading=false;
     QPersistentModelIndex pendingRow;

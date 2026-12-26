@@ -30,6 +30,8 @@ public:
     Result open(QUrl url);
     int locate(qint64 ms) const;
     QByteArray segment(int index,bool readAhead=true);
+    QByteArray initialization();
+    QByteArray rawSegment(int index);
     void prefetchAfter(int index);
     qint64 startUs(int index) const { return parts.at(index).start; }
     qint64 duration() const { return (lengthUs+500)/1000; }

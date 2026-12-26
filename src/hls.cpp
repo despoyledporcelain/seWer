@@ -229,6 +229,21 @@ QByteArray HlsStream::segment(int index,bool readAhead) {
     return init.isEmpty() ? data : init+data;
 }
 
+QByteArray HlsStream::initialization() {
+    if (map.isEmpty()) return {};
+    if (init.isEmpty() && !interrupted()) init=fetch(map,manifestLimit);
+    return interrupted() ? QByteArray{} : init;
+}
+
+QByteArray HlsStream::rawSegment(int index) {
+    if (interrupted() || index<0 || index>=count()) return {};
+    if (const auto *hit=cache.object(index)) return *hit;
+    auto data=fetch(parts.at(index).url,segmentLimit);
+    if (data.isEmpty()) return {};
+    cache.insert(index,new QByteArray(data),data.size());
+    return data;
+}
+
 void HlsStream::prefetchAfter(int index) {
     if (!pending && index>=0 && index+1<count() && !cache.contains(index+1) && !interrupted()) {
         pendingIndex=index+1;
