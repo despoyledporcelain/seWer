@@ -26,6 +26,7 @@ ColumnLayout {
         onChosen: i => Ui.appearanceTab = i
     }
     ThemePresets { visible: Ui.appearanceTab === 0 }
+    SavedThemes { visible: Ui.appearanceTab === 0 && Ui.themes.saved.length > 0 }
     SettingGroup {
         visible: Ui.appearanceTab === 0
         objectName: "accent"
@@ -43,12 +44,13 @@ ColumnLayout {
         }
         SettingChoice {
             Layout.fillWidth: true
-            labels: [Ui.t("Свой цвет","Custom"),Ui.t("Из обложки","Cover"),"Windows"]
-            selected: Ui.fromCover ? 1 : Ui.prefs.accentMode === "windows" ? 2 : 0
-            onChosen: i => Player.setOption("accentMode", ["color","cover","windows"][i])
+            readonly property var modes: ["off", "color", "cover", "windows"]
+            labels: [Ui.t("Без акцента","Off"),Ui.t("Свой цвет","Custom"),Ui.t("Из обложки","Cover"),"Windows"]
+            selected: modes.indexOf(Ui.prefs.accentMode)
+            onChosen: i => Player.setOption("accentMode", modes[i])
         }
         RowLayout {
-            visible: ["color","off"].includes(Ui.prefs.accentMode)
+            visible: Ui.prefs.accentMode === "color"
             Repeater {
                 model: root.accents
                 delegate: SettingButton {
@@ -64,22 +66,68 @@ ColumnLayout {
             }
         }
         ColorField {
-            visible: ["color","off"].includes(Ui.prefs.accentMode)
+            objectName: "accentColor"
+            visible: Ui.prefs.accentMode === "color"
             label: Ui.t("Акцент","Accent")
             value: Ui.prefs.theme.accent
             onPicked: hex => { Player.setOption("accentMode","color"); Player.setThemeField("accent",hex) }
         }
         SwitchRow {
+            visible: Ui.prefs.accentMode !== "off"
             label: Ui.adaptiveAccent ? Ui.t("Свой второй оттенок", "Custom second color") :
                                        Ui.t("Градиент акцентного цвета","Second accent")
             checked: Ui.prefs.theme.accentGrad
             onToggle: Player.setThemeField("accentGrad",!checked)
         }
         ColorField {
-            visible: Ui.prefs.theme.accentGrad
+            objectName: "accentEnd"
+            visible: Ui.prefs.accentMode !== "off" && Ui.prefs.theme.accentGrad
             label: Ui.t("Второй цвет градиента","Gradient end")
             value: Ui.prefs.theme.accent2
             onPicked: hex => Player.setThemeField("accent2",hex)
+        }
+        SwitchRow {
+            label: Ui.t("Свечение обложки и кнопки воспроизведения", "Artwork and play button glow")
+            checked: Ui.prefs.ambientGlow
+            onToggle: Player.setOption("ambientGlow", !checked)
+        }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.glassEdge }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            Art {
+                Layout.preferredHeight: 44
+                Layout.preferredWidth: 44
+                pixels: 96
+                tint: false
+                url: visible ? Player.track.coverUrl || "" : ""
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 3
+                LabelText {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: Ui.t("Палитра обложки", "Artwork palette")
+                    font.weight: Font.Bold
+                }
+                LabelText {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    wrapMode: Text.Wrap
+                    color: Ui.settingsHint
+                    size: 12
+                    text: Player.hasColor ? Ui.t("Фон и акцент сохранят цвета этого трека.", "Keep this track’s colors for the background and accent.") :
+                                            Ui.t("Выбери трек с обложкой.", "Choose a track with artwork.")
+                }
+            }
+            SettingButton {
+                objectName: "capturePalette"
+                text: Ui.t("Закрепить цвета", "Lock colors")
+                enabled: Player.hasColor
+                onClicked: Ui.themes.capture()
+            }
         }
     }
     SettingGroup {
@@ -219,49 +267,6 @@ ColumnLayout {
         }
     }
     SettingGroup {
-        visible: Ui.appearanceTab === 0
-        objectName: "saved"
-        RowLayout {
-            Layout.fillWidth: true
-            Field {
-                id: themeName
-                Layout.fillWidth: true
-                placeholderText: Ui.t("Название темы","Theme name")
-                maximumLength: 24
-                onAccepted: saveTheme.clicked()
-            }
-            SettingButton {
-                id: saveTheme
-                objectName: "saveTheme"
-                text: Ui.t("Сохранить","Save")
-                primary: true
-                onClicked: { Player.saveTheme(themeName.text); themeName.clear() }
-            }
-        }
-        Repeater {
-            model: Ui.prefs.userThemes
-            delegate: RowLayout {
-                id: saved
-                required property var modelData
-                Layout.fillWidth: true
-                Rectangle { width: 21; height: 21; radius: 11; color: saved.modelData.v.accent }
-                SettingButton {
-                    id: savedOption
-                    Layout.fillWidth: true
-                    label: saved.modelData.name || saved.modelData.v.accent
-                    contentItem: LabelText { text: savedOption.label; leftPadding: 12; rightPadding: 12 }
-                    selected: Ui.prefs.theme.preset === saved.modelData.id
-                    onClicked: Player.applyTheme(saved.modelData.id)
-                }
-                SettingButton {
-                    symbol: "settings/theme-delete"
-                    label: Ui.t("Удалить тему","Delete theme")
-                    onClicked: Ui.editRequested("deleteTheme",-1,saved.modelData.id)
-                }
-            }
-        }
-    }
-    SettingGroup {
         visible: Ui.appearanceTab === 2
         objectName: "artwork"
         SwitchRow {
@@ -344,7 +349,7 @@ ColumnLayout {
         objectName: "transparency"
         SwitchRow { label: Ui.t("Прозрачные обложки","Translucent artwork"); checked: Ui.prefs.coverEffect === "acrylic"; onToggle: Player.setOption("coverEffect", checked ? "off" : "acrylic") }
         SettingRail {
-            defaultValue: Ui.prefs.theme.preset === "acrylic" ? 40 : 35
+            defaultValue: Ui.themes.source?.appearance.coverTransparency ?? 35
             visible: Ui.prefs.coverEffect === "acrylic"
             label: Ui.t("Прозрачность обложек","Artwork transparency")
             number: Ui.prefs.coverTransparency; end: 60; unit: "%"
@@ -452,6 +457,12 @@ ColumnLayout {
     SettingGroup {
         visible: Ui.appearanceTab === 1
         objectName: "panels"
+        SettingChoice {
+            label: Ui.t("Список треков", "Track list")
+            labels: [Ui.t("Слева", "Left"), Ui.t("Снизу", "Bottom"), Ui.t("Справа", "Right")]
+            selected: Ui.bottomDock ? 1 : Ui.prefs.playerLibrarySide === "left" ? 0 : 2
+            onChosen: i => Ui.dock(["left", "bottom", "right"][i])
+        }
         Repeater {
             model: [["effects",Ui.eq],["lyrics",Ui.lyrics]]
             delegate: ColumnLayout {
@@ -480,7 +491,7 @@ ColumnLayout {
             onToggle: Player.setOption("glassPanels", !checked)
         }
         SettingRail {
-            defaultValue: ["default","mica","acrylic"].includes(Ui.prefs.theme.preset) ? 12 : 20
+            defaultValue: Ui.themes.source?.v.radius ?? 20
             label: Ui.t("Радиус углов","Corner radius")
             number: Ui.radius; end: 28; unit: " px"
             onChange: v => Player.setThemeField("radius",v)

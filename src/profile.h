@@ -27,6 +27,7 @@ struct Profile {
     Track current;
     qint64 position=0;
     QMap<QString,Tracks> lists;
+    QMap<QString,QString> listArtwork;
     QVariantMap spotifyLists;
     QStringList files;
     bool writable=true;
@@ -36,7 +37,10 @@ struct Profile {
     static QVariantMap defaults();
     static QVariantMap appearance(const QVariantMap &raw);
     static QVariantMap theme(const QVariantMap &raw);
-    static QVariantList themes(const QVariantList &raw);
+    static QVariantList builtInThemes();
+    static QVariantList themes(const QVariantList &raw,const QVariantMap &settings);
+    QVariantMap preset(const QString &id) const;
+    void refreshTheme();
     static QJsonDocument read(const QString &path);
     static bool write(const QString &path, const QJsonDocument &doc);
 };

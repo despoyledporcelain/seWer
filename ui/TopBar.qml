@@ -35,8 +35,9 @@ Item {
     // The slot gives up its space while the button keeps its normal hit area.
     component Slot: Item {
         property bool shown: true
+        property real span: 44
         property real phase: shown ? 1 : 0
-        width: 44 * phase
+        width: span * phase
         height: 38
         visible: phase > 0
         enabled: shown
@@ -55,7 +56,6 @@ Item {
     }
     Row {
         anchors.left: parent.left
-        y: -9 * (1 - root.reveal)
         spacing: 6
         BarAction {
             id: settingsButton
@@ -74,51 +74,116 @@ Item {
             onClicked: Ui.navigate(selected ? "player" : "settings")
         }
         Item {
-            width: miniRow.implicitWidth
-            height: 38
-            readonly property bool shown: Ui.hasTrack && Ui.page !== "player" && !Ui.prefs.uiHidden.miniPlayer
-            property real phase: shown ? 1 : 0
-            visible: phase > 0
-            enabled: shown
-            opacity: phase
-            scale: 0.86 + phase * 0.14
-            transformOrigin: Item.Left
-            y: 10 * (1 - phase) - 3 * Math.pow(Math.sin(Math.PI * phase), 2)
-            Behavior on phase {
-                NumberAnimation { duration: Ui.reduced ? 0 : 340; easing.type: Easing.OutCubic }
-            }
+            id: dock
+            readonly property bool commandsShown: Ui.page === "player"
+            readonly property bool miniShown: !commandsShown && Ui.hasTrack && !Ui.prefs.uiHidden.miniPlayer
+            property real mix: miniShown ? 1 : 0
+            width: Math.min(293, Math.max(137, tabs.x - settingsButton.width - 19))
+            height: tabs.height
+            visible: opacity > 0
+            opacity: commandsShown || miniShown ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 150 } }
+            Behavior on mix { NumberAnimation { duration: Ui.reduced ? 0 : 180; easing.type: Easing.InOutCubic } }
             DockGlass { anchors.fill: parent }
-            Row {
-                id: miniRow
-                spacing: 1
-                BarAction {
-                    id: mini
-                    objectName: "miniTrack"
-                    width: Math.min(194, Math.max(38,tabs.x - 155))
-                    label: Ui.title + " · " + Ui.artist
-                    onClicked: Ui.openPlaying()
-                    contentItem: RowLayout {
-                        spacing: 7
-                        Art { Layout.preferredHeight: 28; Layout.preferredWidth: 28; Layout.leftMargin: 5; url: Player.track.coverUrl; radius: Math.min(12, Ui.radius) }
-                        ColumnLayout {
-                            visible: mini.width > 76
-                            Layout.fillWidth: true
-                            Layout.rightMargin: 4
-                            spacing: 0
-                            LabelText { text: Ui.title; size: 12; font.weight: Font.Bold; Layout.fillWidth: true }
-                            LabelText { text: Ui.artist; size: 10; color: Ui.muted; Layout.fillWidth: true }
+            BarAction {
+                id: commands
+                objectName: "quickCommands"
+                anchors.fill: parent
+                enabled: dock.commandsShown
+                visible: opacity > 0
+                opacity: 1 - dock.mix
+                label: Ui.t("Быстрые команды", "Quick commands")
+                hint: label
+                keyText: Ui.shortcuts.commands[0]
+                onClicked: Ui.commandsRequested()
+                contentItem: Item {
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 9
+                        LabelText {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Ui.t("Команды", "Commands")
+                            size: 12
+                            color: commands.paint
+                            font.weight: Font.DemiBold
+                        }
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: shortcut.implicitWidth + 10
+                            height: shortcut.implicitHeight + 5
+                            radius: 5
+                            color: Ui.fill
+                            border.color: Ui.glassEdge
+                            LabelText {
+                                id: shortcut
+                                anchors.centerIn: parent
+                                size: 10
+                                color: Ui.settingsHint
+                                text: commands.keyText
+                            }
                         }
                     }
                 }
-                BarAction { enabled: !Player.room.guest; symbol: "player/previous"; label: Ui.previous; keyText: "Ctrl+←"; extent: 32; height: 38; iconSize: 18; onClicked: Player.previous() }
-                BarAction { enabled: !Player.room.guest; symbol: Player.playing ? "pause" : "play"; label: Ui.play; keyText: Ui.t("Пробел", "Space"); extent: 32; height: 38; iconSize: 18; onClicked: Player.toggle() }
-                BarAction { enabled: !Player.room.guest; symbol: "player/next"; label: Ui.next; keyText: "Ctrl+→"; extent: 32; height: 38; iconSize: 18; onClicked: Player.next() }
+            }
+            Item {
+                anchors.fill: parent
+                enabled: dock.miniShown
+                visible: opacity > 0
+                opacity: dock.mix
+                Row {
+                    id: miniRow
+                    width: parent.width
+                    readonly property int controlSize: 32
+                    spacing: 1
+                    BarAction {
+                        id: mini
+                        objectName: "miniTrack"
+                        width: miniRow.width - 3 * (miniRow.controlSize + miniRow.spacing)
+                        label: Ui.title + " · " + Ui.artist
+                        onClicked: Ui.openPlaying()
+                        contentItem: RowLayout {
+                            spacing: 7
+                            Art {
+                                Layout.preferredHeight: 28; Layout.preferredWidth: 28; Layout.leftMargin: 5
+                                url: Player.track.coverUrl || ""
+                                sleeveKey: Player.currentKey
+                                radius: Math.min(8, Ui.radius)
+                            }
+                            ColumnLayout {
+                                visible: mini.width > 74
+                                Layout.fillWidth: true
+                                Layout.rightMargin: 4
+                                spacing: 0
+                                LabelText { text: Ui.title; size: 12; font.weight: Font.Bold; Layout.fillWidth: true }
+                                LabelText { text: Ui.artist; size: 10; color: Ui.settingsHint; Layout.fillWidth: true }
+                            }
+                        }
+                    }
+                    BarAction { enabled: !Player.room.guest; symbol: "player/previous"; label: Ui.previous; keyText: "Ctrl+←"; extent: miniRow.controlSize; height: dock.height; iconSize: 18; onClicked: Player.previous() }
+                    BarAction { enabled: !Player.room.guest; symbol: Player.playing ? "pause" : "play"; label: Ui.play; keyText: Ui.t("Пробел", "Space"); extent: miniRow.controlSize; height: dock.height; iconSize: 18; onClicked: Player.toggle() }
+                    BarAction { enabled: !Player.room.guest; symbol: "player/next"; label: Ui.next; keyText: "Ctrl+→"; extent: miniRow.controlSize; height: dock.height; iconSize: 18; onClicked: Player.next() }
+                }
+                Rectangle {
+                    visible: parent.visible && Player.duration > 0
+                    x: 18; y: parent.height - 4
+                    width: parent.width - 36; height: 2; radius: 1
+                    color: Ui.glassEdge
+                    Rectangle {
+                        width: visible && Player.duration > 0 ? parent.width * Math.min(1, Math.max(0, Player.position / Player.duration)) : 0
+                        height: parent.height; radius: 1
+                        color: Ui.glassLight
+                    }
+                    Accessible.ignored: true
+                }
             }
         }
     }
     Item {
         id: tabs
-        anchors.centerIn: parent
+        // Keep targets in place as the mini player and collapse button appear.
+        readonly property var spans: [110, 81, 83, 80, 96]
+        readonly property bool captions: root.width >= 420 + 450 * Math.max(1, Ui.scale)
+        x: Math.round(Math.max((root.width - width) / 2, Math.min(256, root.width - width - 179)))
         width: buttons.width
         height: 38
         DockGlass { anchors.fill: parent; anchors.leftMargin: -2; anchors.rightMargin: -2 }
@@ -136,15 +201,15 @@ Item {
                 enabled: !Ui.reduced && !!tabs.activeSlot
                 NumberAnimation { duration: 245; easing.type: Easing.InOutCubic }
             }
-            width: 40
+            width: tabs.activeSlot ? tabs.activeSlot.span - 4 : 40
+            Behavior on width {
+                enabled: !Ui.reduced && !!tabs.activeSlot
+                NumberAnimation { duration: 245; easing.type: Easing.InOutCubic }
+            }
             height: 32
             y: (tabs.height - height) / 2
             radius: Math.min(height / 2, settingsButton.rounding)
-            gradient: Gradient {
-                GradientStop { position: 0; color: Ui.alpha(Ui.glassLight, .35) }
-                GradientStop { position: .5; color: Ui.highlightSurface }
-                GradientStop { position: 1; color: Ui.alpha(Ui.glassReflection, .18) }
-            }
+            color: Ui.highlightSurface
             border.color: Ui.highlightEdge
             opacity: tabs.current === tabs.lastTab && tabs.activeSlot ? tabs.activeSlot.phase : 0
             Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
@@ -158,18 +223,21 @@ Item {
                     id: slot
                     required property string modelData
                     required property int index
+                    span: tabs.captions ? Math.round(tabs.spans[index] * Math.max(1, Ui.scale)) : 44
                     shown: modelData === "playlists" ? !Ui.prefs.uiHidden.playlists :
                            modelData !== "history" || !Ui.prefs.uiHidden.history
                     BarAction {
                         id: tab
-                        width: 44
+                        width: slot.span
                         symbol: "topbar/" + slot.modelData
                         readonly property bool mainTab: slot.modelData === "player"
-                        iconSize: mainTab ? 25 : 22
+                        iconSize: tabs.captions ? 19 : mainTab ? 25 : 22
                         label: [Ui.playlists, Ui.library, Ui.t("Плеер", "Player"), Ui.search, Ui.history][slot.index]
+                        hint: tabs.captions ? "" : label
+                        Accessible.selected: selected
                         selected: tabs.current === slot.modelData
                         background: Rectangle {
-                            width: 40; height: 32
+                            width: tab.width - 4; height: 32
                             anchors.centerIn: parent
                             radius: settingsButton.rounding
                             color: Ui.alpha(Ui.glassLight, tab.down ? .19 : tab.lift * .08)
@@ -177,13 +245,26 @@ Item {
                         }
                         objectName: "nav-" + slot.modelData
                         contentItem: Item {
-                            Glyph {
+                            Row {
                                 anchors.centerIn: parent
-                                width: tab.iconSize; height: width
-                                name: tab.symbol
-                                ink: tab.selected ? Ui.ink : tab.hovered ? Ui.bright : tab.paint
-                                scale: tab.down && !Ui.reduced ? .91 : tab.iconScale
-                                progress: tab.motion
+                                spacing: 6
+                                Glyph {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: tab.iconSize; height: width
+                                    name: tab.symbol
+                                    ink: tab.selected ? Ui.ink : tab.hovered ? Ui.bright : tab.paint
+                                    scale: tab.down && !Ui.reduced ? .91 : tab.iconScale
+                                    progress: tab.motion
+                                }
+                                LabelText {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: tabs.captions
+                                    width: Math.min(implicitWidth, tab.width - tab.iconSize - 20)
+                                    size: 12
+                                    font.weight: Font.Bold
+                                    color: tab.paint
+                                    text: tab.label
+                                }
                             }
                         }
                         y: -Math.abs(slot.index - 2) * 5 * (1 - root.reveal)

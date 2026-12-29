@@ -191,9 +191,30 @@ Item {
         text: Ui.time(seek.pressed ? seek.position * seek.to : Player.position)
         color: Ui.clearGlass ? Ui.ink : Ui.glassLight
     }
-    TimeLabel {
+    Action {
+        id: durationButton
+        objectName: "durationMode"
         anchors.right: parent.right
-        text: "−" + Ui.time(Player.duration - (seek.pressed ? seek.position * seek.to : Player.position))
-        color: Ui.clearGlass ? Ui.settingsHint : Ui.alpha(Ui.glassLight, .82)
+        anchors.bottom: timeline.beside ? undefined : parent.bottom
+        anchors.verticalCenter: timeline.beside ? parent.verticalCenter : undefined
+        width: Math.max(54, stamp.implicitWidth)
+        height: timeline.beside ? 26 : 18
+        flatStyle: true
+        enabled: Player.duration > 0
+        property bool total: false
+        label: total ? Ui.t("Показать оставшееся время", "Show remaining time") :
+                       Ui.t("Показать длительность", "Show duration")
+        hint: label
+        Accessible.description: stamp.text
+        onClicked: total = !total
+        contentItem: LabelText {
+            id: stamp
+            font.weight: Font.DemiBold
+            size: 12
+            horizontalAlignment: Text.AlignRight
+            text: durationButton.total ? Ui.time(Player.duration) :
+                  "−" + Ui.time(Player.duration - (seek.pressed ? seek.position * seek.to : Player.position))
+            color: Ui.clearGlass || durationButton.hovered ? Ui.ink : Ui.alpha(Ui.glassLight, .82)
+        }
     }
 }

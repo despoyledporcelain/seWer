@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -9,19 +10,32 @@ Popup {
     objectName: "listEditor"
     required property var messages
     readonly property var ed: Player.editor
+    readonly property bool compact: width < 790 || height < 575
+    readonly property bool editable: ed.ready && !guard
+    readonly property bool typing: name.activeFocus || draft.field.activeFocus || pool.field.activeFocus
     property string guard: ""
-    onVisibleChanged: if (!visible) guard = ""
     anchors.centerIn: parent
-    width: Math.min(912, parent.width - 32)
-    height: Math.min(700, parent.height - 32)
+    width: Math.min(960, parent.width - 28)
+    height: Math.min(760, parent.height - 28)
     modal: true
     focus: true
-    padding: 18
+    padding: compact ? 15 : 21
     closePolicy: Popup.NoAutoClose
     visible: ed.active
-    background: Rectangle { radius: 18; color: Ui.popup; border.color: Ui.hover }
+    background: Rectangle {
+        radius: Math.min(Ui.radius + 3, 24)
+        color: Ui.tint(Ui.monochrome ? "#111111" : "#101119", Ui.glassLight, .065)
+        border.color: Ui.highlightEdge
+    }
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.reduced ? 0 : 135 }
+        NumberAnimation { property: "scale"; from: .98; to: 1; duration: Ui.reduced ? 0 : 180; easing.type: Easing.OutCubic }
+    }
+    onVisibleChanged: if (!visible) guard = ""
     onOpened: {
         guard = ""
+        draft.reset()
+        pool.reset()
         if (!ed.existing) name.forceActiveFocus()
     }
     function exitEditor() {
@@ -30,159 +44,177 @@ Popup {
         else ed.discard()
     }
     Connections { target: Ui; function onCloseEditor() { root.exitEditor() } }
-    Shortcut { enabled: root.visible; sequence: "Escape"; onActivated: root.exitEditor() }
+    Shortcut {
+        enabled: root.visible && !file.visible
+        sequence: "Escape"
+        onActivated: {
+            if (root.guard) root.guard = ""
+            else if (draft.field.activeFocus && draft.field.text) draft.field.clearRequested()
+            else if (pool.field.activeFocus && pool.field.text) pool.field.clearRequested()
+            else if (draft.marked.size || pool.marked.size) { draft.resetMarks(); pool.resetMarks() }
+            else root.exitEditor()
+        }
+    }
     Shortcut { enabled: root.visible && save.enabled; sequences: Ui.shortcuts.saveOrCollapse; onActivated: save.clicked() }
+    Shortcut {
+        enabled: root.visible && root.editable
+        sequences: ["Ctrl+F", "Ctrl+А"]
+        onActivated: (draft.field.activeFocus && pool.field.visible ? pool : draft).focusSearch()
+    }
+    Shortcut { enabled: root.visible && root.editable && !root.typing && root.ed.canUndo; sequence: "Ctrl+Z"; onActivated: root.ed.undo() }
+    Shortcut { enabled: root.visible && root.editable && !root.typing && root.ed.canRedo; sequences: ["Ctrl+Y","Ctrl+Shift+Z"]; onActivated: root.ed.redo() }
     Native.FileDialog {
         id: file
+        title: Ui.t("Выбрать обложку", "Choose artwork")
         nameFilters: [qsTr("Images (*.jpg *.jpeg *.png *.webp)")]
         onAccepted: root.ed.artwork(selectedFile)
     }
-    component Rows: ListView {
-        id: rows
-        required property bool draft
-        model: draft ? root.ed.rows : root.ed.choices
-        boundsBehavior: Flickable.StopAtBounds
-        clip: true
-        spacing: 4
-        reuseItems: true
-        ScrollBar.vertical: LiquidScrollBar { id: rowScroll; view: rows; width: 6 }
-        moveDisplaced: Transition {
-            enabled: !Ui.reduced
-            NumberAnimation { property: "y"; duration: 170; easing.type: Easing.OutCubic }
-        }
-        delegate: Rectangle {
-            id: row
-            required property int index
-            required property var model
-            width: rows.width - 6
-            height: 52
-            radius: 10
-            color: drag.active ? Ui.selected : hover.hovered ? Ui.hover : Ui.fill
-            z: drag.active ? 2 : 0
-            HoverHandler { id: hover }
-            transform: Translate { y: drag.active ? drag.translation.y : rowScroll.displacement(row.y + row.height / 2) }
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: 6
-                spacing: 7
-                Item {
-                    visible: rows.draft
-                    Layout.preferredWidth: 18
-                    Layout.fillHeight: true
-                    Glyph { anchors.centerIn: parent; width: 16; height: 16; name: "queue/queue-grip"; ink: Ui.muted }
-                    HoverHandler { cursorShape: drag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor }
-                    DragHandler {
-                        id: drag
-                        target: null
-                        xAxis.enabled: false
-                        property int targetRow: -1
-                        onTranslationChanged: if (active) targetRow = Math.max(0, Math.min(rows.count - 1, row.index + Math.round(translation.y / 56)))
-                        onActiveChanged: {
-                            if (active) targetRow = row.index
-                            else if (targetRow >= 0) root.ed.move(row.index, targetRow)
-                        }
-                        onCanceled: targetRow = -1
-                    }
-                }
-                Art { Layout.preferredWidth: 36; Layout.preferredHeight: 36; url: row.model.artwork || "" }
-                ColumnLayout {
-                    Layout.minimumWidth: 0
-                    Layout.fillWidth: true
-                    spacing: 2
-                    LabelText { text: row.model.trackTitle || ""; Layout.fillWidth: true }
-                    LabelText { text: row.model.artist || ""; color: Ui.muted; Layout.fillWidth: true; size: 11 }
-                }
-                Action { visible: rows.draft; text: "↑"; extent: 24; Layout.preferredWidth: 24; enabled: row.index > 0; label: Ui.t("Выше","Up"); onClicked: root.ed.move(row.index,row.index-1) }
-                Action { visible: rows.draft; text: "↓"; extent: 24; Layout.preferredWidth: 24; enabled: row.index + 1 < rows.count; label: Ui.t("Ниже","Down"); onClicked: root.ed.move(row.index,row.index+1) }
-                Action {
-                    symbol: rows.draft ? "queue/queue-close" : "party/plus"
-                    extent: 28
-                    iconSize: 16
-                    label: rows.draft ? Ui.t("Убрать","Remove") : Ui.t("Добавить","Add")
-                    onClicked: rows.draft ? root.ed.remove(row.index) : root.ed.add(row.index)
-                }
+    contentItem: ColumnLayout {
+        spacing: root.compact ? 9 : 13
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            LabelText {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: root.ed.existing ? Ui.t("Редактор плейлиста", "Edit playlist") : Ui.t("Новый плейлист", "New playlist")
+                size: root.compact ? 19 : 23
+                font.weight: Font.ExtraBold
+            }
+            Action {
+                objectName: "undoListEdit"
+                text: Ui.t("Отменить", "Undo")
+                symbol: "party/back"
+                extent: 32; iconSize: 15
+                hint: Ui.t("Отменить правку списка", "Undo track edit")
+                keyText: "Ctrl+Z"
+                enabled: root.editable && root.ed.canUndo
+                flatStyle: true
+                onClicked: root.ed.undo()
+            }
+            Action {
+                objectName: "redoListEdit"
+                symbol: "party/arrow"
+                extent: 32; iconSize: 17
+                label: Ui.t("Повторить правку списка", "Redo track edit")
+                keyText: "Ctrl+Y"
+                enabled: root.editable && root.ed.canRedo
+                flatStyle: true
+                onClicked: root.ed.redo()
+            }
+            Action {
+                objectName: "closeListEditor"
+                extent: 32; iconSize: 18
+                symbol: "party/close"; label: Ui.close
+                keyText: "Esc"
+                enabled: !root.ed.busy || !root.ed.dirty
+                onClicked: root.exitEditor()
             }
         }
-        LabelText {
-            visible: !rows.count
-            anchors.centerIn: parent
-            width: parent.width - 16
-            horizontalAlignment: Text.AlignHCenter
-            color: Ui.muted
-            wrapMode: Text.Wrap
-            text: root.ed.busy || (!rows.draft && root.ed.searching) ? Ui.t("Загрузка…","Loading…") :
-                  rows.draft ? Ui.t("Добавь треки из списка справа","Add tracks from the right") :
-                  root.ed.tab === 1 && !root.ed.query ? Ui.t("Введи название или артиста","Enter a title or artist") :
-                  Ui.t("Нет подходящих треков","No matches")
-        }
-    }
-    contentItem: ColumnLayout {
-        spacing: 12
         RowLayout {
-            spacing: 12
-            Art {
-                Layout.preferredWidth: 62
-                Layout.preferredHeight: 62
-                url: root.ed.cover
-                tint: false
-                TapHandler { enabled: root.ed.remote && !root.ed.busy; onTapped: file.open() }
+            enabled: root.editable
+            spacing: 13
+            Action {
+                id: cover
+                extent: root.compact ? 66 : 78
+                label: Ui.t("Выбрать обложку", "Choose artwork")
+                hint: root.ed.remote ? label : Ui.t("Выбрать обложку из файла", "Link an artwork file")
+                onClicked: file.open()
+                background: Art {
+                    radius: Math.min(Ui.radius, 14)
+                    url: root.ed.cover
+                    sleeveKey: root.ed.title || "playlist"
+                    tint: false
+                    pixels: 180
+                }
+                contentItem: Item {
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Math.min(Ui.radius, 14)
+                        color: cover.hovered ? "#600a0a11" : "transparent"
+                        border.color: cover.visualFocus ? Ui.ink : Ui.glassEdge
+                        Rectangle {
+                            anchors { bottom: parent.bottom; right: parent.right; margins: 4 }
+                            width: 25; height: 25; radius: 13
+                            color: "#ca111117"
+                            Glyph { anchors.centerIn: parent; width: 15; height: 15; name: "edit"; ink: Ui.ink }
+                        }
+                    }
+                }
             }
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 4
+                spacing: 5
                 Field {
                     id: name
                     objectName: "listNameField"
-                    enabled: !root.ed.busy && !root.guard
                     Layout.fillWidth: true
                     maximumLength: 100
                     text: root.ed.title
-                    placeholderText: Ui.t("Название плейлиста","Playlist name")
+                    font.pixelSize: Math.round(15 * Ui.scale)
+                    font.weight: Font.Bold
+                    placeholderText: Ui.t("Название плейлиста", "Playlist name")
                     onTextEdited: root.ed.rename(text)
+                    onAccepted: pool.focusSearch()
                 }
-                LabelText {
-                    text: (root.ed.remote ? root.ed.existing ? "SoundCloud" : Ui.t("Приватный SoundCloud","Private SoundCloud") :
-                          Ui.t("На компьютере","On this PC")) + "   ·   " + Ui.library + " " + root.ed.rows.count + "   ·   " + root.ed.duration
-                    color: Ui.muted
-                    size: 12
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 7
+                    LabelText {
+                        Layout.minimumWidth: 0
+                        color: root.ed.remote ? Ui.orange : Ui.settingsHint
+                        text: root.ed.remote ? root.ed.existing ? "SoundCloud" : Ui.t("Приватный SoundCloud","Private SoundCloud") :
+                              Ui.t("На компьютере","On this PC")
+                        size: 12
+                    }
+                    LabelText {
+                        text: "·  " + Ui.library + " " + draft.count + "  ·  " + root.ed.duration
+                        size: 12
+                        color: Ui.settingsHint
+                    }
+                    Action {
+                        visible: root.ed.customCover
+                        extent: 22
+                        flatStyle: true
+                        textSize: 11
+                        text: Ui.t("Сбросить обложку", "Reset artwork")
+                        onClicked: root.ed.resetArtwork()
+                    }
+                    Item { Layout.fillWidth: true }
                 }
             }
-            Action { visible: root.ed.remote; enabled: !root.ed.busy && !root.guard; text: Ui.t("Обложка","Artwork"); onClicked: file.open() }
-            Action { objectName: "closeListEditor"; symbol: "party/close"; label: Ui.close; onClicked: root.exitEditor() }
+            Choice {
+                visible: Player.online
+                Layout.preferredWidth: root.compact ? 207 : 265
+                Layout.minimumWidth: 185
+                labels: root.ed.remote && root.ed.existing ? [Ui.t("Лайки","Likes"),Ui.search,Ui.t("Похожие","Related")] :
+                        [root.ed.remote ? Ui.t("Лайки","Likes") : Ui.library,Ui.search]
+                selected: root.ed.tab
+                onChosen: i => {
+                    if (i !== root.ed.tab) root.ed.find("",i)
+                    if (i !== 2) pool.focusSearch()
+                }
+            }
         }
+        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.glassEdge }
         RowLayout {
-            enabled: !root.ed.busy && !root.guard && root.ed.error !== "list_unverified"
-            spacing: 14
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                Layout.minimumWidth: 0
+            enabled: root.editable
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            Layout.minimumHeight: 140
+            spacing: root.compact ? 10 : 16
+            EditorTracks {
+                id: draft
+                draft: true
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.minimumWidth: 0
                 Layout.fillHeight: true
-                LabelText { text: Ui.t("В плейлисте","In this playlist"); size: 16; Layout.preferredHeight: 36 }
-                Rows { draft: true; Layout.fillHeight: true; Layout.fillWidth: true }
             }
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                Layout.minimumWidth: 0
+            Rectangle { width: 1; Layout.fillHeight: true; color: Ui.glassEdge }
+            EditorTracks {
+                id: pool
+                draft: false
+                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.minimumWidth: 0
                 Layout.fillHeight: true
-                Choice {
-                    Layout.fillWidth: true
-                    visible: Player.online
-                    labels: root.ed.remote && root.ed.existing ? [Ui.t("Лайки","Likes"),Ui.search,Ui.t("Похожие","Related")] :
-                            [root.ed.remote ? Ui.t("Лайки","Likes") : Ui.library,Ui.search]
-                    selected: root.ed.tab
-                    onChosen: i => root.ed.find("",i)
-                }
-                SearchField {
-                    Layout.fillWidth: true
-                    visible: root.ed.tab !== 2
-                    text: root.ed.query
-                    onClearRequested: root.ed.find("", root.ed.tab)
-                    placeholderText: root.ed.tab === 1 ? Ui.search + " · SoundCloud" : Ui.t("Фильтр библиотеки","Filter library")
-                    onTextEdited: root.ed.find(text, root.ed.tab)
-                }
-                Rows { draft: false; Layout.fillHeight: true; Layout.fillWidth: true }
             }
         }
         LabelText {
@@ -192,36 +224,58 @@ Popup {
             wrapMode: Text.Wrap
             text: root.messages[root.ed.error] || root.ed.error
         }
+        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.glassEdge }
         RowLayout {
+            spacing: 8
             Action {
                 visible: !root.guard && root.ed.remote && root.ed.existing && root.ed.error !== "list_unverified"
                 symbol: "settings/theme-delete"
                 label: Ui.t("Удалить из SoundCloud","Delete from SoundCloud")
                 enabled: !root.ed.busy
+                flatStyle: true
+                paint: hovered ? "#ffa698" : Ui.settingsHint
                 onClicked: root.guard = "delete"
             }
             LabelText {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 wrapMode: Text.Wrap
-                color: root.guard ? Ui.ink : Ui.muted
-                text: root.guard === "discard" ? Ui.t("Закрыть без сохранения?","Discard your changes?") :
-                      root.guard === "delete" ? Ui.t("Навсегда удалить плейлист из SoundCloud?","Permanently delete this playlist from SoundCloud?") :
-                      root.ed.dirty ? Ui.t("Есть несохранённые изменения","Unsaved changes") : ""
+                color: root.guard ? Ui.ink : Ui.settingsHint
+                size: root.guard ? 13 : 12
+                text: root.guard === "discard" ? Ui.t("Закрыть без сохранения?", "Discard your changes?") :
+                      root.guard === "delete" ? Ui.t("Навсегда удалить плейлист из SoundCloud?", "Permanently delete this playlist from SoundCloud?") :
+                      root.ed.busy ? Ui.t("Подожди…", "Please wait…") :
+                      !name.text.trim() ? Ui.t("Введи название плейлиста", "Enter a playlist name") :
+                      root.ed.dirty ? Ui.t("Есть несохранённые изменения", "Unsaved changes") :
+                      Ui.t("Перетащи трек за номер. Shift выделяет диапазон.", "Drag by number to reorder. Shift selects a range.")
             }
-            Action { text: Ui.t("Отмена","Cancel"); enabled: !root.ed.busy; onClicked: root.exitEditor() }
+            Action {
+                objectName: "resumeEditing"
+                text: root.guard ? Ui.t("Назад", "Go back") : Ui.t("Отмена", "Cancel")
+                enabled: !root.ed.busy
+                onClicked: root.exitEditor()
+            }
             Action {
                 visible: !!root.guard
-                text: root.guard === "delete" ? Ui.t("Удалить","Delete") : Ui.t("Не сохранять","Discard")
+                text: root.guard === "delete" ? Ui.t("Удалить", "Delete") : Ui.t("Не сохранять", "Discard")
                 enabled: !root.ed.busy
-                onClicked: { if (root.guard === "delete") root.ed.erase(); else root.ed.discard(); root.guard = "" }
+                paint: "#ffaaa5"
+                onClicked: {
+                    if (root.guard === "delete") root.ed.erase()
+                    else root.ed.discard()
+                    root.guard = ""
+                }
             }
             Action {
                 id: save
                 objectName: "saveListEditor"
                 visible: root.guard !== "delete"
                 primary: true
-                text: root.ed.busy ? "…" : Ui.t("Сохранить","Save")
-                enabled: visible && !!name.text.trim() && root.ed.dirty && !root.ed.busy
+                text: root.ed.busy ? Ui.t("Подожди…", "Please wait…") :
+                      root.ed.existing ? Ui.t("Сохранить","Save") : Ui.t("Создать","Create")
+                enabled: visible && !!name.text.trim() && root.ed.dirty && root.ed.ready
+                hint: text
+                keyText: Ui.shortcuts.saveOrCollapse[0]
                 onClicked: { root.guard = ""; root.ed.save() }
             }
         }

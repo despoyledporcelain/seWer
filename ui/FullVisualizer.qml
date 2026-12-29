@@ -110,7 +110,7 @@ Rectangle {
                             surface: selected ? "white" : "transparent"
                             rounding: 17; extent: 34; textSize: 13
                             text: modelData
-                            onClicked: { Ui.visual.preset = index; idle.restart() }
+                            onClicked: { Player.setOption("visualPreset", index); idle.restart() }
                         }
                     }
                 }
@@ -125,6 +125,7 @@ Rectangle {
             Art {
                 width: 58; height: 58; radius: 13; pixels: 144
                 url: Player.track.coverUrl || ""; tint: false
+                sleeveKey: Player.currentKey
             }
             Column {
                 x: 74; width: Math.max(50, controls.x - x - 28)

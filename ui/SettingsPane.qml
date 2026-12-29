@@ -46,6 +46,7 @@ Item {
     }
     function reveal(key: string) {
         if (!body.item) return
+        if (key === "saved" && !Ui.themes.saved.length) key = "presets"
         // A tab switch can reuse the same layout with a different set of visible rows.
         body.item.ensurePolished()
         for (const child of body.item.children) {
@@ -94,6 +95,7 @@ Item {
             objectName: "settingsScroll"
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.bottomMargin: themeBar.visible ? themeBar.height + 8 : 0
             boundsBehavior: Flickable.StopAtBounds
             contentWidth: width
             contentHeight: body.y + (root.searching ? hits.implicitHeight : body.implicitHeight) + 20
@@ -307,6 +309,14 @@ Item {
                     Ui.section === "integrations" ? integrations : Ui.section === "lyrics" ? lyrics : system
             }
         }
+    }
+
+    ThemeBar {
+        id: themeBar
+        visible: Ui.section === "appearance" && !root.searching
+        x: scroll.parent.x + scroll.x
+        width: scroll.width - 11
+        anchors.bottom: parent.bottom
     }
 
     Component { id: playback; PlaybackSettings {} }

@@ -8,6 +8,17 @@
 #include <QColor>
 #include <QUuid>
 
+namespace {
+QString fontKey(const QVariant &value) {
+    const auto key=value.toString();
+    if (key=="legacy") return key;
+    if (key.size()!=64) return {};
+    for (const auto c : key)
+        if (!(c>='0' && c<='9') && !(c>='a' && c<='f')) return {};
+    return key;
+}
+}
+
 QVariantMap Profile::theme(const QVariantMap &raw) {
     auto color=[&](const QString &field,const QString &fallback) {
         const auto text=raw.value(field).toString();
@@ -29,74 +40,186 @@ QVariantMap Profile::theme(const QVariantMap &raw) {
 }
 
 QVariantMap Profile::appearance(const QVariantMap &raw) {
-    QVariantMap result;
-    auto choice=[&](const QString &key,const QStringList &allowed) {
+    // The complete allowlist for a preset. Never merge arbitrary preference
+    // keys from a saved theme (or an undo snapshot) into the live profile.
+    const auto choice=[&](const QString &key,const QStringList &allowed) {
         const auto value=raw.value(key).toString();
-        if (allowed.contains(value)) result[key]=value;
+        return allowed.contains(value) ? value : allowed.first();
     };
-    choice("windowEffect",{"off","mica","acrylic","hyperglass"});
-    choice("accentMode",{"off","cover","windows","color"});
-    choice("coverEffect",{"off","acrylic"});
-    choice("coverTintMode",{"off","accent","color"});
-    if (raw.value("coverTintMode")=="cover") result["coverTintMode"]="off";
-    for (const auto &key : {"hyperglassFrost","hyperglassTint"})
-        if (raw.contains(key)) result[key]=qBound(0,raw.value(key).toInt(),100);
-    for (const auto &key : {"coverTransparency","acrylicTransparency"})
-        if (raw.contains(key)) result[key]=qBound(0,raw.value(key).toInt(),60);
-    if (raw.contains("coverTint")) result["coverTint"]=qBound(0.,raw.value("coverTint").toDouble(),1.);
-    const auto color=QColor::fromString(raw.value("coverTintColor").toString());
-    if (color.isValid()) result["coverTintColor"]=color.name();
-    if (raw.contains("ambientGlow")) result["ambientGlow"]=raw.value("ambientGlow").toBool();
-    result["hyperglassBlur"]=raw.value("hyperglassBlur",false).toBool();
+    const auto number=[&](const QString &key,int fallback,int low,int high) {
+        bool ok=false;
+        const auto n=raw.value(key).toInt(&ok);
+        return ok ? qBound(low,n,high) : fallback;
+    };
+    const auto color=[&](const QString &key,const QString &fallback) {
+        const auto value=QColor::fromString(raw.value(key).toString());
+        return value.isValid() ? value.name() : fallback;
+    };
+    auto font=raw.value("interfaceFont").toString().trimmed().left(128);
+    if (font.isEmpty()) font="Nunito";
+    QVariantMap hidden;
+    const auto controls=raw.value("uiHidden").toMap();
+    for (const auto &name : {"miniPlayer","history","playlists"})
+        if (controls.value(name).toBool()) hidden[name]=true;
+    QVariantMap result{
+        {"windowEffect",choice("windowEffect",{"off","mica","acrylic","hyperglass"})},
+        {"accentMode",choice("accentMode",{"cover","off","windows","color"})},
+        {"coverEffect",choice("coverEffect",{"off","acrylic"})},
+        {"coverTintMode",choice("coverTintMode",{"off","accent","color"})},
+        {"coverTint",qBound(0.,raw.value("coverTint",.45).toDouble(),1.)},
+        {"coverTintColor",color("coverTintColor","#000000")},
+        {"coverTransparency",number("coverTransparency",35,0,60)},
+        {"acrylicTransparency",number("acrylicTransparency",45,0,60)},
+        {"hyperglassFrost",number("hyperglassFrost",0,0,100)},
+        {"hyperglassTint",number("hyperglassTint",0,0,100)},
+        {"playerCoverMode",choice("playerCoverMode",{"square","full"})},
+        {"playerLibrarySide",choice("playerLibrarySide",{"right","left"})},
+        {"sideWidth",number("sideWidth",252,184,420)},
+        {"progressBarStyle",choice("progressBarStyle",{"classic","waveform","live"})},
+        {"interfaceFont",font},{"interfaceFontFile",fontKey(raw.value("interfaceFontFile"))},
+        {"interfaceFontSize",number("interfaceFontSize",100,90,110)},
+        {"uiHidden",hidden},
+        {"liquidStrength",number("liquidStrength",40,10,200)},
+        {"liquidReturnSpeed",number("liquidReturnSpeed",200,50,200)},
+        {"visualPalette",choice("visualPalette",{"theme","cover","color","original"})},
+        {"visualColor",color("visualColor","#9382ff")},
+        {"visualPreset",number("visualPreset",0,0,4)},
+        {"lyricsSize",number("lyricsSize",22,15,36)},
+        {"lyricsEffect",choice("lyricsEffect",{"glow","plain","lift"})},
+        {"lyricsSync",choice("lyricsSync",{"word","line"})}
+    };
+    for (const auto &key : {"fxPlacement","partyPlacement","lyricsPlacement"})
+        result[key]=choice(key,{"sidebar","window"});
+    for (const auto &key : {"hyperglassBlur","playerOrnaments","autoHideTopbar","lyricsCentered","bottomDock","visualCover"})
+        result[key]=raw.value(key).toBool();
+    for (const auto &key : {"glassPanels","ambientGlow","liquidScroll"})
+        result[key]=raw.value(key,true).toBool();
     return result;
 }
 
-QVariantList Profile::themes(const QVariantList &raw) {
+QVariantList Profile::builtInThemes() {
+    static const auto presets=[] {
+        QVariantList result;
+        auto add=[&](const QString &id,QVariantMap values,const QVariantMap &settings) {
+            values["preset"]=id;
+            result.append(QVariantMap{{"id",id},{"v",theme(values)},{"appearance",appearance(settings)}});
+        };
+        add("cover",{{"bgMode","cover"},{"accent","#7cf7ff"},{"radius",20}},{});
+        add("aurora",{{"bgMode","gradient"},{"bgColor","#08132b"},{"bgColor2","#133e40"},{"bgAngle",140},
+                      {"accent","#77eed2"},{"accent2","#95afff"},{"accentGrad",true},{"radius",22}},
+                     {{"accentMode","color"},{"progressBarStyle","live"},{"playerOrnaments",true}});
+        add("sunset",{{"bgMode","gradient"},{"bgColor","#381b36"},{"bgColor2","#251416"},{"bgAngle",35},
+                      {"accent","#ffae79"},{"accent2","#ff84ae"},{"accentGrad",true},{"radius",16}},
+                     {{"accentMode","color"},{"progressBarStyle","waveform"},{"interfaceFont","Rubik"},{"playerCoverMode","full"}});
+        add("vinyl",{{"bgMode","color"},{"bgColor","#121110"},{"accent","#f1d7ad"},{"radius",6},{"surfaceStyle","flat"}},
+                    {{"accentMode","color"},{"glassPanels",false},{"interfaceFont","IBM Plex Sans"},
+                     {"coverTintMode","color"},{"coverTint",1.}});
+        add("nocturne",{{"bgMode","gradient"},{"bgColor","#251b43"},{"bgColor2","#0b0e1e"},{"bgAngle",122},
+                        {"accent","#cfb0ff"},{"accent2","#859cfc"},{"accentGrad",true},{"radius",24}},
+                       {{"accentMode","color"},{"interfaceFont","Inter"},{"progressBarStyle","live"},
+                        {"lyricsCentered",true},{"lyricsEffect","lift"},{"playerOrnaments",true}});
+        add("grove",{{"bgMode","gradient"},{"bgColor","#1c302c"},{"bgColor2","#101912"},{"bgAngle",162},
+                     {"accent","#c3e89e"},{"accent2","#88d3bd"},{"accentGrad",true},{"radius",14},{"surfaceStyle","flat"}},
+                    {{"accentMode","color"},{"glassPanels",false},{"ambientGlow",false},{"progressBarStyle","waveform"},
+                     {"interfaceFont","Rubik"},{"lyricsEffect","plain"}});
+        add("radio",{{"bgMode","gradient"},{"bgColor","#341d17"},{"bgColor2","#141112"},{"bgAngle",90},
+                     {"accent","#ff955a"},{"accent2","#ffd484"},{"accentGrad",true},{"radius",9},{"surfaceStyle","flat"}},
+                    {{"accentMode","color"},{"interfaceFont","IBM Plex Sans"},{"progressBarStyle","waveform"},
+                     {"bottomDock",true},{"glassPanels",false},{"lyricsEffect","plain"}});
+        add("orbit",{{"bgMode","gradient"},{"bgColor","#08121f"},{"bgColor2","#171731"},{"bgAngle",42},
+                     {"accent","#86e4ff"},{"accent2","#cf98ff"},{"accentGrad",true},{"radius",20}},
+                    {{"accentMode","color"},{"progressBarStyle","live"},{"visualCover",true},{"visualPreset",2},
+                     {"playerCoverMode","full"},{"interfaceFont","Inter"}});
+        const QVariantMap flat{{"surfaceStyle","flat"}};
+        add("default",flat,{{"accentMode","off"}});
+        add("mica",flat,{{"accentMode","off"},{"windowEffect","mica"}});
+        add("acrylic",flat,{{"accentMode","off"},{"windowEffect","acrylic"},{"coverEffect","acrylic"},{"coverTransparency",40}});
+        add("hyperglass",{{"surfaceStyle","flat"},{"radius",20}},
+                         {{"accentMode","off"},{"windowEffect","hyperglass"},{"hyperglassFrost",38},{"hyperglassTint",55}});
+        return result;
+    }();
+    return presets;
+}
+
+QVariantList Profile::themes(const QVariantList &raw,const QVariantMap &settings) {
     QVariantList list;
-    QSet<QString> seen{"cover","default","mica","acrylic","hyperglass"};
+    QSet<QString> seen;
+    for (const auto &entry : builtInThemes()) seen.insert(entry.toMap().value("id").toString());
+    const auto current=appearance(settings);
     for (const auto &entry : raw) {
         const auto data=entry.toMap();
         if (!data.value("v").canConvert<QVariantMap>()) continue;
         auto id=data.value("id").toString().left(64);
         if (id.isEmpty() || seen.contains(id)) id=QUuid::createUuid().toString(QUuid::Id128);
         seen.insert(id);
+        auto values=theme(data.value("v").toMap());
+        values["preset"]=id;
+        // Fill fields absent in old presets once, while loading the profile.
+        // Before the material block existed, themes used a plain window.
+        auto options=current;
+        const auto stored=data.value("appearance").toMap();
+        if (stored.isEmpty()) {
+            options["windowEffect"]="off";
+            options["coverEffect"]="off";
+            options["coverTintMode"]="off";
+            options["accentMode"]=values.value("bgMode")=="cover" ? "cover" : "color";
+        }
+        options.insert(stored);
         list.append(QVariantMap{{"id",id},{"name",data.value("name").toString().trimmed().left(24)},
-            {"v",theme(data.value("v").toMap())},{"appearance",appearance(data.value("appearance").toMap())}});
+            {"v",values},{"appearance",appearance(options)}});
         if (list.size()>=24) break;
     }
     return list;
 }
 
+QVariantMap Profile::preset(const QString &id) const {
+    if (id.isEmpty()) return {};
+    for (const auto &list : {builtInThemes(),prefs.value("userThemes").toList()})
+        for (const auto &item : list)
+            if (item.toMap().value("id")==id) return item.toMap();
+    return {};
+}
+
+void Profile::refreshTheme() {
+    const auto source=preset(prefs.value("themeSource").toString());
+    auto values=prefs.value("theme").toMap();
+    if (source.isEmpty()) prefs["themeSource"]=QString();
+    values["preset"]=prefs.value("themeSource");
+    const auto settings=source.value("appearance").toMap();
+    bool matches=!source.isEmpty() && source.value("v").toMap()==values;
+    for (auto it=settings.cbegin();matches && it!=settings.cend();++it)
+        matches=prefs.value(it.key())==it.value();
+    if (!matches) values["preset"]=QString();
+    prefs["theme"]=values;
+}
+
 QVariantMap Profile::defaults() {
-    return {
+    QVariantMap result{
         {"language","RU"},{"volume",.7},{"crossfade",0.0},{"crossfadeCurve","power"},
         {"crossfadeSmart",true},{"crossfadeIntro",0.0},{"defaultRepeat",false},{"repeat",0},
-        {"autoplay",false},{"autoHideTopbar",false},{"minimizeToTray",false},
+        {"autoplay",false},{"minimizeToTray",false},
         {"dotaVictory",true},{"dotaTrackFile",""},{"dotaOverlay",true},
         {"dotaCelebration",true},{"dotaGradient",true},{"dotaTransparency",25},
         {"musicFolder",""},{"downloadsFolder",""},{"minDuration",30},{"sourceMode","local"},
         {"customTitles",QVariantMap{}},{"scTitles",QVariantMap{}},{"playerLayout","v2"},
-        {"playerLibrarySide","right"},{"playerCoverMode","square"},{"lyricsPlacement","sidebar"},
-        {"interfaceFont","Nunito"},{"interfaceFontSize",100},{"uiHidden",QVariantMap{}},
-        {"windowPreset","legacy"},
-        {"playerOrnaments",false},{"glassPanels",true},{"liquidScroll",true},{"liquidStrength",40},{"liquidReturnSpeed",200},
-        {"visualPalette","theme"},{"visualColor","#9382ff"},
-        {"fxPlacement","sidebar"},{"partyPlacement","sidebar"},{"userThemes",QVariantList{}},
-        {"accentMode","cover"},{"theme",theme({{"bgMode","cover"},{"radius",20},
-            {"preset","cover"},{"accent","#7cf7ff"}})},
-        {"coverTint",.45},{"coverTintMode","off"},{"coverTransparency",35},{"coverEffect","off"},
+        {"windowPreset","legacy"},{"lastInterfaceFont",QString()},
+        {"userThemes",QVariantList{}},
         {"cleanCoverDefaults",true},
-        {"coverTintColor","#000000"},{"windowEffect","off"},{"acrylicTransparency",45},{"hyperglassFrost",0},{"hyperglassTint",0},{"hyperglassBlur",false},
-        {"reduceMotion",false},{"ambientGlow",true},{"discordRpc",false},{"discordCover",true},
+        {"reduceMotion",false},{"discordRpc",false},{"discordCover",true},
         {"discordTimestamp","progress"},{"discordPause","show"},
         {"speed",1.},{"shiftPitch",true},{"pitch",0},{"eqOn",false},
         {"eqGains",QVariantList{0,0,0,0,0,0,0}},{"spatial",QVariantMap{}},
         {"familiarity",50},{"excluded",QStringList{}},{"pinned",QStringList{}},
-        {"muted",false},{"shuffle",false},{"sideWidth",252},{"progressBarStyle","classic"},
-        {"lyricOffset",0},{"lyricsSize",22},{"lyricsOnline",true},{"lyricsSources",QStringList{"lrclib","genius"}},{"stationAutoplay",true},{"scLocalProxy",false},{"scLocalProxyPort",10809},
-        {"lyricsCentered",false},{"lyricsFollow",true},{"lyricsShortcut",true},{"lyricsEffect","glow"},{"lyricsSync","word"},
+        {"muted",false},{"shuffle",false},
+        {"lyricOffset",0},{"lyricsOnline",true},{"lyricsSources",QStringList{"lrclib","genius"}},{"stationAutoplay",true},{"scLocalProxy",false},{"scLocalProxyPort",10809},
+        {"lyricsFollow",true},{"lyricsShortcut",true},
         {"startWithWindows",false},{"autoUpdates",true}
     };
+    const auto initial=builtInThemes().first().toMap();
+    result["themeSource"]=initial.value("id");
+    result["theme"]=initial.value("v");
+    result.insert(initial.value("appearance").toMap());
+    return result;
 }
 
 static constexpr qint64 maxDocumentBytes=64*1024*1024;
@@ -133,21 +256,15 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     prefs["lyricsSources"]=Lyrics::cleanSources(prefs["lyricsSources"].toStringList());
     prefs["language"]=prefs["language"].toString().compare("EN",Qt::CaseInsensitive)==0 ? "EN" : "RU";
     prefs["theme"]=theme(prefs.value("theme").toMap());
-    prefs["userThemes"]=themes(prefs.value("userThemes").toList());
-    if (prefs.value("accentMode")=="off" && prefs.value("theme").toMap().value("accent")!="#b2b2b2")
-        prefs["accentMode"]="color";
-    for (const auto &key : {"fxPlacement","partyPlacement","lyricsPlacement"})
-        if (prefs.value(key)!="window")
-            prefs[key]="sidebar";
-    if (!QStringList{"live","waveform","classic"}.contains(prefs.value("progressBarStyle").toString()))
-        prefs["progressBarStyle"]="classic";
+    if (!data.contains("themeSource")) {
+        prefs["themeSource"]=prefs.value("theme").toMap().value("preset");
+        if (prefs.value("interfaceFont")=="Proxima Soft") prefs["interfaceFont"]="Nunito";
+        if (prefs.value("accentMode")=="off" && prefs.value("theme").toMap().value("accent")!="#b2b2b2")
+            prefs["accentMode"]="color";
+    }
     const int port=prefs["scLocalProxyPort"].toInt();
     if (port<1 || port>65535) prefs["scLocalProxyPort"]=10809;
-    prefs["sideWidth"]=qBound(184,prefs["sideWidth"].toInt(),420);
     prefs["dotaTransparency"]=qBound(0,prefs["dotaTransparency"].toInt(),100);
-    if (!QStringList{"theme","cover","color","original"}.contains(prefs["visualPalette"].toString()))
-        prefs["visualPalette"]="theme";
-    if (!QColor::fromString(prefs["visualColor"].toString()).isValid()) prefs["visualColor"]="#9382ff";
     prefs["playerLayout"]="v2";
     prefs["discordCover"]=true;
     prefs["lyricOffset"]=qBound(-500,prefs["lyricOffset"].toInt(),500);
@@ -158,7 +275,6 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
         prefs["hyperglassTint"]=0;
     }
     prefs["clearGlassDefaults"]=true;
-    prefs.insert(appearance(prefs));
     // The first native checkpoint did not store lyric overrides.
     auto lyricData=data;
     if (native && !data.contains("lyricsQueries") && !legacy.isEmpty())
@@ -187,10 +303,10 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     prefs["repeat"]=qBound(0,prefs["repeat"].toInt(),2);
     prefs["volume"]=qBound(0.,prefs["volume"].toDouble(),1.);
     prefs["minDuration"]=qBound(0,prefs["minDuration"].toInt(),3600);
-    if (prefs["interfaceFont"].toString() == "Proxima Soft") prefs["interfaceFont"] = "Nunito";
-    prefs["interfaceFontSize"]=qBound(90,prefs["interfaceFontSize"].toInt(),110);
-    prefs["liquidStrength"]=qBound(10,prefs["liquidStrength"].toInt(),200);
-    prefs["liquidReturnSpeed"]=qBound(50,prefs["liquidReturnSpeed"].toInt(),200);
+    prefs["lastInterfaceFont"]=fontKey(prefs.value("lastInterfaceFont"));
+    prefs.insert(appearance(prefs));
+    prefs["userThemes"]=themes(prefs.value("userThemes").toList(),prefs);
+    refreshTheme();
     if (prefs["eqGains"].toList().size()!=7) prefs["eqGains"]=defaults()["eqGains"];
     auto entries=data.value("listeningHistory").toList().mid(0,800);
     std::stable_sort(entries.begin(),entries.end(),[](const auto &a,const auto &b) {
@@ -226,6 +342,12 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     if (current.duration>0 && position>=current.duration) position=0;
     const auto groups=data.value("lists").toMap();
     for (auto it=groups.cbegin();it!=groups.cend();++it) lists[it.key()]=readTracks(it.value().toList());
+    const auto artwork=data.value("listArtwork").toMap();
+    for (auto it=artwork.cbegin();it!=artwork.cend();++it) {
+        const QUrl url(it.value().toString());
+        if (lists.contains(it.key()) && url.isLocalFile() && url.host().isEmpty())
+            listArtwork.insert(it.key(),url.toString());
+    }
     const auto imports=data.value("spotifyLists").toMap();
     for (auto it=imports.cbegin();it!=imports.cend();++it)
         if (lists.contains(it.key()) && it.value().typeId()==QMetaType::QVariantList)
@@ -267,6 +389,9 @@ bool Profile::save() const {
     data.remove("soundcloudAuth");
     data["lyricsQueries"]=lyricsQueries;
     data["spotifyLists"]=spotifyLists;
+    QVariantMap artwork;
+    for (auto it=listArtwork.cbegin();it!=listArtwork.cend();++it) artwork.insert(it.key(),it.value());
+    data["listArtwork"]=artwork;
     data["manualCount"]=manualCount;
     data["queueLocal"]=queueLocal;
     if (!origin.source.isEmpty()) {

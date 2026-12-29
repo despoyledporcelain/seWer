@@ -34,6 +34,12 @@ seWer searches SoundCloud for matching recordings. Some tracks may be missing or
 
 Click the title above the artwork to locate the current track. Open the [equalizer](../media/equalizer.png) to adjust seven frequency bands or choose a preset. For [synced lyrics](../media/lyrics.png), place an LRC file next to the audio file with the same base name, or enable online lookup in Settings → Lyrics.
 
+## New in 1.3.3
+
+Select multiple tracks in the playlist editor, drag a track by its number to reorder it, or undo an edit. You can link an image file to a local playlist. Press **Ctrl+F** in Playlists to search by title or creator.
+
+Preview 12 built-in themes under **Settings → Appearance**, save your own and switch themes with **Ctrl+K**. Play or queue tracks directly from the library artwork. During fast scrolling, the player skips obsolete artwork requests and retries failed downloads.
+
 ## New in 1.3.2
 
 Choose from the available SoundCloud downloads. Save the original file, convert a stream to MP3 or save AAC as M4A. You can cancel a download in progress.

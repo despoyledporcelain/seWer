@@ -446,21 +446,21 @@ private slots:
             player.setOption("coverTintColor","#1299ff");
             player.setOption("coverTint",.3);
             player.setOption("coverTransparency",87);
-            player.saveTheme("Glass");
+            player.setOption("glassPanels",false);
+            QVERIFY(player.saveTheme("Glass"));
             id=player.options()["theme"].toMap()["preset"].toString();
             player.applyTheme("hyperglass");
-            QCOMPARE(player.options()["glassPanels"],false);
+            QCOMPARE(player.options()["glassPanels"],true);
             QCOMPARE(player.options()["hyperglassBlur"],false);
             QCOMPARE(player.options()["hyperglassTint"],55);
             QCOMPARE(player.options()["hyperglassFrost"],38);
             player.save();
         }
         Player restored(tmp.path(),{});
-        QCOMPARE(restored.options()["glassPanels"],false);
-        restored.setOption("glassPanels",true);
+        QCOMPARE(restored.options()["glassPanels"],true);
         restored.applyTheme(id);
         const auto prefs=restored.options();
-        QCOMPARE(prefs["glassPanels"],true);
+        QCOMPARE(prefs["glassPanels"],false);
         QCOMPARE(prefs["windowEffect"],"hyperglass");
         QCOMPARE(prefs["hyperglassTint"],37);
         QCOMPARE(prefs["hyperglassFrost"],82);
@@ -471,6 +471,160 @@ private slots:
         QCOMPARE(prefs["coverTransparency"],60);
         QCOMPARE(prefs["coverEffect"],"acrylic");
         QCOMPARE(prefs["accentMode"],"off");
+    }
+
+    void themeRoundTrip() {
+        QTemporaryDir tmp;
+        const QVariantMap options{
+            {"interfaceFont","Inter"},{"interfaceFontSize",108},{"glassPanels",false},
+            {"liquidScroll",false},{"liquidStrength",85},{"liquidReturnSpeed",90},
+            {"autoHideTopbar",true},{"uiHidden",QVariantMap{{"history",true},{"miniPlayer",true}}},
+            {"playerOrnaments",true},{"playerCoverMode","full"},{"progressBarStyle","live"},
+            {"playerLibrarySide","left"},{"sideWidth",317},{"bottomDock",true},
+            {"fxPlacement","window"},{"partyPlacement","window"},{"lyricsPlacement","window"},
+            {"ambientGlow",false},{"visualPalette","color"},{"visualColor","#1357bc"},
+            {"visualPreset",3},{"visualCover",true},{"lyricsSize",31},{"lyricsCentered",true},
+            {"lyricsEffect","lift"},{"lyricsSync","line"},{"accentMode","windows"},
+            {"windowEffect","acrylic"},{"acrylicTransparency",24},{"hyperglassBlur",true},
+            {"hyperglassFrost",32},{"hyperglassTint",70},{"coverEffect","acrylic"},
+            {"coverTransparency",44},{"coverTint",.74},{"coverTintColor","#80ffc1"},{"coverTintMode","color"}
+        };
+        QString id;
+        QVariantMap values;
+        {
+            Player player(tmp.path(),{});
+            const auto initial=player.options();
+            QCOMPARE(initial["theme"].toMap()["preset"],"cover");
+            for (auto it=options.cbegin();it!=options.cend();++it) {
+                player.setOption(it.key(),it.value());
+                QVERIFY2(player.options()["theme"].toMap()["preset"].toString().isEmpty(),qPrintable(it.key()));
+                QCOMPARE(player.options()["themeSource"],"cover");
+                player.setOption(it.key(),initial.value(it.key()));
+                QCOMPARE(player.options()["theme"].toMap()["preset"],"cover");
+            }
+            for (auto it=options.cbegin();it!=options.cend();++it) player.setOption(it.key(),it.value());
+            player.setThemeField("accentGrad",true);
+            player.setThemeField("bgAngle",335);
+            player.setThemeField("radius",17);
+            QVERIFY(player.saveTheme("  Моя тема  "));
+            values=player.options()["theme"].toMap();
+            id=values.value("preset").toString();
+            QVERIFY(!id.isEmpty());
+            auto saved=player.options()["userThemes"].toList().first().toMap();
+            QCOMPARE(saved["name"],"Моя тема");
+            QCOMPARE(saved["v"],values);
+            auto settings=saved["appearance"].toMap();
+            for (auto it=options.cbegin();it!=options.cend();++it) QCOMPARE(settings.value(it.key()),it.value());
+            for (auto key : {"userThemes","themeSource","theme","language","volume","windowPreset","reduceMotion",
+                             "musicFolder","lyricsSources","lyricsFollow","lyricOffset","discordRpc","autoUpdates"})
+                QVERIFY2(!settings.contains(key),key);
+            player.setOption("volume",.3);
+            player.setOption("reduceMotion",true);
+            player.setOption("language","EN");
+            QCOMPARE(player.options()["theme"].toMap()["preset"],id);
+            for (const auto &entry : player.builtInThemes()) {
+                const auto builtIn=entry.toMap();
+                player.applyTheme(builtIn["id"].toString());
+                const auto actual=player.options();
+                QCOMPARE(actual["theme"],builtIn["v"]);
+                QCOMPARE(Profile::appearance(actual),builtIn["appearance"].toMap());
+                QCOMPARE(actual["volume"].toDouble(),.3);
+                QCOMPARE(actual["reduceMotion"],true);
+                QCOMPARE(actual["language"],"EN");
+                player.applyTheme(id);
+                QCOMPARE(player.options()["theme"].toMap(),values);
+                QCOMPARE(Profile::appearance(player.options()),settings);
+            }
+            player.setThemeField("radius",18);
+            player.save();
+        }
+        Player restored(tmp.path(),{});
+        QCOMPARE(restored.options()["themeSource"],id);
+        QCOMPARE(restored.options()["theme"].toMap()["preset"],"");
+        restored.setThemeField("radius",17);
+        QCOMPARE(restored.options()["theme"].toMap(),values);
+        restored.applyTheme("vinyl");
+        restored.applyTheme(id);
+        for (auto it=options.cbegin();it!=options.cend();++it) QCOMPARE(restored.options().value(it.key()),it.value());
+        restored.setOption("interfaceFontSize",101);
+        QVERIFY(!restored.updateTheme("vinyl","No"));
+        QVERIFY(!restored.updateTheme("","No"));
+        QVERIFY(restored.updateTheme(id,""));
+        QCOMPARE(restored.options()["userThemes"].toList().first().toMap()["name"],"Моя тема");
+        QVERIFY(restored.updateTheme(id,"Renamed"));
+        auto saved=Profile(tmp.path()).prefs;
+        QCOMPARE(saved["userThemes"].toList().size(),1);
+        QCOMPARE(saved["userThemes"].toList().first().toMap()["name"],"Renamed");
+        QCOMPARE(saved["theme"].toMap()["preset"],id);
+        restored.applyTheme("sunset");
+        restored.applyTheme(id);
+        QCOMPARE(restored.options()["interfaceFontSize"],101);
+        restored.deleteTheme(id);
+        QCOMPARE(restored.options()["themeSource"],"");
+        QCOMPARE(restored.options()["theme"].toMap()["preset"],"");
+        QCOMPARE(restored.options()["interfaceFontSize"],101);
+    }
+
+    void themeUndo() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        player.applyTheme("acrylic");
+        player.setOption("liquidStrength",65);
+        const auto snapshot=player.options();
+        QSignalSpy changes(&player,&Player::optionsChanged);
+        player.customizeTheme({{"bgMode","gradient"},{"bgColor","#123"},{"accent","#aabb00"},
+                               {"preset","vinyl"},{"volume",0},{"language","EN"},{"glassPanels",false}});
+        QCOMPARE(changes.size(),1);
+        QCOMPARE(player.options()["windowEffect"],"off");
+        QCOMPARE(player.options()["accentMode"],"color");
+        QCOMPARE(player.options()["theme"].toMap()["bgColor"],"#112233");
+        QCOMPARE(player.options()["themeSource"],"acrylic");
+        QCOMPARE(player.options()["theme"].toMap()["preset"],"");
+        QCOMPARE(player.options()["language"],"RU");
+        QCOMPARE(player.options()["glassPanels"],true);
+        QVERIFY(player.saveTheme("Custom"));
+        player.setOption("volume",.15);
+        changes.clear();
+        player.restoreAppearance(snapshot);
+        QCOMPARE(changes.size(),1);
+        QCOMPARE(player.options()["userThemes"].toList().size(),1);
+        QCOMPARE(player.options()["volume"].toDouble(),.15);
+        QCOMPARE(player.options()["theme"],snapshot["theme"]);
+        QCOMPARE(player.options()["themeSource"],"acrylic");
+        QCOMPARE(Profile::appearance(player.options()),Profile::appearance(snapshot));
+        player.setOption("liquidStrength",40);
+        QCOMPARE(player.options()["theme"].toMap()["preset"],"acrylic");
+    }
+
+    void themeValidation() {
+        QTemporaryDir tmp;
+        Player player(tmp.path(),{});
+        const QVariantMap invalid{{"volume",0},{"userThemes",QVariantList{}},{"interfaceFontSize",999},
+            {"glassPanels",false},{"coverTransparency",-5},{"playerCoverMode","bad"},
+            {"progressBarStyle","other"},{"interfaceFontFile","../font"},{"visualColor","not a color"},
+            {"uiHidden",QVariantMap{{"miniPlayer",true},{"bad",true}}}};
+        const QVariantMap user{{"id","vinyl"},{"v",QVariantMap{}},{"appearance",invalid}};
+        QVariantList list;
+        for (int i=0;i<30;++i) list.append(user);
+        player.setOption("userThemes",list);
+        const auto saved=player.options()["userThemes"].toList();
+        QCOMPARE(saved.size(),24);
+        const auto id=saved.first().toMap()["id"].toString();
+        QVERIFY(id!="vinyl");
+        player.applyTheme(id);
+        QCOMPARE(player.options()["volume"].toDouble(),.7);
+        QCOMPARE(player.options()["glassPanels"],false);
+        QCOMPARE(player.options()["interfaceFontSize"],110);
+        QCOMPARE(player.options()["interfaceFontFile"],"");
+        QCOMPARE(player.options()["coverTransparency"],0);
+        QCOMPARE(player.options()["playerCoverMode"],"square");
+        QCOMPARE(player.options()["progressBarStyle"],"classic");
+        QCOMPARE(player.options()["visualColor"],"#9382ff");
+        QCOMPARE(player.options()["uiHidden"].toMap().size(),1);
+        QVERIFY(!player.saveTheme("Overflow"));
+        QVERIFY(player.updateTheme(id,"Replace"));
+        QCOMPARE(player.options()["userThemes"].toList().size(),24);
+        QCOMPARE(player.options()["theme"].toMap()["preset"],id);
     }
 
     void themeMigration() {
@@ -496,8 +650,12 @@ private slots:
         QVERIFY(users.first().toMap()["id"]!=users.last().toMap()["id"]);
         player.applyTheme("mica");
         QCOMPARE(player.options()["windowEffect"],"mica");
+        QCOMPARE(player.options()["progressBarStyle"],"classic");
         player.applyTheme("first");
         QCOMPARE(player.options()["theme"].toMap()["bgMode"],"gradient");
+        QCOMPARE(player.options()["progressBarStyle"],"live");
+        QCOMPARE(player.options()["fxPlacement"],"window");
+        QCOMPARE(player.options()["accentMode"],"color");
         player.setThemeField("accent2","#bbff99");
         player.saveTheme("Mint");
         player.deleteTheme("first");

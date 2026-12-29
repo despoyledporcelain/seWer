@@ -30,6 +30,11 @@ QtObject {
         kind: "command", key: a[0], title: a[Ui.ru ? 1 : 2], detail: a[5] || "",
         icon: a[4], filter: Ui.settingsCatalog.normalize(a.slice(1, 4).join(" "))
     }))
+    readonly property var themes: Ui.themes.all.map(entry => ({
+        kind: "theme", key: entry.id, title: entry.name, entry,
+        detail: entry.aliases ? Ui.t("Тема", "Theme") : Ui.t("Моя тема", "My theme"),
+        filter: Ui.settingsCatalog.normalize([entry.name, entry.aliases].join(" "))
+    }))
     readonly property var playlists: {
         const rows = []
         function add(list, cloud) {
@@ -46,11 +51,15 @@ QtObject {
     function matching(text: string): var {
         const terms = text.split(" ")
         const groups = [[], [], []]
-        for (const rows of [commands, settings, playlists]) {
+        // Match whole category words only, so "the" doesn't return every theme.
+        const themeTerms = terms.filter(term => !["темы", "тема", "themes", "theme"].includes(term))
+        for (const rows of [commands, settings, playlists, themes]) {
             for (const row of rows) {
-                if (!terms.every(term => row.filter.includes(term))) continue
+                const query = row.kind === "theme" ? themeTerms : terms
+                if (!query.every(term => row.filter.includes(term))) continue
                 const title = Ui.settingsCatalog.normalize(row.title)
-                const rank = title === text ? 0 : title.startsWith(text) ? 1 : 2
+                const themeMatch = row.kind === "theme" && (query.length < terms.length || row.filter.split(" ").includes(text))
+                const rank = title === text ? 0 : (title.startsWith(text) || themeMatch) ? 1 : 2
                 groups[rank].push(row)
             }
         }
@@ -64,8 +73,9 @@ QtObject {
         return matching(Ui.settingsCatalog.alternative(text))
     }
     function run(row: var) {
+        if (row.kind === "theme") { Ui.themes.choose(row.key); return }
         if (row.kind === "setting") { Ui.settingsGroupRequested(row.key); return }
-        if (row.kind === "playlist") { Ui.openPlaylist(row.cloud, row.key, false); return }
+        if (row.kind === "playlist") { Ui.openPlaylist(row.cloud, row.key, false, null); return }
         switch (row.key) {
         case "playing": Ui.openPlaying(); break
         case "recap": Ui.navigate("history"); Ui.recapRequested(); break

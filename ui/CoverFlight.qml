@@ -94,6 +94,7 @@ Item {
     Item {
         id: card
         readonly property string artUrl: root.trip?.url ?? ""
+        readonly property string trackKey: root.trip?.key ?? ""
         readonly property real artRadius: root.mix(root.initialRadius, root.target
             ? root.target.artRadius * width / Math.max(1, root.target.width) : root.initialRadius) + 14 * root.lift
         objectName: "flyingArtwork"

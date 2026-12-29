@@ -19,6 +19,7 @@
 #include <QTest>
 #include <QFile>
 #include <QImage>
+#include <QNetworkDiskCache>
 #include <QPainter>
 #include <QFontDatabase>
 #include <QtQml/QQmlExtensionPlugin>
@@ -118,6 +119,25 @@ static int runUi(int argc,char **argv) {
         fixture.remember(fixture.current,now);
         if (!fixture.save()) return 7;
     }
+    const QUrl testCover("https://i1.sndcdn.com/editor-test-t500x500.jpg");
+    if (mode=="--editor") {
+        // Simulate a bad 500px image and a valid smaller rendition entirely in cache.
+        QNetworkDiskCache disk;
+        disk.setCacheDirectory(tmp.filePath("artwork"));
+        QFile picture(coverPath);
+        if (!picture.open(QIODevice::ReadOnly)) return 693;
+        for (const auto &url : {testCover,QUrl("https://i1.sndcdn.com/editor-test-large.jpg")}) {
+            const auto bytes=url==testCover ? QByteArray("invalid") : picture.readAll();
+            QNetworkCacheMetaData meta;
+            meta.setUrl(url);
+            meta.setExpirationDate(QDateTime::currentDateTimeUtc().addDays(1));
+            meta.setRawHeaders({{"Content-Type","image/png"},{"Content-Length",QByteArray::number(bytes.size())}});
+            auto *device=disk.prepare(meta);
+            if (!device) return 694;
+            device->write(bytes);
+            disk.insert(device);
+        }
+    }
     Player player(tmp.path(),{},nullptr,pcm.isOpen() ? &pcm : nullptr);
     StudioPlayer::instance=&player;
 #ifdef Q_OS_WIN
@@ -190,6 +210,73 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(100);
         return true;
     };
+    if (mode=="--editor") {
+        Cover cover;
+        cover.setProperty("pixels",900);
+        cover.setSource(testCover);
+        QTest::qWait(750);
+        if (!QTest::qWaitFor([&]{return cover.ready();},1500)) return 695;
+        Tracks tracks{fixture.current};
+        for (int i=1;i<1400;++i) {
+            Track song=fixture.current;
+            song.path=tmp.filePath(QString("track%1.wav").arg(i));
+            song.title=QString("Echo %1").arg(i);
+            song.artist=QString("Artist %1").arg(i%23);
+            song.duration+=i*1000;
+            song.art=i%3 ? QString{} : fixture.current.art+"#"+QString::number(i);
+            tracks.append(song);
+        }
+        FixtureNetwork::setLocalTracks(player,tracks);
+        player.setOption("reduceMotion",true);
+        auto *ed=player.editor();
+        ed->begin(false);
+        ed->rename("Late night");
+        if (!QTest::qWaitFor([&]{return ed->choices()->count()==1400;})) return 681;
+        ed->addMany({5,0,2,4,1,3,3});
+        if (ed->rows()->count()!=6 || ed->rows()->tracks().first()!=fixture.current ||
+            !QTest::qWaitFor([&]{return ed->choices()->count()==1394;})) return 682;
+        if (!clickItem("poolSelect0") || !clickItem("poolSelect1") || !clickItem("addSelection") ||
+            ed->rows()->count()!=8) return 683;
+        ed->removeMany({1,3});
+        ed->undo();
+        if (ed->rows()->count()!=8) return 684;
+        ed->redo();
+        if (ed->rows()->count()!=6 || ed->matchRow("Echo 4",0,1)!=2) return 685;
+        ed->undo();
+        QTest::qWait(150);
+        frame("editor");
+        shell->resize(740,540);
+        player.setOption("interfaceFontSize",110);
+        QTest::qWait(120);
+        frame("editor-small");
+        if (!clickItem("closeListEditor") || !clickItem("resumeEditing")) return 686;
+        ed->artwork(QUrl::fromLocalFile(coverPath));
+        if (!QTest::qWaitFor([&]{return ed->customCover();}) || !clickItem("saveListEditor") ||
+            !QTest::qWaitFor([&]{return !ed->active();})) return 687;
+        ed->begin(false,"Late night");
+        if (ed->rows()->count()!=8 || !ed->customCover()) return 688;
+        ed->rename("Late night 2");
+        ed->save();
+        if (!QTest::qWaitFor([&]{return !ed->active();})) return 696;
+        const Profile persisted(tmp.path());
+        if (persisted.listArtwork.contains("Late night") ||
+            persisted.listArtwork.value("Late night 2")!=QUrl::fromLocalFile(coverPath).toString()) return 697;
+        ed->discard();
+        if (!clickItem("nav-player")) return 689;
+        auto *list=locateItem("trackList");
+        if (!list || list->property("count").toInt()!=1400) return 690;
+        for (int i=0;i<32;++i) {
+            list->setProperty("contentY",i*1800.);
+            QTest::qWait(16);
+        }
+        if (!QMetaObject::invokeMethod(list,"positionViewAtEnd")) return 691;
+        if (!QTest::qWaitFor([&]{
+            auto *last=locateItem("trackArtwork1398");
+            return last && last->property("ready").toBool();
+        },2500)) return 692;
+        frame("large-list");
+        return warnings ? 6 : 0;
+    }
     if (mode=="--theme" || mode=="--theme-gpu") {
         if (native) {
             const auto graphics=shell->rendererInterface()->graphicsApi();
@@ -234,9 +321,9 @@ static int runUi(int argc,char **argv) {
         auto *visual=ui->property("visual").value<QObject *>();
         if (!visual || !visual->property("dualTone").toBool() ||
             visual->property("secondary").value<QColor>()==visual->property("tint").value<QColor>()) return 610;
-        visual->setProperty("cover",true);
+        player.setOption("visualCover",true);
         for (int i=0;i<5;++i) {
-            visual->setProperty("preset",i);
+            player.setOption("visualPreset",i);
             QTest::qWait(45);
             if (!QTest::qWaitFor([&]{
                 return locateItem("coverVisualizer") && !bounds("squareCover").isEmpty() &&
@@ -252,7 +339,7 @@ static int runUi(int argc,char **argv) {
             const bool adaptive=QString(palette)=="cover" || QString(palette)=="theme";
             if (visual->property("dualTone").toBool()!=adaptive) return 612;
         }
-        visual->setProperty("cover",false);
+        player.setOption("visualCover",false);
         FixtureNetwork::replaceArtwork(player,{});
         if (player.hasColor() || ui->property("accent").value<QColor>()==primary) return 605;
         QTest::qWait(80);
@@ -320,6 +407,24 @@ static int runUi(int argc,char **argv) {
         ui->setProperty("section",QString("appearance"));
         QTest::qWait(450);
         frame("presets");
+        if (!native) {
+            if (!clickItem("preset-aurora") || player.options()["theme"].toMap()["preset"]!="aurora") return 670;
+            player.setOption("interfaceFontSize",108);
+            if (!clickItem("saveTheme") || !locateItem("themeName") ||
+                !locateItem("themeName")->setProperty("text",QString("Night")) || !clickItem("confirmTheme")) return 671;
+            const auto key=player.options()["theme"].toMap()["preset"].toString();
+            if (player.options()["userThemes"].toList().size()!=1 || key.isEmpty()) return 672;
+            if (!clickItem("preset-vinyl") || player.options()["glassPanels"].toBool() ||
+                !clickItem("undoTheme") || player.options()["theme"].toMap()["preset"]!=key ||
+                player.options()["interfaceFontSize"].toInt()!=108) return 673;
+            player.setOption("interfaceFontSize",105);
+            if (!clickItem("saveTheme") || !clickItem("confirmTheme") ||
+                player.options()["userThemes"].toList().size()!=1) return 674;
+            player.applyTheme("default");
+            player.applyTheme(key);
+            if (player.options()["interfaceFontSize"].toInt()!=105) return 675;
+            player.deleteTheme(key);
+        }
         player.applyTheme("hyperglass");
         if (player.options()["hyperglassFrost"].toInt()!=38 || player.options()["hyperglassTint"].toInt()!=55 ||
             player.options()["theme"].toMap()["radius"].toInt()!=20) return 618;
@@ -371,6 +476,7 @@ static int runUi(int argc,char **argv) {
             frame("plain-player");
             for (const QString preset : {"default","cover","mica","acrylic","hyperglass"}) {
                 player.applyTheme(preset);
+                player.setOption("glassPanels",false);
                 player.setOption("accentMode","color");
                 player.setThemeField("accent","#408aff");
                 QTest::qWait(60);
@@ -551,7 +657,14 @@ static int runUi(int argc,char **argv) {
     }
     if (navigation) {
         auto *mark=locateItem("launchMark");
-        if (!mark || mark->property("status").toInt()!=1) return 510;
+        if (!mark || mark->width()<=0) return 510;
+        int bars=0;
+        for (auto *item : mark->childItems()) {
+            if (item->objectName()!="launchBar") continue;
+            if (!item->isVisible() || item->width()<=0 || item->height()<item->width()) return 510;
+            ++bars;
+        }
+        if (bars!=7) return 510;
         frame("launch");
         if (!QTest::qWaitFor([&] { return !locateItem("launchLogo"); },1200)) return 511;
         FixtureNetwork::attach(player);
@@ -1141,7 +1254,7 @@ static int runUi(int argc,char **argv) {
         QTest::keyClick(currentWindow(),Qt::Key_F11);
         if (!restored() || cover->property("active").toBool()) return 237;
         player.setOption("playerCoverMode","full");
-        state->setProperty("cover",true);
+        player.setOption("visualCover",true);
         QTest::qWait(490);
         if (bounds("coverVisualizer")!=bounds("playerPane")) return 241;
         frame("visual-full-panel");
@@ -1228,12 +1341,12 @@ static int runUi(int argc,char **argv) {
         frame("sidebar-feed");
         if (!clickItem("sidebarQueue") || !clickItem("collectionBack") ||
             !locateItem("currentTrackRow") || !clickItem("playerTitle") || !locateItem("trackHighlight")) return 323;
-        ui->setProperty("bottomDock",true);
+        player.setOption("bottomDock",true);
         QTest::qWait(100);
         auto *ribbon=locateItem("ribbonList");
         if (!ribbon || ribbon->property("count").toInt()!=6 || !locateItem("currentTrackRow")) return 324;
         frame("sidebar-feed-strip");
-        ui->setProperty("bottomDock",false);
+        player.setOption("bottomDock",false);
         QTest::qWait(100);
         if (!clickItem("sidebarSource")) return 325;
         cards=locateItem("feedList");
@@ -1400,10 +1513,10 @@ static int runUi(int argc,char **argv) {
         return qAbs(horizontal ? delta.x() : delta.y())<2;
     };
     if (!verifyLocate(false)) { qWarning()<<"Sidebar locate failed"; return 260; }
-    ui->setProperty("bottomDock",true);
+    player.setOption("bottomDock",true);
     QTest::qWait(80);
     if (!verifyLocate(true)) { qWarning()<<"Strip locate failed"; return 261; }
-    ui->setProperty("bottomDock",false);
+    player.setOption("bottomDock",false);
     QTest::qWait(80);
     if (!QMetaObject::invokeMethod(ui,"collapse")) return 262;
     QTest::qWait(450);
@@ -1762,7 +1875,7 @@ static int runUi(int argc,char **argv) {
                     if (!tabs || !QMetaObject::invokeMethod(tabs,"chosen",Q_ARG(int,tab))) return 83;
                     QTest::qWait(30);
                     if (tab==1 && !QTest::qWaitFor([&]{return choice->x()>startX && choice->width()>startWidth;},250)) return 128;
-                    if (ui->property("appearanceTab").toInt()!=tab || !!locateItem("saveTheme")!=(tab==0)) return 84;
+                    if (ui->property("appearanceTab").toInt()!=tab || !locateItem("saveTheme")) return 84;
                     if (tab==2) {
                         auto *preview=locateItem("coverPreview");
                         auto *image=preview ? preview->findChild<Cover *>() : nullptr;
@@ -1877,7 +1990,8 @@ static int runUi(int argc,char **argv) {
                 frame("settings-cover-background");
                 if (!QMetaObject::invokeMethod(modeChoice,"chosen",Q_ARG(int,2)) ||
                     ui->property("base").value<QColor>()!=QColor("#29390f")) return 640;
-                if (!save || !QMetaObject::invokeMethod(save,"clicked") ||
+                if (!save || !QMetaObject::invokeMethod(save,"clicked") || !locateItem("themeName") ||
+                    !locateItem("themeName")->setProperty("text",QString("Gradient")) || !clickItem("confirmTheme") ||
                     player.options().value("userThemes").toList().size()!=1) return 22;
                 player.applyTheme("cover");
                 QTest::qWait(40);

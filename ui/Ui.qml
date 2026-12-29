@@ -35,6 +35,7 @@ QtObject {
         return "qrc:/sewer/assets/" + name
     }
     readonly property var prefs: Player.options
+    readonly property ThemeLibrary themes: ThemeLibrary {}
     readonly property bool ru: prefs.language === "RU"
     readonly property bool reduced: prefs.reduceMotion
     readonly property bool classic: prefs.playerLayout === "v1"
@@ -48,7 +49,7 @@ QtObject {
     readonly property FontLoader nunitoBlack: FontLoader { source: root.fontPath + "nunito-black.ttf" }
     readonly property string family: prefs.interfaceFont || "Nunito"
     readonly property bool monochrome: (clearGlass || acrylic || (!mica && prefs.theme.bgMode === "default")) &&
-                                       prefs.accentMode === "off" && !prefs.theme.accentGrad
+                                       prefs.accentMode === "off"
     // Keep a neutral starting color before applying the accent to the window material.
     readonly property bool neutralGlass: monochrome || clearGlass || acrylic
     readonly property color ink: clearGlass ? "#fafafa" : monochrome ? "#efefef" : coverTheme ? "#faf9ff" : "#ededf4"
@@ -101,12 +102,12 @@ QtObject {
     property color glassLight: monochrome ? "#e1e1e1" : sleeveLight ? tint(coverPalette.main, "#f5f4ff", .73) :
                                prefs.accentMode === "off" ? "#d6deff" : tint(accent, "#f4f4ff", .64)
     property color glassReflection: monochrome ? "#c6c6c6" : sleeveLight ? tint(coverPalette.edge, "#f6eaff", .59) :
-                                    prefs.accentMode === "off" && !prefs.theme.accentGrad ? "#d3bdf9" : tint(endAccent, "#ecdeff", .52)
+                                    prefs.accentMode === "off" ? "#d3bdf9" : tint(endAccent, "#ecdeff", .52)
     Behavior on glassLight { enabled: !root.monochrome; ColorAnimation { duration: root.reduced ? 0 : 480; easing.type: Easing.InOutCubic } }
     Behavior on glassReflection { enabled: !root.monochrome; ColorAnimation { duration: root.reduced ? 0 : 480; easing.type: Easing.InOutCubic } }
     readonly property color glassEdge: alpha(glassLight, clearGlass ? .22 : .14)
     readonly property color controlTone: tint(ink, glassLight, .45)
-    readonly property bool tintedPanels: prefs.accentMode !== "off" || prefs.theme.accentGrad
+    readonly property bool tintedPanels: prefs.accentMode !== "off"
     property color panelAccent: tint(accent, endAccent, .35)
     Behavior on panelAccent {
         enabled: root.tintedPanels && !root.reduced
@@ -133,7 +134,7 @@ QtObject {
     readonly property color accent: adaptiveAccent ? tint(coverPalette.main, "#ffffff", .48) :
                                     fromCover && Player.hasColor ? Player.coverColor :
                                     (prefs.accentMode === "windows" ? palette.highlight : prefs.accentMode === "color" ? prefs.theme.accent : "#b2b2b2")
-    readonly property color endAccent: prefs.theme.accentGrad ? prefs.theme.accent2 :
+    readonly property color endAccent: tintedPanels && prefs.theme.accentGrad ? prefs.theme.accent2 :
                                        adaptiveAccent ? tint(coverPalette.edge, "#ffffff", .45) : accent
     readonly property VisualizerState visual: VisualizerState {
         reduced: root.reduced
@@ -142,7 +143,7 @@ QtObject {
         readonly property bool tinted: root.prefs.coverTintMode !== "off" && root.prefs.coverTint > 0
         dualTone: root.coverTheme && (mode === "cover" || (mode === "theme" && root.fromCover && !neutral && !tinted))
         backdrop: root.coverTheme ? (root.prefs.playerCoverMode === "full" ? .38 : .84) : 0
-        secondary: mode === "theme" && root.prefs.theme.accentGrad ? root.prefs.theme.accent2 : root.coverPalette.edge
+        secondary: mode === "theme" && root.tintedPanels && root.prefs.theme.accentGrad ? root.prefs.theme.accent2 : root.coverPalette.edge
         tint: {
             if (dualTone) return root.coverPalette.main
             if (mode === "color") return root.prefs.visualColor ?? "#9382ff"
@@ -314,7 +315,9 @@ QtObject {
         navigate("feed")
     }
     property bool playlistCloud: false
-    function openPlaylist(cloud: bool, key: string, play: bool) {
+    property var playlistBrowse: null
+    function openPlaylist(cloud: bool, key: string, play: bool, browse: var) {
+        root.playlistBrowse = browse
         root.playlistCloud = cloud
         Player.selectSource(cloud ? "cloudList" : "list", key, play)
         if (play) openTrackPlayer(false)
@@ -385,7 +388,7 @@ QtObject {
     property string panelName: "tracks"
     property string returnPanel: "tracks"
     property bool roomOpen: false
-    property bool bottomDock: false
+    readonly property bool bottomDock: prefs.bottomDock ?? false
     property bool windowMoving: false
     property string leftWindow: ""
     property string rightWindow: ""
@@ -425,6 +428,7 @@ QtObject {
             }
             radius: parent?.artRadius ?? 12
             url: parent?.artUrl ?? ""
+            sleeveKey: parent?.trackKey ?? ""
         }
     }
     function takeArt(slot: Item, key: string, back: bool) {
@@ -536,8 +540,10 @@ QtObject {
     }
     function navigate(id: string) {
         root.fullText = false
-        if (id === "playlists")
+        if (id === "playlists") {
+            root.playlistBrowse = null
             root.playlistCloud = Player.online && root.prefs.sourceMode === "sc"
+        }
         if (id === "history" || id === "search" || id === "library") {
             // These tabs share the "tracks" page. End a flight before its
             // grid delegate disappears, even when pageChanged won't fire.
@@ -630,15 +636,15 @@ QtObject {
     }
     function dock(side: string) {
         if (root.classic) return
-        root.bottomDock = side === "bottom"
-        if (!root.bottomDock) Player.setOption("playerLibrarySide", side)
+        Player.setOption("bottomDock", side === "bottom")
+        if (side !== "bottom") Player.setOption("playerLibrarySide", side)
     }
     function showSearch() {
         if (root.fullText) {
             root.lyricsStage?.findText()
             return
         }
-        if (root.page === "settings") {
+        if (root.page === "settings" || root.page === "playlists") {
             root.searchRequested()
             return
         }
@@ -646,7 +652,7 @@ QtObject {
             if (root.sidebarSource === "feed" || root.sidebarSource === "artist") navigate("search")
             else if (root.contextualSource && root.sidebarSource !== "search") root.openSource()
             else {
-                root.bottomDock = false
+                Player.setOption("bottomDock", false)
                 root.panelName = "tracks"
             }
         } else if (root.page !== "tracks") navigate("library")

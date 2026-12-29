@@ -72,6 +72,7 @@ Item {
                 Behavior on shade { NumberAnimation { duration: Ui.reduced ? 0 : 180 } }
                 background: Art {
                     url: card.modelData.coverUrl
+                    sleeveKey: card.modelData.key
                     pixels: 320
                     radius: Math.min(16, Ui.radius)
                     Rectangle {

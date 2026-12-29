@@ -170,11 +170,12 @@ Rectangle {
                 text: root.shared ? Ui.room : root.queued ? Ui.queue : root.heading
                 color: root.currentPlaylist ? Ui.accent : Ui.ink
                 size: root.wide ? 22 : root.width < 225 ? 15 : 17
-                font.weight: root.queued ? Font.ExtraBold : Font.Normal
+                font.weight: root.queued ? Font.ExtraBold : Font.Bold
             }
             Action {
                 objectName: "playCollection"
                 visible: root.playlist
+                text: root.wide && root.width > 675 ? Ui.t("Слушать", "Play") : ""
                 enabled: !root.loading && list.count > 0 && !Player.room.guest
                 extent: root.wide ? 32 : 26
                 iconSize: 15
@@ -501,6 +502,7 @@ Rectangle {
                 property string title
                 property string artistName
                 property string coverUrl
+                property string trackKey
                 readonly property real previewY: Math.max(startY + (lower - fromRow) * pitch,
                     Math.min(startY + (upper - fromRow) * pitch, mouseY + list.contentY - grabOffset))
                 function updateTarget() {
@@ -524,6 +526,7 @@ Rectangle {
                     title = item.model.trackTitle || ""
                     artistName = item.model.artist || ""
                     coverUrl = item.model.artwork || ""
+                    trackKey = item.model.trackKey
                     targetRow = index
                     fromRow = index
                 }
@@ -572,7 +575,7 @@ Rectangle {
                         anchors.margins: 5
                         spacing: 9
                         Glyph { name: "queue/queue-grip"; ink: Ui.bright; Layout.preferredWidth: 17; Layout.preferredHeight: 18 }
-                        Art { url: reorder.coverUrl; radius: 6; Layout.preferredWidth: 30; Layout.preferredHeight: 30 }
+                        Art { url: reorder.coverUrl; sleeveKey: reorder.trackKey; radius: 6; Layout.preferredWidth: 30; Layout.preferredHeight: 30 }
                         ColumnLayout {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
@@ -598,6 +601,7 @@ Rectangle {
             Layout.fillHeight: true
             clip: true
             reuseItems: true
+            cacheBuffer: root.sidebar ? 216 : 160
             boundsBehavior: Flickable.StopAtBounds
             // Append rows in place so each new page keeps the current scroll position.
             ListModel {
@@ -717,7 +721,7 @@ Rectangle {
                                                  !needsLogin && !!Player.query.trim()
                 symbol: root.loading ? "" : root.queued ? "queue/toggle" : filtered ? "search" :
                         root.history ? "topbar/history" : "topbar/tracks"
-                detail: root.queued ? Ui.t("Нажми правой кнопкой на трек и выбери «В очередь».", "Right-click a track and choose “Add to queue”.") :
+                detail: root.queued ? Ui.t("Наведи курсор на трек и нажми «В очередь».", "Hover over a track and click “Add to queue”.") :
                         filtered && !root.searching ? Ui.t("Попробуй другое название или имя артиста.", "Try another title or artist name.") : ""
                 title: root.loading ? Ui.t("Загрузка…", "Loading…") :
                           root.queued ? Ui.t("Очередь пуста", "Queue is empty") :

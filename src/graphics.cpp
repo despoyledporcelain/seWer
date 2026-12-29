@@ -307,6 +307,11 @@ void ThemeBackdrop::paint(QPainter *p) {
 
 Cover::Cover(QQuickItem *parent):QQuickPaintedItem(parent) {
     setAntialiasing(true);
+    retry.setSingleShot(true);
+    connect(&retry,&QTimer::timeout,this,[this] {
+        if (isVisible()) load(true);
+        else deferred=true;
+    });
     connect(this,&Cover::appearanceChanged,this,[this]{ update(); });
     connect(this,&Cover::pixelsChanged,this,[this]{ load(true); });
     if (auto *player=StudioPlayer::instance) {
@@ -322,6 +327,8 @@ Cover::Cover(QQuickItem *parent):QQuickPaintedItem(parent) {
             if (pixels==900 && isVisible() && ready() && art.sizeInBytes()<=4*1024*1024 &&
                 url==player->currentArtwork()) return;
             ++serial;
+            retry.stop();
+            subscription.reset();
             deferred=!url.isEmpty();
             if (!art.isNull()) {
                 art={};
@@ -349,8 +356,11 @@ void Cover::setSource(QUrl next) {
 }
 void Cover::load(bool resizing) {
     ++serial;
+    subscription.reset();
+    retry.stop();
     // A library thumbnail stays on screen while the player decodes a larger copy.
     if (!resizing) {
+        attempts=0;
         art={};
         emit readyChanged();
         update();
@@ -359,12 +369,27 @@ void Cover::load(bool resizing) {
     const bool overlay=overlayArtwork();
     deferred=player && player->background() && !url.isEmpty() && !overlay;
     if (!player || url.isEmpty() || deferred) return;
-    player->requestCover(url,pixels,this,[this,id=serial](const QImage &image,Media::CoverPalette palette) {
+    subscription=std::make_unique<QObject>();
+    auto asset=url;
+    // A track may have only one available image size on the CDN.
+    if (url.scheme()=="https") {
+        const bool small=pixels>0 && pixels<=112;
+        auto path=url.path();
+        if (small != (attempts==1)) path.replace("-t500x500.","-large.");
+        else if (small) path.replace("-large.","-t500x500.");
+        if (path!=url.path()) asset.setPath(path);
+    }
+    player->requestCover(asset,pixels,subscription.get(),[this,id=serial](const QImage &image,Media::CoverPalette palette) {
         if (serial!=id) return;
         if (image.isNull()) {
+            if (url.scheme()=="https" && attempts<2) {
+                retry.start(++attempts==1 ? 550 : 2300);
+                return;
+            }
             emit loadFailed();
             return;
         }
+        attempts=0;
         art=image;
         glow=palette.accent;
         emit readyChanged();
@@ -404,16 +429,91 @@ QImage colorBlend(const QImage &source,const QColor &tint) {
 }
 }
 
+namespace {
+// A repeatable sleeve for untagged files. Draw at the item's own resolution
+// so list thumbnails need neither extra textures nor a full-size decode.
+void paintRecord(QPainter *p, const QRectF &bounds, const QString &key) {
+    quint32 seed = 0;
+    for (QChar ch : key) seed = seed * 31 + ch.unicode();
+    seed *= 2654435761u;
+    struct Inks { QRgb paper, shadow, label; };
+    static constexpr Inks palette[] = {
+        {0xf8a383, 0x702e49, 0xffc694}, {0x93d7d0, 0x20435c, 0xaaf2dd},
+        {0xc4b3ff, 0x483768, 0xf6b4d7}, {0xdad7ae, 0x415849, 0xeeefae},
+        {0x91bffc, 0x393e72, 0xafdbff}, {0xf09bb8, 0x663456, 0xffbed1},
+        {0xdbc2ac, 0x524450, 0xffdaad}, {0xaabbd1, 0x374555, 0xe6e1d7}
+    };
+    const auto &inks = palette[seed >> 29];
+    const auto paper = QColor::fromRgb(inks.paper);
+    const auto dark = QColor::fromRgb(inks.shadow);
+    const auto label = QColor::fromRgb(inks.label);
+    const auto side = std::min(bounds.width(), bounds.height());
+    if (side <= 0) return;
+    p->save();
+    p->translate(bounds.center());
+    p->scale(side / 200, side / 200);
+    const qreal angle = (seed >> 16) % 360;
+    const QPointF axis(std::cos(qDegreesToRadians(angle)), std::sin(qDegreesToRadians(angle)));
+    QLinearGradient field(axis * -115, axis * 115);
+    field.setColorAt(0, paper);
+    field.setColorAt(1, dark);
+    const QSizeF sheet = bounds.size() * (200 / side);
+    p->fillRect(QRectF(QPointF(-sheet.width()/2, -sheet.height()/2), sheet), field);
+    p->setPen(Qt::NoPen);
+    p->setBrush(QColor(13, 9, 20, 72));
+    p->drawEllipse(QPointF(0, 5), 80, 80);
+
+    QConicalGradient vinyl(QPointF(), angle);
+    for (qreal start : {0., .5}) {
+        vinyl.setColorAt(start, QColor(15, 15, 20));
+        vinyl.setColorAt(start + .13, QColor(33, 33, 42));
+        vinyl.setColorAt(start + .21, dark.lighter(138));
+        vinyl.setColorAt(start + .25, QColor(45, 44, 54));
+        vinyl.setColorAt(start + .33, QColor(22, 21, 28));
+    }
+    vinyl.setColorAt(1, QColor(15, 15, 20));
+    p->setBrush(vinyl);
+    p->setPen(QPen(QColor(25, 21, 30), 1.4));
+    p->drawEllipse(QPointF(), 80, 80);
+    if (side >= 72) {
+        p->setBrush(Qt::NoBrush);
+        for (int r = 34; r < 80; r += 2) {
+            p->setPen(QPen(QColor(234, 229, 244, r % 14 == 6 ? 55 : 18), .7));
+            p->drawEllipse(QPointF(), qreal(r), qreal(r));
+        }
+    }
+    p->setPen(QPen(QColor(16, 15, 19), 2));
+    p->setBrush(label);
+    p->drawEllipse(QPointF(), 29, 29);
+    p->setPen(Qt::NoPen);
+    p->setBrush(dark);
+    QPainterPath star;
+    star.moveTo(0, -21);
+    star.cubicTo(3, -6, 6, -3, 21, 0);
+    star.cubicTo(6, 3, 3, 6, 0, 21);
+    star.cubicTo(-3, 6, -6, 3, -21, 0);
+    star.cubicTo(-6, -3, -3, -6, 0, -21);
+    p->drawPath(star);
+    p->setBrush(paper);
+    p->drawEllipse(QPointF(), 2.4, 2.4);
+    p->restore();
+}
+}
+
 void Cover::paint(QPainter *p) {
-    if (art.isNull()) return;
+    if (art.isNull() && sleeveKey.isEmpty()) return;
     p->setRenderHint(QPainter::SmoothPixmapTransform);
     p->setRenderHint(QPainter::Antialiasing);
-    auto size=QSizeF(art.size()).scaled(boundingRect().size(),Qt::KeepAspectRatioByExpanding);
-    auto rect=QRectF(QPointF(),size);
-    rect.moveCenter(boundingRect().center());
     QPainterPath shape;
     shape.addRoundedRect(boundingRect(),radius,radius);
     p->setClipPath(shape);
+    if (art.isNull()) {
+        paintRecord(p, boundingRect(), sleeveKey);
+        return;
+    }
+    auto size=QSizeF(art.size()).scaled(boundingRect().size(),Qt::KeepAspectRatioByExpanding);
+    auto rect=QRectF(QPointF(),size);
+    rect.moveCenter(boundingRect().center());
     p->drawImage(rect,tint.alpha()>0 ? colorBlend(art,tint) : art);
 }
 

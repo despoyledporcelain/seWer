@@ -3,6 +3,8 @@
 #include <QImage>
 #include <QQmlEngine>
 #include <QPointer>
+#include <QTimer>
+#include <memory>
 
 class Glyph : public QQuickPaintedItem {
     Q_OBJECT
@@ -34,6 +36,7 @@ class Cover : public QQuickPaintedItem {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QUrl source READ source WRITE setSource NOTIFY sourceChanged)
+    Q_PROPERTY(QString sleeveKey MEMBER sleeveKey NOTIFY appearanceChanged)
     Q_PROPERTY(QColor tint MEMBER tint NOTIFY appearanceChanged)
     Q_PROPERTY(qreal radius MEMBER radius NOTIFY appearanceChanged)
     Q_PROPERTY(int pixels MEMBER pixels NOTIFY pixelsChanged)
@@ -56,8 +59,12 @@ private:
     void load(bool resizing=false);
     bool overlayArtwork() const;
     bool deferred=false;
+    std::unique_ptr<QObject> subscription;
+    QTimer retry;
+    int attempts=0;
     QColor glow;
     QUrl url;
+    QString sleeveKey;
     QImage art;
     QColor tint=Qt::transparent;
     qreal radius=12;

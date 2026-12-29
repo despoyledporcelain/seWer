@@ -217,7 +217,8 @@ Item {
             id: volume
             objectName: "volumeRail"
             visible: root.width > 331
-            Layout.preferredWidth: Math.min(100, root.width * .15)
+            Layout.preferredWidth: Math.max(42, Math.min(104, root.width * .135, root.width - 292,
+                root.stacked > .7 ? 104 : (root.width - root.buttonSize) / 2 - 174))
             Layout.preferredHeight: 34
             reduced: Ui.reduced
             label: Ui.t("Громкость", "Volume")
@@ -271,9 +272,72 @@ Item {
             }
         }
         Mode {
+            id: mute
+            objectName: "toggleMute"
             extent: 36
-            Layout.preferredWidth: 40
-            text: Ui.prefs.muted ? "0%" : qsTr("%1%").arg(Math.round(Math.pow(Ui.prefs.volume, 1 / 2.2) * 100))
+            Layout.preferredWidth: 62
+            readonly property int level: Ui.prefs.muted ? 0 : Math.round(Math.pow(Ui.prefs.volume, 1 / 2.2) * 100)
+            Accessible.description: qsTr("%1%").arg(level)
+            contentItem: Item {
+                Canvas {
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 4
+                    width: 18; height: 18
+                    readonly property color ink: mute.paint
+                    readonly property int waves: Ui.prefs.muted ? -1 : mute.level === 0 ? 0 : mute.level < 50 ? 1 : 2
+                    onWavesChanged: requestPaint()
+                    onInkChanged: requestPaint()
+                    onPaint: {
+                        const c = getContext("2d")
+                        c.clearRect(0, 0, width, height)
+                        c.fillStyle = ink
+                        c.strokeStyle = ink
+                        c.lineWidth = 1.6
+                        c.lineJoin = "round"
+                        c.lineCap = "round"
+                        c.beginPath()
+                        c.moveTo(2, 7)
+                        c.lineTo(5, 7)
+                        c.lineTo(9, 3.5)
+                        c.lineTo(9, 14.5)
+                        c.lineTo(5, 11)
+                        c.lineTo(2, 11)
+                        c.closePath()
+                        c.fill()
+                        c.stroke()
+                        if (waves < 0) {
+                            c.beginPath()
+                            c.moveTo(12, 7); c.lineTo(16, 11)
+                            c.moveTo(16, 7); c.lineTo(12, 11)
+                            c.stroke()
+                        }
+                        for (let i = 0; i < waves; ++i) {
+                            c.beginPath()
+                            c.arc(8, 9, 5 + 3 * i, -.69, .69)
+                            c.stroke()
+                        }
+                    }
+                    Accessible.ignored: true
+                }
+                LabelText {
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 24
+                    width: parent.width - x
+                    horizontalAlignment: Text.AlignHCenter
+                    text: qsTr("%1%").arg(mute.level)
+                    color: mute.paint
+                    size: 12
+                    font.weight: Font.DemiBold
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 10
+                }
+            }
+            WheelHandler {
+                onWheel: event => {
+                    volume.setLevel(volume.value + event.angleDelta.y / 4000)
+                    event.accepted = true
+                }
+            }
             label: Ui.prefs.muted ? Ui.t("Включить звук", "Unmute") : Ui.t("Выключить звук", "Mute")
             hint: label
             keyText: Ui.shortcuts.mute[0]

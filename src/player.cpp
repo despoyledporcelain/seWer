@@ -392,46 +392,34 @@ void Player::setOption(const QString &name,const QVariant &value) {
         if (!url.isLocalFile() || !QFileInfo(url.toLocalFile()).isFile()) return;
         v=url.toLocalFile();
     }
-    if (name=="playerLayout" || name=="discordCover") return;
-    if (name=="lyricsPlacement" && v!="window") v="sidebar";
-    if (name=="coverTintMode" && v=="cover") v="off";
-    if (name=="scLocalProxyPort") {
+    if (name=="playerLayout" || name=="discordCover" || name=="themeSource" ||
+        name=="interfaceFontFile" || name=="lastInterfaceFont") return;
+    static const auto design=Profile::appearance({});
+    const bool appearanceField=design.contains(name);
+    if (appearanceField) v=Profile::appearance({{name,v}}).value(name);
+    else if (name=="scLocalProxyPort") {
         if (v.toInt()<1 || v.toInt()>65535) return;
         v=v.toInt();
     }
-    else if (name=="hyperglassFrost" || name=="hyperglassTint" || name=="dotaTransparency") v=qBound(0,v.toInt(),100);
-    else if (name=="acrylicTransparency" || name=="coverTransparency") v=qBound(0,v.toInt(),60);
-    else if (name=="coverTint") v=qBound(0.,v.toDouble(),1.);
+    else if (name=="dotaTransparency") v=qBound(0,v.toInt(),100);
     else if (name=="volume") v=qBound(0.,v.toDouble(),1.);
     else if (name=="speed") v=qBound(.75,v.toDouble(),1.25);
     else if (name=="pitch") v=qBound(-12,v.toInt(),12);
     else if (name=="crossfade") v=qBound(0.,v.toDouble(),12.);
     else if (name=="crossfadeIntro") v=qBound(0.,v.toDouble(),10.);
     else if (name=="minDuration") v=qBound(0,v.toInt(),3600);
-    else if (name=="interfaceFontSize") v=qBound(90,v.toInt(),110);
-    else if (name=="liquidScroll" || name=="hyperglassBlur" || name=="glassPanels") v=v.toBool();
-    else if (name=="liquidStrength") v=qBound(10,v.toInt(),200);
-    else if (name=="liquidReturnSpeed") v=qBound(50,v.toInt(),200);
-    else if (name=="sideWidth") v=qBound(184,v.toInt(),420);
     else if (name=="repeat") v=qBound(0,v.toInt(),2);
     else if (name=="lyricsSources") v=Lyrics::cleanSources(v.toStringList());
-    else if (name=="lyricsSize") v=qBound(15,v.toInt(),36);
     else if (name=="theme") v=Profile::theme(v.toMap());
-    else if (name=="userThemes") v=Profile::themes(v.toList());
-    else if (name=="progressBarStyle" && !QStringList{"classic","waveform","live"}.contains(v.toString())) return;
+    else if (name=="userThemes") v=Profile::themes(v.toList(),m);
     else if (name=="lyricOffset") v=qBound(-500,v.toInt(),500);
     else if (name=="language") v=v.toString()=="EN" ? "EN" : "RU";
     if (m.value(name)==v) return;
     m.insert(name,v);
+    if (name=="interfaceFont") m["interfaceFontFile"]=v==fontFamily ? fontFile : QString();
+    if (appearanceField || name=="theme" || name=="userThemes") state.refreshTheme();
     if (name=="dotaVictory" || name=="dotaTrackFile") configureDota();
     if (name=="dotaCelebration") dota.setCelebrationEnabled(v.toBool());
-    if (name=="windowEffect" || name=="accentMode" || name=="ambientGlow" ||
-        name=="acrylicTransparency" || name=="hyperglassFrost" || name=="hyperglassTint" || name=="hyperglassBlur" ||
-        name=="coverEffect" || name=="coverTransparency" || name.startsWith("coverTint")) {
-        auto theme=m.value("theme").toMap();
-        theme["preset"]="";
-        m["theme"]=theme;
-    }
     if (name=="scLocalProxy" || name=="scLocalProxyPort") {
         resetHover();
         invalidateLikeBrowser();
@@ -603,6 +591,8 @@ void Player::trimVisuals() {
     if (!inBackground) return;
     ++artGeneration;
     coverRequests.clear();
+    pendingCovers.clear();
+    activeThumbnails=0;
     for (auto *job : std::as_const(artJobs)) {
         disconnect(job,nullptr,this,nullptr);
         job->deleteLater();
@@ -638,22 +628,59 @@ void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallbac
     auto &subscribers=coverRequests[key];
     subscribers.append({owner,std::move(callback)});
     if (subscribers.size()>1) return;
-    auto decode=[this,url,key,pixels,generation=artGeneration](QByteArray data,QString path) {
+    // Let the player bypass long grids. Recycled delegates release their
+    // subscription before we start I/O for rows that have already scrolled by.
+    if (pixels>=500 || overlay) {
+        startCover({key,url,pixels},false);
+        return;
+    }
+    pendingCovers.append({key,url,pixels});
+    // Let the view finish rebinding recycled rows before scheduling their work.
+    if (pendingCovers.size()==1)
+        QMetaObject::invokeMethod(this,&Player::pumpCovers,Qt::QueuedConnection);
+}
+
+void Player::pumpCovers() {
+    // Leave a connection for the current song even during a long flick.
+    while (activeThumbnails<5 && !pendingCovers.isEmpty()) {
+        const auto job=pendingCovers.takeFirst();
+        auto it=coverRequests.find(job.key);
+        if (it==coverRequests.end()) continue;
+        it->removeIf([](const auto &sub) { return !sub.first; });
+        if (it->isEmpty()) { coverRequests.erase(it); continue; }
+        ++activeThumbnails;
+        startCover(job,true);
+    }
+}
+
+void Player::finishCover(const QString &key,bool thumbnail,const CoverImage &result) {
+    const auto callbacks=coverRequests.take(key);
+    if (thumbnail) {
+        --activeThumbnails;
+        if (!pendingCovers.isEmpty())
+            QMetaObject::invokeMethod(this,&Player::pumpCovers,Qt::QueuedConnection);
+    }
+    for (const auto &[owner,callback] : callbacks)
+        if (owner) callback(result.image,result.palette);
+}
+
+void Player::startCover(const PendingCover &job,bool thumbnail) {
+    const auto &[key,url,pixels]=job;
+    auto decode=[this,url,key,pixels,thumbnail,generation=artGeneration](QByteArray data,QString path) {
         if (generation!=artGeneration) return;
-        if (path.isEmpty() && data.isEmpty()) {
-            const auto callbacks=coverRequests.take(key);
-            for (const auto &[owner,callback] : callbacks)
-                if (owner) callback({},{});
+        const auto it=coverRequests.constFind(key);
+        if ((path.isEmpty() && data.isEmpty()) || it==coverRequests.cend() ||
+            std::none_of(it->cbegin(),it->cend(),[](const auto &sub) { return !sub.first.isNull(); })) {
+            finishCover(key,thumbnail,{});
             return;
         }
         auto *watch=new QFutureWatcher<CoverImage>(this);
         artJobs.insert(watch);
-        connect(watch,&QFutureWatcher<CoverImage>::finished,this,[this,watch,key,url,generation] {
+        connect(watch,&QFutureWatcher<CoverImage>::finished,this,[this,watch,key,url,generation,thumbnail] {
             artJobs.remove(watch);
             watch->deleteLater();
             if (generation!=artGeneration) return;
-            const auto callbacks=coverRequests.take(key);
-            if (watch->isCanceled()) return;
+            if (watch->isCanceled()) { finishCover(key,thumbnail,{}); return; }
             auto result=watch->result();
             if (!result.image.isNull()) {
                 // A thumbnail and the full sleeve can finish out of order.
@@ -661,9 +688,11 @@ void Player::requestCover(const QUrl &url,int pixels,QObject *owner,CoverCallbac
                 if (const auto *known=coverColors.object(url)) result.palette=*known;
                 else if (result.palette.accent.isValid()) coverColors.insert(url,new Media::CoverPalette(result.palette));
                 if (!inBackground) covers.insert(key,new CoverImage(result),int(result.image.sizeInBytes()/1024)+1);
+            } else if (url.scheme()=="https" && artwork.cache()) {
+                // A truncated cached image must not poison later attempts.
+                artwork.cache()->remove(url);
             }
-            for (const auto &[owner,callback] : callbacks)
-                if (owner) callback(result.image,result.palette);
+            finishCover(key,thumbnail,result);
         });
         const auto *cached=coverColors.object(url);
         const auto known=cached ? *cached : Media::CoverPalette{};
@@ -695,6 +724,7 @@ void Player::loadArtwork(const QUrl &url,QObject *owner,ArtworkCallback callback
     waiting.append({owner,std::move(callback)});
     if (waiting.size()>1) return;
     QNetworkRequest req(url);
+    if (url==QUrl(state.current.art)) req.setPriority(QNetworkRequest::HighPriority);
     req.setAttribute(QNetworkRequest::CacheLoadControlAttribute,QNetworkRequest::PreferCache);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::UserVerifiedRedirectPolicy);
     req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);

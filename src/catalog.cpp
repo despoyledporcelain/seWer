@@ -770,7 +770,7 @@ QVariantMap Player::collection() const {
     if (view!="list" && view!="cloudList") return {};
     const auto tracks=view=="list" ? state.lists.value(selected) : results;
     qint64 ms=0;
-    QString cover;
+    QString cover=view=="list" ? state.listArtwork.value(selected) : QString{};
     for (const auto &t : tracks) {
         ms+=t.duration;
         if (cover.isEmpty()) cover=t.art;
@@ -786,7 +786,7 @@ QVariantList Player::localLists() const {
         if (it.key()==favorites) continue;
         const auto &tracks=it.value();
         qint64 duration=0;
-        QString cover;
+        QString cover=state.listArtwork.value(it.key());
         bool cloudOnly=!tracks.isEmpty();
         for (const auto &t : tracks) {
             duration+=t.duration;
@@ -894,6 +894,7 @@ void Player::saveList(const QString &name,const QString &oldName) {
     if (oldName==favorites || (!oldName.isEmpty() && !state.lists.contains(oldName))) return;
     state.lists[clean]=oldName.isEmpty() ? Tracks{} : state.lists.take(oldName);
     if (state.spotifyLists.contains(oldName)) state.spotifyLists.insert(clean,state.spotifyLists.take(oldName));
+    if (state.listArtwork.contains(oldName)) state.listArtwork.insert(clean,state.listArtwork.take(oldName));
     playlistChanged("list",oldName,clean,state.lists.value(clean));
     if (view=="list" && selected==oldName) selectSource("list",clean);
     emit listsChanged(); scheduleSave();
@@ -901,6 +902,7 @@ void Player::saveList(const QString &name,const QString &oldName) {
 void Player::deleteList(const QString &name) {
     if (name==favorites || !state.lists.remove(name)) return;
     state.spotifyLists.remove(name);
+    state.listArtwork.remove(name);
     playlistChanged("list",name,{},{});
     if (view=="list" && selected==name) selectSource("local");
     emit listsChanged(); scheduleSave();

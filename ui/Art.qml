@@ -17,13 +17,15 @@ Rectangle {
         z: -1
     }
     property string url: ""
+    property string sleeveKey: ""
+    property bool failed: false
     property int pixels: 96
     property bool tint: true
     property real imageOpacity: tint ? Ui.coverOpacity : 1
     radius: 8
-    color: ready ? "transparent" : Ui.tint(Ui.monochrome ? "#111111" : "#111116", Ui.accent, 0.06)
+    color: ready || cover.sleeveKey ? "transparent" : Ui.tint(Ui.monochrome ? "#111111" : "#111116", Ui.accent, 0.06)
     Glyph {
-        visible: !cover.ready
+        visible: !cover.ready && !cover.sleeveKey
         anchors.centerIn: parent
         name: "examples/note-placeholder"
         width: Math.min(parent.width, parent.height) * 0.4
@@ -34,6 +36,9 @@ Rectangle {
         id: cover
         anchors.fill: parent
         source: root.url
+        sleeveKey: !root.url || root.failed ? root.sleeveKey : ""
+        onSourceChanged: root.failed = false
+        onLoadFailed: root.failed = true
         radius: root.radius
         pixels: root.pixels
         readonly property bool gpuTint: root.tint && ready && Ui.artworkStrength > 0 &&

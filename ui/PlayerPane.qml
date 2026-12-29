@@ -23,6 +23,7 @@ Item {
     // Both layouts keep their current texture until the next one has decoded.
     property string shownUrl: ""
     property string shownKey: ""
+    property string sleeveKey: ""
     property var recentKeys: []
     property int direction: 1
     property bool initialized: false
@@ -40,6 +41,7 @@ Item {
         deadline.stop()
         shownUrl = requestedUrl
         shownKey = trackKey
+        sleeveKey = trackKey
         incoming.active = false
         mix = 1
     }
@@ -50,7 +52,10 @@ Item {
             return
         }
         if (shownKey === trackKey && (incoming.active ? incoming.nextUrl : shownUrl) === requestedUrl) return
-        if (incoming.active && mix >= 0.5) shownUrl = incoming.nextUrl
+        if (incoming.active && mix >= 0.5) {
+            shownUrl = incoming.nextUrl
+            sleeveKey = shownKey
+        }
         slide.stop()
         deadline.stop()
         incoming.active = false
@@ -64,7 +69,7 @@ Item {
             shownKey = trackKey
         }
         mix = 0
-        if (shownUrl === requestedUrl) {
+        if (shownUrl && shownUrl === requestedUrl) {
             slide.start()
             return
         }
@@ -134,6 +139,7 @@ Item {
             scale: 1 - 0.08 * root.artPull
             pixels: 900
             url: visible ? root.shownUrl : ""
+            sleeveKey: visible ? root.sleeveKey : ""
             radius: root.full && root.sleeve ? root.sleeve.corner : root.radius
         }
     }
@@ -151,7 +157,7 @@ Item {
             y: root.full ? 0 : -5 * root.swell
         }
         function reveal() {
-            if (!active || !item || (nextUrl && !item.ready) || slide.running) return
+            if (!active || !item || (nextUrl && !item.ready && !item.failed) || slide.running) return
             deadline.stop()
             slide.start()
         }
@@ -160,6 +166,8 @@ Item {
             imageOpacity: 1
             pixels: 900
             url: incoming.nextUrl
+            sleeveKey: root.shownKey
+            onFailedChanged: if (failed) incoming.reveal()
             radius: root.full ? root.radius : cover.artRadius
             onReadyChanged: if (ready) incoming.reveal()
         }
@@ -308,6 +316,8 @@ Item {
                 readonly property real artRadius: flying ? root.sleeve.corner : folding ? foldRadius : corner
                 property string arrivingKey: ""
                 property string arrivingUrl: ""
+                readonly property string trackKey: visible ? (arrivingKey && Player.pendingTrackKey === arrivingKey
+                    ? arrivingKey : root.sleeveKey) : ""
                 readonly property string artUrl: !visible ? "" :
                     arrivingKey && Player.pendingTrackKey === arrivingKey ? arrivingUrl : root.shownUrl
                 readonly property real exitAmount: root.outgoing

@@ -74,7 +74,15 @@ Field {
     }
     background: Rectangle {
         radius: Math.min(height / 2, Ui.radius * .76)
-        color: Ui.alpha(Ui.neutralGlass ? "#111111" : "#10121c", .68 * field.overlayAmount)
+        color: Ui.alpha(Ui.tint(Ui.neutralGlass ? "#111111" : "#10121c", Ui.glassLight, .045), field.overlayAmount)
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -4
+            radius: parent.radius + 4
+            z: -1
+            color: Ui.alpha(Ui.neutralGlass ? "#101010" : "#0c0d14", .32 * field.overlayAmount)
+            visible: field.overlayAmount > 0
+        }
         border.color: Ui.alpha(Ui.glassLight, .14 + .36 * field.focusAmount + (field.hovered ? .06 : 0))
         Rectangle {
             anchors.fill: parent

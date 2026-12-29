@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(SeWerNative
-    VERSION 1.3.2
+    VERSION 1.3.3
     LANGUAGES CXX
 )
 set(CMAKE_CXX_STANDARD 20)
@@ -119,6 +119,7 @@ set(qml_files
     ui/LoadingRows.qml
     ui/Choice.qml
     ui/ColorField.qml
+    ui/EditorTracks.qml
     ui/EffectsPane.qml
     ui/EmptyState.qml
     ui/PanelSwitch.qml
@@ -158,6 +159,7 @@ set(qml_files
     ui/Overlays.qml
     ui/PanelGrip.qml
     ui/PanelWindow.qml
+    ui/PlaybackMeter.qml
     ui/PlaybackSettings.qml
     ui/FadePreview.qml
     ui/PlayerPane.qml
@@ -178,7 +180,12 @@ set(qml_files
     ui/SettingsStars.qml
     ui/SwitchRow.qml
     ui/SystemSettings.qml
+    ui/ThemeBar.qml
+    ui/ThemeDialog.qml
+    ui/ThemeLibrary.qml
+    ui/ThemePreview.qml
     ui/ThemePresets.qml
+    ui/SavedThemes.qml
     ui/Timeline.qml
     ui/TopBar.qml
     ui/TrackListView.qml
@@ -264,6 +271,9 @@ if(BUILD_TESTING)
     add_test(NAME cover_theme COMMAND ui_smoke --theme)
     add_test(NAME welcome COMMAND ui_smoke --welcome)
     add_test(NAME navigation COMMAND ui_smoke --navigation)
+    add_test(NAME playlist_editor COMMAND ui_smoke --editor)
+    set_tests_properties(playlist_editor PROPERTIES RUN_SERIAL TRUE
+        ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     add_test(NAME history_recap COMMAND ui_smoke --recap)
     add_test(NAME dota_victory COMMAND ui_smoke --victory)
     add_test(NAME commands COMMAND ui_smoke --commands)

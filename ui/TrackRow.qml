@@ -45,15 +45,18 @@ ItemDelegate {
         onTriggered: row.waiting = true
     }
     onLoadingChanged: waiting = false
-    ListView.onReused: waiting = false
-    ListView.onPooled: flash.active = false
+    property bool pooled: false
+    ListView.onReused: { waiting = false; pooled = false }
+    ListView.onPooled: { flash.active = false; pooled = true }
     onCurrentChanged: if (!current) flash.active = false
     function highlightTrack() {
         if (!current || Ui.reduced) return
         flash.active = false
         flash.active = true
     }
-    readonly property bool tools: hovered || visualFocus || grip.active
+    readonly property bool tools: visualFocus || grip.active || (hovered && !row.ListView.view?.moving) ||
+                                  enqueueButton.activeFocus
+    readonly property bool quickQueue: sideTrack && !feed && !pinned && !Player.room.active
     readonly property int toIndex: Math.max(firstRow, Math.min(lastRow, index + Math.round(grip.translation.y / step)))
     height: rowHeight + headingHeight
     width: ListView.view ? ListView.view.width : 240
@@ -73,7 +76,8 @@ ItemDelegate {
         color: Ui.settingsHint
         size: 12
         font.bold: true
-        text: row.manual ? Ui.t("Вручную", "Added manually") : Ui.t("Далее", "Up next")
+        text: (row.manual ? Ui.t("Вручную", "Added manually") : Ui.t("Далее", "Up next")) +
+              "  ·  " + (row.manual ? Player.manualCount : Player.queue.count - Player.manualCount)
         y: grip.active ? -row.offset : -row.gap
     }
     Accessible.name: model.trackTitle + " " + (row.loading ? Ui.t("Загрузка трека", "Loading track") : model.artist)
@@ -198,9 +202,11 @@ ItemDelegate {
             }
         }
         Art {
-            Layout.preferredWidth: row.sideTrack ? Math.min(40, row.height - 14) : row.libraryRow ? 33 : row.rowHeight - 12
+            Layout.preferredWidth: row.sideTrack ? Math.min(40, row.height - 14) : row.libraryRow ? 36 : row.rowHeight - 12
             Layout.preferredHeight: Layout.preferredWidth
-            url: row.model.artwork
+            objectName: "trackArtwork" + row.index
+            url: row.pooled ? "" : row.model.artwork
+            sleeveKey: row.pooled ? "" : row.model.trackKey
             radius: row.sideTrack ? Math.min(Ui.radius, 9) : row.queued || row.libraryRow ? 6 : 8
             Rectangle {
                 id: artShade
@@ -224,52 +230,7 @@ ItemDelegate {
                     active: row.current && !row.pinned
                     visible: !artShade.actionable
                     anchors.centerIn: parent
-                    sourceComponent: Item {
-                        id: bars
-                        implicitWidth: 15
-                        implicitHeight: 20
-                        property vector3d envelope: Qt.vector3d(0, 0, 0)
-                        property vector3d motion: Qt.vector3d(0, 0, 0)
-                        readonly property bool moving: motion.x + motion.y + motion.z > .002
-                        FrameAnimation {
-                            running: bars.visible && !Player.background && !Ui.reduced &&
-                                     (Player.playing || bars.moving)
-                            function follow(value: real, goal: real, dt: real): real {
-                                const rate = goal > value ? 31 : 9
-                                return goal + (value - goal) * Math.exp(-rate * dt)
-                            }
-                            onTriggered: {
-                                const dt = Math.min(frameTime, .05)
-                                const a = Player.playing ? Player.levels : null
-                                const e = bars.envelope
-                                const p = bars.motion
-                                // Bass leads in the middle. Let mids and highs trail on either side.
-                                const low = a ? Math.min(1, a[0] * .8 + a[1] * .4) : 0
-                                const mid = a ? Math.min(1, a[2] * .9 + a[1] * .32) : 0
-                                const high = a ? Math.min(1, a[3] * .85 + a[4] * .65 + low * .16) : 0
-                                bars.envelope = Qt.vector3d(follow(e.x, mid, dt), follow(e.y, low, dt),
-                                                           follow(e.z, high, dt))
-                                bars.motion = Qt.vector3d(e.x + (p.x - e.x) * Math.exp(-18 * dt),
-                                                         e.y + (p.y - e.y) * Math.exp(-26 * dt),
-                                                         e.z + (p.z - e.z) * Math.exp(-15 * dt))
-                            }
-                        }
-                        Repeater {
-                            model: 3
-                            Rectangle {
-                                required property int index
-                                readonly property real level: Ui.reduced ? (Player.playing ? .65 : 0) :
-                                    index === 0 ? bars.motion.x : index === 1 ? bars.motion.y : bars.motion.z
-                                x: index * 6
-                                width: 3
-                                height: 4 + (index === 1 ? 16 : 13) * level
-                                y: (bars.height - height) / 2 - (index === 1 ? 0 : level)
-                                radius: 1.5
-                                antialiasing: true
-                                color: Ui.glassLight
-                            }
-                        }
-                    }
+                    sourceComponent: PlaybackMeter {}
                 }
             }
         }
@@ -282,8 +243,8 @@ ItemDelegate {
                 Layout.minimumWidth: 0
                 text: row.model.trackTitle
                 color: Ui.ink
-                font.weight: row.current ? Font.Bold : row.sideTrack ? Font.DemiBold : Font.Normal
-                size: row.queued ? 12 : row.wide && !row.libraryRow ? 15 : row.sideTrack && row.width >= 210 ? 14 : 13
+                font.weight: row.current ? Font.Bold : Font.DemiBold
+                size: row.queued ? 12 : row.history ? 15 : row.width >= 210 ? 14 : 13
             }
             LabelText {
                 Layout.fillWidth: true
@@ -291,7 +252,7 @@ ItemDelegate {
                 text: row.loading && (!row.libraryRow || row.waiting) ? Ui.t("Загрузка трека…", "Loading track…") :
                        (row.model.artist || Ui.t("Неизвестно", "Unknown")).replace(/\s*,\s*/g, ", ")
                 color: row.sideTrack ? Ui.settingsHint : Ui.muted
-                size: row.sideTrack || (row.wide && !row.libraryRow) ? 12 : 11
+                size: row.queued ? 11 : 12
             }
         }
         LabelText {
@@ -301,36 +262,62 @@ ItemDelegate {
             color: Ui.muted
             size: 12
         }
-        LabelText {
-            visible: !row.queued && (row.libraryRow || !row.tools || row.wide)
-            text: !visible ? "" : row.failed ? Ui.t("недоступен", "unavailable") :
-                  (row.history ? row.model.playedTime : row.model.timeText) ?? ""
-            size: 11
-            color: row.failed ? "#ffa698" : row.current ? Ui.glassLight : Ui.muted
-            horizontalAlignment: Text.AlignRight
+        Item {
+            visible: !row.queued
+            Layout.preferredWidth: Math.max(row.quickQueue ? 30 : 0, duration.implicitWidth)
+            Layout.maximumWidth: row.failed && row.sideTrack ? row.width * .32 : 150
+            Layout.preferredHeight: 30
             Layout.rightMargin: row.libraryRow ? 0 : 5
-        }
-        Action {
-            visible: row.queued || (!row.libraryRow && (row.tools || row.wide))
-            symbol: row.queued ? "queue/queue-close" : "queue/queue-add"
-            label: row.queued ? Ui.t("Убрать из очереди", "Remove from queue") : Ui.t("В очередь", "Add to queue")
-            extent: row.queued ? 24 : 27
-            iconSize: row.queued ? 13 : 17
-            flatStyle: row.queued
-            paint: row.queued ? Ui.muted : Ui.ink
-            onClicked: {
-                if (row.queued) Player.removeQueued(row.index)
-                else Player.enqueue(row.index)
+            LabelText {
+                id: duration
+                anchors.fill: parent
+                text: row.queued ? "" : row.failed ? Ui.t("недоступен", "unavailable") :
+                      (row.history ? row.model.playedTime : row.model.timeText) ?? ""
+                size: row.wide ? 12 : 11
+                color: row.failed ? "#ffa698" : row.current ? Ui.glassLight : Ui.muted
+                horizontalAlignment: Text.AlignRight
+                opacity: row.quickQueue && row.tools ? 0 : 1
+            }
+            Loader {
+                id: enqueueButton
+                active: row.quickQueue && row.tools
+                anchors.right: parent.right
+                sourceComponent: Action {
+                    extent: 30
+                    iconSize: 18
+                    symbol: "queue/queue-add"
+                    label: Ui.t("В очередь", "Add to queue")
+                    onClicked: Player.enqueue(row.index)
+                }
             }
         }
-        Action {
-            visible: row.history && (row.tools || row.wide)
-            text: "•••"
-            extent: 27
-            Layout.preferredWidth: 27
-            textSize: 10
-            label: Ui.t("Действия с треком", "Track actions")
-            onClicked: row.openMenu(width / 2, height / 2, this)
+        Loader {
+            visible: active
+            active: row.queued || row.history
+            sourceComponent: Action {
+                symbol: row.queued ? "queue/queue-close" : "queue/queue-add"
+                label: row.queued ? Ui.t("Убрать из очереди", "Remove from queue") : Ui.t("В очередь", "Add to queue")
+                extent: row.queued ? 24 : 27
+                iconSize: row.queued ? 13 : 17
+                flatStyle: row.queued
+                paint: row.queued ? Ui.muted : Ui.ink
+                onClicked: {
+                    if (row.queued) Player.removeQueued(row.index)
+                    else Player.enqueue(row.index)
+                }
+            }
+        }
+        Loader {
+            visible: active
+            active: row.history
+            sourceComponent: Action {
+                text: "•••"
+                extent: 27
+                width: 27
+                textSize: 10
+                label: Ui.t("Действия с треком", "Track actions")
+                onClicked: row.openMenu(width / 2, height / 2, this)
+            }
         }
     }
     function openMenu(x: real, y: real, item: Item) {

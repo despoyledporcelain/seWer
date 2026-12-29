@@ -17,7 +17,8 @@ PlaylistEditor::PlaylistEditor(Player *owner):player(owner) {
 }
 
 bool PlaylistEditor::dirty() const {
-    return opened && loadedOk && (name.trimmed()!=oldName || !image.isEmpty() || draft.tracks()!=original);
+    return opened && loadedOk && (name.trimmed()!=oldName || (online ? !image.isEmpty() : preview!=art)
+                                 || draft.tracks()!=original);
 }
 QString PlaylistEditor::duration() const {
     qint64 ms=0;
@@ -26,7 +27,7 @@ QString PlaylistEditor::duration() const {
 }
 QString PlaylistEditor::cover() const {
     if (!preview.isEmpty()) return preview;
-    if (!art.isEmpty()) return art;
+    if (online && !art.isEmpty()) return art;
     for (const auto &t : draft.tracks()) if (!t.art.isEmpty()) return t.art;
     return {};
 }
@@ -55,6 +56,7 @@ void PlaylistEditor::begin(bool cloud,const QString &id,int sourceRow) {
     mode=0;
     if (!cloud || id.isEmpty()) {
         name=oldName=id;
+        if (!cloud) preview=art=player->state.listArtwork.value(id);
         loaded(cloud ? Tracks{} : player->state.lists.value(id),extra);
         return;
     }
@@ -98,6 +100,7 @@ void PlaylistEditor::discard() {
     opened=waiting=looking=loadedOk=online=false;
     oldName.clear(); key.clear(); term.clear(); name.clear(); image.clear();
     problem.clear(); preview.clear(); art.clear(); original.clear(); candidates.clear();
+    past.clear(); future.clear();
     draft.replace({}); pool.replace({});
     emit changed();
 }
@@ -127,7 +130,7 @@ void PlaylistEditor::find(const QString &query,int source) {
     } else refresh();
 }
 void PlaylistEditor::refresh() {
-    if (!opened) return;
+    if (!opened || !loadedOk) return;
     const auto request=++searchSerial;
     if (mode==0 || (mode==1 && term.trimmed().isEmpty())) {
         looking=false;
@@ -142,7 +145,7 @@ void PlaylistEditor::refresh() {
     auto receive=[this,request](Tracks rows,QString error) {
         if (request!=searchSerial) return;
         looking=false;
-        problem=error;
+        if (!waiting && loadedOk) problem=error;
         candidates=std::move(rows);
         for (auto &t : candidates) player->state.applyTitle(t);
         filter();
@@ -199,26 +202,82 @@ void PlaylistEditor::filter() {
     }
     emit changed();
 }
-void PlaylistEditor::add(int index) {
-    if (!opened || waiting || index<0 || index>=pool.count()) return;
-    const auto track=pool.tracks().at(index);
-    if (!track.valid() || (online && track.local())) return;
-    draft.append(track);
-    pool.remove(index);
+void PlaylistEditor::checkpoint() {
+    // Implicit sharing keeps a snapshot cheap until the next mutation.
+    // Bound the retained track count as well as the number of undo steps.
+    future.clear();
+    past.append(draft.tracks());
+    qsizetype count=0;
+    for (const auto &rows : std::as_const(past)) count+=rows.size();
+    while (past.size()>1 && (past.size()>32 || count>50000)) count-=past.takeFirst().size();
     problem.clear();
-    emit changed();
 }
-void PlaylistEditor::remove(int index) {
-    if (!opened || waiting || index<0 || index>=draft.count()) return;
-    draft.remove(index);
+void PlaylistEditor::restore(QList<Tracks> &source,QList<Tracks> &destination) {
+    if (!ready() || source.isEmpty()) return;
+    destination.append(draft.tracks());
+    draft.replace(source.takeLast());
     problem.clear();
     filter();
 }
-void PlaylistEditor::move(int from,int to) {
-    if (!opened || waiting) return;
-    draft.move(from,to);
-    problem.clear();
+void PlaylistEditor::undo() { restore(past,future); }
+void PlaylistEditor::redo() { restore(future,past); }
+
+int PlaylistEditor::matchRow(const QString &query,int start,int step) const {
+    const auto term=query.trimmed();
+    if (term.isEmpty() || !draft.count()) return -1;
+    int i=qBound(0,start,draft.count()-1);
+    for (int n=0;n<draft.count();++n) {
+        const auto &t=draft.tracks().at(i);
+        if (t.title.contains(term,Qt::CaseInsensitive) || t.artist.contains(term,Qt::CaseInsensitive)) return i;
+        i=(i+(step<0 ? -1 : 1)+draft.count())%draft.count();
+    }
+    return -1;
+}
+
+void PlaylistEditor::add(int index) {
+    if (!ready() || looking || index<0 || index>=pool.count()) return;
+    const auto track=pool.tracks().at(index);
+    if (!track.valid() || (online && track.local())) return;
+    checkpoint();
+    draft.append(track);
+    pool.remove(index);
     emit changed();
+}
+void PlaylistEditor::remove(int index) {
+    if (!ready() || index<0 || index>=draft.count()) return;
+    checkpoint();
+    draft.remove(index);
+    filter();
+}
+void PlaylistEditor::move(int from,int to) {
+    if (!ready() || from==to || from<0 || to<0 || from>=draft.count() || to>=draft.count()) return;
+    checkpoint();
+    draft.move(from,to);
+    emit changed();
+}
+void PlaylistEditor::addMany(const QList<int> &indexes) {
+    if (!ready() || looking || indexes.isEmpty()) return;
+    const QSet<int> selected(indexes.cbegin(),indexes.cend());
+    Tracks additions;
+    for (int i=0;i<pool.count();++i) {
+        const auto &t=pool.tracks().at(i);
+        if (selected.contains(i) && t.valid() && !(online && t.local())) additions.append(t);
+    }
+    if (additions.isEmpty()) return;
+    checkpoint();
+    draft.extend(additions);
+    filter();
+}
+void PlaylistEditor::removeMany(const QList<int> &indexes) {
+    if (!ready() || indexes.isEmpty()) return;
+    const QSet<int> selected(indexes.cbegin(),indexes.cend());
+    Tracks kept;
+    for (int i=0;i<draft.count();++i)
+        if (!selected.contains(i)) kept.append(draft.tracks().at(i));
+    if (kept.size()==draft.count()) return;
+    checkpoint();
+    draft.replace(std::move(kept));
+    filter();
 }
 
 void PlaylistEditor::save() {
@@ -249,11 +308,15 @@ void PlaylistEditor::save() {
             draft.replace(std::move(rows));
         }
         if (!key.isEmpty()) state.lists.remove(key);
+        const auto previousArt=state.listArtwork.take(key);
+        if (!preview.isEmpty()) state.listArtwork.insert(name,preview);
         const auto spotify=state.spotifyLists.take(key);
         if (spotify.isValid()) state.spotifyLists.insert(name,spotify);
         state.lists[name]=draft.tracks();
-        auto complete=[this,previous,spotify](bool ok) {
+        auto complete=[this,previous,spotify,previousArt](bool ok) {
             if (!ok) {
+                player->state.listArtwork.remove(name);
+                if (!previousArt.isEmpty()) player->state.listArtwork.insert(key,previousArt);
                 if (spotify.isValid()) {
                     player->state.spotifyLists.remove(name);
                     player->state.spotifyLists.insert(key,spotify);
@@ -340,8 +403,15 @@ void PlaylistEditor::finish(QString failure,bool deleted) {
     emit player->notice(deleted ? "list_deleted" : "list_saved");
 }
 
+void PlaylistEditor::resetArtwork() {
+    if (!ready() || !customCover()) return;
+    preview.clear();
+    image.clear();
+    problem.clear();
+    emit changed();
+}
 void PlaylistEditor::artwork(const QUrl &file) {
-    if (!opened || !online || waiting || !loadedOk || !file.isLocalFile()) return;
+    if (!ready() || !file.isLocalFile() || !file.host().isEmpty()) return;
     const auto path=file.toLocalFile();
     waiting=true;
     emit changed();
@@ -352,7 +422,11 @@ void PlaylistEditor::artwork(const QUrl &file) {
         waiting=false;
         auto bytes=watch->result();
         if (bytes.isEmpty()) problem="art_error";
-        else { image=std::move(bytes); preview=QUrl::fromLocalFile(path).toString(); problem.clear(); }
+        else {
+            if (online) image=std::move(bytes);
+            preview=QUrl::fromLocalFile(path).toString();
+            problem.clear();
+        }
         emit changed();
     });
     watch->setFuture(QtConcurrent::run([path]() -> QByteArray {

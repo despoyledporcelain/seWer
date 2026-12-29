@@ -9,8 +9,8 @@ Item {
     property bool compact: false
     property bool previewPreset: false
     readonly property bool hyper: Ui.clearGlass || previewPreset
-    readonly property real frostLevel: previewPreset ? .38 : Ui.settingsFrost
-    readonly property real darkness: previewPreset ? .55 : Ui.prefs.hyperglassTint / 100
+    property real frostLevel: previewPreset ? .38 : Ui.settingsFrost
+    property real darkness: previewPreset ? .55 : Ui.prefs.hyperglassTint / 100
     property real bodyOpacity: 1
     // The full-window material and the HyperGlass preset preview are independent of panel styling.
     readonly property bool plain: inset && !previewPreset && Ui.prefs.glassPanels === false

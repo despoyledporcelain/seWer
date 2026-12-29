@@ -33,6 +33,7 @@ class Player : public QObject {
     Q_PROPERTY(PlaylistEditor *editor READ editor CONSTANT)
     Q_PROPERTY(SpotifyImport *spotify READ spotify CONSTANT)
     Q_PROPERTY(QVariantMap options READ options NOTIFY optionsChanged)
+    Q_PROPERTY(QVariantList builtInThemes READ builtInThemes CONSTANT)
     Q_PROPERTY(QVariantMap track READ track NOTIFY trackChanged)
     Q_PROPERTY(QString currentKey READ currentKey NOTIFY trackChanged)
     Q_PROPERTY(bool pinCurrent READ pinCurrent NOTIFY pinChanged)
@@ -123,6 +124,7 @@ public:
     PlaylistEditor *editor() { return &playlistEditor; }
     SpotifyImport *spotify() { return &spotifyImport; }
     QVariantMap options() const { return state.prefs; }
+    QVariantList builtInThemes() const { return Profile::builtInThemes(); }
     QVariantMap track() const { return state.current.snapshot(); }
     QString currentKey() const { return state.current.valid() ? state.current.key() : QString(); }
     bool pinCurrent() const;
@@ -203,8 +205,11 @@ public:
     void addPaths(const QStringList &paths, bool playFirst);
     Q_INVOKABLE void setOption(const QString &name,const QVariant &value);
     Q_INVOKABLE void setThemeField(const QString &field,const QVariant &value);
+    Q_INVOKABLE void customizeTheme(const QVariantMap &fields);
+    Q_INVOKABLE void restoreAppearance(const QVariantMap &snapshot);
     Q_INVOKABLE void applyTheme(const QString &id);
-    Q_INVOKABLE void saveTheme(const QString &name);
+    Q_INVOKABLE bool saveTheme(const QString &name);
+    Q_INVOKABLE bool updateTheme(const QString &id,const QString &name);
     Q_INVOKABLE void deleteTheme(const QString &id);
     Q_INVOKABLE void importFont(const QUrl &file);
     Q_INVOKABLE void setSpatial(const QString &name,const QVariant &value);
@@ -353,6 +358,7 @@ private:
     void checkFollow();
     void leaveArtist();
     void restoreFont();
+    bool storeTheme(const QString &id,const QString &name);
     void updateWaveform();
     void readPeaks(QUrl url,int generation,bool fallback);
     void refreshPeakUrl(int generation);
@@ -456,13 +462,19 @@ private:
     QCache<QString,CoverImage> covers{32*1024};
     QCache<QUrl,Media::CoverPalette> coverColors{512};
     QHash<QString,QList<std::pair<QPointer<QObject>,CoverCallback>>> coverRequests;
+    struct PendingCover { QString key; QUrl url; int pixels; };
+    QList<PendingCover> pendingCovers;
+    int activeThumbnails=0;
+    void pumpCovers();
+    void startCover(const PendingCover &job,bool thumbnail);
+    void finishCover(const QString &key,bool thumbnail,const CoverImage &result);
     QNetworkAccessManager artwork;
     QHash<QUrl,QList<std::pair<QPointer<QObject>,ArtworkCallback>>> artRequests;
     QCache<QString,QVariantList> waveforms{24};
     QPointer<QNetworkReply> peakRequest;
     QVariantList peaks;
     bool loadingPeaks=false;
-    QString peakKey,fontFamily;
+    QString peakKey,fontFamily,fontFile;
     int peakSerial=0,fontId=-1;
     QThreadPool scanner, diskWrites;
     QFutureWatcher<bool> *writing=nullptr;

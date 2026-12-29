@@ -30,6 +30,7 @@ ItemDelegate {
             Layout.preferredHeight: 40
             radius: Math.min(9, Ui.radius)
             url: Player.track.coverUrl || ""
+            sleeveKey: Player.currentKey
         }
         ColumnLayout {
             Layout.fillWidth: true

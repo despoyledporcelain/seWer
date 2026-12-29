@@ -113,6 +113,7 @@ Item {
             width: card.artSize
             height: width
             url: card.song.coverUrl
+            sleeveKey: card.key
             radius: Math.min(8, Ui.radius)
             pixels: 256
             TapHandler { onTapped: Ui.openRow(card.index, card.key, true) }

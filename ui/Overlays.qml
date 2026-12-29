@@ -10,7 +10,7 @@ Item {
     property int rowIndex: -1
     readonly property bool menuOpen: menu.visible
     readonly property bool downloadOpen: download.active
-    readonly property bool dialogOpen: menuOpen || downloadOpen || edit.visible || spotifyDialog.active || commands.active || recapCard.active || verification.active
+    readonly property bool dialogOpen: menuOpen || downloadOpen || edit.visible || themeDialog.active || spotifyDialog.active || commands.active || recapCard.active || verification.active
     property var trackInfo: ({})
     property string likePage: ""
     property string mode: ""
@@ -122,6 +122,25 @@ Item {
             if (input.visible) { input.forceActiveFocus(); input.selectAll() }
             else if (edit.clearing) cancelEdit.forceActiveFocus(Qt.TabFocusReason)
         }
+    }
+    Connections {
+        target: Ui.themes
+        function onSaveRequested() {
+            if (!root.dialogOpen) themeDialog.active = true
+        }
+        function onApplied(title) {
+            root.likePage = ""
+            openTrack.reconnect = false
+            openTrack.undoTheme = true
+            toastLabel.text = Ui.t("Тема «%1»", "Theme “%1”").arg(title)
+            timer.restart()
+        }
+    }
+    Loader {
+        id: themeDialog
+        active: false
+        sourceComponent: ThemeDialog { onClosed: themeDialog.active = false }
+        onLoaded: (item as ThemeDialog)?.open()
     }
     ListEditor { messages: root.messages }
     Loader {
@@ -597,10 +616,12 @@ Item {
             openTrack.reconnect = false
         }
         function onLikePageAvailable(permalink) {
+            openTrack.undoTheme = false
             root.likePage = permalink
             timer.restart()
         }
         function onNotice(key) {
+            openTrack.undoTheme = false
             root.likePage = ""
             openTrack.reconnect = key === "like_401" || key === "like_web_401" || key === "like_verification"
             const failure = /^like_web_(\d{3})$/.exec(key)
@@ -620,7 +641,7 @@ Item {
         anchors.bottomMargin: 24
         radius: 12
         color: Ui.popup
-        width: Math.min(parent.width - 32, toastLabel.implicitWidth + 32)
+        width: Math.min(parent.width - 32, Math.max(toastLabel.implicitWidth, openTrack.visible ? openTrack.implicitWidth : 0) + 32)
         height: Math.max(42, toastLabel.implicitHeight + 20) + (openTrack.visible ? openTrack.height + 8 : 0)
         visible: timer.running
         LabelText {
@@ -635,16 +656,19 @@ Item {
         Action {
             id: openTrack
             property bool reconnect: false
+            property bool undoTheme: false
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 10
-            visible: reconnect || !!root.likePage
+            visible: reconnect || !!root.likePage || (undoTheme && !!Ui.themes.previous)
             extent: 30
-            text: root.likePage ? Ui.t("Открыть трек на SoundCloud", "Open track on SoundCloud")
+            text: undoTheme ? Ui.t("Отменить", "Undo") :
+                  root.likePage ? Ui.t("Открыть трек на SoundCloud", "Open track on SoundCloud")
                                 : Ui.t("Войти в SoundCloud заново", "Sign in to SoundCloud again")
             onClicked: {
                 timer.stop()
-                if (root.likePage) Player.openSoundCloudTrack(root.likePage)
+                if (undoTheme) Ui.themes.undo()
+                else if (root.likePage) Player.openSoundCloudTrack(root.likePage)
                 else if (reconnect) Player.signInSoundCloud(true)
             }
         }

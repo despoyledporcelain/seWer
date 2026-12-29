@@ -105,9 +105,9 @@ Button {
                         Accessible.name: modelData
                         Accessible.checked: chosen
                         onClicked: {
-                            Ui.visual.preset = index
+                            Player.setOption("visualPreset", index)
                             Ui.inlineText = false
-                            Ui.visual.cover = true
+                            Player.setOption("visualCover", true)
                             picker.close()
                         }
                         background: Rectangle {
@@ -161,7 +161,7 @@ Button {
                 hoverEnabled: true
                 Accessible.name: Ui.t("Обложка трека", "Track artwork")
                 onClicked: {
-                    Ui.visual.cover = false
+                    Player.setOption("visualCover", false)
                     Ui.inlineText = false
                     picker.close()
                 }

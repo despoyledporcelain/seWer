@@ -6,8 +6,8 @@ import SeWer
 QtObject {
     id: state
     readonly property list<string> names: ["liquid", "silk", "stars", "void", "chrome"]
-    property int preset: 0
-    property bool cover: false
+    readonly property int preset: Player.options.visualPreset ?? 0
+    readonly property bool cover: Player.options.visualCover ?? false
     property bool fullScreen: false
     property bool staging: false
     property real reveal: 0
@@ -55,7 +55,7 @@ QtObject {
     readonly property vector4d movement: Qt.vector4d(time, beat, flow.x, flow.y)
 
     function step(direction: int) {
-        preset = (preset + direction + names.length) % names.length
+        Player.setOption("visualPreset", (preset + direction + names.length) % names.length)
     }
     function reset() {
         sound = envelope = Qt.vector4d(0,0,0,0)

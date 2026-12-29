@@ -34,6 +34,7 @@ Item {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         reuseItems: true
+        cacheBuffer: Math.round(cellHeight * 1.2)
         highlightMoveDuration: 0
         // Reserve scrollable space without putting the editor in GridView's focus scope.
         header: Item { width: grid.width; height: 60 }
@@ -73,7 +74,7 @@ Item {
         onHeightChanged: if (Ui.transfer?.back) Qt.callLater(alignLanding)
         readonly property int columns: Math.max(1, Math.floor(width / 146))
         cellWidth: Math.max(1, Math.floor(width / columns))
-        cellHeight: cellWidth + Math.round(44 * Ui.scale)
+        cellHeight: cellWidth + Math.round(49 * Ui.scale)
         model: Player.library
         delegate: LibraryCard {
             id: tile
@@ -151,7 +152,7 @@ Item {
             spacing: 2
             LabelText {
                 text: root.cloud ? Ui.t("Лайки","Likes") : Player.source === "favorites" ? Ui.t("Избранное","Favorites") : Ui.t("Все треки","All tracks")
-                size: 13
+                size: 15
                 font.weight: Font.Bold
             }
             LabelText {
@@ -182,7 +183,7 @@ Item {
             selected: Ui.prefs.shuffle
             text: !root.cloud && grid.width < 760 * Ui.scale ? "" : Ui.t("Случайно","Shuffle")
             label: selected ? Ui.t("Выключить перемешивание", "Turn shuffle off") : Ui.t("Перемешать","Shuffle")
-            textSize: 11; symbol: "player/shuffle"; iconSize: 13; rounding: 12
+            textSize: 12; symbol: "player/shuffle"; iconSize: 17; rounding: 12
             surface: selected ? Ui.alpha(Ui.accent,0.10) : Ui.fill
             paint: selected ? Ui.accent : Ui.muted
             onClicked: Player.setOption("shuffle", !selected)
@@ -218,6 +219,12 @@ Item {
             if (!activeFocus) grid.peek = false
         }
         onTextEdited: filter(text)
+        onAccepted: {
+            if (grid.count < 1) return
+            grid.currentIndex = 0
+            grid.positionViewAtBeginning()
+            grid.currentItem?.focusCard()
+        }
         Keys.onEscapePressed: { if (text) filter(""); focus = false }
         onClearRequested: filter("")
         Connections {

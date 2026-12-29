@@ -211,6 +211,7 @@ Flickable {
                                 Layout.preferredWidth: 36
                                 Layout.preferredHeight: 36
                                 url: track.modelData.coverUrl
+                                sleeveKey: track.modelData.key ?? ""
                                 Rectangle {
                                     visible: track.hovered || track.visualFocus
                                     anchors.fill: parent

@@ -125,7 +125,7 @@ Popup {
                 maximumLength: 160
                 font.pixelSize: Math.round(16 * Ui.scale)
                 placeholderText: palette.tracksOnly ? Ui.t("Трек или артист", "Track or artist") :
-                    Ui.t("Треки, плейлисты, команды", "Tracks, playlists, commands")
+                    Ui.t("Треки, плейлисты, темы, команды", "Tracks, playlists, themes, commands")
                 background: null
                 focus: true
                 onTextChanged: {
@@ -190,6 +190,8 @@ Popup {
                 id: result
                 required property int index
                 required property var modelData
+                readonly property bool isTheme: modelData.kind === "theme"
+                readonly property bool currentTheme: isTheme && modelData.key === Ui.prefs.theme.preset
                 objectName: "command-" + modelData.kind + "-" + modelData.key
                 width: list.width - 6
                 extent: 42
@@ -197,16 +199,37 @@ Popup {
                 selected: ListView.isCurrentItem
                 surface: selected ? Ui.alpha(Ui.bright, 0.14) : "transparent"
                 label: [modelData.title, modelData.artist, modelData.detail].filter(Boolean).join(" · ")
+                Accessible.checkable: isTheme
+                Accessible.checked: currentTheme
                 activeFocusOnTab: false
                 onClicked: palette.choose(index, false)
                 contentItem: RowLayout {
                     spacing: 12
                     Glyph {
+                        visible: !result.isTheme
                         Layout.leftMargin: 11
                         Layout.preferredWidth: 18
                         Layout.preferredHeight: 18
-                        name: result.modelData.icon
+                        name: result.modelData.icon || ""
                         ink: result.selected ? Ui.ink : Ui.settingsHint
+                    }
+                    Loader {
+                        active: result.isTheme
+                        visible: active
+                        Layout.leftMargin: 11
+                        Layout.preferredWidth: 18
+                        Layout.preferredHeight: 18
+                        sourceComponent: Rectangle {
+                            id: swatch
+                            readonly property var colors: result.modelData.entry ? Ui.themes.colors(result.modelData.entry) : null
+                            radius: 9
+                            border.color: Ui.alpha(Ui.ink, .26)
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: swatch.colors?.accent ?? "transparent" }
+                                GradientStop { position: 1; color: swatch.colors?.end ?? "transparent" }
+                            }
+                        }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -227,6 +250,13 @@ Popup {
                             color: Ui.settingsHint
                             size: 11
                         }
+                    }
+                    Glyph {
+                        visible: result.currentTheme
+                        Layout.preferredWidth: 16
+                        Layout.preferredHeight: 16
+                        name: "party/check"
+                        ink: Ui.glassLight
                     }
                     LabelText {
                         Layout.rightMargin: queueButton.visible ? 0 : 12
@@ -265,7 +295,8 @@ Popup {
                 size: 12
                 color: Ui.settingsHint
                 text: Ui.t("↑ ↓  Выбор      Enter  ", "↑ ↓  Select      Enter  ") +
-                    (palette.highlighted?.kind === "track" ? Ui.t("Слушать", "Play") : Ui.t("Открыть", "Open"))
+                    (palette.highlighted?.kind === "track" ? Ui.t("Слушать", "Play") :
+                     palette.highlighted?.kind === "theme" ? Ui.t("Применить", "Apply") : Ui.t("Открыть", "Open"))
             }
             Item { Layout.fillWidth: true }
             LabelText {

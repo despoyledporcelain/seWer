@@ -10,7 +10,10 @@ Item {
     Shortcut {
         sequences: Ui.shortcuts.saveOrCollapse
         enabled: !root.blocked && !root.editing && !Player.editor.active
-        onActivated: Ui.collapse()
+        onActivated: {
+            if (Ui.page === "settings" && Ui.section === "appearance") Ui.themes.saveRequested()
+            else Ui.collapse()
+        }
     }
     WindowLetterShortcut {
         target: root.shell
