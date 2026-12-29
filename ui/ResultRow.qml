@@ -59,7 +59,7 @@ ItemDelegate {
             pixels: row.best ? 184 : 96
             radius: row.best ? 14 : 8
             url: row.model.artwork || ""
-            sleeveKey: row.model.trackKey
+            sleeveKey: row.model.trackKey ?? ""
             glow: row.best
             Action {
                 objectName: row.best ? "bestCover" : "resultCover"
