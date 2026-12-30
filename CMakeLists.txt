@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(SeWerNative
-    VERSION 1.3.3
+    VERSION 1.3.4
     LANGUAGES CXX
 )
 set(CMAKE_CXX_STANDARD 20)
@@ -108,6 +108,9 @@ set(qml_files
     ui/VictoryCard.qml
     ui/VictoryScene.qml
     ui/DotaMiniPlayer.qml
+    ui/DesktopIsland.qml
+    ui/IslandControls.qml
+    ui/IslandMeter.qml
     ui/PinnedTrack.qml
     ui/SearchHeader.qml
     ui/SearchPlaylistCard.qml
@@ -128,6 +131,7 @@ set(qml_files
     ui/SoundStage.qml
     ui/Field.qml
     ui/GlassSurface.qml
+    ui/PopupSurface.qml
     ui/HistoryStrip.qml
     ui/HistoryRecap.qml
     ui/HistoryChart.qml
@@ -163,7 +167,6 @@ set(qml_files
     ui/PlaybackSettings.qml
     ui/FadePreview.qml
     ui/PlayerPane.qml
-    ui/PlayerOrnaments.qml
     ui/QueueCurrent.qml
     ui/PlaylistsPane.qml
     ui/ListEditor.qml
@@ -189,6 +192,7 @@ set(qml_files
     ui/Timeline.qml
     ui/TopBar.qml
     ui/TrackListView.qml
+    ui/TrackMotion.qml
     ui/TrackRow.qml
     ui/TrackStrip.qml
     ui/Transport.qml
@@ -221,6 +225,7 @@ qt_add_qml_module(sewer_ui
     NO_CACHEGEN
     SOURCES
         src/qmltypes.h
+        src/islandwindow.h
         src/dotaui.h src/dotaui.cpp
         src/recapexport.h src/recapexport.cpp
         src/graphics.h
@@ -236,7 +241,7 @@ qt_add_shaders(sewer_ui "glass_shader"
     FILES assets/glass.frag assets/arrival.frag assets/dock.vert assets/artwork.frag
           assets/lyricink.frag assets/panelwave.frag assets/visualizer.frag
 )
-file(GLOB icons CONFIGURE_DEPENDS assets/*.png)
+file(GLOB icons CONFIGURE_DEPENDS assets/*.png assets/appicons/*.png)
 list(APPEND icons assets/fonts/nunito-black.ttf)
 list(APPEND icons assets/fonts/nunito.ttf assets/fonts/inter.ttf assets/fonts/comfortaa.ttf assets/fonts/ibmplexsans.ttf assets/fonts/rubik.ttf)
 qt_add_resources(sewer_ui "sewer_art"

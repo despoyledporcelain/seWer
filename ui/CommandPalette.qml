@@ -102,11 +102,7 @@ Popup {
         if (chosen.kind === "track") Player.useQuickTrack(chosen.key, queueNext)
         else catalog.run(chosen)
     }
-    background: Rectangle {
-        color: Ui.popup
-        radius: Math.min(Ui.radius + 6, 22)
-        border.color: Ui.alpha(Ui.bright, 0.18)
-    }
+    background: PopupSurface { radius: Math.min(Ui.radius + 6, 22) }
     contentItem: ColumnLayout {
         spacing: 9
         RowLayout {

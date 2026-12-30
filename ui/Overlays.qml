@@ -200,7 +200,7 @@ Item {
         property string key
         margins: 8
         padding: 5
-        background: Rectangle { radius: 10; color: Ui.panel; border.color: Ui.alpha(Ui.ink, .12) }
+        background: PopupSurface { radius: 10 }
         contentItem: Action {
             text: Ui.t("В очередь", "Add to queue")
             symbol: "queue/queue-add"
@@ -269,10 +269,8 @@ Item {
             NumberAnimation { property: "opacity"; to: 0; duration: Ui.reduced ? 0 : 100 }
         }
         background: Item {}
-        component MenuCard: Rectangle {
+        component MenuCard: PopupSurface {
             radius: Math.min(12, Ui.radius)
-            color: Ui.popup
-            border.color: Ui.alpha(Ui.bright, .12)
         }
         component MenuEntry: Action {
             id: entry
@@ -526,7 +524,7 @@ Item {
         width: 360
         padding: 20
         modal: true
-        background: Rectangle { radius: 16; color: Ui.popup }
+        background: PopupSurface { radius: 16 }
         contentItem: ColumnLayout {
             spacing: 14
             LabelText {
@@ -620,6 +618,15 @@ Item {
             root.likePage = permalink
             timer.restart()
         }
+        function onTrackUnavailable(title) {
+            openTrack.undoTheme = false
+            openTrack.reconnect = false
+            root.likePage = ""
+            toastLabel.text = Player.failedTrackProtected
+                ? Ui.t("SoundCloud не запустил защищённый трек «%1»", "SoundCloud couldn't play the protected track “%1”").arg(title)
+                : Ui.t("Трек «%1» недоступен", "Track “%1” is unavailable").arg(title)
+            timer.restart()
+        }
         function onNotice(key) {
             openTrack.undoTheme = false
             root.likePage = ""
@@ -635,12 +642,11 @@ Item {
             timer.restart()
         }
     }
-    Rectangle {
+    PopupSurface {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 24
         radius: 12
-        color: Ui.popup
         width: Math.min(parent.width - 32, Math.max(toastLabel.implicitWidth, openTrack.visible ? openTrack.implicitWidth : 0) + 32)
         height: Math.max(42, toastLabel.implicitHeight + 20) + (openTrack.visible ? openTrack.height + 8 : 0)
         visible: timer.running

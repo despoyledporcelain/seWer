@@ -77,6 +77,8 @@ Item {
                 id: waveform
                 objectName: "waveProgress"
                 anchors.fill: parent
+                anchors.topMargin: timeline.soundCloud ? 5 : 0
+                anchors.bottomMargin: timeline.soundCloud ? -1 : 0
                 visible: timeline.bars
                 live: timeline.live
                 ink: seek.accent
@@ -88,7 +90,10 @@ Item {
                 }
                 progress: visible ? (timeline.wave && !seek.pressed ? smoothPosition : seek.position) : 0
                 precise: false
-                samples: !visible ? [] : !timeline.live ? Player.waveform :
+                // Give quieter passages more room on heavily compressed tracks.
+                readonly property var peaks: timeline.wave ? Player.waveform.map(level =>
+                    level * (0.18 + 0.82 * level * level)) : []
+                samples: !visible ? [] : !timeline.live ? peaks :
                     [timeline.bass, timeline.lowMid, timeline.mid, timeline.presence, timeline.treble]
                 NumberAnimation on phase {
                     from: 0; to: 1
@@ -123,26 +128,27 @@ Item {
                          && (timeline.bars || !seek.pressed)
                 readonly property real fraction: seek.pressed || !pointer.hovered ? seek.position
                     : Math.max(0, Math.min(1, pointer.point.position.x / Math.max(1, parent.width)))
-                readonly property int count: Math.max(1, Math.min(Player.waveform.length, Math.floor(parent.width / 3)))
+                readonly property int count: Math.max(1, Math.min(waveform.peaks.length, Math.floor(parent.width / 3)))
                 readonly property real pitch: parent.width / count
                 readonly property real stroke: Math.max(1.5, Math.min(4.5, pitch * 0.64))
                 readonly property real span: {
                     if (!visible || !timeline.wave) return 0
                     const pos = Math.max(0, Math.min(count - 1, fraction * count - 0.5))
                     const i = Math.floor(pos)
-                    const values = Player.waveform
+                    const values = waveform.peaks
                     function amplitude(j) {
                         const u = (j + 0.5) / count
                         const k = Math.max(0, Math.min(1, (waveform.reveal - 0.58 * u) / 0.42))
                         return (values[Math.floor(u * values.length)] ?? 0) * k*k*(3 - 2*k)
                     }
                     return (amplitude(i) * (1 - pos + i) + amplitude(Math.min(count - 1, i + 1)) * (pos - i))
-                        * Math.max(0, parent.height - stroke - 4)
+                        * Math.max(0, waveform.height - stroke - 4)
                 }
                 width: timeline.wave ? stroke + 1 : 3
                 height: timeline.wave ? 2 + stroke + 0.93 * span : timeline.bars ? parent.height * .76 : 14
                 x: Math.max(0, Math.min(parent.width - width, fraction * parent.width - width / 2))
-                y: (parent.height - height) / 2 - 0.035 * span
+                y: timeline.bars ? waveform.y + (waveform.height - height) / 2 - 0.035 * span
+                                 : (parent.height - height) / 2
                 radius: width / 2
                 color: Ui.glassReflection
                 Accessible.ignored: true

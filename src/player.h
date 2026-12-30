@@ -32,6 +32,7 @@ class Player : public QObject {
     Q_PROPERTY(Party *room READ room CONSTANT)
     Q_PROPERTY(PlaylistEditor *editor READ editor CONSTANT)
     Q_PROPERTY(SpotifyImport *spotify READ spotify CONSTANT)
+    Q_PROPERTY(QStringList appIcons READ appIcons CONSTANT)
     Q_PROPERTY(QVariantMap options READ options NOTIFY optionsChanged)
     Q_PROPERTY(QVariantList builtInThemes READ builtInThemes CONSTANT)
     Q_PROPERTY(QVariantMap track READ track NOTIFY trackChanged)
@@ -56,6 +57,7 @@ class Player : public QObject {
     Q_PROPERTY(bool fetching READ fetching NOTIFY libraryChanged)
     Q_PROPERTY(bool fetchFailed READ fetchFailed NOTIFY libraryChanged)
     Q_PROPERTY(QString failedTrackKey READ failedTrackKey NOTIFY playbackChanged)
+    Q_PROPERTY(bool failedTrackProtected READ failedTrackProtected NOTIFY playbackChanged)
     Q_PROPERTY(bool hasMore READ hasMore NOTIFY libraryChanged)
     Q_PROPERTY(QVariantList localLists READ localLists NOTIFY listsChanged)
     Q_PROPERTY(QString source READ source NOTIFY libraryChanged)
@@ -123,6 +125,7 @@ public:
     Party *room() { return &party; }
     PlaylistEditor *editor() { return &playlistEditor; }
     SpotifyImport *spotify() { return &spotifyImport; }
+    QStringList appIcons() const { return Profile::appIcons(); }
     QVariantMap options() const { return state.prefs; }
     QVariantList builtInThemes() const { return Profile::builtInThemes(); }
     QVariantMap track() const { return state.current.snapshot(); }
@@ -147,6 +150,7 @@ public:
     bool fetching() const { return busy || searchDelay.isActive() || artistsPending || listsPending || (view=="sc" && readingLikes); }
     bool fetchFailed() const { return pageFailed; }
     QString failedTrackKey() const { return failedKey; }
+    bool failedTrackProtected() const { return protectedFailure; }
     Q_INVOKABLE bool isLiked(const QString &key) const { return likedKeys.contains(key); }
     bool hasMore() const { return (view=="search" && nextOffset>=0) || (view=="artist" && !artistNext.isEmpty()); }
     QString source() const { return view; }
@@ -330,6 +334,7 @@ signals:
     void wordChanged();
     void discordChanged();
     void notice(QString key);
+    void trackUnavailable(QString title);
     void likePageAvailable(QString permalink);
     void verificationChanged(bool active);
     void showPlayer();
@@ -386,13 +391,15 @@ private:
     void change(Track t,qint64 at=0,bool paused=false,bool remember=true,
                 std::function<void()> commit={},std::function<void()> failed={},bool resuming=false);
     void cancelChange();
+    bool playbackLoaded() const { return audio.loaded(); }
+    void finishPlayback();
     void playFrom(const Tracks &tracks,int index,PlaybackOrigin origin={},qint64 at=0);
     QString sourceTitle(const PlaybackOrigin &origin) const;
     void adoptSource(const Tracks &tracks,int index,const PlaybackOrigin &origin,const QString &title);
     int restoredSerial=-1;
     int dismissedRequest=-1;
     void fetchArtistDetails();
-    void requestQueued(int index,bool automatic);
+    void requestQueued(int index,bool skipUnavailable);
     void consumeQueued(int index);
     void setTail(Tracks tracks);
     void previewLoop();
@@ -515,6 +522,7 @@ private:
     int followRevision=0;
     bool artistsPending=false,pageFailed=false;
     QString failedKey;
+    bool protectedFailure=false;
     struct ArtistPage { Tracks rows; QUrl next; };
     QMap<bool,ArtistPage> artistPages;
     struct BrowsePage {

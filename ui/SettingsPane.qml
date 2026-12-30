@@ -213,6 +213,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(parent.width * 0.39, parent.height * 2.5)
                     height: width * 0.4
+                    accent: Ui.tintedPanels ? Ui.accent : "transparent"
+                    secondary: Ui.tintedPanels ? Ui.endAccent : "transparent"
                     reduced: Ui.reduced
                     position: header.position
                     tab: Ui.appearanceTab

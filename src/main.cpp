@@ -1,4 +1,5 @@
 #include "qmltypes.h"
+#include "appicon.h"
 #include <QApplication>
 #include "mediakeys.h"
 #include <QDir>
@@ -52,7 +53,7 @@ int main(int argc,char **argv) {
     QApplication app(argc,argv);
     app.setApplicationName("seWer");
     app.setApplicationVersion(SEWER_VERSION);
-    app.setWindowIcon(QIcon(":/sewer/assets/icon.png"));
+
     QThreadPool::globalInstance()->setMaxThreadCount(2);
     QQuickStyle::setStyle("Basic");
     const auto home=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
@@ -74,6 +75,8 @@ int main(int argc,char **argv) {
     const QDir fonts(":/sewer/assets/fonts");
     for (const auto &name:fonts.entryList({"*.ttf"})) QFontDatabase::addApplicationFont(fonts.filePath(name));
     Player player(dir,roaming+"/sewer-tauri");
+    QSystemTrayIcon tray;
+    bindAppIcon(player,&tray);
     StudioPlayer::instance=&player;
 #ifdef Q_OS_WIN
     WindowMaterials materials(player);
@@ -125,7 +128,7 @@ int main(int argc,char **argv) {
             if (!paths.isEmpty()) player.addPaths(paths,true);
         });
     });
-    QSystemTrayIcon tray(app.windowIcon());
+
     QMenu menu;
     auto *open=menu.addAction("seWer",[window]{bringToFront(window);});
     menu.setDefaultAction(open);

@@ -23,7 +23,7 @@ Popup {
         if (job.searching) job.pause()
         if (done || (reviewing && job.groups === 0)) job.reset()
     }
-    background: Rectangle { radius: 20; color: Ui.popup; border.color: Ui.hover }
+    background: PopupSurface { radius: 20 }
 
     readonly property SpotifyImport job: Player.spotify
     readonly property bool picking: job.stage === "select"

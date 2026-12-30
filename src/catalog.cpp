@@ -95,7 +95,7 @@ bool Player::useQuickTrack(const QString &key,bool next) {
         if (track.key()!=key) continue;
         if (next) enqueueTrack(track,true);
         else if (loading && pendingKey==key) return true;
-        else if (!loading && key==currentKey() && audio.loaded()) {
+        else if (!loading && key==currentKey() && playbackLoaded()) {
             if (!playing()) toggle();
         } else playFrom(tracks,i,{file ? "local" : "sc",{}, {},0,false});
         return true;

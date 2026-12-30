@@ -1,4 +1,5 @@
 #include "qmltypes.h"
+#include "appicon.h"
 #include "dotaui.h"
 #include "graphics.h"
 #include "fixture_network.h"
@@ -110,7 +111,7 @@ static int runUi(int argc,char **argv) {
     if (!welcome && !fixture.save()) return 7;
     if (!Profile::write(tmp.filePath("recent-searches.json"),QJsonDocument::fromVariant(QStringList{"Echo","Waves"}))) return 40;
     QBuffer pcm;
-    if (commands && !pcm.open(QIODevice::WriteOnly)) return 414;
+    if ((commands || mode=="--island") && !pcm.open(QIODevice::WriteOnly)) return 414;
     if ((visuals || recap || mode=="--victory") && (!pcm.open(QIODevice::WriteOnly) || !createPulseTrack(fixture.current.path))) return 222;
     if (recap) {
         for (int i=0;i<191;++i)
@@ -139,6 +140,7 @@ static int runUi(int argc,char **argv) {
         }
     }
     Player player(tmp.path(),{},nullptr,pcm.isOpen() ? &pcm : nullptr);
+    bindAppIcon(player);
     StudioPlayer::instance=&player;
 #ifdef Q_OS_WIN
     std::unique_ptr<WindowMaterials> materials;
@@ -348,10 +350,8 @@ static int runUi(int argc,char **argv) {
         if (ui->property("accent").value<QColor>()!=primary) return 606;
         if (!qEnvironmentVariableIsEmpty("SEWER_FRAME_DIR")) {
             shell->resize(900,900);
-            player.setOption("playerOrnaments",true);
             QTest::qWait(150);
             frame("tall");
-            player.setOption("playerOrnaments",false);
             shell->resize(900,700);
         }
         const auto neutralPlayer=[&](const QString &theme) {
@@ -447,6 +447,19 @@ static int runUi(int argc,char **argv) {
         if (!native) {
             ui->setProperty("appearanceTab",1);
             QTest::qWait(100);
+            if (!QMetaObject::invokeMethod(settings,"reveal",Q_ARG(QString,QString("appIcon")))) return 658;
+            QTest::qWait(350);
+            auto icons=player.appIcons();
+            if (icons.removeDuplicates() || icons.size()!=24) return 659;
+            for (const auto &key : icons)
+                if (QImage(":/sewer/assets/"+key+".png").isNull()) return 660;
+            const auto prior=app.windowIcon().cacheKey();
+            if (!clickItem("appIcon-appicons/04-wave-dark") || player.options()["appIcon"]!="appicons/04-wave-dark" ||
+                app.windowIcon().cacheKey()==prior || ui->property("appIcon")!="qrc:/sewer/assets/appicons/04-wave-dark.png") return 661;
+            auto *color=locateItem("appIconColor");
+            if (!color || !QMetaObject::invokeMethod(color,"chosen",Q_ARG(int,1)) ||
+                player.options()["appIcon"]!="appicons/04-wave-light") return 662;
+            frame("app-icons");
             if (!QMetaObject::invokeMethod(settings,"reveal",Q_ARG(QString,QString("controls")))) return 655;
             QTest::qWait(100);
             if (!clickItem("glassPanels") || player.options()["glassPanels"].toBool() ||
@@ -545,6 +558,60 @@ static int runUi(int argc,char **argv) {
             frame("standard-small");
         }
         return warnings ? 608 : 0;
+    }
+    if (mode=="--island") {
+        auto *island=root->findChild<QQuickWindow *>("desktopIslandWindow");
+        if (!island || island->isVisible()) return 801;
+        manageWindowResources(shell,player,engine);
+        shell->showMinimized();
+        if (!QTest::qWaitFor([&] { return island->isVisible(); },600)) return 802;
+        auto capture=[&](const QString &name) {
+            const auto dir=qEnvironmentVariable("SEWER_FRAME_DIR");
+            if (!dir.isEmpty()) island->grabWindow().save(dir+"/"+name+".png");
+        };
+        QTest::qWait(400);
+        capture("island-compact");
+        QTest::mouseMove(island,{200,20});
+        QTest::qWait(600);
+        capture("island-open");
+        for (const auto *name:{"islandLike","islandRepeat"}) {
+            auto *item=findVisible(findVisible,island->contentItem(),name);
+            if (!item || !item->isEnabled()) return 803;
+            QTest::mouseClick(island,Qt::LeftButton,Qt::NoModifier,
+                             item->mapToScene(item->boundingRect().center()).toPoint());
+        }
+        if (!player.liked() || player.options().value("repeat").toInt()!=1) return 804;
+        shell->showNormal();
+        if (island->isVisible()) return 805;
+        player.setOption("desktopIsland",2);
+        if (!island->isVisible()) return 807;
+        auto *pane=locateItem("playerPane");
+        if (!pane || !QTest::qWaitFor([&]{return pane->property("canSwap").toBool();},1000)) return 810;
+        Track second;
+        second.path=tmp.filePath("Second.wav");
+        second.title="Second";
+        second.artist="Another artist";
+        if (!createPulseTrack(second.path)) return 811;
+        player.library()->append(second);
+        player.playRow(player.library()->indexOfKey(second.key()));
+        if (!QTest::qWaitFor([&]{
+            const auto t=pane->property("textMix").toReal();
+            return t>0 && t<1 && pane->property("oldTitle")=="Song" && pane->property("title")=="Second" &&
+                   pane->property("mix").toReal()<1;
+        },1800)) return 812;
+        if (!QTest::qWaitFor([&]{
+            return pane->property("textMix").toReal()==1 && pane->property("mix").toReal()==1 &&
+                   pane->property("sleeveKey")==second.key();
+        },1300)) return 813;
+        QSignalSpy quitRequested(&engine,&QQmlEngine::quit);
+        shell->setProperty("trayEnabled",true);
+        shell->close();
+        if (shell->isVisible() || !island->isVisible() || !quitRequested.isEmpty()) return 808;
+        shell->showNormal();
+        shell->setProperty("trayEnabled",false);
+        shell->close();
+        if (island->isVisible() || quitRequested.isEmpty()) return 809;
+        return warnings ? 806 : 0;
     }
     if (mode=="--victory") {
         auto *hud=root->findChild<DotaHud *>("dotaHud");
@@ -1187,10 +1254,17 @@ static int runUi(int argc,char **argv) {
         frame("visual-enter");
         if (!QTest::qWaitFor([&] { return state->property("reveal").toReal()==1; },1200)) return 253;
         if (!locateItem("fullVisualizer") || theater->visibility()!=QWindow::FullScreen || shell->geometry()!=initialGeometry || cover->property("active").toBool()) return 228;
+        // The fixture deliberately has a quiet section at 3--4 seconds.
+        // Allow one full subsequent roll after the theater transition.
         if (!QTest::qWaitFor([&] {
             return drums.size()>=2 && state->property("drums").value<QVector2D>().x()>.35 &&
                    state->property("beat").toReal()>state->property("kick").toReal();
-        },1800)) return 255;
+        },3500)) {
+            qWarning()<<"Visualizer drum response"<<drums.size()<<state->property("drums")
+                      <<state->property("beat")<<state->property("kick")<<player.position()
+                      <<state->property("listening");
+            return 255;
+        }
         frame("stage-liquid");
         QTest::keyClick(currentWindow(),Qt::Key_Right);
         QTest::qWait(600);
@@ -1379,15 +1453,7 @@ static int runUi(int argc,char **argv) {
     shell->resize(900,900);
     if (!separate()) return 140;
     const auto plain=bounds("squareCover");
-    if (plain.width()<550 || !bounds("playerStar").isEmpty()) return 149;
-    player.setOption("playerOrnaments",true);
-    QTest::qWait(60);
-    const auto square=bounds("squareCover"), ornament=bounds("playerStar");
-    if (square.width()<450 || square.width()>510 || ornament.isEmpty() || ornament.intersects(square)
-        || !bounds("playerPane").contains(ornament) || square.intersects(bounds("upperCaption"))) return 141;
-    frame("player-decorated");
-    player.setOption("playerOrnaments",false);
-    QTest::qWait(60);
+    if (plain.width()<550 || !bounds("playerStar").isEmpty() || plain.intersects(bounds("upperCaption"))) return 149;
     frame("player-standard");
     player.setOption("progressBarStyle","live");
     QTest::qWait(80);
@@ -1462,8 +1528,16 @@ static int runUi(int argc,char **argv) {
         return 145;
     }
     frame("player-reveal");
-    QTest::qWait(340);
-    if (wave->property("reveal").toReal()!=1 || wave->property("samples").toList()!=samples) return 146;
+    if (!QTest::qWaitFor([&]{return wave->property("reveal").toReal()==1;},900)) return 146;
+    // The presentation curve emphasizes the shape of compressed songs;
+    // the native analysis samples must still stay untouched.
+    const auto rendered=wave->property("samples").toList();
+    if (player.waveform()!=samples || rendered.size()!=samples.size()) return 146;
+    for (qsizetype i=0;i<samples.size();++i) {
+        const double level=samples.at(i).toDouble();
+        const double expected=level*(.18+.82*level*level);
+        if (qAbs(rendered.at(i).toDouble()-expected)>1e-6) return 146;
+    }
     frame("player-wave");
     player.setOption("reduceMotion",true);
     FixtureNetwork::completeWaveform(player,{});

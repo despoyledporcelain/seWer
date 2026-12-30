@@ -1,4 +1,5 @@
 #include "qmltypes.h"
+#include "appicon.h"
 #include "media.h"
 #include <QNetworkProxy>
 #include <QApplication>
@@ -22,7 +23,7 @@ int main(int argc, char **argv) {
     QApplication app(argc,argv);
     app.setApplicationName("seWer Dev");
     app.setApplicationVersion(SEWER_VERSION);
-    app.setWindowIcon(QIcon(":/sewer/assets/icon.png"));
+
     QQuickStyle::setStyle("Basic");
     const QDir fonts(":/sewer/assets/fonts");
     for (const auto &file:fonts.entryList({"*.ttf"})) QFontDatabase::addApplicationFont(fonts.filePath(file));
@@ -31,6 +32,7 @@ int main(int argc, char **argv) {
     QLockFile lock(profile+"/instance.lock");
     if (!lock.tryLock()) return 2;
     Player player(profile,profile+"/legacy");
+    bindAppIcon(player);
     StudioPlayer::instance=&player;
 #ifdef Q_OS_WIN
     WindowMaterials materials(player);

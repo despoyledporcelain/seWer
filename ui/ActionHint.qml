@@ -19,11 +19,7 @@ Loader {
         horizontalPadding: 11
         verticalPadding: 7
         margins: 8
-        background: Rectangle {
-            radius: 10
-            color: Ui.popup
-            border.color: Ui.alpha(Ui.bright, .16)
-        }
+        background: PopupSurface { radius: 10 }
         contentItem: Row {
             spacing: 9
             LabelText {

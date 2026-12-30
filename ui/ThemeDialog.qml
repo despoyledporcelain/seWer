@@ -28,11 +28,7 @@ Popup {
         Ui.themes.previous = null
         close()
     }
-    background: Rectangle {
-        color: Ui.popup
-        radius: Math.min(Ui.radius + 6, 22)
-        border.color: Ui.highlightEdge
-    }
+    background: PopupSurface { radius: Math.min(Ui.radius + 6, 22) }
     contentItem: ColumnLayout {
         spacing: 14
         LabelText {

@@ -60,11 +60,7 @@ Button {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.reduced ? 0 : 140 }
             NumberAnimation { property: "scale"; from: .92; to: 1; duration: Ui.reduced ? 0 : 220; easing.type: Easing.OutCubic }
         }
-        background: Rectangle {
-            radius: 19
-            color: Ui.tint("#111118", Ui.visual.tint, .057 * Ui.visual.amount)
-            border.color: "#29ffffff"
-        }
+        background: PopupSurface { radius: 19 }
         contentItem: Column {
             spacing: 10
             Item {

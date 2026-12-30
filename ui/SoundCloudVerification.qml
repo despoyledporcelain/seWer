@@ -20,11 +20,7 @@ Popup {
         color: "#99050810"
         Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
     }
-    background: Rectangle {
-        radius: 22
-        color: Ui.popup
-        border.color: Ui.hover
-    }
+    background: PopupSurface { radius: 22 }
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.reduced ? 0 : 150 }
         NumberAnimation { property: "scale"; from: 0.94; to: 1; duration: Ui.reduced ? 0 : 240; easing.type: Easing.OutCubic }

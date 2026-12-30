@@ -35,6 +35,34 @@ Rectangle {
     property real departure: 0
     readonly property real wave: port?.reveal ?? (returnWave.running ? homeReveal : arrival)
     readonly property bool floating: !!dockMotion && !Ui.classic
+    // Keep the meter live across the frame in which delegates exchange focus.
+    readonly property bool bassActive: Ui.visual.audible && lines.visible && lines.markers &&
+        (handle.visible || lines.guideIndex >= 0)
+    property real bassPulse: 0
+    onBassActiveChanged: if (!bassActive) {
+        thump.stop()
+        bassPulse = 0
+    }
+    Connections {
+        target: Player
+        enabled: root.bassActive
+        function onBassHit(strength: real) {
+            attack.to = Math.max(root.bassPulse, Math.min(1, strength))
+            thump.restart()
+        }
+    }
+    SequentialAnimation {
+        id: thump
+        NumberAnimation {
+            id: attack
+            target: root; property: "bassPulse"
+            duration: 54; easing.type: Easing.OutQuad
+        }
+        NumberAnimation {
+            target: root; property: "bassPulse"
+            to: 0; duration: 290; easing.type: Easing.OutCubic
+        }
+    }
     readonly property real gripEdge: floating ? handle.y + handle.height : 0
     property bool menuOpen: false
     readonly property bool editing: query.visible
@@ -57,6 +85,7 @@ Rectangle {
         objectName: "lyricsGrip"
         visible: root.floating
         starAway: spark.away
+        bassPulse: root.bassPulse
         width: parent.width
         z: 3
         motion: root.dockMotion
@@ -67,13 +96,12 @@ Rectangle {
         Keys.onSpacePressed: root.toggleMenu()
         Keys.onReturnPressed: root.toggleMenu()
     }
-    Rectangle {
+    PopupSurface {
         z: 1
         visible: root.floating && root.reveal > 0
         width: parent.width
         height: (header.height + 32) * root.reveal
         radius: root.radius
-        color: Ui.popup
         opacity: root.reveal
         MouseArea { anchors.fill: parent }
         HoverHandler {
@@ -199,15 +227,25 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             clip: true
             readonly property bool centered: Ui.prefs.lyricsCentered || (root.inlineMode && !root.full)
-            readonly property int firstTimed: model ? model.findIndex(row => row.time >= 0) : -1
-            readonly property bool timed: firstTimed >= 0
+            readonly property bool timed: !!model && model.some(row => row.time >= 0)
             readonly property int foundRow: root.port?.foundRow ?? -1
             readonly property bool follow: Ui.prefs.lyricsFollow && timed && foundRow < 0
             onFoundRowChanged: Qt.callLater(alignLyrics)
             readonly property bool expressive: timed && !Ui.reduced && Ui.prefs.lyricsEffect !== "plain"
             readonly property bool markers: expressive && !centered && (root.floating || width >= 196)
-            // The marker can wait for the vocal without lighting any words.
-            readonly property int guideIndex: root.floating && Player.currentLine < 0 ? firstTimed : Player.currentLine
+            // A word timestamp can follow the line timestamp. Hold the previous
+            // cue during that gap, but never anticipate the first vocal.
+            property int guideIndex: -1
+            function syncCue() {
+                const index = Player.currentLine
+                if (index < 0 || Player.wordEnd > 0) guideIndex = index
+                else if (index !== guideIndex + 1) guideIndex = -1
+            }
+            Component.onCompleted: syncCue()
+            Connections {
+                target: Player
+                function onWordChanged() { lines.syncCue() }
+            }
             // Timestamps already use source time. Only animation durations
             // need scaling, and listening rooms play at normal speed.
             readonly property real tempo: Player.room.active ? 1 : Math.max(0.75, Math.min(1.25, Ui.prefs.speed ?? 1))
@@ -222,18 +260,22 @@ Rectangle {
             bottomMargin: stageFollow ? Math.max(0, height - focalY - pixels) : 0
             readonly property real focalY: root.port ? root.port.cueY :
                 Math.max(0, Math.min(height * 0.41, height - homePixels * 2))
-            readonly property int targetRow: Math.max(0, Player.currentLine)
+            readonly property int targetRow: Math.max(0, guideIndex)
             // Leave room for the next cue in fast verses.
             readonly property int transitionMs: {
                 const here = model?.[targetRow]
                 const next = model?.[targetRow + 1]
                 const gap = next && here ? next.time - here.time : 0
-                return beat(gap > 0 ? Math.max(180, Math.min(640, gap * 0.82)) : 640)
+                return beat(gap > 0 ? Math.max(100, Math.min(530, gap * 0.72)) : 530)
             }
             property real focusRow: targetRow
             Behavior on focusRow {
                 enabled: lines.expressive && Math.abs(lines.focusRow - lines.targetRow) < 3
-                NumberAnimation { duration: lines.transitionMs; easing.type: Easing.InOutSine }
+                NumberAnimation {
+                    duration: lines.transitionMs
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [0.32, 0, 0.24, 1, 1, 1]
+                }
             }
             readonly property real homeSpacing: root.floating ? Math.round(homePixels * 0.5) :
                 expressive ? Math.round(homePixels * 0.74) : 12
@@ -244,9 +286,10 @@ Rectangle {
             // the viewport when the next lyric wraps onto a different row count.
             currentIndex: -1
             cacheBuffer: Player.background ? 0 : Math.round(Math.max(0, height) * (root.full ? 0.25 : 0.5))
-            readonly property int followedIndex: follow ? Player.currentLine : -1
+            readonly property int followedIndex: follow ? guideIndex : -1
             property bool resetPending: true
             onModelChanged: {
+                guideIndex = -1
                 resetPending = true
                 Qt.callLater(alignLyrics)
             }
@@ -330,24 +373,36 @@ Rectangle {
                 onLinkedChanged: Qt.callLater(launchIfReady)
                 function resetLaunch() {
                     jump.stop()
+                    flight.stop()
+                    spin.stop()
+                    travel = 1
                     away = false
+                }
+                // Reopening, seeking into a verse or recycling a row should
+                // place the marker directly, without replaying its entrance.
+                function atOnset(): bool {
+                    if (!Player.playing || Player.background || !lines.visible || lines.foundRow >= 0)
+                        return false
+                    const word = Player.lyricWord
+                    const elapsed = Player.lyricPosition + Ui.prefs.lyricOffset - word.start
+                    return word.from === 0 && elapsed >= 0 && elapsed <= 120 * lines.tempo
                 }
                 function launchIfReady() {
                     if (!linked) {
-                        resetLaunch()
+                        if (away || lines.guideIndex < 0 || !lines.markers) resetLaunch()
                         return
                     }
-                    if (away || !row || !row.guideLine || row.pooled || !row.marker) return
+                    if (away || !row || !row.activeLine || row.pooled || !row.marker) return
                     away = true
-                    if (destination >= lines.contentY && destination <= lines.contentY + lines.height)
+                    if (!root.full && atOnset() && destination >= lines.contentY && destination <= lines.contentY + lines.height)
                         jump.restart()
                 }
                 readonly property real arc: Math.sin(Math.PI * travel)
                 readonly property real destination: row ? row.y + row.markerY : 0
-                visible: (!root.floating || away) && !!row && row.marker && row.guideLine && !row.pooled &&
+                visible: (!root.floating || away) && !!row && row.marker && row.activeLine && !row.pooled &&
                          y >= lines.contentY - 12 && y <= lines.contentY + lines.height + 12
                 opacity: row ? row.edge * row.reveal : 0
-                x: (root.full ? 10 : 9) + (row ? row.slideX : 0) - 3.2 * arc
+                x: (root.full ? 12 : 10) + (row ? row.slideX : 0) - 2.5 * arc
                 y: originY * (1 - travel) + destination * travel
 
                 function moveTo(next) {
@@ -358,7 +413,7 @@ Rectangle {
                     flight.stop()
                     const direction = row && next.index < row.index ? -1 : 1
                     row = next
-                    if (adjacent && next.marker && !jump.running && (!root.floating || away) &&
+                    if (adjacent && next.marker && atOnset() && !jump.running && (!root.floating || away) &&
                             Math.abs(destination - start) < lines.height) {
                         originY = start
                         travel = 0
@@ -366,7 +421,7 @@ Rectangle {
                         // Keep the current angle if a fast vocal interrupts a turn.
                         spin.stop()
                         turn %= 360
-                        spin.to = turn + direction * 360
+                        spin.to = turn + direction * 180
                         spin.start()
                     } else {
                         travel = 1
@@ -389,9 +444,9 @@ Rectangle {
                     target: spark
                     property: "travel"
                     to: 1
-                    duration: Math.round(lines.transitionMs * 0.85)
+                    duration: lines.transitionMs
                     easing.type: Easing.BezierSpline
-                    easing.bezierCurve: [0.32, 0, 0.26, 1, 1, 1]
+                    easing.bezierCurve: [0.32, 0, 0.24, 1, 1, 1]
                 }
                 SequentialAnimation on breath {
                     running: spark.visible && !Player.background && Player.playing && !Ui.reduced
@@ -405,7 +460,7 @@ Rectangle {
                     property: "progress"
                     from: 0
                     to: 1
-                    duration: lines.beat(670)
+                    duration: Math.min(lines.beat(510), lines.transitionMs)
                 }
                 // Leave the clipped list only for the opening hop. The landing
                 // point follows the actual first baseline through auto-scroll.
@@ -427,20 +482,21 @@ Rectangle {
                     visible: !jump.running || spark.away
                     opacity: jump.running ? 0.68 + 0.32 * Math.min(1, t * 5) : 1
                     ThemeBackdrop {
-                        visible: jump.running
                         anchors.centerIn: parent
-                        width: 56
+                        width: 60
                         height: width
                         mode: "halo"
                         startColor: "transparent"
-                        accent: Ui.tint(Ui.accent, "#ffffff", 0.55)
-                        opacity: 0.6 * courier.arc + 0.36 * courier.bounce
+                        accent: Ui.tint(Ui.accent, "#ffffff", 0.32)
+                        scale: 0.53 + 0.39 * root.bassPulse + 0.33 * spark.arc + (jump.running ? 0.45 * courier.arc : 0)
+                        opacity: Math.min(1, 0.28 + 0.64 * root.bassPulse + 0.34 * spark.arc +
+                            (jump.running ? 0.6 * courier.arc + 0.36 * courier.bounce : 0))
                     }
                     BrandStar {
                         anchors.centerIn: parent
                         rotation: jump.running ? (22.5 - 360) * (1 - courier.ease) +
                             (spark.drift + spark.turn) * courier.ease : spark.drift + spark.turn
-                        scale: 0.32 + 0.035 * spark.breath + 0.09 * spark.arc +
+                        scale: (root.full ? 0.4 : 0.33) + 0.02 * spark.breath + 0.07 * spark.arc + 0.115 * root.bassPulse +
                             (jump.running ? 0.07 * (1 - courier.t) + 0.17 * courier.arc + 0.055 * courier.bounce : 0)
                     }
                 }
@@ -449,14 +505,14 @@ Rectangle {
                 id: lyricLine
                 required property var modelData
                 required property int index
-                readonly property bool activeLine: index >= 0 && index === Player.currentLine
+                readonly property bool activeLine: index >= 0 && index === lines.guideIndex
                 readonly property bool found: index >= 0 && index === lines.foundRow
-                readonly property bool guideLine: index >= 0 && index === lines.guideIndex
                 readonly property bool synced: modelData.time >= 0
                 readonly property bool styled: synced && lines.expressive
-                readonly property bool byWord: activeLine && Ui.prefs.lyricsSync === "word" && !Ui.reduced && synced
+                readonly property bool byWord: activeLine && index === Player.currentLine &&
+                    Ui.prefs.lyricsSync === "word" && !Ui.reduced && synced
                 readonly property bool marker: synced && lines.markers
-                readonly property int inset: root.full ? (marker ? 26 : 4) : root.floating ? (marker ? 18 : 4) : marker ? 21 : styled ? 9 : 0
+                readonly property int inset: root.full ? (marker ? 29 : 4) : root.floating ? (marker ? 23 : 4) : marker ? 24 : styled ? 9 : 0
                 readonly property int pixels: modelData.section ? Math.round(14 * Ui.scale * lines.typeScale) : lines.pixels
                 width: lines.width
                 height: content.height
@@ -466,13 +522,13 @@ Rectangle {
                 ListView.onPooled: pooled = true
                 ListView.onReused: {
                     pooled = false
-                    if (guideLine) spark.moveTo(lyricLine)
+                    if (activeLine) spark.moveTo(lyricLine)
                 }
                 Component.onCompleted: {
                     ready = true
-                    if (guideLine) spark.moveTo(lyricLine)
+                    if (activeLine) spark.moveTo(lyricLine)
                 }
-                onGuideLineChanged: if (ready && guideLine && !pooled) spark.moveTo(lyricLine)
+                onActiveLineChanged: if (ready && activeLine && !pooled) spark.moveTo(lyricLine)
                 readonly property bool running: !pooled && styled && visible
                 readonly property real distance: Math.abs(index - lines.focusRow)
                 property real browsing: lines.dragging || lines.flicking || lyricScroll.held || !lines.follow ? 1 : 0
@@ -481,12 +537,12 @@ Rectangle {
                     NumberAnimation { duration: 230; easing.type: Easing.OutCubic }
                 }
                 readonly property real softness: !styled || root.full ? 0 : (1 - Math.max(hoverAmount, browsing)) *
-                    Math.min(1.65, Math.max(0, distance - 1.15) * 0.46) * (root.full ? 0.42 : Math.min(1.5, pixels / 22))
+                    Math.min(1.25, Math.max(0, distance - 1.35) * 0.38) * Math.min(1.25, pixels / 22)
                 property real emphasis: activeLine ? 1 : 0
                 Behavior on emphasis {
                     enabled: lyricLine.running
                     NumberAnimation {
-                        duration: Math.round(lines.transitionMs * (lyricLine.activeLine ? 0.72 : 1.06))
+                        duration: Math.round(lines.transitionMs * (lyricLine.activeLine ? 0.58 : 0.94))
                         easing.type: Easing.BezierSpline
                         easing.bezierCurve: [0.26, 0, 0.32, 1, 1, 1]
                     }
@@ -497,9 +553,10 @@ Rectangle {
                     enabled: lyricLine.running
                     NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
                 }
-                readonly property real idle: browsing * 0.74 + (1 - browsing) *
-                    (root.full ? Math.max(0.4, 0.66 - distance * 0.045) :
-                     Math.max(0.35, 0.7 + 0.07 * Math.max(-1, Math.min(1, index - lines.focusRow)) - distance * 0.08))
+                // Keep the next line easy to pick up, with a gentler falloff below it.
+                readonly property real preview: Math.max(0, 1 - Math.abs(index - lines.focusRow - 1))
+                readonly property real idle: browsing * 0.78 + (1 - browsing) *
+                    (Math.max(root.full ? 0.36 : 0.39, 0.66 - distance * 0.085) + 0.14 * preview)
                 readonly property real clarity: found || !synced ? 1 : !styled ? (activeLine ? 1 : 0.72) :
                     Math.max(hoverAmount * 0.94, idle + (1 - idle) * emphasis)
                 readonly property real edge: lines.stageFollow && lines.height > height * 2 ?
@@ -546,11 +603,11 @@ Rectangle {
                         origin.x: lines.centered ? (lyricLine.width - content.x - lyricLine.paddingEnd) / 2 : 0
                         origin.y: lyricLine.height / 2
                         xScale: !lyricLine.styled ? 1 : 1 - (1 - lyricLine.emphasis) *
-                            ((root.floating ? 0.035 : 0.066) - 0.022 * lyricLine.hoverAmount)
+                            ((root.full ? 0.072 : 0.047) - 0.016 * lyricLine.preview - 0.022 * lyricLine.hoverAmount)
                         yScale: xScale
                     }
-                    y: !lyricLine.styled ? 0 : -lyricLine.pixels * (0.08 * lyricLine.pulse +
-                        (Ui.prefs.lyricsEffect === "lift" ? 0.17 * lyricLine.emphasis : 0))
+                    y: !lyricLine.styled ? 0 : -lyricLine.pixels * (0.055 * lyricLine.pulse +
+                        (Ui.prefs.lyricsEffect === "lift" ? 0.14 * lyricLine.emphasis : 0))
                     sourceComponent: lines.gpu && lyricLine.synced ? luminous : simple
                 }
                 Component {
@@ -621,7 +678,7 @@ Rectangle {
         modal: true
         width: Math.min(382, parent ? parent.width - 32 : 382)
         padding: 18
-        background: Rectangle { radius: 16; color: Ui.popup }
+        background: PopupSurface { radius: 16 }
         onClosed: if (root.menuOpen) dismiss.restart()
         onOpened: {
             artist.text = Player.lyricsQuery.artist

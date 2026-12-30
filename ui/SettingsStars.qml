@@ -1,9 +1,17 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 
 Item {
     id: root
     required property int position
     required property bool reduced
+    property color accent: "transparent"
+    property color secondary: accent
+    function tone(at: real): color {
+        return Qt.rgba(accent.r + (secondary.r - accent.r) * at,
+                       accent.g + (secondary.g - accent.g) * at,
+                       accent.b + (secondary.b - accent.b) * at, accent.a)
+    }
     property int tab: 0
     property int previous: -1
     property int previousTab: 0
@@ -37,17 +45,65 @@ Item {
         far.turn(steps)
     }
 
-    component Star: Image {
+    // Tint the original relief once per palette change. Rotating a star
+    // transforms the cached surface without repainting the artwork.
+    component Artwork: Canvas {
+        required property url source
+        required property color leftTint
+        required property color rightTint
+        required property real strength
+        signal paintedArt(var ctx)
+        // Keep the native pixels until the final rotation and downsample.
+        height: 324
+        smooth: true
+        layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
+        layer.mipmap: true
+        layer.smooth: true
+        Accessible.ignored: true
+        Component.onCompleted: {
+            loadImage(source)
+            // A cached image may be available immediately without imageLoaded.
+            if (isImageLoaded(source)) requestPaint()
+        }
+        onImageLoaded: requestPaint()
+        onLeftTintChanged: requestPaint()
+        onRightTintChanged: requestPaint()
+        onPaint: {
+            if (!isImageLoaded(source)) return
+            const ctx = getContext("2d")
+            ctx.reset()
+            ctx.drawImage(source, 0, 0, width, height)
+            if (leftTint.a || rightTint.a) {
+                ctx.save()
+                const wash = ctx.createLinearGradient(0, 0, width, 0)
+                wash.addColorStop(0, leftTint)
+                wash.addColorStop(1, rightTint)
+                ctx.globalCompositeOperation = "source-atop"
+                ctx.globalAlpha = strength
+                ctx.fillStyle = wash
+                ctx.fillRect(0, 0, width, height)
+                ctx.restore()
+            }
+            paintedArt(ctx)
+        }
+    }
+
+    component Star: Artwork {
         id: star
         required property int speedMs
         required property real degrees
+        required property real span
+        required property real centerX
+        required property real centerY
         source: root.artPath + "settings-star.png"
-        sourceSize: Qt.size(324,324)
-        visible: status === Image.Ready
-        mipmap: true
-        height: width
+        leftTint: root.tone(centerX - span / 2)
+        rightTint: root.tone(centerX + span / 2)
+        strength: 0.56
+        width: 324
+        scale: root.width * span / width
+        x: root.width * centerX - width / 2
+        y: root.height * centerY - height / 2
         transformOrigin: Item.Center
-        Accessible.ignored: true
         function turn(steps: int) {
             spin.stop()
             spin.from = rotation
@@ -68,37 +124,38 @@ Item {
         }
     }
 
-    Image {
-        anchors.fill: parent
+    Artwork {
+        objectName: "settingsRibbon"
+        anchors.centerIn: parent
+        width: 810
+        scale: root.width / width
         source: root.artPath + "settings-ribbon.png"
-        sourceSize: Qt.size(810,324)
-        visible: status === Image.Ready
-        mipmap: true
-        Accessible.ignored: true
-    }
-    Repeater {
-        model: [[.13,.53,.031], [.36,.19,.041], [.54,.73,.021], [.83,.25,.027], [.90,.60,.048]]
-        delegate: Rectangle {
-            required property var modelData
-            width: modelData[2] * root.width
-            height: width
-            radius: width / 2
-            x: modelData[0] * root.width - radius
-            y: modelData[1] * root.height - radius
-            gradient: Gradient {
-                GradientStop { position: 0; color: "#ffffff" }
-                GradientStop { position: 0.6; color: "#d3d3d4" }
-                GradientStop { position: 1; color: "#777779" }
+        leftTint: root.accent
+        rightTint: root.secondary
+        strength: 0.31
+        onPaintedArt: ctx => {
+            const beads = [[.13,.53,.031], [.36,.19,.041], [.54,.73,.021], [.83,.25,.027], [.90,.60,.048]]
+            for (const [u, v, size] of beads) {
+                const tint = root.accent.a ? root.tone(u) : "#b2b2b2"
+                const radius = width * size / 2
+                const y = height * v
+                const light = ctx.createLinearGradient(0, y - radius, 0, y + radius)
+                light.addColorStop(0, "#ffffff")
+                light.addColorStop(0.6, Qt.tint(tint, "#66ffffff"))
+                light.addColorStop(1, Qt.darker(tint, 1.5))
+                ctx.fillStyle = light
+                ctx.beginPath()
+                ctx.arc(width * u, y, radius, 0, 2 * Math.PI)
+                ctx.fill()
             }
-            Accessible.ignored: true
         }
     }
     Star {
         id: far
         objectName: "settingsStarLeft"
-        width: root.width * 0.15
-        x: root.width * 0.235 - width / 2
-        y: root.height * 0.37 - height / 2
+        span: 0.15
+        centerX: 0.235
+        centerY: 0.37
         rotation: -12
         speedMs: 650
         degrees: 120
@@ -106,9 +163,9 @@ Item {
     Star {
         id: middle
         objectName: "settingsStarMiddle"
-        width: root.width * 0.218
-        x: root.width * 0.414 - width / 2
-        y: root.height * 0.652 - height / 2
+        span: 0.218
+        centerX: 0.414
+        centerY: 0.652
         rotation: 13
         speedMs: 740
         degrees: 102
@@ -116,9 +173,9 @@ Item {
     Star {
         id: near
         objectName: "settingsStarRight"
-        width: root.width * 0.359
-        x: root.width * 0.689 - width / 2
-        y: root.height * 0.51 - height / 2
+        span: 0.359
+        centerX: 0.689
+        centerY: 0.51
         rotation: -7
         speedMs: 820
         degrees: 84

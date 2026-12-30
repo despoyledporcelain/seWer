@@ -230,7 +230,7 @@ Item {
                 LabelText {
                     Layout.fillWidth: true
                     color: Ui.muted; size: 12
-                    text: card.failed ? Ui.t("Трек недоступен", "Track unavailable") : ""
+                    text: card.failed ? (Player.failedTrackProtected ? "DRM" : Ui.t("Трек недоступен", "Track unavailable")) : ""
                 }
                 Glyph {
                     visible: !!card.song.playCount

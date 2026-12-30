@@ -29,7 +29,7 @@ ColumnLayout {
                 anchors.centerIn: parent
                 width: 84; height: width
                 scale: 1 + .12 * Math.sin(logo.phase * Math.PI * 2) * (1 - logo.phase)
-                source: "qrc:/sewer/assets/icon.png"
+                source: Ui.appIcon
                 sourceSize: Qt.size(192,192)
                 asynchronous: true
                 visible: status === Image.Ready

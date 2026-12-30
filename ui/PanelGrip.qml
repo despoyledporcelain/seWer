@@ -11,6 +11,7 @@ FocusScope {
     property bool room: false
     property bool belowPlayer: false
     property bool starAway: false
+    property real bassPulse: 0
     implicitHeight: 22
     implicitWidth: 42
     activeFocusOnTab: true
@@ -45,8 +46,14 @@ FocusScope {
         readonly property real restAngle: grip.room || grip.belowPlayer ? 0 : 22.5
         rotation: restAngle
         anchors.centerIn: parent
-        opacity: starHover.hovered || grip.activeFocus || drag.active ? 1 : 0.68
+        opacity: starHover.hovered || grip.activeFocus || drag.active ? 1 : 0.68 + 0.32 * grip.bassPulse
         scale: Ui.reduced ? 0.39 : drag.active ? 0.34 : starHover.hovered ? 0.46 : 0.39
+        transform: Scale {
+            origin.x: star.width / 2
+            origin.y: star.height / 2
+            xScale: 1 + 0.24 * grip.bassPulse
+            yScale: xScale
+        }
         NumberAnimation on rotation {
             id: spin
             running: false
@@ -54,7 +61,10 @@ FocusScope {
             easing.type: Easing.InOutCubic
             onFinished: star.rotation = star.restAngle
         }
-        Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
+        Behavior on opacity {
+            enabled: grip.bassPulse === 0
+            NumberAnimation { duration: Ui.reduced ? 0 : 160 }
+        }
         Behavior on scale { NumberAnimation { duration: Ui.reduced ? 0 : 260; easing.type: Easing.OutBack } }
     }
     HoverHandler { id: hover; cursorShape: drag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor }

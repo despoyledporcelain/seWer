@@ -27,6 +27,27 @@ ColumnLayout {
         }
     }
     SettingGroup {
+        objectName: "desktopIsland"
+        SettingChoice {
+            label: Ui.t("Показывать поверх окон", "Show above other windows")
+            labels: [Ui.t("Выкл.", "Off"), Ui.t("При сворачивании", "When minimized"), Ui.t("Всегда", "Always")]
+            selected: Ui.prefs.desktopIsland
+            onChosen: i => Player.setOption("desktopIsland", i)
+        }
+        SwitchRow {
+            label: Ui.t("Скрывать в полноэкранных играх и приложениях", "Hide in full-screen games and apps")
+            checked: Ui.prefs.islandHideFullscreen
+            onToggle: Player.setOption("islandHideFullscreen", !checked)
+        }
+        LabelText {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: Ui.settingsHint
+            text: Ui.t("Наведи курсор на капсулу, чтобы раскрыть плеер. Нажми на обложку, чтобы открыть seWer.",
+                       "Hover over the capsule to show controls. Click the artwork to open seWer.")
+        }
+    }
+    SettingGroup {
         objectName: "motion"
         SwitchRow {
             label: Ui.t("Меньше анимаций","Reduce motion")

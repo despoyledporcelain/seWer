@@ -656,6 +656,20 @@ QList<QUrl> Cloud::streams(const QVariantMap &data) {
     return optionsByPriority;
 }
 
+static bool protectedStreamsOnly(const QVariantMap &info) {
+    if (info.value("policy")!="ALLOW" || !info.value("streamable").toBool()) return false;
+    bool found=false;
+    const auto variants=info.value("media").toMap().value("transcodings").toList();
+    for (const auto &entry : variants) {
+        const auto item=entry.toMap();
+        if (item.value("snipped").toBool() || !Cloud::validEndpoint(item.value("url").toUrl())) continue;
+        const auto protocol=item.value("format").toMap().value("protocol").toString();
+        if (protocol!="cbc-encrypted-hls" && protocol!="ctr-encrypted-hls") return false;
+        found=true;
+    }
+    return found;
+}
+
 void Cloud::fetchStream(const QUrl &url,Json done,int timeout,bool rerouted) {
     // A click can overtake prefetch while SoundCloud is still resolving the
     // track. Share only the pending GET. Each consumer checks its own serial.
@@ -776,6 +790,7 @@ void Cloud::resolve(const Track &track,Url done,Probe probe,std::function<bool()
                 return;
             }
             auto options=streams(info);
+            if (options.isEmpty() && protectedStreamsOnly(info)) { done({},"stream_protected"); return; }
             if (!options.isEmpty()) variants.insert(id,new QList<QUrl>(options));
             options.removeIf([&](const QUrl &url) { return previous.contains(url); });
             if (options.isEmpty() && !originalError.isEmpty()) { done({},originalError); return; }

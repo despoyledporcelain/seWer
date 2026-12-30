@@ -25,7 +25,7 @@ Popup {
     focus: true
     padding: 16
     closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    background: Rectangle { radius: 16; color: Ui.popup; border.color: Ui.fill }
+    background: PopupSurface { radius: 16 }
     function save(file: url) {
         busy = true
         exporter.save(card, file)

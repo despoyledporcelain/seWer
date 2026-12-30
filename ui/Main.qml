@@ -82,6 +82,9 @@ ApplicationWindow {
         if (window.trayEnabled) {
             event.accepted = false
             window.hide()
+        } else {
+            // Independent overlay windows can outlive the main window.
+            Qt.quit()
         }
     }
 
@@ -202,13 +205,40 @@ ApplicationWindow {
         active: Player.victory.active && window.showVictoryHere
         sourceComponent: VictoryScene { shell: window; material: window.materialId }
     }
+    IslandWindow {
+        id: island
+        objectName: "desktopIslandWindow"
+        transientParent: null
+        width: 400
+        height: 220
+        Component.onCompleted: follow(window)
+        readonly property bool requested: (window.visible || window.trayEnabled) && Ui.hasTrack &&
+            !hud.visible && !Player.victory.active && !Ui.visual.staging &&
+            (Ui.prefs.desktopIsland === 2 || (Ui.prefs.desktopIsland === 1 &&
+             (window.visibility === Window.Minimized || (!window.visible && window.trayEnabled))))
+        watchFullscreen: requested && Ui.prefs.islandHideFullscreen
+        visible: requested && !fullscreenApp
+        Loader {
+            anchors.fill: parent
+            active: island.visible
+            sourceComponent: DesktopIsland {
+                surface: island
+                onRestoreRequested: {
+                    Ui.openPlaying()
+                    if (!window.visible || window.visibility === Window.Minimized) window.showNormal()
+                    window.raise()
+                    window.requestActivate()
+                }
+            }
+        }
+    }
     DotaHud {
         id: hud
         objectName: "dotaHud"
         transientParent: null
         armed: !!Ui.prefs.dotaOverlay && !Player.victory.active
         inGame: Player.victory.inGame
-        readonly property bool meterActive: visible && !Ui.reduced
+        readonly property bool meterActive: (visible || island.visible) && !Ui.reduced
         onMeterActiveChanged: Player.setOverlayMeter(meterActive)
         Connections {
             target: Player

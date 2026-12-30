@@ -32,9 +32,33 @@ Item {
     readonly property bool canSwap: initialized && visible && !Player.background && !sleeve && !visualizing && Ui.page === "player" &&
         !Ui.reduced && !Ui.inlineText && !Ui.transfer && arrival === 1 && departure === 0
     property real mix: 1
-    readonly property real swell: Math.sin(Math.PI * mix)
-    readonly property real pull: (1 - mix) * (1 - mix)
-    readonly property real outgoing: incoming.active ? mix : 0
+    TrackMotion { id: artworkMotion; phase: root.mix }
+    // Let the captions finish even when remote artwork is still downloading.
+    property real textMix: 1
+    TrackMotion { id: words; phase: root.textMix }
+    property string title: ""
+    property string artist: ""
+    property string oldTitle: ""
+    property string oldArtist: ""
+    function syncCaption(animate: bool) {
+        if (animate && textMix >= .36) {
+            oldTitle = title
+            oldArtist = artist
+        }
+        title = Ui.title
+        artist = Ui.artist
+        if (animate) textSlide.restart()
+    }
+    NumberAnimation {
+        id: textSlide
+        target: root; property: "textMix"
+        from: 0; to: 1; duration: words.duration
+    }
+    Connections {
+        target: Ui
+        function onTitleChanged() { if (root.initialized) Qt.callLater(root.changeArt) }
+        function onArtistChanged() { if (root.initialized) Qt.callLater(root.changeArt) }
+    }
 
     function settleArt() {
         slide.stop()
@@ -48,11 +72,14 @@ Item {
     function changeArt() {
         if (!initialized) return
         if (!canSwap || !shownKey || !trackKey) {
-            settleArt()
+            resetTrack()
             return
         }
-        if (shownKey === trackKey && (incoming.active ? incoming.nextUrl : shownUrl) === requestedUrl) return
-        if (incoming.active && mix >= 0.5) {
+        if (shownKey === trackKey) {
+            syncCaption(false)
+            if ((incoming.active ? incoming.nextUrl : shownUrl) === requestedUrl) return
+        }
+        if (incoming.active && mix >= .36) {
             shownUrl = incoming.nextUrl
             sleeveKey = shownKey
         }
@@ -67,31 +94,32 @@ Item {
                 if (recentKeys.length > 32) recentKeys.shift()
             }
             shownKey = trackKey
+            syncCaption(true)
         }
         mix = 0
-        if (shownUrl && shownUrl === requestedUrl) {
-            slide.start()
-            return
-        }
         incoming.nextUrl = requestedUrl
         deadline.start()
         incoming.active = true
     }
     Component.onCompleted: {
-        settleArt()
+        resetTrack()
         initialized = true
     }
     onTrackKeyChanged: if (initialized) Qt.callLater(changeArt)
     onRequestedUrlChanged: if (initialized) Qt.callLater(changeArt)
-    onCanSwapChanged: if (initialized && !canSwap) settleArt()
-    onFullChanged: if (initialized) settleArt()
+    function resetTrack() {
+        settleArt()
+        textSlide.stop()
+        textMix = 1
+        syncCaption(false)
+    }
+    onCanSwapChanged: if (initialized && !canSwap) resetTrack()
+    onFullChanged: if (initialized) resetTrack()
     Timer { id: deadline; interval: 4000; onTriggered: root.settleArt() }
     NumberAnimation {
         id: slide
         target: root; property: "mix"
-        from: 0; to: 1; duration: 390
-        easing.type: Easing.BezierSpline
-        easing.bezierCurve: [0.26, 0.06, 0.19, 1, 1, 1]
+        from: 0; to: 1; duration: artworkMotion.duration
         onFinished: root.settleArt()
     }
     // Keep the entire entry reserved for Hero Clone, including its handoff.
@@ -135,7 +163,7 @@ Item {
             parent: root.full && root.sleeve ? root.sleeve : fullArtStack
             anchors.fill: parent
             imageOpacity: 1
-            opacity: (1 - root.artPull) * (fullArtStack.layer.enabled ? 1 : 1 - root.outgoing)
+            opacity: 1 - root.artPull
             scale: 1 - 0.08 * root.artPull
             pixels: 900
             url: visible ? root.shownUrl : ""
@@ -149,12 +177,10 @@ Item {
         active: false
         parent: root.full ? fullArtStack : cover
         anchors.fill: parent
-        opacity: root.mix
-        scale: root.full ? 1 : 1 - 0.12 * root.pull + 0.015 * root.swell
-        rotation: root.full ? 0 : root.direction * 3 * root.pull
+        opacity: root.full ? artworkMotion.ease(root.mix) : artworkMotion.artIn
+        scale: root.full ? 1 : artworkMotion.enterScale
         transform: Translate {
-            x: root.full ? 0 : root.direction * Math.min(42, cover.side * 0.08) * root.pull
-            y: root.full ? 0 : -5 * root.swell
+            x: root.full ? 0 : cover.slideDistance * artworkMotion.enter
         }
         function reveal() {
             if (!active || !item || (nextUrl && !item.ready && !item.failed) || slide.running) return
@@ -279,15 +305,6 @@ Item {
             y: (above.height + 10) * root.upper
             height: Math.max(0, stage.available - y - (below.height + 10) * (1 - root.upper))
             visible: !root.full || root.lyricMix > 0
-            PlayerOrnaments {
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: root.width - 2
-                height: parent.height
-                side: cover.side
-                arrival: root.arrival
-                visible: Ui.ornaments && cover.visible && side > 120 && root.visualization < 1
-                opacity: (1 - root.lyricMix) * (1 - root.visualization)
-            }
             Loader {
                 anchors.fill: parent
                 active: Ui.inlineText || root.lyricMix > 0
@@ -301,9 +318,7 @@ Item {
             Item {
                 id: squareHome
                 anchors.centerIn: parent
-                readonly property real plain: Math.min(parent.width, parent.height)
-                readonly property real decorated: Math.min(root.width * 0.805, parent.height * 0.96, parent.width)
-                width: Ui.ornaments ? decorated + (plain - decorated) * root.visualization : plain
+                width: Math.min(parent.width, parent.height)
                 height: width
             }
             Item {
@@ -320,9 +335,12 @@ Item {
                     ? arrivingKey : root.sleeveKey) : ""
                 readonly property string artUrl: !visible ? "" :
                     arrivingKey && Player.pendingTrackKey === arrivingKey ? arrivingUrl : root.shownUrl
-                readonly property real exitAmount: root.outgoing
-                readonly property real exitDirection: root.direction
-                readonly property real beat: root.swell
+                // At the narrowest size only the margin released by scaling is available.
+                readonly property real slideDistance: root.direction * Math.min(width * artworkMotion.distance,
+                    width * .08 + (layer.enabled ? 0 : Math.max(0, (stage.width - side) / 2)))
+                readonly property real exitOpacity: incoming.active ? artworkMotion.artOut : 1
+                readonly property real exitScale: incoming.active ? artworkMotion.leaveScale : 1
+                readonly property real exitOffset: incoming.active ? slideDistance * artworkMotion.leave : 0
                 Component.onCompleted: {
                     Ui.playerSlot = cover
                     Ui.mount(cover, Player.pendingTrackKey || Player.currentKey, 900)
@@ -359,7 +377,7 @@ Item {
                 }
                 Rectangle {
                     anchors.fill: parent
-                    visible: Ui.hasTrack && !cover.flying && !Ui.transfer && !root.outgoing
+                    visible: Ui.hasTrack && !cover.flying && !Ui.transfer && !incoming.active
                     radius: cover.artRadius
                     color: "transparent"
                     border.color: Ui.alpha(Ui.glassLight, .15)
@@ -368,7 +386,7 @@ Item {
                 Image {
                     anchors.fill: parent
                     visible: !Ui.hasTrack
-                    source: visible ? "qrc:/sewer/assets/icon.png" : ""
+                    source: visible ? Ui.appIcon : ""
                     sourceSize: Qt.size(900, 900)
                     mipmap: true
                     Accessible.ignored: true
@@ -398,6 +416,34 @@ Item {
             // Leave a gap even when only part of the caption fits.
             readonly property real space: (height + 10) * amount - 5 * (1 - amount)
             scale: Math.max(0, Math.min(1, (space - 4) / Math.max(1, height), stage.width / width))
+            readonly property real titleShift: root.direction * words.titleShift * Ui.scale
+            readonly property real artistShift: root.direction * words.artistShift * Ui.scale
+            LabelText {
+                anchors.fill: titleText
+                visible: opacity > 0
+                opacity: words.titleOut
+                transform: Translate { y: caption.titleShift * words.leave }
+                text: root.oldTitle
+                font: titleText.font
+                color: titleText.color
+                maximumLineCount: 1
+                horizontalAlignment: Text.AlignHCenter
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: titleText.minimumPixelSize
+                Accessible.ignored: true
+            }
+            LabelText {
+                anchors.fill: artistText
+                visible: opacity > 0
+                opacity: words.artistOut
+                transform: Translate { y: caption.artistShift * words.leave }
+                text: root.oldArtist
+                font: artistText.font
+                color: artistText.color
+                maximumLineCount: 1
+                horizontalAlignment: Text.AlignHCenter
+                Accessible.ignored: true
+            }
             LabelText {
                 id: titleText
                 objectName: "playerTitle"
@@ -408,7 +454,9 @@ Item {
                 height: Math.ceil(titleMetrics.height)
                 maximumLineCount: 1
                 horizontalAlignment: Text.AlignHCenter
-                text: Ui.title
+                text: root.title
+                opacity: words.titleIn
+                transform: Translate { y: caption.titleShift * words.enter }
                 color: Ui.tint(Ui.ink, Ui.glassLight, .14)
                 font.weight: Font.ExtraBold
                 font.letterSpacing: -0.35 * Ui.scale
@@ -433,7 +481,9 @@ Item {
                 maximumLineCount: 1
                 horizontalAlignment: Text.AlignHCenter
                 visible: !!text
-                text: Ui.artist
+                text: root.artist
+                opacity: words.artistIn
+                transform: Translate { y: caption.artistShift * words.enter }
                 color: artistLink.containsMouse ? Ui.ink : Ui.tint(Ui.glassLight, Ui.ink, Ui.clearGlass ? .56 : .14)
                 font.weight: Font.DemiBold
                 size: Math.max(14, Math.min(20, caption.referenceWidth * 0.029))

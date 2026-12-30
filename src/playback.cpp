@@ -1,6 +1,7 @@
 #include "player.h"
 #include <QDateTime>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QRandomGenerator>
 #include <algorithm>
 
@@ -178,7 +179,7 @@ void Player::playRow(int index) {
     if (party.active() && t.local()) { emit notice("cloud_only"); return; }
     if (loading && pendingKey==t.key()) return;
     const auto origin=visibleOrigin;
-    if (t.key()==currentKey() && audio.loaded() && !loading &&
+    if (t.key()==currentKey() && playbackLoaded() && !loading &&
         ((!origin.playlist() && view!="artist" && view!="search") || state.origin==origin)) { toggle(); return; }
     playFrom(visible.tracks(),index,origin);
 }
@@ -230,13 +231,13 @@ void Player::consumeQueued(int index) {
         upcoming.remove(state.manualCount,index-state.manualCount+1);
     }
 }
-void Player::requestQueued(int index,bool automatic) {
+void Player::requestQueued(int index,bool skipUnavailable) {
     if (party.guest() || index<0 || index>=upcoming.count()) return;
     if (loading && pendingRow.row()==index) return;
     auto t=upcoming.tracks().at(index);
     if (party.active() && t.local()) { emit notice("cloud_only"); return; }
-    change(t,0,false,true,[this] { consumeQueued(pendingRow.row()); },[this,automatic] {
-        if (!automatic || !pendingRow.isValid()) return;
+    change(t,0,false,true,[this] { consumeQueued(pendingRow.row()); },[this,skipUnavailable] {
+        if (!skipUnavailable || !pendingRow.isValid()) return;
         int index=pendingRow.row();
         pendingRow=QPersistentModelIndex();
         removeQueued(index);
@@ -277,7 +278,7 @@ void Player::toggle() {
     if (party.guest()) return;
     if (loading) {
         cancelChange();
-    } else if (audio.loaded()) {
+    } else if (playbackLoaded()) {
         audio.pause(playing());
         if (party.active()) party.update(state.current,position(),playing());
     } else if (state.current.valid()) {
@@ -309,7 +310,7 @@ void Player::seek(qint64 at) {
     if (logged && at<1000 && position()>at+50) { listened=0; logged=false; }
     previousPosition=at;
     listenClock.invalidate();
-    if (audio.loaded()) audio.seek(at);
+    if (playbackLoaded()) audio.seek(at);
     else { resetPrime(); state.position=at; if (wantsLyrics) updateLine(); emit progress(); }
     updateDiscord();
     if (party.active()) party.update(state.current,at,playing());
@@ -336,6 +337,7 @@ void Player::change(Track t,qint64 at,bool paused,bool remember,
     const auto request=++serial;
     const bool canReuse=!resuming && !party.active();
     failedKey.clear();
+    protectedFailure=false;
     pendingKey=t.key();
     loading=true;
     emit playbackChanged();
@@ -359,8 +361,12 @@ void Player::change(Track t,qint64 at,bool paused,bool remember,
             if (party.active() && !party.guest()) party.update(t,at,playing());
         } else {
             failedKey=t.key();
-            if (failed && (t.local() || error=="unavailable")) failed();
-            if (error=="unavailable" && !t.local()) emit notice("stream_unavailable");
+            protectedFailure=error=="stream_protected";
+            if (protectedFailure || (failed && (t.local() || error=="unavailable" || error=="denied" || error=="decode"))) {
+                if (failed) failed();
+                emit trackUnavailable(!t.title.isEmpty() ? t.title :
+                                      t.local() ? QFileInfo(t.path).completeBaseName() : t.id);
+            } else if (error=="unavailable" && !t.local()) emit notice("stream_unavailable");
             else if (error=="decode" && !t.local() && state.prefs.value("scLocalProxy").toBool())
                 emit notice("stream_proxy_failed");
             else emit notice(error.isEmpty() ? QStringLiteral("decode") : error);
@@ -371,6 +377,8 @@ void Player::change(Track t,qint64 at,bool paused,bool remember,
     const auto resolved=[this,t,request,at,paused,complete](QUrl url,QString error) {
         if (request!=serial) return;
         auto finish=[complete,error](bool ok){complete(ok,error);};
+        // Unsupported protected streams are unavailable. Do not start a
+        // hidden browser or wait for an embed that cannot play them.
         if (!error.isEmpty()) {
             QTimer::singleShot(0,this,[finish]{finish(false);});
         } else if (t.local()) audio.stage(url,at,t.duration,paused,finish);
@@ -429,6 +437,16 @@ void Player::change(Track t,qint64 at,bool paused,bool remember,
         return;
     }
     resolve();
+}
+
+void Player::finishPlayback() {
+    if (dota.phase()=="playing") return;
+    state.position=0;
+    if (wantsLyrics) updateLine();
+    emit progress();
+    updateDiscord();
+    scheduleSave();
+    advance(true);
 }
 
 void Player::accept(const Track &track,bool remember) {
@@ -507,7 +525,7 @@ void Player::advance(bool automatic) {
     }
     previewLoop();
     if (!upcoming.count() && !loopPreview.isEmpty()) setTail(std::exchange(loopPreview,{}));
-    if (upcoming.count()) { requestQueued(0,automatic); return; }
+    if (upcoming.count()) { requestQueued(0,true); return; }
     if (state.allowStation && state.prefs["stationAutoplay"].toBool() && online() &&
         !state.current.local() && state.current.valid() && !party.active()) {
         // A station lookup has no selected track yet. Reuse it on repeated

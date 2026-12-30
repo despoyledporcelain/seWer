@@ -201,7 +201,7 @@ Item {
                     size: 12
                     color: tile.failed ? "#ffa698" : Ui.settingsHint
                     text: tile.loading ? Ui.t("Загрузка…", "Loading…") :
-                          tile.failed ? Ui.t("Недоступен", "Unavailable") :
+                          tile.failed ? (Player.failedTrackProtected ? "DRM" : Ui.t("Недоступен", "Unavailable")) :
                           (tile.model.artist || Ui.t("Неизвестно","Unknown")).replace(/\s*,\s*/g,", ")
                 }
             }

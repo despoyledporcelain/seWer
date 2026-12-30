@@ -31,6 +31,7 @@ struct Profile {
     QVariantMap spotifyLists;
     QStringList files;
     bool writable=true;
+    static const QStringList &appIcons();
     bool save() const;
     void remember(const Track &track, qint64 timestamp);
     void applyTitle(Track &track) const;

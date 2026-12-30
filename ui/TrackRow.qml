@@ -271,7 +271,7 @@ ItemDelegate {
             LabelText {
                 id: duration
                 anchors.fill: parent
-                text: row.queued ? "" : row.failed ? Ui.t("недоступен", "unavailable") :
+                text: row.queued ? "" : row.failed ? (Player.failedTrackProtected ? "DRM" : Ui.t("недоступен", "unavailable")) :
                       (row.history ? row.model.playedTime : row.model.timeText) ?? ""
                 size: row.wide ? 12 : 11
                 color: row.failed ? "#ffa698" : row.current ? Ui.glassLight : Ui.muted

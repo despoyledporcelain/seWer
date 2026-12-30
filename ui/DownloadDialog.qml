@@ -36,7 +36,7 @@ Popup {
     focus: true
     padding: 16
     closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    background: Rectangle { radius: 14; color: Ui.popup; border.color: Ui.fill }
+    background: PopupSurface { radius: 14 }
 
     function suggestName() {
         if (manual) return

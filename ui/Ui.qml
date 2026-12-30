@@ -35,6 +35,7 @@ QtObject {
         return "qrc:/sewer/assets/" + name
     }
     readonly property var prefs: Player.options
+    readonly property string appIcon: "qrc:/sewer/assets/" + (prefs.appIcon || "icon") + ".png"
     readonly property ThemeLibrary themes: ThemeLibrary {}
     readonly property bool ru: prefs.language === "RU"
     readonly property bool reduced: prefs.reduceMotion
@@ -221,8 +222,6 @@ QtObject {
         windowSizeRequested()
     }
     property var scrollPreview: ({})
-    property bool ornamentPreview: false
-    readonly property bool ornaments: prefs.playerOrnaments ?? ornamentPreview
     readonly property bool liquidScroll: prefs.liquidScroll ?? scrollPreview.liquidScroll ?? true
     readonly property int liquidStrength: prefs.liquidStrength ?? scrollPreview.liquidStrength ?? 40
     readonly property int liquidReturnSpeed: prefs.liquidReturnSpeed ?? scrollPreview.liquidReturnSpeed ?? 200
@@ -403,6 +402,10 @@ QtObject {
     property bool inlineText: false
     property bool fullText: false
     property Item lyricPane
+    // Both views share one audio meter. The star can listen without waking the visualizer.
+    readonly property bool monitorBass: visual.listening || !!lyricPane?.bassActive
+    onMonitorBassChanged: Player.monitorBass(monitorBass)
+    Component.onCompleted: Player.monitorBass(monitorBass)
     property Item lyricsStage
     property string section: "library"
     property var settingsPosition: null
@@ -416,15 +419,12 @@ QtObject {
             objectName: "sharedArt"
             anchors.fill: parent
             z: -1
-            readonly property real retreat: parent === root.playerSlot && parent ? parent.exitAmount : 0
-            readonly property real tilt: parent === root.playerSlot && parent ? parent.exitDirection : 1
-            readonly property real pulse: parent === root.playerSlot && parent ? parent.beat : 0
+            readonly property Item slot: parent && parent === root.playerSlot ? parent : null
             imageOpacity: parent === root.playerSlot ? 1 : root.coverOpacity
-            opacity: parent === root.playerSlot && root.coverOpacity < 1 ? 1 : 1 - retreat * retreat
-            scale: 1 - 0.075 * retreat - 0.027 * pulse
-            rotation: -tilt * (1.8 * retreat + 0.6 * pulse)
+            opacity: slot ? slot.exitOpacity : 1
+            scale: slot ? slot.exitScale : 1
             transform: Translate {
-                x: -sharedArtwork.tilt * Math.min(32, sharedArtwork.width * 0.065) * sharedArtwork.retreat
+                x: sharedArtwork.slot ? sharedArtwork.slot.exitOffset : 0
             }
             radius: parent?.artRadius ?? 12
             url: parent?.artUrl ?? ""

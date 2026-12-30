@@ -110,7 +110,7 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
         emit notice("stream_timeout");
     });
     connect(&saveTimer,&QTimer::timeout,this,[this]{saveInBackground();});
-    connect(&checkpoint,&QTimer::timeout,this,[this]{if (audio.playing()) saveInBackground();});
+    connect(&checkpoint,&QTimer::timeout,this,[this]{if (playing()) saveInBackground();});
     connect(&searchDelay,&QTimer::timeout,this,&Player::refresh);
     connect(&discord,&Discord::changed,this,&Player::discordChanged);
     connect(&audio,&Audio::stateChanged,this,[this] {
@@ -145,17 +145,7 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
     connect(&cloud,&Cloud::recoveryRequested,this,[this] { startSoundCloudLogin(true); });
     connect(&cloud,&Cloud::avatarChanged,this,&Player::accountAvatarChanged);
     connect(&cloud,&Cloud::sessionStateChanged,this,&Player::sessionChanged);
-    connect(&audio,&Audio::finished,this,[this] {
-        if (dota.phase()=="playing") return;
-        // The stream is exhausted even if opening its successor fails.
-        // Clear the last checkpoint before any asynchronous handoff.
-        state.position=0;
-        if (wantsLyrics) updateLine();
-        emit progress();
-        updateDiscord();
-        scheduleSave();
-        advance(true);
-    });
+    connect(&audio,&Audio::finished,this,&Player::finishPlayback);
     connect(&audio,&Audio::transitioned,this,[this] {
         auto t=nextTrack();
         if (!t.valid() || t.key()!=primed) return;
@@ -219,7 +209,7 @@ Player::Player(const QString &dir,const QString &legacy,QObject *parent,QIODevic
     connect(&party,&Party::sync,this,[this](const Track &t,qint64 at,bool play) {
         if (dota.phase()=="playing") return;
         if (!t.valid()) { cancelChange(); audio.pause(true); return; }
-        if (t.key()!=currentKey() || !audio.loaded()) {
+        if (t.key()!=currentKey() || !playbackLoaded()) {
             if (pendingKey!=t.key()) change(t,at,!play);
             return;
         }
@@ -397,11 +387,16 @@ void Player::setOption(const QString &name,const QVariant &value) {
     static const auto design=Profile::appearance({});
     const bool appearanceField=design.contains(name);
     if (appearanceField) v=Profile::appearance({{name,v}}).value(name);
+    else if (name=="appIcon") {
+        v=value.toString();
+        if (!Profile::appIcons().contains(v.toString())) return;
+    }
     else if (name=="scLocalProxyPort") {
         if (v.toInt()<1 || v.toInt()>65535) return;
         v=v.toInt();
     }
     else if (name=="dotaTransparency") v=qBound(0,v.toInt(),100);
+    else if (name=="desktopIsland") v=qBound(0,v.toInt(),2);
     else if (name=="volume") v=qBound(0.,v.toDouble(),1.);
     else if (name=="speed") v=qBound(.75,v.toDouble(),1.25);
     else if (name=="pitch") v=qBound(-12,v.toInt(),12);

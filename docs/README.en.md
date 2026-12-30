@@ -34,6 +34,10 @@ seWer searches SoundCloud for matching recordings. Some tracks may be missing or
 
 Click the title above the artwork to locate the current track. Open the [equalizer](../media/equalizer.png) to adjust seven frequency bands or choose a preset. For [synced lyrics](../media/lyrics.png), place an LRC file next to the audio file with the same base name, or enable online lookup in Settings → Lyrics.
 
+## New in 1.3.4
+
+Desktop Island adds a floating mini-player with expandable controls. Choose from 24 application icon variants, enjoy refined lyrics, track transitions and waveforms, and skip unavailable tracks without getting stuck in the queue. DRM-only streams are identified separately.
+
 ## New in 1.3.3
 
 Select multiple tracks in the playlist editor, drag a track by its number to reorder it, or undo an edit. You can link an image file to a local playlist. Press **Ctrl+F** in Playlists to search by title or creator.

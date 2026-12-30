@@ -218,7 +218,7 @@ void Player::restoreSoundCloud() {
             emit accountChanged();
             if (view=="sc" || (view=="local" && state.prefs.value("sourceMode")=="sc")) selectSource("sc");
             else refreshLikes();
-            if (state.current.valid() && !state.current.local() && !loading && !audio.loaded() &&
+            if (state.current.valid() && !state.current.local() && !loading && !playbackLoaded() &&
                 state.prefs.value("autoplay").toBool())
                 change(state.current,state.position,false,false);
         } else if (error=="network" || error=="limited") {

@@ -479,7 +479,7 @@ private slots:
             {"interfaceFont","Inter"},{"interfaceFontSize",108},{"glassPanels",false},
             {"liquidScroll",false},{"liquidStrength",85},{"liquidReturnSpeed",90},
             {"autoHideTopbar",true},{"uiHidden",QVariantMap{{"history",true},{"miniPlayer",true}}},
-            {"playerOrnaments",true},{"playerCoverMode","full"},{"progressBarStyle","live"},
+            {"playerCoverMode","full"},{"progressBarStyle","live"},
             {"playerLibrarySide","left"},{"sideWidth",317},{"bottomDock",true},
             {"fxPlacement","window"},{"partyPlacement","window"},{"lyricsPlacement","window"},
             {"ambientGlow",false},{"visualPalette","color"},{"visualColor","#1357bc"},
@@ -515,7 +515,7 @@ private slots:
             QCOMPARE(saved["v"],values);
             auto settings=saved["appearance"].toMap();
             for (auto it=options.cbegin();it!=options.cend();++it) QCOMPARE(settings.value(it.key()),it.value());
-            for (auto key : {"userThemes","themeSource","theme","language","volume","windowPreset","reduceMotion",
+            for (auto key : {"userThemes","themeSource","theme","language","volume","windowPreset","reduceMotion","playerOrnaments",
                              "musicFolder","lyricsSources","lyricsFollow","lyricOffset","discordRpc","autoUpdates"})
                 QVERIFY2(!settings.contains(key),key);
             player.setOption("volume",.3);
@@ -1139,6 +1139,48 @@ private slots:
         QCOMPARE(cancelled,0);
         net->delayed.last()->complete(net->response(QUrl("https://api-v2.soundcloud.com/stream/b")));
         QCOMPARE(played.path(),"/b");
+    }
+
+    void soundCloudProtectedStreams() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Player player(tmp.path(),{},nullptr,&output);
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        const auto track=Track::fromCloud({{"id",4901},{"title","Echo"}});
+        player.library()->replace({track});
+        QSignalSpy unavailable(&player,&Player::trackUnavailable);
+        const auto variant=[](QString protocol,QString path,bool snipped=false) {
+            return QVariantMap{{"format",QVariantMap{{"protocol",protocol}}},{"snipped",snipped},
+                               {"url","https://api-v2.soundcloud.com/stream/"+path}};
+        };
+        QVariantList variants{variant("cbc-encrypted-hls","cbc"),variant("ctr-encrypted-hls","ctr"),
+                              variant("hls","preview",true)};
+        const auto metadata=[&](QString policy) {
+            return QJsonDocument::fromVariant(QVariantMap{{"policy",policy},{"streamable",true},
+                {"media",QVariantMap{{"transcodings",variants}}}}).toJson();
+        };
+        player.playRow(0);
+        QTRY_VERIFY(net->pending("/tracks/4901"));
+        net->pending("/tracks/4901")->complete(metadata("ALLOW"));
+        QTRY_COMPARE(unavailable.count(),1);
+        QCOMPARE(player.failedTrackKey(),track.key());
+        QVERIFY(player.failedTrackProtected());
+        QCOMPARE(net->hits("/stream/cbc")+net->hits("/stream/ctr")+net->hits("/stream/preview"),0);
+        player.playRow(0);
+        QVERIFY(!player.failedTrackProtected());
+        QTRY_VERIFY(net->pending("/tracks/4901"));
+        net->pending("/tracks/4901")->complete(metadata("BLOCK"));
+        QTRY_COMPARE(player.failedTrackKey(),track.key());
+        QVERIFY(!player.failedTrackProtected());
+        variants.append(variant("hls","a"));
+        player.playRow(0);
+        QTRY_VERIFY(net->pending("/tracks/4901"));
+        net->pending("/tracks/4901")->complete(metadata("ALLOW"));
+        QTRY_VERIFY(net->pending("/stream/a"));
+        QVERIFY(!player.failedTrackProtected());
+        player.toggle();
     }
 
     void soundCloudRestoredStreamVariants() {
@@ -2984,6 +3026,64 @@ private slots:
         QCOMPARE(player.queue()->tracks(),Tracks({tracks[1],tracks[3],tracks[4]}));
     }
 
+    void manualSkipUnavailable() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Player player(tmp.path(),{},nullptr,&output);
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        Track a,b,missing;
+        a.path=createWave(tmp.path(),5);
+        b.path=tmp.filePath("b.wav");
+        QVERIFY(QFile::copy(a.path,b.path));
+        missing.path=tmp.filePath("missing.wav");
+        missing.title="Missing song";
+        const auto broken=Track::fromCloud({{"id",42},{"title","Private song"}});
+        player.library()->replace({a,missing,broken,b});
+        player.playRow(0);
+        QTRY_VERIFY(player.playing());
+        QSignalSpy skipped(&player,&Player::trackUnavailable);
+        player.next();
+        QTRY_VERIFY(net->pending("/tracks/42"));
+        net->pending("/tracks/42")->complete({},403);
+        QTRY_COMPARE(player.currentKey(),b.key());
+        QVERIFY(player.playing());
+        QCOMPARE(player.queue()->count(),0);
+        QCOMPARE(skipped.count(),2);
+        QCOMPARE(skipped.at(0).first().toString(),"Missing song");
+        QCOMPARE(skipped.at(1).first().toString(),"Private song");
+    }
+
+    void protectedTrackFastSkip() {
+        QTemporaryDir tmp;
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        Player player(tmp.path(),{},nullptr,&output);
+        auto *net=FixtureNetwork::attach(player);
+        net->delay=true;
+        Track a,b;
+        a.path=createWave(tmp.path(),5);
+        b.path=tmp.filePath("b.wav");
+        QVERIFY(QFile::copy(a.path,b.path));
+        const auto protectedTrack=Track::fromCloud({{"id",4902},{"title","Protected"}});
+        player.library()->replace({a,protectedTrack,b});
+        player.playRow(0);
+        QTRY_VERIFY(player.playing());
+        QSignalSpy unavailable(&player,&Player::trackUnavailable);
+        player.next();
+        QTRY_VERIFY(net->pending("/tracks/4902"));
+        QVariantList variants{QVariantMap{{"format",QVariantMap{{"protocol","ctr-encrypted-hls"}}},
+            {"url","https://api-v2.soundcloud.com/stream/protected"}}};
+        net->pending("/tracks/4902")->complete(QJsonDocument::fromVariant(QVariantMap{
+            {"policy","ALLOW"},{"streamable",true},{"media",QVariantMap{{"transcodings",variants}}}}).toJson());
+        QTRY_COMPARE_WITH_TIMEOUT(player.currentKey(),b.key(),1500);
+        QCOMPARE(unavailable.count(),1);
+        QCOMPARE(unavailable.first().first().toString(),"Protected");
+        QCOMPARE(net->hits("/stream/protected"),0);
+        QVERIFY(player.playing());
+    }
+
     void listensAndTransitions() {
         QTemporaryDir tmp;
         QBuffer output;
@@ -2998,6 +3098,7 @@ private slots:
         QVERIFY(QFile::copy(a.path,b.path));
         player.start();
         player.library()->replace({a,missing,b});
+        QSignalSpy skipped(&player,&Player::trackUnavailable);
         player.playRow(0);
         QTRY_VERIFY(player.playing());
         player.toggle();
@@ -3008,6 +3109,8 @@ private slots:
         player.toggle();
         QTRY_COMPARE_WITH_TIMEOUT(player.library()->count(),1,3000);
         QTRY_COMPARE_WITH_TIMEOUT(player.currentKey(),b.key(),4000);
+        QCOMPARE(skipped.count(),1);
+        QCOMPARE(skipped.first().first().toString(),"missing");
         QCOMPARE(player.queue()->count(),0);
         QCOMPARE(player.library()->tracks().first().title,"a");
     }
@@ -3365,6 +3468,18 @@ private slots:
         const QJsonDocument oversized(QJsonObject{{"title",QString(11*1024*1024,QChar(0))}});
         QVERIFY(!Profile::write(file,oversized));
         QCOMPARE(Profile::read(file),previous);
+    }
+
+    void applicationIcon() {
+        QTemporaryDir tmp;
+        Profile p(tmp.path());
+        QCOMPARE(p.prefs["appIcon"].toString(),QString("icon"));
+        p.prefs["appIcon"]="appicons/14-heart-light";
+        QVERIFY(p.save());
+        QCOMPARE(Profile(tmp.path()).prefs.value("appIcon").toString(),QString("appicons/14-heart-light"));
+        p.prefs["appIcon"]="../missing";
+        QVERIFY(p.save());
+        QCOMPARE(Profile(tmp.path()).prefs.value("appIcon").toString(),QString("icon"));
     }
 
     void profile() {

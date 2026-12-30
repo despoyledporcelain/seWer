@@ -1,5 +1,6 @@
 #include "graphics.h"
 #include "dotaui.h"
+#include "islandwindow.h"
 #include "track.h"
 #include <QFile>
 #include <QJsonArray>
@@ -172,8 +173,25 @@ void SignalBar::paint(QPainter *p) {
             }
             const double span=std::max(0.,h-stroke-4)*amplitude;
             const auto played=std::clamp((mark-x)/pitch+.5,0.,1.);
-            p->setOpacity(.39+.61*played);
+            // Light the bars around the playhead, including during slow seeks.
+            const auto distance=(x-mark)/14.;
+            const auto light=loading ? 0. : reveal*std::exp(-distance*distance);
+            const auto strength=std::lerp(loading ? .39 : .46,1.,played);
+            const auto edge=std::min(1.,std::min(x,w-x)/std::min(32.,w*.08));
+            p->setOpacity(std::lerp(strength,1.,.72*light)*edge*edge*(3-2*edge));
             p->drawLine(QPointF(x,h*.5-1-span*.50),QPointF(x,h*.5+1+span*.43));
+        }
+        if (!loading) {
+            // Fade the lower edge without losing the horizontal theme gradient.
+            QLinearGradient fade(0,0,0,h);
+            fade.setColorAt(.38,Qt::white);
+            fade.setColorAt(.58,QColor(255,255,255,218));
+            fade.setColorAt(1,QColor(255,255,255,70));
+            p->save();
+            p->setOpacity(1);
+            p->setCompositionMode(QPainter::CompositionMode_DestinationIn);
+            p->fillRect(boundingRect(),fade);
+            p->restore();
         }
     }
     p->setOpacity(1);
@@ -345,7 +363,8 @@ Cover::Cover(QQuickItem *parent):QQuickPaintedItem(parent) {
     }
 }
 bool Cover::overlayArtwork() const {
-    return pixels>0 && pixels<=128 && qobject_cast<DotaHud *>(window());
+    return pixels>0 && pixels<=128 &&
+           (qobject_cast<DotaHud *>(window()) || qobject_cast<IslandWindow *>(window()));
 }
 QColor Cover::glowColor() const { return ready() ? glow : QColor(Qt::transparent); }
 void Cover::setSource(QUrl next) {

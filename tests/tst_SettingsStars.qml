@@ -22,13 +22,32 @@ Item {
         name: "SettingsStars"
         when: windowShown
 
+        function test_themeColors() {
+            const item = createTemporaryObject(banner, root, {accent: "#ff4040", secondary: "#4040ff"})
+            const star = findChild(item, "settingsStarRight")
+            const ribbon = findChild(item, "settingsRibbon")
+            tryVerify(() => star.isImageLoaded(star.source) && ribbon.isImageLoaded(ribbon.source))
+            function checkColors(left, right) {
+                tryVerify(() => {
+                    const shot = grabImage(item)
+                    // Inside the ribbon at left and the largest star at right.
+                    return shot[left](50, 75) > shot[right](50, 75) + 10 &&
+                           shot[right](172, 51) > shot[left](172, 51) + 10
+                })
+            }
+            checkColors("red", "blue")
+            item.accent = "#4040ff"
+            item.secondary = "#ff4040"
+            checkColors("blue", "red")
+        }
+
         function test_directionsAndCenters() {
             const item = createTemporaryObject(banner, root)
             verify(!!item, "Component exists")
             const stars = ["Left", "Middle", "Right"].map(side => {
                 const star = findChild(item, "settingsStar" + side)
                 verify(!!star, "Object exists")
-                tryCompare(star, "status", Image.Ready)
+                tryVerify(() => star.isImageLoaded(star.source))
                 return { star, angle: star.rotation, x: star.x, y: star.y }
             })
             item.position = 4
@@ -50,7 +69,7 @@ Item {
             verify(!!item, "Component exists")
             const star = findChild(item, "settingsStarRight")
             verify(!!star, "Object exists")
-            tryCompare(star, "status", Image.Ready)
+            tryVerify(() => star.isImageLoaded(star.source))
             const start = star.rotation
             item.position = 6
             tryCompare(star, "rotation", start + 6 * star.degrees)
@@ -66,7 +85,7 @@ Item {
             verify(!!item, "Component exists")
             const star = findChild(item, "settingsStarRight")
             verify(!!star, "Object exists")
-            tryCompare(star, "status", Image.Ready)
+            tryVerify(() => star.isImageLoaded(star.source))
             const start = star.rotation
             item.position++
             tryVerify(() => star.rotation > start && star.rotation < start + star.degrees)

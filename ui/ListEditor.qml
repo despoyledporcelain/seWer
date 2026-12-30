@@ -22,11 +22,7 @@ Popup {
     padding: compact ? 15 : 21
     closePolicy: Popup.NoAutoClose
     visible: ed.active
-    background: Rectangle {
-        radius: Math.min(Ui.radius + 3, 24)
-        color: Ui.tint(Ui.monochrome ? "#111111" : "#101119", Ui.glassLight, .065)
-        border.color: Ui.highlightEdge
-    }
+    background: PopupSurface { radius: Math.min(Ui.radius + 3, 24) }
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.reduced ? 0 : 135 }
         NumberAnimation { property: "scale"; from: .98; to: 1; duration: Ui.reduced ? 0 : 180; easing.type: Easing.OutCubic }

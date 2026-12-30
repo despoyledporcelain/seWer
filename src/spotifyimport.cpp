@@ -401,7 +401,7 @@ void SpotifyImport::listen(int id,int option) {
     if (phase!="review" || player->party.active() || id<0 || id>=jobs.size() ||
         option<0 || option>=jobs.at(id).candidates.size()) return;
     const auto &track=jobs.at(id).candidates.at(option);
-    if (player->pendingTrackKey()==track.key() || (player->currentKey()==track.key() && player->audio.loaded()))
+    if (player->pendingTrackKey()==track.key() || (player->currentKey()==track.key() && player->playbackLoaded()))
         player->toggle();
     else player->change(track);
 }

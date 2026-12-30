@@ -73,7 +73,7 @@ Item {
             width: Math.max(0, preview.full ? pane.width - 2 : Math.min(pane.width * .74, pane.height * .52))
             height: preview.full ? Math.max(0, pane.height - 2) : width
             source: preview.visible && !preview.a.visualCover ?
-                    (Ui.hasTrack ? Player.track.coverUrl || "" : "qrc:/sewer/assets/icon.png") : ""
+                    (Ui.hasTrack ? Player.track.coverUrl || "" : Ui.appIcon) : ""
             sleeveKey: !preview.a.visualCover && !source.toString() ? Player.currentKey : ""
             pixels: 128
             radius: preview.full ? preview.edge : preview.edge * .64
@@ -101,16 +101,6 @@ Item {
                 lift: 0
                 corner: art.radius
                 glass: 0
-            }
-        }
-        Repeater {
-            model: preview.a.playerOrnaments && !preview.full && !preview.a.visualCover ? 2 : 0
-            delegate: BrandStar {
-                required property int index
-                x: pane.width * (index ? .84 : .04)
-                y: pane.height * (index ? .14 : .39)
-                width: pane.width * .105
-                height: width
             }
         }
         Rectangle {

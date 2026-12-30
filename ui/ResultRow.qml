@@ -10,6 +10,7 @@ ItemDelegate {
     property bool best: false
     readonly property bool loading: Player.pendingTrackKey === model.trackKey
     readonly property bool failed: Player.failedTrackKey === model.trackKey
+    readonly property string timeLabel: failed ? (Player.failedTrackProtected ? "DRM" : "—") : model.timeText || ""
     readonly property bool current: Player.currentKey === model.trackKey
     readonly property bool detailed: width > 530
     property bool liked: Player.isLiked(model.trackKey)
@@ -97,7 +98,7 @@ ItemDelegate {
                 Layout.topMargin: 4
                 Layout.fillWidth: true
                 text: [row.model.playCount ? "▶ " + Ui.countLabel(row.model.playCount) : "",
-                       row.model.releaseYear, row.failed ? "—" : row.model.timeText].filter(Boolean).join("     ")
+                       row.model.releaseYear, row.timeLabel].filter(Boolean).join("     ")
                 size: 11
                 color: row.failed ? "#ff8888" : Ui.muted
             }
@@ -112,7 +113,7 @@ ItemDelegate {
         }
         LabelText {
             visible: !row.best
-            text: row.failed ? "—" : row.model.timeText || ""
+            text: row.timeLabel
             color: row.failed ? "#ff8888" : Ui.muted
             size: 11
         }

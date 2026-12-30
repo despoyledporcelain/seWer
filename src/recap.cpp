@@ -170,7 +170,7 @@ void Player::playRecap(const QString &key) {
     if (view=="history" && row>=0) { playRow(row); return; }
     for (const auto &t : std::as_const(recapSongs)) {
         if (t.key()!=key) continue;
-        if (key==currentKey() && audio.loaded()) toggle();
+        if (key==currentKey() && playbackLoaded()) toggle();
         else playFrom(Tracks{t},0,{"history",{},{},0,false});
         return;
     }

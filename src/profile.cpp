@@ -90,7 +90,7 @@ QVariantMap Profile::appearance(const QVariantMap &raw) {
     };
     for (const auto &key : {"fxPlacement","partyPlacement","lyricsPlacement"})
         result[key]=choice(key,{"sidebar","window"});
-    for (const auto &key : {"hyperglassBlur","playerOrnaments","autoHideTopbar","lyricsCentered","bottomDock","visualCover"})
+    for (const auto &key : {"hyperglassBlur","autoHideTopbar","lyricsCentered","bottomDock","visualCover"})
         result[key]=raw.value(key).toBool();
     for (const auto &key : {"glassPanels","ambientGlow","liquidScroll"})
         result[key]=raw.value(key,true).toBool();
@@ -107,7 +107,7 @@ QVariantList Profile::builtInThemes() {
         add("cover",{{"bgMode","cover"},{"accent","#7cf7ff"},{"radius",20}},{});
         add("aurora",{{"bgMode","gradient"},{"bgColor","#08132b"},{"bgColor2","#133e40"},{"bgAngle",140},
                       {"accent","#77eed2"},{"accent2","#95afff"},{"accentGrad",true},{"radius",22}},
-                     {{"accentMode","color"},{"progressBarStyle","live"},{"playerOrnaments",true}});
+                     {{"accentMode","color"},{"progressBarStyle","live"}});
         add("sunset",{{"bgMode","gradient"},{"bgColor","#381b36"},{"bgColor2","#251416"},{"bgAngle",35},
                       {"accent","#ffae79"},{"accent2","#ff84ae"},{"accentGrad",true},{"radius",16}},
                      {{"accentMode","color"},{"progressBarStyle","waveform"},{"interfaceFont","Rubik"},{"playerCoverMode","full"}});
@@ -117,7 +117,7 @@ QVariantList Profile::builtInThemes() {
         add("nocturne",{{"bgMode","gradient"},{"bgColor","#251b43"},{"bgColor2","#0b0e1e"},{"bgAngle",122},
                         {"accent","#cfb0ff"},{"accent2","#859cfc"},{"accentGrad",true},{"radius",24}},
                        {{"accentMode","color"},{"interfaceFont","Inter"},{"progressBarStyle","live"},
-                        {"lyricsCentered",true},{"lyricsEffect","lift"},{"playerOrnaments",true}});
+                        {"lyricsCentered",true},{"lyricsEffect","lift"}});
         add("grove",{{"bgMode","gradient"},{"bgColor","#1c302c"},{"bgColor2","#101912"},{"bgAngle",162},
                      {"accent","#c3e89e"},{"accent2","#88d3bd"},{"accentGrad",true},{"radius",14},{"surfaceStyle","flat"}},
                     {{"accentMode","color"},{"glassPanels",false},{"ambientGlow",false},{"progressBarStyle","waveform"},
@@ -193,11 +193,24 @@ void Profile::refreshTheme() {
     prefs["theme"]=values;
 }
 
+const QStringList &Profile::appIcons() {
+    static const QStringList icons{
+        "appicons/04-wave-dark", "appicons/05-flash-dark", "appicons/06-flow-dark", "appicons/07-play-dark",
+        "appicons/08-w-dark", "appicons/09-disc-dark", "appicons/10-echo-dark", "appicons/11-note-dark",
+        "appicons/12-phase-dark", "appicons/13-spark-dark", "icon", "appicons/15-listen-dark",
+        "appicons/04-wave-light", "appicons/05-flash-light", "appicons/06-flow-light", "appicons/07-play-light",
+        "appicons/08-w-light", "appicons/09-disc-light", "appicons/10-echo-light", "appicons/11-note-light",
+        "appicons/12-phase-light", "appicons/13-spark-light", "appicons/14-heart-light", "appicons/15-listen-light"
+    };
+    return icons;
+}
+
 QVariantMap Profile::defaults() {
     QVariantMap result{
         {"language","RU"},{"volume",.7},{"crossfade",0.0},{"crossfadeCurve","power"},
         {"crossfadeSmart",true},{"crossfadeIntro",0.0},{"defaultRepeat",false},{"repeat",0},
-        {"autoplay",false},{"minimizeToTray",false},
+        {"autoplay",false},{"minimizeToTray",false},{"appIcon","icon"},
+        {"desktopIsland",1},{"islandHideFullscreen",true},
         {"dotaVictory",true},{"dotaTrackFile",""},{"dotaOverlay",true},
         {"dotaCelebration",true},{"dotaGradient",true},{"dotaTransparency",25},
         {"musicFolder",""},{"downloadsFolder",""},{"minDuration",30},{"sourceMode","local"},
@@ -254,6 +267,8 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     }
     if (native && !data.contains("lyricsSources")) prefs["lyricsSources"]=QStringList{"lrclib"};
     prefs["lyricsSources"]=Lyrics::cleanSources(prefs["lyricsSources"].toStringList());
+    if (prefs.value("appIcon")=="appicons/04-wave") prefs["appIcon"]="appicons/04-wave-dark";
+    if (!appIcons().contains(prefs.value("appIcon").toString())) prefs["appIcon"]="icon";
     prefs["language"]=prefs["language"].toString().compare("EN",Qt::CaseInsensitive)==0 ? "EN" : "RU";
     prefs["theme"]=theme(prefs.value("theme").toMap());
     if (!data.contains("themeSource")) {
@@ -265,6 +280,7 @@ Profile::Profile(QString home,QString previous) : base(std::move(home)),legacy(s
     const int port=prefs["scLocalProxyPort"].toInt();
     if (port<1 || port>65535) prefs["scLocalProxyPort"]=10809;
     prefs["dotaTransparency"]=qBound(0,prefs["dotaTransparency"].toInt(),100);
+    prefs["desktopIsland"]=qBound(0,prefs["desktopIsland"].toInt(),2);
     prefs["playerLayout"]="v2";
     prefs["discordCover"]=true;
     prefs["lyricOffset"]=qBound(-500,prefs["lyricOffset"].toInt(),500);

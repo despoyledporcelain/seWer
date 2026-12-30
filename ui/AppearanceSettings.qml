@@ -269,15 +269,6 @@ ColumnLayout {
     SettingGroup {
         visible: Ui.appearanceTab === 2
         objectName: "artwork"
-        SwitchRow {
-            id: decorations
-            label: Ui.t("Звёзды и ленты вокруг обложки", "Artwork decorations")
-            checked: Ui.ornaments
-            onToggle: {
-                if (Ui.prefs.playerOrnaments === undefined) Ui.ornamentPreview = !checked
-                else Player.setOption("playerOrnaments", !checked)
-            }
-        }
         SettingChoice {
             Layout.fillWidth: true
             labels: [Ui.t("Квадрат","Square"),Ui.t("На весь блок","Full panel")]
@@ -330,7 +321,7 @@ ColumnLayout {
                 Layout.preferredHeight: 112
                 radius: 12
                 pixels: 224
-                url: visible ? Player.track.coverUrl || "qrc:/sewer/assets/icon.png" : ""
+                url: visible ? Player.track.coverUrl || Ui.appIcon : ""
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -354,6 +345,68 @@ ColumnLayout {
             label: Ui.t("Прозрачность обложек","Artwork transparency")
             number: Ui.prefs.coverTransparency; end: 60; unit: "%"
             onChange: v => Player.setOption("coverTransparency", v)
+        }
+    }
+    SettingGroup {
+        id: icons
+        visible: Ui.appearanceTab === 1
+        objectName: "appIcon"
+        readonly property var names: Ui.ru
+            ? ["Волна","Вспышка","Поток","Старт","W","Диск","Эхо","Нота","Фаза","Искра","Сердце","Слушать"]
+            : ["Wave","Flash","Flow","Play","W","Disc","Echo","Note","Phase","Spark","Heart","Listen"]
+        readonly property var black: Player.appIcons.filter(key => key === "icon" || key.endsWith("-dark"))
+        readonly property var white: Player.appIcons.filter(key => key.endsWith("-light"))
+        readonly property bool light: white.includes(Ui.prefs.appIcon)
+        readonly property var variants: light ? white : black
+        readonly property int current: variants.indexOf(Ui.prefs.appIcon)
+        trailing: LabelText {
+            text: icons.names[icons.current] || ""
+            size: 12
+            color: Ui.muted
+        }
+        SettingChoice {
+            objectName: "appIconColor"
+            labels: [Ui.t("Чёрная","Black"), Ui.t("Белая","White")]
+            selected: icons.light ? 1 : 0
+            onChosen: i => Player.setOption("appIcon", (i ? icons.white : icons.black)[Math.max(0, icons.current)])
+        }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 6
+            columnSpacing: 4
+            rowSpacing: 4
+            Repeater {
+                model: icons.visible ? icons.variants : []
+                delegate: SettingButton {
+                    id: tile
+                    required property int index
+                    required property string modelData
+                    objectName: "appIcon-" + modelData
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 48
+                    extent: Math.min(60, width)
+                    label: icons.names[index]
+                    hint: label
+                    selected: Ui.prefs.appIcon === modelData
+                    Accessible.checked: selected
+                    surface: selected ? Ui.highlightSurface : "transparent"
+                    onClicked: Player.setOption("appIcon", modelData)
+                    contentItem: Rectangle {
+                        color: "transparent"
+                        radius: tile.rounding
+                        border.color: tile.selected ? Ui.accent : "transparent"
+                        border.width: 2
+                        Image {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width, parent.height) * .76
+                            height: width
+                            source: "qrc:/sewer/assets/" + tile.modelData + ".png"
+                            sourceSize.width: 128
+                            mipmap: true
+                        }
+                    }
+                }
+            }
         }
     }
     SettingGroup {
