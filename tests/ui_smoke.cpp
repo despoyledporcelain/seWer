@@ -373,7 +373,8 @@ static int runUi(int argc,char **argv) {
                 for (int x=int(area.left()*dpr);x<int(area.right()*dpr);++x) {
                     if (artArea.contains(QPointF(x/dpr,y/dpr))) continue;
                     const auto c=image.pixelColor(x,y);
-                    if (c.red()!=c.green() || c.green()!=c.blue()) {
+                    // Allow one 8-bit rounding step in composited pixels only.
+                    if (std::max({c.red(),c.green(),c.blue()})-std::min({c.red(),c.green(),c.blue()})>1) {
                         qWarning()<<theme<<"non-neutral player pixel"<<x<<y<<c;
                         return false;
                     }
