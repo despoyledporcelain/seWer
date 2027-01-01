@@ -248,7 +248,7 @@ Item {
                 width: volume.availableWidth
                 height: 10
                 radius: height / 2
-                color: Ui.alpha(Ui.tint("#09090c", Ui.glassLight, .12), .56)
+                color: Ui.alpha(Ui.tint(Ui.monochrome ? "#090909" : "#09090c", Ui.glassLight, .12), .56)
                 border.color: volume.visualFocus ? Ui.ink : Ui.alpha(Ui.glassLight, volume.engaged ? .48 : .26)
                 // The colour moves under a continuous glass surface.
                 Rectangle {
@@ -272,7 +272,7 @@ Item {
                         GradientStop { position: 0; color: Ui.alpha(Ui.ink, .50) }
                         GradientStop { position: .27; color: Ui.alpha(Ui.glassLight, .14) }
                         GradientStop { position: .48; color: Ui.alpha(Ui.glassLight, .05) }
-                        GradientStop { position: .56; color: Ui.alpha("#09090c", .14) }
+                        GradientStop { position: .56; color: Ui.alpha(Ui.monochrome ? "#090909" : "#09090c", .14) }
                         GradientStop { position: 1; color: Ui.alpha(Ui.glassReflection, .34) }
                     }
                 }
@@ -297,7 +297,7 @@ Item {
                         anchors.verticalCenterOffset: 1
                         width: 18; height: 18
                         radius: height / 2
-                        color: Ui.alpha("#08080c", .34)
+                        color: Ui.alpha(Ui.monochrome ? "#080808" : "#08080c", .34)
                     }
                     GlassSymbol {
                         anchors.fill: parent
