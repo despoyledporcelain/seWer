@@ -142,6 +142,10 @@ int main(int argc,char **argv) {
     QObject::connect(&tray,&QSystemTrayIcon::activated,window,[window](auto reason){
         if (reason==QSystemTrayIcon::Trigger || reason==QSystemTrayIcon::DoubleClick) bringToFront(window);
     });
+    bool showTrayHint=false;
+    auto refreshTrayHint=[&] {
+        tray.setToolTip(showTrayHint ? player.track().value("title").toString().left(120) : QString());
+    };
     auto refresh=[&] {
         const auto prefs=player.options();
         const bool ru=prefs.value("language")=="RU";
@@ -151,14 +155,17 @@ int main(int argc,char **argv) {
         prev->setText(ru ? "Предыдущий трек" : "Previous track");
         next->setText(ru ? "Следующий трек" : "Next track");
         quit->setText(ru ? "Выйти" : "Quit");
+        const bool tooltips=prefs.value("showTooltips",true).toBool();
+        if (showTrayHint!=tooltips) {
+            showTrayHint=tooltips;
+            refreshTrayHint();
+        }
         tray.setVisible(prefs.value("minimizeToTray").toBool() && QSystemTrayIcon::isSystemTrayAvailable());
         window->setProperty("trayEnabled",tray.isVisible());
     };
     QObject::connect(&player,&Player::optionsChanged,&app,refresh);
     QObject::connect(player.victory(),&DotaVictory::changed,&menu,refresh);
-    QObject::connect(&player,&Player::trackChanged,&app,[&] {
-        tray.setToolTip(player.track().value("title").toString().left(120));
-    });
+    QObject::connect(&player,&Player::trackChanged,&app,refreshTrayHint);
     bool autoStart=player.options().value("startWithWindows").toBool();
     QObject::connect(&player,&Player::optionsChanged,&app,[&] {
         bool enabled=player.options().value("startWithWindows").toBool();

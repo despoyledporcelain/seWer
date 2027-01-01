@@ -110,6 +110,7 @@ public:
     QUrl currentArtwork() const { return QUrl(state.current.art); }
     void setBackground(bool hidden);
     Q_INVOKABLE void setOverlayMeter(bool enabled) { audio.setOverlayMeter(enabled); }
+    Q_INVOKABLE void setLevelsEnabled(bool enabled) { audio.setLevelsEnabled(enabled); }
     void trimVisuals();
     Q_INVOKABLE void showVerification(QWindow *host);
     Q_INVOKABLE void cancelVerification();
@@ -137,6 +138,7 @@ public:
     qint64 lyricPosition() const { return audio.loaded() ? audio.presentationPosition() : state.position; }
     qint64 duration() const { return audio.duration()>0 ? audio.duration() : state.current.duration; }
     QVariantList levels() const { return audio.levels(); }
+    Q_INVOKABLE QVariantList islandLevels() const { return audio.islandLevels(); }
     QVector4D visualCharacter() const { return audio.visualCharacter(); }
     double orbitPhase() const { return audio.orbitPhase(); }
     QVariantMap eqPresets() const;
@@ -292,7 +294,7 @@ public:
     Q_INVOKABLE void reveal(int index);
     Q_INVOKABLE void copyLink(int index);
     Q_INVOKABLE int locate() const;
-    Q_INVOKABLE void monitorBass(bool enabled) { audio.monitorBass(enabled); }
+    Q_INVOKABLE void monitorBass(bool enabled,bool visual) { audio.monitorBass(enabled,visual); }
 signals:
     void recapReady(int revision,QVariantMap stats);
     void quickTracksReady(int request,QVariantList rows);

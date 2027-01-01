@@ -83,7 +83,11 @@ Item {
         width: 40; height: 40; radius: 20
         color: Ui.settingsWell
         border.color: Ui.alpha(field.tint, 0.32)
-        Glyph { anchors.centerIn: parent; width: 22; height: 22; name: "examples/headphones"; ink: Ui.ink }
+        Glyph {
+            progress: stageFeedback.motion
+            pressure: stageFeedback.pressure
+            anchors.centerIn: parent; width: 22; height: 22; name: "examples/headphones"; ink: Ui.ink
+        }
     }
     Repeater {
         model: field.orbit && !Ui.reduced ? 13 : 0
@@ -115,6 +119,8 @@ Item {
     }
     MouseArea {
         id: pointer
+        hoverEnabled: true
+        ButtonMotion { id: stageFeedback; over: pointer.containsMouse; held: pointer.pressed }
         anchors.fill: parent
         preventStealing: true
         cursorShape: pressed ? Qt.ClosedHandCursor : Qt.CrossCursor

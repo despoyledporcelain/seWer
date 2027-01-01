@@ -2,93 +2,34 @@
 #include "dotaui.h"
 #include "islandwindow.h"
 #include "track.h"
-#include <QFile>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include "qmltypes.h"
 #include <QPainter>
 #include <QPainterPath>
-#include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
 #include <QtMath>
 
-namespace {
-QJsonObject readLayers() {
-    QFile f(":/sewer/assets/motion-icons.json");
-    if (!f.open(QIODevice::ReadOnly)) return {};
-    return QJsonDocument::fromJson(f.readAll()).object();
-}
-}
-Glyph::Glyph(QQuickItem *parent):QQuickPaintedItem(parent) {
-    setAntialiasing(true);
-    connect(this,&Glyph::nameChanged,this,&Glyph::load);
-    connect(this,&Glyph::progressChanged,this,[this]{update();});
-    connect(this,&Glyph::inkChanged,this,[this]{update();});
-}
-void Glyph::load() {
-    static const auto assets=readLayers();
-    static const QRegularExpression digits("[-+]?[0-9]*\\.?[0-9]+");
-    auto values=[](const QString &s) {
-        QList<double> list;
-        auto it=digits.globalMatch(s);
-        while (it.hasNext()) list.append(it.next().captured().toDouble());
-        return list;
-    };
-    static QHash<QString,QList<Layer>> loaded;
-    if (!loaded.contains(name)) {
-        QList<Layer> list;
-        auto raw=assets.value(name).toObject().value("layers").toArray();
-        for (auto v:raw) {
-            const auto o=v.toObject();
-            Layer l;
-            auto origin=values(o.value("origin").toString()),t=values(o.value("transform").toString());
-            l.mask=QImage::fromData(QByteArray::fromBase64(o.value("src").toString().section(',',1).toLatin1()));
-            l.origin={origin.value(0,50)/100.,origin.value(1,50)/100.};
-            l.shift={t.value(0)/100.,t.value(1)/100.};
-            l.angle=t.value(2); l.scaleX=t.value(3,1); l.scaleY=t.value(4,1);
-            l.from=o.value("baseOpacity").toDouble(1);
-            l.to=o.value("opacity").toDouble(1);
-            l.delay=o.value("delay").toDouble();
-            l.duration=o.value("duration").toDouble(390);
-            list << l;
-        }
-        if (list.isEmpty()) {
-            Layer l;
-            l.mask=QImage(":/sewer/assets/"+name+".png");
-            l.origin={.5,.5};
-            l.angle=name=="settings" ? 36 : 0;
-            l.scaleX=l.scaleY=1.09;
-            list << l;
-        }
-        loaded.insert(name,list);
-    }
-    layers=loaded.value(name);
-    update();
-}
-
-void Glyph::paint(QPainter *p) {
-    p->setRenderHint(QPainter::SmoothPixmapTransform);
-    const auto box=boundingRect();
-    for (const auto &l:std::as_const(layers)) {
-        auto a=std::clamp((progress*440-l.delay)/std::max(l.duration,1.),0.,1.);
-        p->save();
-        p->setOpacity(std::lerp(l.from,l.to,a));
-        auto o=QPointF(l.origin.x()*width(),l.origin.y()*height());
-        p->translate(o+QPointF(l.shift.x()*width()*a,l.shift.y()*height()*a));
-        p->rotate(l.angle*a);
-        p->scale(std::lerp(1.,l.scaleX,a),std::lerp(1.,l.scaleY,a));
-        p->translate(-o);
-        p->drawImage(box,l.mask);
-        p->restore();
-    }
-    p->setCompositionMode(QPainter::CompositionMode_SourceIn);
-    p->fillRect(box,ink);
-}
-
 SignalBar::SignalBar(QQuickItem *parent):QQuickPaintedItem(parent) {
-    connect(this,&SignalBar::changed,this,[this]{update();});
+    // Keep a full repaint in the dirty region if progress also changes this frame.
+    connect(this,&SignalBar::changed,this,[this]{update(boundingRect().toAlignedRect());});
+}
+
+void SignalBar::setProgress(qreal value) {
+    if (progress==value) return;
+    const auto old=progress;
+    progress=value;
+    if (live || (!reflected && (samples.isEmpty() || reveal<1))) {
+        update();
+    } else {
+        // A decoded waveform stays fixed. Only the crossed bars and the
+        // playhead glow (four Gaussian widths) can change their opacity.
+        const auto w=width();
+        const auto margin=reflected ? 3. : std::max(56.,w/(2.*samples.size())+4.);
+        const auto left=std::min(old,value)*w-margin;
+        const auto right=std::max(old,value)*w+margin;
+        update(QRectF(left,0,right-left,height()).toAlignedRect());
+    }
+    emit progressChanged();
 }
 
 void SignalBar::paint(QPainter *p) {
@@ -100,10 +41,13 @@ void SignalBar::paint(QPainter *p) {
     QLinearGradient gradient(0,0,w,0);
     gradient.setColorAt(0,ink);
     gradient.setColorAt(1,endInk);
+    const auto clip=p->hasClipping() ? p->clipBoundingRect() : boundingRect();
     if (reflected) {
         const int count=std::max(1,int(w/3));
         const auto baseline=std::floor(h*.69);
-        for (int i=0;i<count;++i) {
+        const int first=std::max(0,qFloor((clip.left()-3)*count/w));
+        const int last=std::min(count,qCeil((clip.right()+1)*count/w));
+        for (int i=first;i<last;++i) {
             const auto u=(i+.5)/count;
             const auto level=samples.isEmpty() ? .48 :
                 std::clamp(samples.at(int(u*samples.size())).toDouble(),.0,1.);
@@ -160,7 +104,9 @@ void SignalBar::paint(QPainter *p) {
         const int count=loading ? qBound(12,qRound(w/4),144) : std::min(int(samples.size()),std::max(1,int(w/3)));
         const double pitch=w/count,stroke=std::clamp(pitch*.64,1.5,4.5);
         p->setPen(QPen(QBrush(gradient),stroke,Qt::SolidLine,Qt::RoundCap));
-        for (int i=0;i<count;++i) {
+        const int first=std::max(0,qFloor((clip.left()-stroke)/pitch));
+        const int last=std::min(count,qCeil((clip.right()+stroke)/pitch));
+        for (int i=first;i<last;++i) {
             const double u=(i+.5)/count,x=u*w;
             double amplitude=0;
             if (loading) {

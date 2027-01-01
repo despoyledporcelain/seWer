@@ -217,7 +217,11 @@ Flickable {
                                     anchors.fill: parent
                                     radius: parent.radius
                                     color: "#80000000"
-                                    Glyph { anchors.centerIn: parent; width: 16; height: 16; ink: "white"; name: track.selected && Player.playing ? "pause" : "play" }
+                                    Glyph {
+                                        progress: track.motion
+                                        pressure: track.pressure
+                                        anchors.centerIn: parent; width: 16; height: 16; ink: "white"; name: track.selected && Player.playing ? "pause" : "play"
+                                    }
                                 }
                             }
                             ColumnLayout {

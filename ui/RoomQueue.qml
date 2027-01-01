@@ -31,8 +31,8 @@ ListView {
             spacing: 2
             LabelText { text: entry.modelData.name; color: Ui.muted; Layout.fillWidth: true; size: 11 }
             Action { visible: !Player.room.guest; extent: 24; iconSize: 14; symbol: "play"; label: Ui.t("Слушать","Play"); onClicked: Player.room.action("play", entry.index) }
-            Action { visible: entry.own; enabled: entry.index > 0; text: "↑"; extent: 24; Layout.preferredWidth: 24; label: Ui.t("Вверх","Up"); onClicked: Player.room.action("up", entry.index) }
-            Action { visible: entry.own; enabled: entry.index + 1 < queue.count; text: "↓"; extent: 24; Layout.preferredWidth: 24; label: Ui.t("Вниз","Down"); onClicked: Player.room.action("down", entry.index) }
+            Action { visible: entry.own; enabled: entry.index > 0; symbol: "party/back"; iconRotation: 90; iconSize: 15; extent: 24; Layout.preferredWidth: 24; label: Ui.t("Вверх","Up"); onClicked: Player.room.action("up", entry.index) }
+            Action { visible: entry.own; enabled: entry.index + 1 < queue.count; symbol: "party/back"; iconRotation: -90; iconSize: 15; extent: 24; Layout.preferredWidth: 24; label: Ui.t("Вниз","Down"); onClicked: Player.room.action("down", entry.index) }
             Action { visible: entry.own; extent: 24; iconSize: 14; symbol: "party/close"; label: Ui.t("Удалить","Remove"); onClicked: Player.room.action("remove", entry.index) }
         }
     }

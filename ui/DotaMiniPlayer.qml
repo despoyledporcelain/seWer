@@ -258,10 +258,10 @@ Item {
                 extent: 40; rounding: 20
                 symbol: Player.playing || Player.resolving ? "pause" : "play"
                 paint: "#11141a"; iconSize: 18
-                scale: Ui.reduced ? 1 : down ? .92 : hovered ? 1.06 : 1
-                Behavior on scale { NumberAnimation { duration: 145; easing.type: Easing.OutCubic } }
+                iconScale: 1 + .06 * motion
                 background: Rectangle {
                     radius: width / 2
+                    scale: 1 + .05 * playButton.motion - .10 * playButton.pressure
                     gradient: Gradient {
                         GradientStop { position: 0; color: Ui.tint(hud.accent, "#ffffff", .72) }
                         GradientStop { position: 1; color: hud.accent }

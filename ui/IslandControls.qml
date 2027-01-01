@@ -70,20 +70,12 @@ Item {
     }
 
     component Control: Action {
-        id: button
         width: 60; height: 52
         hint: ""
         iconSize: 27
         paint: "white"
         background: Item {}
-        scale: Ui.reduced ? 1 : down ? .82 : hovered ? 1.09 : 1
-        Behavior on scale {
-            enabled: !Ui.reduced
-            NumberAnimation {
-                duration: button.down ? 85 : 260
-                easing.type: button.down ? Easing.OutQuad : Easing.OutBack
-            }
-        }
+        iconScale: 1 + .055 * motion
         Behavior on paint { ColorAnimation { duration: Ui.reduced ? 0 : 145 } }
     }
     component Triangle: Shape {
@@ -95,17 +87,10 @@ Item {
         }
     }
     component Skip: Control {
-        id: skip
         property bool back: false
         enabled: !Player.room.guest
-        contentItem: Item {
-            Row {
-                anchors.centerIn: parent
-                rotation: skip.back ? 180 : 0
-                Triangle {}
-                Triangle {}
-            }
-        }
+        iconSize: 46
+        symbol: back ? "island/previous" : "island/next"
     }
     Row {
         y: 33
@@ -133,18 +118,21 @@ Item {
             onClicked: Player.toggle()
             property real blend: Player.playing || Player.resolving ? 1 : 0
             Behavior on blend { NumberAnimation { duration: Ui.reduced ? 0 : 165; easing.type: Easing.OutCubic } }
-            contentItem: Item {
+            contentItem: GlassSymbol {
+                ink: play.paint
+                progress: play.motion
+                pressure: play.pressure
                 Triangle {
                     anchors.centerIn: parent
-                    anchors.horizontalCenterOffset: 2
+                    anchors.horizontalCenterOffset: 2 + 3 * play.motion
                     opacity: 1 - play.blend
-                    scale: 1.66 - play.blend
+                    scale: (1.66 - play.blend) * play.iconScale * (1 - .15 * play.pressure)
                 }
                 Row {
                     anchors.centerIn: parent
-                    spacing: 6
+                    spacing: 6 + 4 * play.motion - 3 * play.pressure
                     opacity: play.blend
-                    scale: .58 + .42 * play.blend
+                    scale: (.58 + .42 * play.blend) * play.iconScale * (1 - .15 * play.pressure)
                     Rectangle { width: 10; height: 34; radius: 2.5; color: "white" }
                     Rectangle { width: 10; height: 34; radius: 2.5; color: "white" }
                 }

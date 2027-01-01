@@ -27,6 +27,7 @@ Row {
         model: root.counts.length
         delegate: AbstractButton {
             id: day
+            ButtonMotion { id: dayFeedback; over: day.hovered; held: day.down }
             required property int index
             objectName: "recapDay" + index
             readonly property int plays: root.counts[index] || 0
@@ -55,6 +56,7 @@ Row {
             contentItem: Item {
                 Rectangle {
                     id: bar
+                    transform: Scale { origin.x: bar.width / 2; xScale: 1 + .13 * dayFeedback.motion - .21 * dayFeedback.pressure }
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: 26

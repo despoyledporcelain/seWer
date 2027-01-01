@@ -54,11 +54,21 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         hits[self.path] += 1
+        if mode=='interrupt' and self.path=='/ts0.ts' and hits[self.path]==1:
+            time.sleep(4)
+            self.close_connection = True
+            return
         if mode=='retry' and self.path in {'/mp4.m3u8','/init.mp4','/mp40.m4s','/mp42.m4s'} and hits[self.path]==1:
             self.send_error(503)
             return
         if mode=='denied' and self.path=='/mp41.m4s':
             self.send_error(403)
+            return
+        if self.path=='/mp41.m4s' and (mode=='broken' or (mode=='damaged' and hits[self.path]==1)):
+            self.send_response(200)
+            self.send_header('Content-Length','12')
+            self.end_headers()
+            self.wfile.write(b'\x00\x00\x00\x0cmdatjunk')
             return
         time.sleep(0.06)
         try:
@@ -91,19 +101,31 @@ if verify:
             print(name,flush=True)
             subprocess.run([build/'hls_check.exe',f'http://127.0.0.1:{server.server_port}/{name}'],
                            env=env,timeout=25,check=True)
-        for mode in ['retry','denied','hover','pick']:
+        for mode in ['retry','denied','damaged','broken','hover','pick','prime','next','decks']:
             hits.clear()
             subprocess.run([build/'hls_check.exe',f'http://127.0.0.1:{server.server_port}/mp4.m3u8',mode],
                            env=env,timeout=25,check=True)
-            if mode=='hover' and hits!=Counter({'/mp4.m3u8':1,'/init.mp4':1,'/mp40.m4s':1}):
-                raise RuntimeError(f'unexpected hover requests {hits}')
-            if mode=='pick' and (hits['/mp4.m3u8']!=1 or hits['/mp40.m4s']!=1):
-                raise RuntimeError(f'restarted after hover {hits}')
-            if mode!='hover' and hits['/mp41.m4s']!=1:
+            if mode=='decks':
+                print('manual switch with three busy decoders OK',flush=True)
+                continue
+            if mode in {'hover','prime'} and hits!=Counter({'/mp4.m3u8':1,'/init.mp4':1,'/mp40.m4s':1}):
+                raise RuntimeError(f'unexpected {mode} requests {hits}')
+            if mode in {'pick','next'} and (hits['/mp4.m3u8']!=1 or hits['/mp40.m4s']!=1):
+                raise RuntimeError(f'restarted after {mode} {hits}')
+            expected = 2 if mode in {'damaged','broken'} else 1
+            if mode not in {'hover','prime'} and hits['/mp41.m4s']!=expected:
                 raise RuntimeError(f'{mode}: unexpected repeated prefetch {hits}')
+            if mode=='damaged' and hits['/mp42.m4s']!=1:
+                raise RuntimeError(f'repair discarded the next segment {hits}')
             if mode=='retry' and any(hits[path]!=2 for path in ['/mp4.m3u8','/init.mp4','/mp40.m4s','/mp42.m4s']):
                 raise RuntimeError(f'{mode}: unexpected retry count {hits}')
             print(f'{mode}: request counts OK',flush=True)
+        mode = 'interrupt'
+        hits.clear()
+        subprocess.run([build/'hls_check.exe',f'http://127.0.0.1:{server.server_port}/ts0.ts',mode],
+                       env=env,timeout=10,check=True)
+        if hits['/ts0.ts']<2:
+            raise RuntimeError('progressive stream did not reopen')
     finally:
         server.shutdown()
     sys.exit(0)

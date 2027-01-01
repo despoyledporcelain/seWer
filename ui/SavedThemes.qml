@@ -45,6 +45,8 @@ SettingGroup {
                             Layout.preferredHeight: 46
                             entry: row.entry
                             motion: apply.motion
+                            pressure: apply.pressure
+                            scale: 1 - .055 * apply.pressure
                         }
                         LabelText {
                             id: title
@@ -55,6 +57,8 @@ SettingGroup {
                             font.weight: Font.DemiBold
                         }
                         Glyph {
+                            progress: apply.motion
+                            pressure: apply.pressure
                             visible: apply.selected
                             Layout.rightMargin: 9
                             Layout.preferredWidth: 16

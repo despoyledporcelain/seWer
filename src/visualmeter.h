@@ -20,12 +20,19 @@ public:
         double depth=0, density=0, irregularity=0, drive=0;
     } music;
 
-    Hit sample(double mono,double gain) {
+    Hit sample(double mono,double gain,bool visual=true) {
         // Keep the 145 Hz double low pass and 20 ms integration for the
         // original bass spring. Its gate and cooldown are independent of rolls.
         low+=.0188*(mono-low);
         sub+=.0188*(low-sub);
         bassEnergy+=sub*sub;
+        auto bassLevel=[&] { return std::sqrt(std::exchange(bassEnergy,0.)/(2*hop))/gain; };
+        // Lyric markers and the victory screen use only the 20 ms bass gate.
+        if (!visual) {
+            if (++frames<2*hop) return {};
+            frames=0;
+            return {bassHit(bassLevel())};
+        }
         // Separate the thump, the midrange attack and the bright edge. A
         // distorted kick can actually *lower* the sub level on its leading edge.
         lower+=.035*(mono-lower);
@@ -42,7 +49,7 @@ public:
         auto hit=drums(rms(bodyEnergy)+.75*mid,high+.30*mid);
         half=!half;
         if (!half) {
-            const double level=std::sqrt(std::exchange(bassEnergy,0.)/(2*hop))/gain;
+            const double level=bassLevel();
             hit.bass=bassHit(level);
             const double depth=std::clamp((level-.035)/(.10+mid+high),0.,1.);
             music.depth+=.035*(depth-music.depth);

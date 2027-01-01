@@ -12,7 +12,9 @@ Item {
     readonly property bool bars: live || wave || loading
     readonly property bool animate: visible && !Player.background && Window.window?.visibility !== Window.Minimized
                                     && !Ui.reduced && !Ui.windowMoving
-    readonly property var levels: live && animate && Player.playing ? Player.levels : []
+    LevelMeter { id: meter; shown: timeline.live && timeline.animate }
+    readonly property var levels: meter.active ? Player.levels : []
+    readonly property real elapsed: visible && !Player.background ? Player.position : 0
     // Interpolate the meter updates independently of the audio thread.
     property real bass: levels[0] ?? 0
     property real lowMid: levels[1] ?? 0
@@ -50,7 +52,7 @@ Item {
         thumb: !timeline.bars && (hovered || pressed || visualFocus)
         reduced: Ui.reduced
         label: Ui.t("Перемотка", "Seek")
-        value: Player.position
+        value: timeline.elapsed
         live: false
         background: Item {
             anchors.fill: parent
@@ -154,7 +156,7 @@ Item {
                 Accessible.ignored: true
             }
             Rectangle {
-                visible: seek.enabled && (pointer.hovered || seek.pressed)
+                visible: Ui.showTooltips && seek.enabled && (pointer.hovered || seek.pressed)
                 width: previewTime.implicitWidth + 18
                 height: previewTime.implicitHeight + 8
                 x: Math.max(0, Math.min(parent.width - width, preview.fraction * parent.width - width / 2))
@@ -182,19 +184,19 @@ Item {
             } else {
                 // Slider commits its thumb on release, even if a different
                 // track took over. A paused track won't emit another tick.
-                value = Qt.binding(() => Player.position)
+                value = Qt.binding(() => timeline.elapsed)
             }
         }
     }
     component TimeLabel: LabelText {
         anchors.bottom: timeline.beside ? undefined : parent.bottom
         anchors.verticalCenter: timeline.beside ? parent.verticalCenter : undefined
-        font.weight: Font.DemiBold
+        font.weight: Font.Medium
         size: 12
     }
     TimeLabel {
         anchors.left: parent.left
-        text: Ui.time(seek.pressed ? seek.position * seek.to : Player.position)
+        text: Ui.time(seek.pressed ? seek.position * seek.to : timeline.elapsed)
         color: Ui.clearGlass ? Ui.ink : Ui.glassLight
     }
     Action {
@@ -215,11 +217,11 @@ Item {
         onClicked: total = !total
         contentItem: LabelText {
             id: stamp
-            font.weight: Font.DemiBold
+            font.weight: Font.Medium
             size: 12
             horizontalAlignment: Text.AlignRight
             text: durationButton.total ? Ui.time(Player.duration) :
-                  "−" + Ui.time(Player.duration - (seek.pressed ? seek.position * seek.to : Player.position))
+                  "−" + Ui.time(Player.duration - (seek.pressed ? seek.position * seek.to : timeline.elapsed))
             color: Ui.clearGlass || durationButton.hovered ? Ui.ink : Ui.alpha(Ui.glassLight, .82)
         }
     }

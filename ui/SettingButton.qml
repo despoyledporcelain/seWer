@@ -10,6 +10,7 @@ Action {
     surface: selected ? Ui.highlightSurface : Ui.fill
     background: Rectangle {
         radius: button.rounding
+        scale: 1 - .028 * button.pressure
         color: button.down ? Qt.tint(button.surface, Ui.highlightSurface) :
                button.hovered ? Qt.tint(button.surface, Ui.hover) : button.surface
         border.color: button.visualFocus ? Ui.ink : button.selected || button.hovered ? Ui.glassEdge : "transparent"

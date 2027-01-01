@@ -49,11 +49,9 @@ SettingGroup {
                         Layout.fillHeight: true
                         entry: tile.modelData
                         motion: tile.motion
-                        scale: Ui.reduced ? 1 : tile.down ? .97 : 1
-                        transform: Translate { y: tile.down ? 0 : -2 * tile.motion }
-                        Behavior on scale {
-                            NumberAnimation { duration: Ui.reduced ? 0 : 135; easing.type: Easing.OutCubic }
-                        }
+                        pressure: tile.pressure
+                        scale: 1 - .04 * tile.pressure
+                        transform: Translate { y: 2 * (tile.pressure - tile.motion) }
                         Rectangle {
                             anchors.fill: parent
                             radius: preview.corner
@@ -72,7 +70,11 @@ SettingGroup {
                             opacity: tile.selected ? 1 : 0
                             scale: Ui.reduced ? 1 : .75 + opacity * .25
                             Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 155; easing.type: Easing.OutCubic } }
-                            Glyph { anchors.centerIn: parent; width: 13; height: 13; ink: "#17171b"; name: "party/check" }
+                            Glyph {
+                                progress: tile.motion
+                                pressure: tile.pressure
+                                anchors.centerIn: parent; width: 13; height: 13; ink: "#17171b"; name: "party/check"
+                            }
                         }
                     }
                     RowLayout {

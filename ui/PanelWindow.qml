@@ -41,6 +41,7 @@ Window {
         anchors.fill: parent
         anchors.margins: 8
         active: !!panel.kind
+        visible: panel.visible
         enabled: motion.requested === panel.kind
         scale: 0.95 + 0.05 * motion.amount
         sourceComponent: panel.kind === "lyrics" ? lyrics : panel.kind === "party" ? room : effects

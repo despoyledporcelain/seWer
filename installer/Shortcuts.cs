@@ -18,10 +18,11 @@ internal static class Shortcuts {
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, Name);
         dynamic link = Open(path);
-        if (File.Exists(path) && !Targets(link, exe)) return;
+        bool existing = File.Exists(path);
+        if (existing && !Targets(link, exe)) return;
         link.TargetPath = exe;
         link.WorkingDirectory = Path.GetDirectoryName(exe);
-        link.IconLocation = exe + ",0";
+        if (!existing) link.IconLocation = exe + ",0";
         link.Arguments = "";
         link.Save();
     }

@@ -322,7 +322,8 @@ class Setup : Form {
                 using (var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\seWer-Qt")) {
                     key.SetValue("DisplayName","seWer (Qt)");
                     key.SetValue("DisplayVersion",Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
-                    key.SetValue("DisplayIcon",exe);
+                    string icon = key.GetValue("DisplayIcon") as string;
+                    if (!File.Exists(icon)) key.SetValue("DisplayIcon",exe);
                     key.SetValue("UninstallString","\""+remove+"\"");
                 }
             }

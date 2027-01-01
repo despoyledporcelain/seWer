@@ -56,7 +56,7 @@ Slider {
                 anchors.centerIn: parent
                 size: 11
                 text: wave.length <= 0 ? "–:––" :
-                    ((wave.pressed || (wave.hovered && wave.enabled)) ? Ui.time(wave.mark * wave.length) + " / " : "") +
+                    (Ui.showTooltips && (wave.pressed || (wave.hovered && wave.enabled)) ? Ui.time(wave.mark * wave.length) + " / " : "") +
                     Ui.time(wave.length)
             }
         }

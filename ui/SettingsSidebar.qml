@@ -41,9 +41,11 @@ Rectangle {
             Layout.preferredWidth: 21
             Layout.preferredHeight: 21
             ink: face.highlighted ? Ui.glassLight : face.foreground
+            highlighted: face.highlighted
             scale: 1 + 0.10 * face.button.pulse
             name: face.button.details[2]
             progress: face.button.motion
+            pressure: face.button.pressure
         }
         LabelText {
             Layout.fillWidth: true

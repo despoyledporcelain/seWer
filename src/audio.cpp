@@ -18,6 +18,7 @@ namespace {
 constexpr int frameRate = Media::rate;
 constexpr int blockFrames = 960;
 constexpr int bufferFrames = frameRate / 2;
+constexpr int startupFrames = blockFrames * 3;
 
 struct Pipe {
     Media::Cancel cancelled = std::make_shared<std::atomic_bool>(false);
@@ -31,14 +32,12 @@ struct Pipe {
     struct Block {
         std::vector<float> samples;
         double rate;
-        bool transformed;
     };
     std::deque<Block> blocks;
     // Return a few consumed buffers to the decoder. Never recycle blocks
     // inside either the seek history or the device presentation window.
     std::array<std::vector<float>,4> recycled;
     size_t spare=0;
-    int transformedBlocks=0;
     int frames = 0;
     int offset = 0;
     int behind=0, limit=bufferFrames;
@@ -56,7 +55,6 @@ struct Pipe {
         const int retain=remote ? frameRate*(background ? 4 : 30) : bufferFrames;
         while (cursor && behind-int(blocks.front().samples.size()/2)>=retain) {
             behind-=int(blocks.front().samples.size()/2);
-            if (blocks.front().transformed) --transformedBlocks;
             auto &samples=blocks.front().samples;
             if (spare<recycled.size() && samples.capacity()<=16384)
                 recycled[spare++]=std::move(samples);
@@ -67,7 +65,6 @@ struct Pipe {
 
     void request(qint64 at) {
         blocks.clear();
-        transformedBlocks=0;
         frames=offset=behind=0;
         cursor=0;
         requested=at;
@@ -82,7 +79,7 @@ struct Pipe {
     double rate=1, pitch=0;
     bool shift=true;
 
-    bool push(std::vector<float> &data,double decodedRate,double decodedPitch=0) {
+    bool push(std::vector<float> &data,double decodedRate) {
         if (data.empty()) return true;
         std::unique_lock lock(mutex);
         space.wait(lock,[this]{ return cancelled->load() || requested>=0 || frames < limit; });
@@ -93,18 +90,17 @@ struct Pipe {
             latency.invalidate();
         }
         frames+=int(data.size()/2);
-        const bool transformed=decodedRate!=1 || decodedPitch!=0;
-        if (transformed) ++transformedBlocks;
-        blocks.push_back({std::move(data),decodedRate,transformed});
-        if (notify) wakeStage();
+        blocks.push_back({std::move(data),decodedRate});
+        if (notify && (!remote || frames>=startupFrames)) wakeStage();
         if (spare) data=std::move(recycled[--spare]);
         return true;
     }
 
-    void decode(const QUrl &url, qint64 at,HlsNetwork *network,bool hover) {
+    void decode(const QUrl &url, qint64 at,HlsNetwork *network,bool speculative) {
         auto input=std::make_unique<Media>(cancelled,network,&seeking);
-        if (hover) input->setReadAhead(false);
+        if (speculative) input->setReadAhead(false);
         bool opened=input->open(url,at);
+        QElapsedTimer lastSeek;
         while (!cancelled->load()) {
             if (opened) {
                 if (input->duration()>0) duration=input->duration();
@@ -116,7 +112,7 @@ struct Pipe {
                     out.resize(blockFrames*2);
                     while (auto n=stretch->receiveSamples(out.data(),blockFrames)) {
                         out.resize(n*2);
-                        if (!push(out,prevRate,prevPitch)) return false;
+                        if (!push(out,prevRate)) return false;
                         out.resize(blockFrames*2);
                     }
                     return true;
@@ -128,8 +124,8 @@ struct Pipe {
                         if (requested>=0) break;
                         // The first actual read raises the half-second buffer limit.
                         // Keep the following HLS segment off the wire until then.
-                        if (hover && limit>bufferFrames) {
-                            hover=false;
+                        if (speculative && limit>bufferFrames) {
+                            speculative=false;
                             resumePrefetch=true;
                         }
                     }
@@ -160,7 +156,7 @@ struct Pipe {
                     stretch->putSamples(buffer.data(),unsigned(buffer.size()/2));
                     if (!receive()) return;
                 }
-                if (stretch && !cancelled->load()) { stretch->flush(); receive(); }
+                if (stretch && !seeking && !cancelled->load()) { stretch->flush(); receive(); }
             }
             std::unique_lock lock(mutex);
             if (requested<0) {
@@ -170,18 +166,21 @@ struct Pipe {
                 space.wait(lock,[this]{return requested>=0 || cancelled->load();});
             }
             if (cancelled->load()) return;
-            // Coalesce bursts before an expensive remote seek. PCM hits
-            // bypass this worker entirely.
-            if (remote) {
+            // Start an isolated seek immediately. Only debounce a burst of
+            // commands, and never wait for data already cached by the demuxer.
+            if (remote && lastSeek.isValid() && lastSeek.elapsed()<100 &&
+                (!opened || !input->cached(requested))) {
                 space.wait_for(lock,std::chrono::milliseconds(25),[this]{return cancelled->load();});
                 if (cancelled->load()) return;
             }
+            if (remote) lastSeek.start();
             at=std::exchange(requested,-1);
             seeking=false;
             lock.unlock();
             if (!opened || !input->seek(at)) {
                 if (seeking || cancelled->load()) continue;
                 input=std::make_unique<Media>(cancelled,network,&seeking);
+                if (speculative) input->setReadAhead(false);
                 opened=input->open(url,at);
             }
         }
@@ -192,15 +191,15 @@ struct Pipe {
 class Stream {
 public:
     Stream(QThreadPool &pool, QUrl url, qint64 start, qint64 duration, const Effects &settings,HlsNetwork *network,
-           Preparation kind=Preparation::Next)
+           bool speculative=false)
         : pipe(std::make_shared<Pipe>()), ms(start) {
         pipe->duration=duration;
         pipe->remote=!url.isLocalFile();
         if (qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) pipe->latency.start();
         set(settings);
-        pool.start([p=pipe,url=std::move(url),start,network,kind] {
+        pool.start([p=pipe,url=std::move(url),start,network,speculative] {
             if (p->cancelled->load()) return;
-            try { p->decode(url,start,network,kind==Preparation::Hover); }
+            try { p->decode(url,start,network,speculative); }
             catch (const std::exception &ex) {
                 std::lock_guard lock(p->mutex);
                 p->cancelled->store(true);
@@ -208,7 +207,7 @@ public:
                 p->done=true;
                 p->wakeStage();
             }
-        });
+        },speculative ? 0 : 1);
     }
     ~Stream() {
         {
@@ -224,10 +223,11 @@ public:
     }
     void set(const Effects &settings) {
         std::lock_guard lock(pipe->mutex);
-        const bool changed=pipe->rate!=settings.speed || pipe->pitch!=settings.pitch || pipe->shift!=settings.shiftPitch;
-        // A paused or staged remote deck may already have PCM at the old
-        // tempo before its first read. Leave an in-flight initial open alone.
-        if (changed && pipe->decoding && pipe->remote && !pipe->cancelled->load()) pipe->request(qRound64(ms));
+        const bool changed=pipe->rate!=settings.speed || pipe->pitch!=settings.pitch ||
+                           (settings.speed!=1 && pipe->shift!=settings.shiftPitch);
+        // Keep one tempo and pitch per PCM window, including paused and
+        // staged decks. A pending request also discards in-flight old blocks.
+        if (changed && pipe->decoding && !pipe->cancelled->load()) pipe->request(qRound64(ms));
         pipe->rate=settings.speed;
         pipe->pitch=settings.pitch;
         pipe->shift=settings.shiftPitch;
@@ -236,10 +236,10 @@ public:
         std::lock_guard lock(pipe->mutex);
         auto &p=*pipe;
         if (p.cancelled->load()) return false;
-        const auto delta=qRound64((at-ms)*frameRate/1000.);
-        // A pitch-shifted block may still be cached after the controls return
-        // to neutral. Never replay it as unprocessed audio on a backward seek.
-        if (p.requested<0 && delta>=-p.behind && delta<p.frames && p.rate==1 && !p.transformedBlocks && p.pitch==0) {
+        // The cursor is in output frames, the seek target in source time.
+        // set() invalidates the whole window when its transformation changes.
+        const auto delta=qRound64((at-ms)*frameRate/(1000.*p.rate));
+        if (p.requested<0 && delta>=-p.behind && delta<p.frames) {
             p.frames-=int(delta);
             p.behind+=int(delta);
             p.offset+=int(delta)*2;
@@ -283,7 +283,6 @@ public:
             const auto &block=pipe->blocks[pipe->cursor];
             const auto &v=block.samples;
             const int n=std::min(left,int(v.size())-pipe->offset);
-            // Buffered audio keeps its original tempo when the slider moves.
             // n counts interleaved stereo samples, not frames.
             ms+=(n/2)*1000.*block.rate/frameRate;
             std::copy_n(v.data()+pipe->offset,n,out);
@@ -305,6 +304,13 @@ public:
         std::lock_guard lock(pipe->mutex);
         return pipe->frames;
     }
+    bool primed(int minimum) const {
+        std::lock_guard lock(pipe->mutex);
+        // A single AAC packet is only ~21 ms. Avoid committing a switch on
+        // a trickle of PCM, but let a short, clean final buffer play through.
+        return pipe->frames>0 && (!pipe->remote || pipe->frames>=minimum ||
+                                  (pipe->done && pipe->error.isEmpty()));
+    }
     bool ended() const { return pipe->done && !available(); }
     QString error() const {
         if (!pipe->done) return {};
@@ -316,7 +322,9 @@ public:
 };
 
 Mixer::Mixer() {
-    pool.setMaxThreadCount(3);
+    // Each live deck holds its worker while its buffer is full, even at EOF.
+    // A user selection must still run during a fade with next + hover primed.
+    pool.setMaxThreadCount(5);
     pool.setThreadPriority(QThread::NormalPriority);
     processor.configure(config);
 }
@@ -351,8 +359,8 @@ void Mixer::stop() {
 
 bool Mixer::seek(qint64 at) {
     if (!active || !active->seek(at)) return false;
-    cancelStage();
-    // The next deck has its own decoder and is unaffected by this seek.
+    // Audio::seek cancels a user selection. Device recovery can also rewind
+    // the active deck and must leave an in-flight selection untouched.
     tail.reset();
     switched=false;
     fadeSamples=fadeStep=0;
@@ -373,13 +381,13 @@ void Mixer::stage(const QUrl &url,qint64 at,qint64 length) {
     if (background) candidate->setBackground(true);
 }
 void Mixer::cancelStage() { candidate.reset(); }
-bool Mixer::stageReady() const { return candidate && candidate->available()>0; }
-bool Mixer::stageFailed() const { return candidate && candidate->ended(); }
+bool Mixer::stageReady() const { return candidate && candidate->primed(startupFrames); }
+bool Mixer::stageFailed() const { return candidate && candidate->pipe->done && !stageReady(); }
 void Mixer::notifyStage(std::function<void()> notify) {
     if (!candidate) return;
     auto &pipe=*candidate->pipe;
     std::lock_guard lock(pipe.mutex);
-    if (pipe.frames || pipe.done) notify();
+    if (pipe.frames>=(pipe.remote ? startupFrames : 1) || pipe.done) notify();
     else pipe.notify=std::move(notify);
 }
 void Mixer::activate() {
@@ -392,7 +400,7 @@ void Mixer::prepare(const QUrl &url,qint64 length,Preparation kind) {
     auto &slot=kind==Preparation::Next ? standby : hovered;
     slot.reset();
     auto at=kind==Preparation::Next && config.fade>0 ? qRound64(config.introSeconds(length/1000.)*1000) : 0;
-    slot=std::make_unique<Stream>(pool,url,at,length,config,networkFor(url),kind);
+    slot=std::make_unique<Stream>(pool,url,at,length,config,networkFor(url),true);
     if (background) slot->setBackground(true);
 }
 bool Mixer::takePrepared(qint64 at,Preparation kind) {
@@ -408,7 +416,7 @@ void Mixer::reconnectNetwork() { if (network) network->reconnect(); }
 bool Mixer::takeTransition() { return std::exchange(switched,false); }
 bool Mixer::ended() const { return active && active->ended() && (!prepared() || !active->error().isEmpty()); }
 bool Mixer::ready() const { return active && active->available()>0; }
-bool Mixer::prepared() const { return standby && standby->available()>0; }
+bool Mixer::prepared() const { return standby && standby->primed(frameRate/4); }
 qint64 Mixer::position(qsizetype queuedFrames) const {
     if (!active) return 0;
     double ms=active->ms;
@@ -463,7 +471,7 @@ int Mixer::render(std::span<float> out,std::span<float> *preview) {
         }
         if (fadeStep>=fadeSamples || tail->ended()) tail.reset();
     }
-    processor.process(out.first(frames*2),!background || overlayMeter);
+    processor.process(out.first(frames*2),levelsEnabled,overlayMeter);
     return frames;
 }
 
@@ -476,12 +484,15 @@ struct Audio::Output : QObject {
     QUrl current,nextSource,hoverSource;
     QMediaDevices *devices=nullptr;
     std::unique_ptr<QAudioSink> sink;
+    QByteArray deviceId;
+    QElapsedTimer stalled;
+    qint64 reopenedAt=-1;
     QIODevice *io=nullptr,*pcmOut=nullptr;
     QTimer timer;
     VisualMeter meter;
     DropDetector drops;
     std::array<float,blockFrames*2> lookahead;
-    bool bassEnabled=false, background=false;
+    bool bassEnabled=false, visualEnabled=false, background=false;
     double outputGain=1;
     quint64 bassGeneration=0;
     struct OutputBlock {
@@ -503,7 +514,7 @@ struct Audio::Output : QObject {
     void publish() {
         const auto &m=meter.music;
         State next{running,!current.isEmpty(),mixer.position(),presented,
-                   mixer.duration(),mixer.orbitPhase(),mixer.levels(),
+                   mixer.duration(),mixer.orbitPhase(),mixer.levels(),mixer.islandLevels(),
                    QVector4D(float(m.depth),float(m.density),float(m.irregularity),float(m.drive))};
         std::lock_guard lock(owner.stateMutex);
         owner.state=next;
@@ -545,6 +556,8 @@ struct Audio::Output : QObject {
         });
     }
     void initDevice();
+    void resetDevice();
+    void outputFailed();
     void beginOutput(const QUrl &src,bool paused);
     void pause(bool paused);
     void seek(qint64 at);
@@ -719,10 +732,14 @@ void Audio::setBackground(bool hidden) {
 void Audio::setOverlayMeter(bool enabled) {
     enqueue([enabled](Output &out) { out.mixer.setOverlayMeter(enabled); });
 }
-void Audio::monitorBass(bool enabled) {
-    enqueue([enabled](Output &out) {
-        if (out.bassEnabled==enabled) return;
+void Audio::setLevelsEnabled(bool enabled) {
+    enqueue([enabled](Output &out) { out.mixer.setLevelsEnabled(enabled); });
+}
+void Audio::monitorBass(bool enabled,bool visual) {
+    enqueue([enabled,visual](Output &out) {
+        if (out.bassEnabled==enabled && out.visualEnabled==visual) return;
         out.bassEnabled=enabled;
+        out.visualEnabled=visual;
         out.resetBass();
     });
 }
@@ -751,19 +768,49 @@ QVariantList Audio::levels() const {
     return {v[0],v[1],v[2],v[3],v[4]};
 }
 
+QVariantList Audio::islandLevels() const {
+    const auto v=snapshot().islandLevels;
+    return {v[0],v[1],v[2],v[3],v[4],v[5]};
+}
+
+void Audio::Output::resetDevice() {
+    // The device may still hold ~120 ms. Resume at the last audible frame,
+    // not the end of the rendered queue. A paused track must stay paused.
+    resetBass();
+    stalled.invalidate();
+    if (mixer.position()!=presented) mixer.seek(presented);
+    pending.clear();
+    io=nullptr;
+    sink.reset();
+}
+
+void Audio::Output::outputFailed() {
+    if (!pcmOut && reopenedAt<0) {
+        reopenedAt=presented;
+        resetDevice();
+        publish();
+        return;
+    }
+    end(QStringLiteral("audio_device"),presented);
+}
+
 void Audio::Output::initDevice() {
     if (pcmOut) { io=pcmOut; floating=true; return; }
     if (!devices) {
         devices=new QMediaDevices(this);
         connect(devices,&QMediaDevices::audioOutputsChanged,this,[this] {
-            if (sink && sink->state()!=QAudio::StoppedState && !running) return;
-            if (running) { initDevice(); publish(); }
+            if (!sink || current.isEmpty()) return;
+            if (deviceId==QMediaDevices::defaultAudioOutput().id() && sink->state()!=QAudio::StoppedState) return;
+            resetDevice();
+            reopenedAt=-1;
+            publish();
         });
     }
     if (sink) sink->reset();
     io=nullptr;
     pending.clear();
     auto output=QMediaDevices::defaultAudioOutput();
+    deviceId=output.id();
     QAudioFormat f;
     f.setSampleRate(frameRate);
     f.setChannelCount(2);
@@ -795,6 +842,8 @@ void Audio::Output::initDevice() {
 }
 
 void Audio::Output::beginOutput(const QUrl &src,bool paused) {
+    stalled.invalidate();
+    reopenedAt=-1;
     presented=mixer.position();
     tickStep=0;
     resetBass();
@@ -812,6 +861,8 @@ void Audio::Output::beginOutput(const QUrl &src,bool paused) {
 }
 void Audio::Output::pause(bool paused) {
     if (current.isEmpty() || paused==!running) return;
+    stalled.invalidate();
+    reopenedAt=-1;
     resetBass();
     running=!paused;
     if (paused) {
@@ -825,6 +876,8 @@ void Audio::Output::pause(bool paused) {
 }
 void Audio::Output::seek(qint64 at) {
     if (current.isEmpty()) return;
+    stalled.invalidate();
+    reopenedAt=-1;
     resetBass();
     auto length=mixer.duration();
     at=std::clamp<qint64>(at,0,length>0 ? length-1 : std::max<qint64>(0,at));
@@ -868,7 +921,7 @@ void Audio::Output::analyzeBass(std::span<const float> pcm,std::span<const float
     // request network data or move the playback cursor for a visual cue.
     const auto frames=int(pcm.size()/2);
     if (future.empty()) {
-        drops.gap(frames);
+        if (visualEnabled) drops.gap(frames);
     } else if (const int cue=drops.inspect(future)) {
         const auto queued=sink ? std::max<qsizetype>(0,sink->bufferSize()-sink->bytesFree()) : 0;
         const int lead=sink ? int(sink->format().durationForBytes(queued)/1000) : 0;
@@ -882,7 +935,7 @@ void Audio::Output::analyzeBass(std::span<const float> pcm,std::span<const float
     // Analyze the final mix once, before conversion or partial device writes.
     const double gain=std::max(.001,outputGain);
     for (size_t i=0;i+1<pcm.size();i+=2) {
-        const auto hit=meter.sample((pcm[i]+pcm[i+1])*.5,gain);
+        const auto hit=meter.sample((pcm[i]+pcm[i+1])*.5,gain,visualEnabled);
         if (!hit.bass && !hit.snap) continue;
         const auto queued=sink ? std::max<qsizetype>(0,sink->bufferSize()-sink->bytesFree()) : 0;
         const int lead=sink ? int(sink->format().durationForBytes(queued)/1000) : 0;
@@ -908,20 +961,23 @@ void Audio::Output::pump() {
         initDevice();
         if (!io) return;
     }
-    if (!pcmOut && sink->state()==QAudio::StoppedState && sink->error()!=QAudio::NoError) {
-        end(QStringLiteral("audio_device"),mixer.position());
+    if (!pcmOut && sink->state()==QAudio::StoppedState) {
+        outputFailed();
         return;
     }
     const auto stride=pcmOut ? 8 : sink->format().bytesPerFrame();
+    bool wrote=false;
     for (int pass=0; pass<(pcmOut ? 1 : 6); ++pass) {
         if (!pending.remaining) {
             auto frames=pcmOut ? OutputBlock::capacity : std::min<qsizetype>(OutputBlock::capacity,sink->bytesFree()/stride);
             if (frames<1) break;
             const bool monitor=!background && bassEnabled && outputGain>0;
-            std::span<float> future=lookahead;
-            int n=mixer.render({pending.samples.data(),size_t(frames*2)},monitor ? &future : nullptr);
+            std::span<float> future;
+            if (monitor && visualEnabled) future=lookahead;
+            int n=mixer.render({pending.samples.data(),size_t(frames*2)},future.empty() ? nullptr : &future);
             if (mixer.takeTransition()) {
                 presented=0;
+                reopenedAt=-1;
                 resetBass();
                 current=std::exchange(nextSource,{});
                 ++owner.generation;
@@ -945,15 +1001,30 @@ void Audio::Output::pump() {
                                    : reinterpret_cast<const char *>(pending.converted.data());
         const auto written=io->write(bytes+pending.offset,pending.remaining);
         if (written<0) {
-            end(QStringLiteral("audio_device"),presented);
+            outputFailed();
             return;
         }
         if (!written) break;
+        wrote=true;
         pending.offset+=written;
         pending.remaining-=written;
     }
+    // A slow CDN has no PCM to write. Only time out the device when ready
+    // samples cannot advance, or a finished stream never drains.
+    if (wrote) {
+        stalled.invalidate();
+    } else if (!pending.remaining && !mixer.ready() && !mixer.ended()) {
+        stalled.invalidate();
+    } else if (!stalled.isValid()) {
+        stalled.start();
+    } else if (stalled.hasExpired(1500)) {
+        outputFailed();
+        return;
+    }
     const auto queued=sink ? std::max<qsizetype>(0,sink->bufferSize()-sink->bytesFree()) : 0;
     presented=std::max(presented,mixer.position((queued+pending.remaining+stride-1)/stride));
+    // Filling the new device's queue is not proof that it is consuming PCM.
+    if (reopenedAt>=0 && presented-reopenedAt>=250) reopenedAt=-1;
     publish();
     if (++tickStep>=(background ? 8 : 5)) { tickStep=0; pulse(true); }
     else if (!background && owner.lyricsActive.load()) pulse(false);

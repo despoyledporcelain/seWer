@@ -28,7 +28,8 @@ Action {
         Art {
             id: cover
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 9 - 3 * card.motion
+            y: 9 - 3 * card.motion + 3 * card.pressure
+            scale: 1 - .04 * card.pressure
             width: card.side
             height: width
             url: card.modelData.cover || ""
@@ -43,6 +44,8 @@ Action {
                     GradientStop { position: 1; color: Ui.tint("#111116", card.tone, .32) }
                 }
                 Glyph {
+                    progress: card.motion
+                    pressure: card.pressure
                     anchors.centerIn: parent
                     name: "playlists"
                     ink: Ui.alpha(Ui.ink, .75)

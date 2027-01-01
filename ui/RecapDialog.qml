@@ -67,6 +67,7 @@ Popup {
                     contentItem: Rectangle {
                         radius: width / 2
                         color: swatch.modelData
+                        scale: 1 + .10 * swatch.motion - .18 * swatch.pressure
                         border.color: Ui.ink
                         border.width: swatch.selected ? 2 : 0
                         Rectangle { visible: swatch.selected; anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: "#222232" }

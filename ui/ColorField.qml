@@ -110,6 +110,8 @@ ColumnLayout {
                 border.color: picker.expanded || swatch.visualFocus || swatch.hovered ? Ui.ink : "#44ffffff"
                 border.width: swatch.visualFocus || picker.expanded ? 2 : 1
                 Glyph {
+                    progress: swatch.motion
+                    pressure: swatch.pressure
                     anchors.centerIn: parent
                     width: 12; height: 12
                     name: "party/back"

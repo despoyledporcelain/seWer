@@ -286,6 +286,7 @@ Item {
                     Layout.preferredWidth: 14; Layout.preferredHeight: 14
                     name: entry.symbol || "party/plus"
                     progress: entry.motion
+                    pressure: entry.pressure
                     ink: entry.hovered ? Ui.bright : Ui.settingsHint
                 }
                 LabelText {
@@ -298,6 +299,8 @@ Item {
                     transform: Translate { x: 2 * entry.motion }
                 }
                 Glyph {
+                    progress: entry.motion
+                    pressure: entry.pressure
                     visible: entry.submenu
                     Layout.preferredWidth: 11; Layout.preferredHeight: 11
                     Layout.rightMargin: 8
@@ -491,6 +494,8 @@ Item {
                                 color: choice.selected ? Ui.accent : "transparent"
                                 border.color: choice.selected ? Ui.accent : Ui.alpha(Ui.ink, .3)
                                 Glyph {
+                                    progress: choice.motion
+                                    pressure: choice.pressure
                                     visible: choice.selected
                                     anchors.centerIn: parent
                                     width: 10; height: 10

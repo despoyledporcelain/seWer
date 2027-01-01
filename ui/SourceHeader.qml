@@ -54,13 +54,14 @@ RowLayout {
                 font.weight: Font.DemiBold
             }
             Glyph {
+                progress: open.motion
+                pressure: open.pressure
                 visible: root.library || !root.compact
                 name: "party/back"
                 rotation: 180
                 ink: open.hovered ? Ui.glassLight : Ui.settingsHint
                 Layout.preferredWidth: 13
                 Layout.preferredHeight: 13
-                transform: Translate { x: 3 * open.motion }
             }
             Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
         }

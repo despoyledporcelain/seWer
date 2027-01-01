@@ -7,7 +7,7 @@ Item {
     id: root
     readonly property bool narrow: width < (Ui.classic ? 510 : 554)
     function sizeAt(w: real): real { return Math.max(52, Math.min(68, w * 0.12)) }
-    function stackAt(w: real): real { return Math.max(0, Math.min(1, ((Ui.classic ? 548 : 570) - w) / 38)) }
+    function stackAt(w: real): real { return Math.max(0, Math.min(1, (548 - w) / 38)) }
     function heightAt(w: real): real {
         const size = sizeAt(w), stack = stackAt(w)
         return (size + 54) * stack + (1 - stack) * Math.max(size, Ui.classic ? 80 : 0)
@@ -15,14 +15,50 @@ Item {
     readonly property real buttonSize: sizeAt(width)
     readonly property real stacked: stackAt(width)
     implicitHeight: heightAt(width)
-    component Skip: Action {
+    component GlassGlyph: Glyph {
+        id: glyph
+        required property Action button
+        transport: true
+        highlighted: button.selected
+        primaryIcon: button.primary
+        width: button.iconSize
+        height: width
+        name: button.symbol
+        ink: button.paint
+        progress: button.motion
+        pressure: button.pressure
+        Accessible.ignored: true
+
+        HoverHandler {
+            id: cursor
+            parent: glyph.button
+            blocking: false
+            enabled: glyph.glass && !Ui.reduced && !Player.background
+        }
+        lightPosition: cursor.hovered
+            ? Qt.vector2d(cursor.point.position.x / button.width - .5,
+                          cursor.point.position.y / button.height - .5)
+            : Qt.vector2d(0, 0)
+    }
+    component TransportButton: Action {
+        id: control
+        flatStyle: true
+        paint: selected || hovered || visualFocus ? Ui.glassReflection : Ui.glassLight
+        background: Rectangle {
+            radius: control.rounding
+            color: "transparent"
+            border.color: control.visualFocus ? Ui.glassReflection : "transparent"
+        }
+        contentItem: Item {
+            GlassGlyph { anchors.centerIn: parent; button: control }
+        }
+    }
+    component Skip: TransportButton {
         anchors.verticalCenter: parent.verticalCenter
         extent: 48
-        iconSize: 32
+        iconSize: 43
         rounding: extent / 2
-        flatStyle: true
         enabled: !Player.room.guest
-        paint: hovered || visualFocus ? Ui.glassReflection : Ui.glassLight
     }
     Row {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -34,80 +70,31 @@ Item {
             keyText: "Ctrl+←"
             onClicked: Player.previous()
         }
-        Action {
+        TransportButton {
             id: play
             objectName: "playPause"
             extent: root.buttonSize
-            iconSize: root.buttonSize * 0.52
-            rounding: width / 2
+            iconSize: Math.round(root.buttonSize * .97)
+            rounding: 12
             primary: true
-            paint: Ui.tint(Ui.monochrome ? "#101010" : "#10101b", Ui.accent, .11)
-            scale: Ui.reduced ? 1 : down ? .95 : hovered ? 1.035 : 1
-            Behavior on scale { NumberAnimation { duration: Ui.reduced ? 0 : play.down ? 85 : 165; easing.type: Easing.OutCubic } }
-            background: Item {
+            symbol: "player/toggle"
+            contentItem: Item {
                 ThemeBackdrop {
-                    visible: Ui.prefs.ambientGlow && (Ui.prefs.accentMode !== "off" || Ui.clearGlass)
                     anchors.centerIn: parent
-                    width: parent.width * 2.45
+                    visible: Ui.prefs.ambientGlow && (Ui.prefs.accentMode !== "off" || Ui.clearGlass)
+                    width: parent.width * 1.85
                     height: width
                     mode: "glow"
                     startColor: "transparent"
                     accent: Ui.glassLight
-                    opacity: play.hovered ? 1 : .72
-                    Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 160 } }
+                    opacity: .38 + .24 * play.motion
                 }
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: -4
-                    radius: width / 2
-                    color: Ui.alpha(Ui.glassLight, play.hovered ? .16 : .085)
-                    border.color: play.visualFocus ? Ui.glassReflection : Ui.glassEdge
-                    border.width: play.visualFocus ? 2 : 1
-                }
-                Rectangle {
-                    anchors.fill: parent
-                    radius: width / 2
-                    border.color: Ui.alpha(Ui.glassReflection, .55)
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: Ui.tint(Ui.glassLight, Ui.monochrome ? "white" : "#fffaff", .62) }
-                        GradientStop { position: .48; color: Ui.glassLight }
-                        GradientStop { position: 1; color: Ui.tint(Ui.glassReflection, Ui.glassLight, .38) }
-                    }
-                }
-            }
-            contentItem: Item {
-                Canvas {
+                GlassGlyph {
                     anchors.centerIn: parent
-                    width: play.iconSize
-                    height: width
+                    button: play
                     visible: !Player.resolving
-                    readonly property color ink: play.paint
-                    onInkChanged: requestPaint()
-                    property real blend: Player.playing ? 1 : 0
+                    blend: Player.playing ? 1 : 0
                     Behavior on blend { NumberAnimation { duration: Ui.reduced ? 0 : 260; easing.type: Easing.InOutCubic } }
-                    onBlendChanged: requestPaint()
-                    onVisibleChanged: if (visible) requestPaint()
-                    rotation: -8 * Math.sin(Math.PI * blend)
-                    onPaint: {
-                        const c = getContext("2d"), t = blend
-                        c.reset()
-                        c.scale(width / 36, height / 36)
-                        c.fillStyle = c.strokeStyle = ink
-                        c.lineJoin = "round"
-                        c.lineWidth = 4
-                        function half(left, right, a, b) {
-                            c.beginPath()
-                            c.moveTo(left, 18 - a)
-                            c.lineTo(right, 18 - b)
-                            c.lineTo(right, 18 + b)
-                            c.lineTo(left, 18 + a)
-                            c.closePath()
-                            c.fill()
-                            c.stroke()
-                        }
-                        half(10 - t, 19 - 6*t, 10, 5 + 5*t)
-                        half(19 + 4*t, 28 - t, 5 + 5*t, 10*t)
-                    }
                 }
                 Row {
                     id: dots
@@ -150,9 +137,16 @@ Item {
         y: (1 + root.stacked) * (root.height - height) / 2
         spacing: 1
         Mode { symbol: Player.liked ? "heart1" : "heart0"; label: Ui.like; enabled: Ui.hasTrack; selected: Player.liked; onClicked: Player.toggleLike() }
-        Mode { symbol: "player/shuffle"; label: selected ? Ui.t("Выключить перемешивание", "Turn shuffle off") : Ui.t("Перемешать", "Shuffle"); selected: Ui.prefs.shuffle; onClicked: Player.setOption("shuffle", !selected) }
+        Mode {
+            symbol: "player/shuffle"
+            indicatorWidth: 16
+            label: selected ? Ui.t("Выключить перемешивание", "Turn shuffle off") : Ui.t("Перемешать", "Shuffle")
+            selected: Ui.prefs.shuffle
+            onClicked: Player.setOption("shuffle", !selected)
+        }
         Mode {
             symbol: Ui.prefs.repeat === 2 ? "player/repeat-one" : "player/repeat"
+            indicatorWidth: 16
             label: Ui.prefs.repeat === 2 ? Ui.t("Выключить повтор", "Turn repeat off") :
                    selected ? Ui.t("Повторять трек", "Repeat track") : Ui.t("Повторять очередь", "Repeat queue")
             selected: Ui.prefs.repeat !== 0
@@ -167,17 +161,18 @@ Item {
             onClicked: Ui.togglePanel("lyrics")
         }
     }
-    component Mode: Action {
-        flatStyle: true
-        rounding: Math.min(10, Ui.radius)
+    component Mode: TransportButton {
         id: mode
-        iconSize: 23
-        paint: selected || hovered || visualFocus ? Ui.glassReflection : Ui.tint(Ui.ink, Ui.glassLight, .38)
-        background: Rectangle {
-            radius: mode.rounding
-            color: Ui.alpha(Ui.glassLight, mode.down ? .18 : mode.hovered ? .12 : mode.selected ? .075 : 0)
-            border.color: mode.visualFocus ? Ui.glassReflection : "transparent"
-            Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 115 } }
+        property int indicatorWidth: 11
+        rounding: Math.min(10, Ui.radius)
+        iconSize: 30
+        background: Item {
+            Rectangle {
+                anchors.fill: parent
+                radius: mode.rounding
+                color: "transparent"
+                border.color: mode.visualFocus ? Ui.glassReflection : "transparent"
+            }
             Rectangle {
                 id: indicator
                 property real reveal: mode.selected ? 1 : 0
@@ -190,12 +185,11 @@ Item {
                     }
                 }
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 2
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 14 * reveal
+                width: mode.indicatorWidth * reveal
                 opacity: Math.min(1, reveal * 1.5)
-                height: 3; radius: 1.5
-                color: Ui.glassReflection
+                height: 2.5; radius: 1.25
+                color: Ui.tint(Ui.glassReflection, "white", .38)
                 Rectangle {
                     anchors.centerIn: parent
                     width: parent.width * 1.3
@@ -223,6 +217,18 @@ Item {
             reduced: Ui.reduced
             label: Ui.t("Громкость", "Volume")
             readonly property bool engaged: hovered || pressed || visualFocus
+            Accessible.description: qsTr("%1%").arg(mute.level)
+            ButtonMotion {
+                id: volumeMotion
+                enabled: !Player.background
+                over: volume.engaged
+                held: volume.pressed
+            }
+            HoverHandler {
+                id: volumePointer
+                blocking: false
+                enabled: !Ui.reduced && !Player.background
+            }
             value: Ui.prefs.muted ? 0 : Math.pow(Ui.prefs.volume, 1 / 2.2)
             stepSize: .01
             snapMode: Rail.NoSnap
@@ -240,33 +246,89 @@ Item {
             background: Rectangle {
                 anchors.centerIn: parent
                 width: volume.availableWidth
-                height: 6
+                height: 10
                 radius: height / 2
-                color: Ui.alpha(Ui.glassLight, .20)
+                color: Ui.alpha(Ui.tint("#09090c", Ui.glassLight, .12), .56)
+                border.color: volume.visualFocus ? Ui.ink : Ui.alpha(Ui.glassLight, volume.engaged ? .48 : .26)
+                // The colour moves under a continuous glass surface.
                 Rectangle {
-                    width: parent.width * volume.visualPosition
-                    height: parent.height; radius: parent.radius
+                    x: volume.mirrored ? parent.width - 1 - width : 1
+                    y: 1
+                    width: Math.max(0, parent.width - 2) * volume.position
+                    height: parent.height - 2
+                    radius: height / 2
+                    opacity: .8 + .16 * volumeMotion.motion
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
                         GradientStop { position: 0; color: Ui.tint(Ui.accent, Ui.glassLight, .44) }
                         GradientStop { position: 1; color: Ui.tint(Ui.endAccent, Ui.glassReflection, .65) }
                     }
                 }
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    radius: height / 2
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: Ui.alpha(Ui.ink, .50) }
+                        GradientStop { position: .27; color: Ui.alpha(Ui.glassLight, .14) }
+                        GradientStop { position: .48; color: Ui.alpha(Ui.glassLight, .05) }
+                        GradientStop { position: .56; color: Ui.alpha("#09090c", .14) }
+                        GradientStop { position: 1; color: Ui.alpha(Ui.glassReflection, .34) }
+                    }
+                }
             }
             handle: Item {
-                width: 10; height: 18
+                // Only the lens changes shape. Slider travel stays the same during a drag.
+                width: 10; height: 22
                 x: volume.visualPosition * (volume.availableWidth - width)
                 y: (volume.height - height) / 2
-                Rectangle {
+                Item {
+                    id: lens
                     anchors.centerIn: parent
-                    width: 12
-                    height: 12
-                    radius: height / 2
-                    color: Ui.glassReflection
+                    width: 22; height: 22
+                    transform: Scale {
+                        origin.x: lens.width / 2
+                        origin.y: lens.height / 2
+                        xScale: 1 + .09 * volumeMotion.motion + .14 * volumeMotion.pressure
+                        yScale: 1 + .09 * volumeMotion.motion - .09 * volumeMotion.pressure
+                    }
                     Rectangle {
-                        anchors.fill: parent; anchors.margins: -4
+                        anchors.centerIn: parent
+                        anchors.verticalCenterOffset: 1
+                        width: 18; height: 18
                         radius: height / 2
-                        color: Ui.alpha(Ui.glassLight, volume.engaged ? .22 : .07)
+                        color: Ui.alpha("#08080c", .34)
+                    }
+                    GlassSymbol {
+                        anchors.fill: parent
+                        transport: true
+                        ink: Ui.glassLight
+                        progress: volumeMotion.motion
+                        pressure: volumeMotion.pressure
+                        lightPosition: volumePointer.hovered
+                            ? Qt.vector2d(volumePointer.point.position.x / Math.max(1, volume.width) - .5,
+                                          volumePointer.point.position.y / Math.max(1, volume.height) - .5)
+                            : Qt.vector2d(0, 0)
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 16; height: 16
+                            radius: width / 2
+                            border.color: Ui.alpha(Ui.ink, .92)
+                            gradient: Gradient {
+                                GradientStop { position: 0; color: Ui.ink }
+                                GradientStop { position: .38; color: Ui.alpha(Ui.glassLight, .87) }
+                                GradientStop { position: .66; color: Ui.alpha(Ui.glassReflection, .44) }
+                                GradientStop { position: 1; color: Ui.glassLight }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        x: 6 + 3 * volume.visualPosition
+                        y: 5.5
+                        width: 5; height: 2
+                        radius: 1
+                        rotation: -24 + 18 * volume.visualPosition
+                        color: Ui.alpha("white", .84)
                     }
                 }
             }
@@ -275,49 +337,17 @@ Item {
             id: mute
             objectName: "toggleMute"
             extent: 36
+            iconSize: 22
+            symbol: "player/volume"
             Layout.preferredWidth: 62
             readonly property int level: Ui.prefs.muted ? 0 : Math.round(Math.pow(Ui.prefs.volume, 1 / 2.2) * 100)
             Accessible.description: qsTr("%1%").arg(level)
             contentItem: Item {
-                Canvas {
+                GlassGlyph {
                     anchors.verticalCenter: parent.verticalCenter
-                    x: 4
-                    width: 18; height: 18
-                    readonly property color ink: mute.paint
-                    readonly property int waves: Ui.prefs.muted ? -1 : mute.level === 0 ? 0 : mute.level < 50 ? 1 : 2
-                    onWavesChanged: requestPaint()
-                    onInkChanged: requestPaint()
-                    onPaint: {
-                        const c = getContext("2d")
-                        c.clearRect(0, 0, width, height)
-                        c.fillStyle = ink
-                        c.strokeStyle = ink
-                        c.lineWidth = 1.6
-                        c.lineJoin = "round"
-                        c.lineCap = "round"
-                        c.beginPath()
-                        c.moveTo(2, 7)
-                        c.lineTo(5, 7)
-                        c.lineTo(9, 3.5)
-                        c.lineTo(9, 14.5)
-                        c.lineTo(5, 11)
-                        c.lineTo(2, 11)
-                        c.closePath()
-                        c.fill()
-                        c.stroke()
-                        if (waves < 0) {
-                            c.beginPath()
-                            c.moveTo(12, 7); c.lineTo(16, 11)
-                            c.moveTo(16, 7); c.lineTo(12, 11)
-                            c.stroke()
-                        }
-                        for (let i = 0; i < waves; ++i) {
-                            c.beginPath()
-                            c.arc(8, 9, 5 + 3 * i, -.69, .69)
-                            c.stroke()
-                        }
-                    }
-                    Accessible.ignored: true
+                    x: 2
+                    button: mute
+                    waves: Ui.prefs.muted ? -1 : mute.level === 0 ? 0 : mute.level < 50 ? 1 : 2
                 }
                 LabelText {
                     anchors.verticalCenter: parent.verticalCenter
@@ -327,7 +357,7 @@ Item {
                     text: qsTr("%1%").arg(mute.level)
                     color: mute.paint
                     size: 12
-                    font.weight: Font.DemiBold
+                    font.weight: Font.Medium
                     fontSizeMode: Text.HorizontalFit
                     minimumPixelSize: 10
                 }

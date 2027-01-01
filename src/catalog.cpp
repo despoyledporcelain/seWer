@@ -119,12 +119,24 @@ void Player::addFiles(const QList<QUrl> &paths) {
 }
 void Player::addPaths(const QStringList &paths,bool playFirst) {
     QString first;
+    // Keep single-file opens cheap and avoid rescanning the growing list for each drop.
+    const bool batch=paths.size()>1;
+    QSet<QString> known;
+    if (batch) {
+        known.reserve(state.files.size()+paths.size());
+        for (const auto &file : std::as_const(state.files)) known.insert(file.toCaseFolded());
+    }
     for (const auto &path : paths) {
         auto info=QFileInfo(path);
         if (!info.isFile() || !Media::supported(path)) continue;
         auto file=info.absoluteFilePath();
         if (first.isEmpty()) first=file;
-        if (!state.files.contains(file,Qt::CaseInsensitive)) state.files.append(file);
+        if (batch) {
+            const auto key=file.toCaseFolded();
+            if (known.contains(key)) continue;
+            known.insert(key);
+        } else if (state.files.contains(file,Qt::CaseInsensitive)) continue;
+        state.files.append(file);
     }
     if (first.isEmpty()) { emit notice("format"); return; }
     selectSource("local");
@@ -146,7 +158,8 @@ void Player::reindex(QString request) {
     connect(w,&QFutureWatcher<ScanResult>::finished,this,[this,w,cancel,request,playback=serial] {
         w->deleteLater();
         if (cancel->load() || w->isCanceled()) return;
-        auto result=w->result();
+        // Take ownership before editing rows so the future doesn't force a full copy.
+        auto result=w->future().takeResult();
         indexing=false;
         if (!result.readable) {
             emit notice("folder");
@@ -156,11 +169,14 @@ void Player::reindex(QString request) {
         local=std::move(result.tracks);
         QHash<QString,int> localIndex;
         localIndex.reserve(local.size());
+        const auto playingKey=currentKey();
+        const bool customTitles=!state.prefs.value("customTitles").toMap().isEmpty();
         int row=0;
         for (auto &t : local) {
-            state.applyTitle(t);
-            localIndex.insert(t.key(),row++);
-            if (t.key()==currentKey()) {
+            if (customTitles) state.applyTitle(t);
+            const auto key=t.key();
+            localIndex.insert(key,row++);
+            if (key==playingKey) {
                 state.current=t;
                 emit trackChanged();
                 updateArt();
@@ -182,7 +198,8 @@ void Player::reindex(QString request) {
         else emit libraryChanged();
         if (!request.isEmpty()) {
             if (playback!=serial) return;
-            for (int i=0;i<local.size();++i) if (local.at(i).path.compare(request,Qt::CaseInsensitive)==0) {
+            const int i=localIndex.value("local:"+request.toCaseFolded(),-1);
+            if (i>=0) {
                 playFrom(local,i);
                 return;
             }
@@ -195,7 +212,8 @@ void Player::reindex(QString request) {
             QMetaObject::invokeMethod(this,[this,cancel,cached=std::move(cached)]() mutable {
                 if (cancel->load() || !indexing || !local.isEmpty()) return;
                 local=std::move(cached);
-                for (auto &t : local) state.applyTitle(t);
+                if (!state.prefs.value("customTitles").toMap().isEmpty())
+                    for (auto &t : local) state.applyTitle(t);
                 if (view=="local") applyFilter(true);
             },Qt::QueuedConnection);
         };

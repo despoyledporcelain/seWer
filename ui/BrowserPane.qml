@@ -21,7 +21,7 @@ Rectangle {
         height: list.height
         visible: false
         layer.enabled: list.layer.enabled
-        readonly property real band: Math.min(0.2, 32 * Ui.scale / Math.max(1, height))
+        readonly property real band: Math.min(0.2, 16 * Ui.scale / Math.max(1, height))
         readonly property real topOpacity: 1 - Math.min(1, Math.max(0, list.contentY - list.originY) / 24)
         readonly property real bottomOpacity: 1 - Math.min(1, Math.max(0,
             list.originY + list.contentHeight - list.contentY - height) / 24)
@@ -35,6 +35,7 @@ Rectangle {
     PanelGrip {
         id: handle
         visible: root.showGrip
+        dragHint: Ui.t("Перетащи список за звезду", "Drag the star to move the list")
         width: parent.width
         motion: root.dockMotion
         z: 1
@@ -294,6 +295,7 @@ Rectangle {
                 iconMargin: root.resultsPage ? 17 + 3 * searchBar.expansion : 11
                 placeholderText: root.sidebar && root.searching && width > 186 * Ui.scale ? Ui.t("Поиск в SoundCloud", "Search SoundCloud") :
                                  root.history ? Ui.t("Поиск в истории", "Search history") :
+                                 root.likesSidebar ? Ui.t("В лайках", "In likes") :
                                  root.sidebar ? Ui.search : root.searching ? Ui.t("Трек, плейлист или артист", "Track, playlist or artist") : Ui.search
                 showShortcut: true
                 onClearRequested: Player.search("")
@@ -423,6 +425,7 @@ Rectangle {
                 required property string modelData
                 width: ListView.view.width
                 Action {
+                    id: queryButton
                     Layout.fillWidth: true
                     Layout.minimumWidth: 32
                     flatStyle: true
@@ -434,6 +437,8 @@ Rectangle {
                     contentItem: RowLayout {
                         spacing: 13
                         Glyph {
+                            progress: queryButton.motion
+                            pressure: queryButton.pressure
                             Layout.leftMargin: 10
                             Layout.preferredWidth: 16; Layout.preferredHeight: 16
                             name: "history"; ink: Ui.muted
@@ -459,7 +464,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 50
             Layout.bottomMargin: -5
-            sourceComponent: PinnedTrack { }
+            sourceComponent: PinnedTrack { inlineDuration: true }
         }
         Loader {
             active: root.showingRecap
@@ -667,6 +672,7 @@ Rectangle {
                 id: standardRow
                 TrackRow {
                     queued: root.queued
+                    inlineDuration: root.sidebar
                     feed: root.feed
                     movingFrom: reorder.fromRow
                     movingTo: reorder.targetRow

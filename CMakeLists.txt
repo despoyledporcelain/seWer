@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(SeWerNative
-    VERSION 1.3.4
+    VERSION 1.3.5
     LANGUAGES CXX
 )
 set(CMAKE_CXX_STANDARD 20)
@@ -47,6 +47,7 @@ qt_add_library(sewer_core STATIC
     src/effects.cpp
     src/audio.cpp
     src/profile.cpp
+    src/shellicon.cpp
     src/recap.cpp
     src/lyrics.cpp
     src/geniussync.cpp
@@ -81,7 +82,7 @@ target_include_directories(sewer_core
 target_include_directories(sewer_core SYSTEM PRIVATE "${WEBVIEW2_ROOT}/build/native/include")
 target_link_libraries(sewer_core
     PUBLIC Qt6::Gui Qt6::Multimedia Qt6::Network Qt6::WebSockets Qt6::Concurrent
-    PRIVATE Qt6::Widgets Qt6::Sql SoundTouch z ole32 crypt32 iphlpapi ws2_32 bcrypt
+    PRIVATE Qt6::Widgets Qt6::Sql SoundTouch z shell32 uuid ole32 crypt32 iphlpapi ws2_32 bcrypt
         "${qt_bin}/avformat-61.dll"
         "${qt_bin}/avcodec-61.dll"
         "${qt_bin}/avutil-59.dll"
@@ -92,6 +93,7 @@ target_compile_options(sewer_core PRIVATE -Wall -Wextra)
 set(qml_files
     ui/AboutPane.qml
     ui/Action.qml
+    ui/ButtonMotion.qml
     ui/ActionHint.qml
     ui/AppearanceSettings.qml
     ui/Art.qml
@@ -159,6 +161,9 @@ set(qml_files
     ui/FeedPane.qml
     ui/FeedCard.qml
     ui/FeedIcon.qml
+    ui/Glyph.qml
+    ui/IconGlass.qml
+    ui/GlassSymbol.qml
     ui/FeedWaveform.qml
     ui/Overlays.qml
     ui/PanelGrip.qml
@@ -190,6 +195,7 @@ set(qml_files
     ui/ThemePresets.qml
     ui/SavedThemes.qml
     ui/Timeline.qml
+    ui/LevelMeter.qml
     ui/TopBar.qml
     ui/TrackListView.qml
     ui/TrackMotion.qml
@@ -229,7 +235,7 @@ qt_add_qml_module(sewer_ui
         src/dotaui.h src/dotaui.cpp
         src/recapexport.h src/recapexport.cpp
         src/graphics.h
-        src/graphics.cpp
+        src/graphics.cpp src/glyph.cpp
         src/visualdynamics.h
         src/visualdynamics.cpp
     QML_FILES
@@ -239,7 +245,7 @@ qt_add_shaders(sewer_ui "glass_shader"
     PREFIX "/sewer"
     BATCHABLE
     FILES assets/glass.frag assets/arrival.frag assets/dock.vert assets/artwork.frag
-          assets/lyricink.frag assets/panelwave.frag assets/visualizer.frag
+          assets/lyricink.frag assets/panelwave.frag assets/visualizer.frag assets/glyphglass.frag
 )
 file(GLOB icons CONFIGURE_DEPENDS assets/*.png assets/appicons/*.png)
 list(APPEND icons assets/fonts/nunito-black.ttf)

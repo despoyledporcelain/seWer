@@ -40,6 +40,7 @@ ColumnLayout {
                     label: modelData + " · " + seconds + Ui.t(" с"," s")
                     onClicked: Player.fadePreset(index)
                     contentItem: RowLayout {
+                        scale: preset.labelScale
                         spacing: 3
                         LabelText {
                             Layout.leftMargin: 12

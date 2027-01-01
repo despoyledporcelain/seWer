@@ -218,7 +218,7 @@ QVariantMap Profile::defaults() {
         {"windowPreset","legacy"},{"lastInterfaceFont",QString()},
         {"userThemes",QVariantList{}},
         {"cleanCoverDefaults",true},
-        {"reduceMotion",false},{"discordRpc",false},{"discordCover",true},
+        {"reduceMotion",false},{"showTooltips",true},{"discordRpc",false},{"discordCover",true},
         {"discordTimestamp","progress"},{"discordPause","show"},
         {"speed",1.},{"shiftPitch",true},{"pitch",0},{"eqOn",false},
         {"eqGains",QVariantList{0,0,0,0,0,0,0}},{"spatial",QVariantMap{}},

@@ -41,13 +41,23 @@ Rectangle {
         }
     }
     Action {
+        id: stopButton
         objectName: "stopVictory"
         anchors.right: parent.right; anchors.rightMargin: 16
         anchors.verticalCenter: parent.verticalCenter
         extent: 40; rounding: 20; primary: true
         label: card.error ? Ui.close : Ui.t("Остановить","Stop")
-        contentItem: Item {
-            Rectangle { width: 13; height: width; radius: 3; color: Ui.foreground; anchors.centerIn: parent }
+        contentItem: GlassSymbol {
+            ink: Ui.foreground
+            progress: stopButton.motion
+            pressure: stopButton.pressure
+            Rectangle {
+                anchors.centerIn: parent
+                width: 13; height: width; radius: 3
+                color: Ui.foreground
+                rotation: 90 * stopButton.motion
+                scale: 1 + .14 * stopButton.motion - .23 * stopButton.pressure
+            }
         }
         onClicked: Player.victory.stop()
     }

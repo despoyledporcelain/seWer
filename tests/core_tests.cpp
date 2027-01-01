@@ -1,5 +1,6 @@
 #include <QTest>
 #include <QSignalSpy>
+#include <QJsonArray>
 #include <QBuffer>
 #include <QNetworkDiskCache>
 #include <QTcpServer>
@@ -697,6 +698,37 @@ private slots:
         for (float v : levels) QVERIFY(v>0 && v<=1);
     }
 
+    void independentMeters() {
+        Processor reference, output;
+        Effects settings;
+        for (int block=0;block<24;++block) {
+            if (block==6) settings.volume=.93;
+            if (block==12) settings.gains[2]=4;
+            if (block==18) settings.spatial=true;
+            reference.configure(settings);
+            output.configure(settings);
+            std::array<float,1920> data{};
+            for (int i=0;i<960;++i)
+                data[2*i]=data[2*i+1]=float(std::sin(i*.1)*(block==8 ? 2 : .8));
+            auto expected=data;
+            reference.process(expected,true,true);
+            const bool levels=block%4==2 || block%4==3;
+            const bool island=block%4==1 || block%4==3;
+            output.process(data,levels,island);
+            QVERIFY(data==expected);
+            QCOMPARE(output.levels()[0]>0,levels);
+            QCOMPARE(output.islandLevels()[0]>0,island);
+        }
+        VisualMeter bass,full;
+        for (int i=0;i<48000;++i) {
+            const auto v=.8*std::sin(i*.008)*std::exp(-.0004*(i%16000));
+            const auto hit=bass.sample(v,1.,false);
+            const auto detailed=full.sample(v,1.);
+            if (hit.bass!=detailed.bass || hit.impact || hit.snap)
+                QFAIL("Bass-only detection must preserve onsets without drum events");
+        }
+    }
+
     void repeatPreview() {
         QTemporaryDir tmp;
         QBuffer output;
@@ -1181,6 +1213,78 @@ private slots:
         QTRY_VERIFY(net->pending("/stream/a"));
         QVERIFY(!player.failedTrackProtected());
         player.toggle();
+    }
+
+    void soundCloudEarlyLikeVariants() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        bool synced=false;
+        cloud.likes([&](Tracks,QString error){ QVERIFY(error.isEmpty()); synced=true; });
+        auto item=QJsonDocument::fromJson(net->response(QUrl("https://api-v2.soundcloud.com/tracks/4901"))).object();
+        item["id"]=4901;
+        item["title"]="First";
+        net->delayed.last()->complete(QJsonDocument(QJsonObject{
+            {"collection",QJsonArray{QJsonObject{{"track",item}}}},{"next_href","?offset=1"}}).toJson());
+        auto *second=net->pending("/users/91/likes");
+        QVERIFY(second && !synced);
+        const auto track=Track::fromCloud({{"id",4901},{"title","Restored"}});
+        QUrl played;
+        cloud.resolve(track,[&](QUrl url,QString){played=url;});
+        QCOMPARE(net->hits("/tracks/4901"),0);
+        auto *stream=net->pending("/stream/a");
+        QVERIFY(stream);
+        QCOMPARE(stream->request().priority(),QNetworkRequest::HighPriority);
+        stream->complete(net->response(stream->url()));
+        QCOMPARE(played.path(),"/a");
+        second->complete(R"({"collection":[]})");
+        QVERIFY(synced);
+        cloud.reconnectProxy();
+        cloud.resolve(track,[](QUrl,QString){});
+        QCOMPARE(net->hits("/tracks/4901"),1);
+    }
+
+    void soundCloudShareWaveformAndPlayback() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        net->delay=true;
+        const auto track=Track::fromCloud({{"id",4901},{"title","Echo"}});
+        QUrl played,wave;
+        cloud.waveform(track,[&](QUrl url,QString){wave=url;});
+        cloud.resolve(track,[&](QUrl url,QString){played=url;});
+        QCOMPARE(net->hits("/tracks/4901"),1);
+        auto item=QJsonDocument::fromJson(net->response(net->requests.first())).object();
+        item["waveform_url"]="https://wave.sndcdn.com/f.json";
+        net->delayed.first()->complete(QJsonDocument(item).toJson());
+        QCOMPARE(wave.path(),"/f.json");
+        QCOMPARE(net->hits("/stream/a"),1);
+        net->delayed.last()->complete(net->response(net->requests.last()));
+        QCOMPARE(played.path(),"/a");
+    }
+
+    void soundCloudCancelledCacheProbe() {
+        Cloud cloud;
+        auto *net=FixtureNetwork::attach(cloud);
+        auto track=Track::fromCloud({{"id",4901},{"title","Echo"}});
+        track.streamEndpoints={QUrl("https://api-v2.soundcloud.com/stream/a")};
+        int success=0;
+        auto done=[&](QUrl url,QString){ if (!url.isEmpty()) ++success; };
+        auto accept=[](QUrl,bool,std::function<void(bool)> ready){ ready(true); };
+        cloud.resolve(track,done,accept);
+        QTRY_COMPARE(success,1);
+        bool current=true;
+        std::function<void(bool)> late;
+        cloud.resolve(track,done,[&](QUrl,bool,std::function<void(bool)> ready){late=ready;},[&]{return current;});
+        QVERIFY(late);
+        current=false;
+        cloud.resolve(track,done,accept);
+        late(false);
+        QCOMPARE(success,2);
+        QCOMPARE(net->hits("/stream/a"),1);
+        // A genuine rejection still gets a fresh signed address.
+        cloud.resolve(track,done,[](QUrl,bool cached,std::function<void(bool)> ready){ready(!cached);});
+        QTRY_COMPARE(success,3);
+        QCOMPARE(net->hits("/stream/a"),2);
     }
 
     void soundCloudRestoredStreamVariants() {
@@ -3215,6 +3319,24 @@ private slots:
             if (!i) QVERIFY(chunk.front()>.12f);
             if (i==4) QVERIFY(std::abs(chunk.back())<.00001f);
         }
+    }
+
+    void stalledDeviceWrites() {
+        class BlockedOutput final : public QIODevice {
+        public:
+            bool isSequential() const override { return true; }
+            qint64 readData(char *,qint64) override { return -1; }
+            qint64 writeData(const char *,qint64) override { return 0; }
+        } output;
+        QTemporaryDir tmp;
+        QVERIFY(output.open(QIODevice::WriteOnly | QIODevice::Unbuffered));
+        Audio audio(nullptr,&output);
+        QSignalSpy failures(&audio,&Audio::failed);
+        audio.play(QUrl::fromLocalFile(createWave(tmp.path(),3,48000)),0,3000);
+        QTRY_COMPARE_WITH_TIMEOUT(failures.size(),1,3500);
+        QCOMPARE(failures.first().at(0).toString(),"audio_device");
+        QCOMPARE(failures.first().at(1).toLongLong(),0LL);
+        QVERIFY(!audio.playing());
     }
 
     void partialDeviceWrites() {

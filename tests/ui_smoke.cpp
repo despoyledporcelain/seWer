@@ -9,6 +9,7 @@
 #include <QClipboard>
 #include <QVector2D>
 #include <QVector4D>
+#include <algorithm>
 #include <cmath>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -445,9 +446,7 @@ static int runUi(int argc,char **argv) {
         QTest::qWait(350);
         frame("glass-controls");
         if (!native) {
-            ui->setProperty("appearanceTab",1);
-            QTest::qWait(100);
-            if (!QMetaObject::invokeMethod(settings,"reveal",Q_ARG(QString,QString("appIcon")))) return 658;
+            if (!QMetaObject::invokeMethod(settings,"openPage",Q_ARG(QString,QString("system")),Q_ARG(QString,QString("appIcon")))) return 658;
             QTest::qWait(350);
             auto icons=player.appIcons();
             if (icons.removeDuplicates() || icons.size()!=24) return 659;
@@ -460,7 +459,7 @@ static int runUi(int argc,char **argv) {
             if (!color || !QMetaObject::invokeMethod(color,"chosen",Q_ARG(int,1)) ||
                 player.options()["appIcon"]!="appicons/04-wave-light") return 662;
             frame("app-icons");
-            if (!QMetaObject::invokeMethod(settings,"reveal",Q_ARG(QString,QString("controls")))) return 655;
+            if (!QMetaObject::invokeMethod(settings,"openPage",Q_ARG(QString,QString("appearance")),Q_ARG(QString,QString("controls")))) return 655;
             QTest::qWait(100);
             if (!clickItem("glassPanels") || player.options()["glassPanels"].toBool() ||
                 player.options()["windowEffect"]!="hyperglass") return 656;
@@ -782,6 +781,10 @@ static int runUi(int argc,char **argv) {
         QTest::mouseMove(shell,play->mapToScene(play->boundingRect().center()).toPoint());
         if (locateItem("actionHintText") || !QTest::qWaitFor([&]{return locateItem("actionHintText")!=nullptr;},1200)) return 522;
         frame("transport-hint");
+        player.setOption("showTooltips",false);
+        if (!QTest::qWaitFor([&]{return !locateItem("actionHintText");},500)) return 5231;
+        player.setOption("showTooltips",true);
+        if (!QTest::qWaitFor([&]{return locateItem("actionHintText")!=nullptr;},1200)) return 5232;
         QTest::mouseMove(shell,QPoint(3,3));
         if (!QTest::qWaitFor([&]{return !locateItem("actionHintText");},500)) return 523;
 
@@ -1337,6 +1340,29 @@ static int runUi(int argc,char **argv) {
         if (!locateItem("fullVisualizer")) return 242;
         QTest::keyClick(currentWindow(),Qt::Key_Escape);
         if (!restored() || !cover->property("active").toBool()) return 243;
+        // A live timeline needs the five bands but not the visualizer's beat analysis.
+        // Once the last reader hides, the output thread must stop producing levels.
+        ui->setProperty("panelName",QString{});
+        player.setOption("visualCover",false);
+        player.setOption("progressBarStyle","classic");
+        player.toggle();
+        const auto hasLevels=[&] {
+            const auto bands=player.levels();
+            return std::any_of(bands.cbegin(),bands.cend(),[](const QVariant &v){return v.toDouble()>0;});
+        };
+        if (!QTest::qWaitFor([&]{return player.playing() && !hasLevels() && !cover->property("active").toBool();},1500)) return 801;
+        const auto stoppedTime=state->property("time");
+        const auto before=player.position();
+        player.setOption("progressBarStyle","live");
+        if (!QTest::qWaitFor(hasLevels,1200)) return 802;
+        player.setBackground(true);
+        if (!QTest::qWaitFor([&]{return !hasLevels();},1000)) return 803;
+        player.setBackground(false);
+        if (!QTest::qWaitFor(hasLevels,1200)) return 804;
+        player.setOption("progressBarStyle","classic");
+        if (!QTest::qWaitFor([&]{return !hasLevels();},1000) || player.position()<=before ||
+            state->property("time")!=stoppedTime || ui->property("beatMode").toInt()!=0) return 805;
+        player.toggle();
         qInfo()<<"Visualizer completed. Bass hits"<<hits.size()<<"drum accents"<<drums.size()<<"QML warnings"<<warnings;
         return warnings ? 6 : 0;
     }
@@ -1435,8 +1461,18 @@ static int runUi(int argc,char **argv) {
         rows=locateItem("trackList");
         if (!rows || rows->property("count").toInt()!=1 || !ui->property("feedPanel").toBool() ||
             !locateItem("pendingTrackRow") || player.source()!=source) return 334;
+        QPointer<QQuickItem> subtitle;
+        for (auto *item:locateItem("pendingTrackRow")->findChildren<QQuickItem *>())
+            if (item->property("loadingMix").isValid()) { subtitle=item; break; }
+        if (!subtitle || !QTest::qWaitFor([&]{return subtitle && subtitle->property("loadingMix").toReal()==1;},1000))
+            return 831;
+        const auto loadingText=subtitle->property("text").toString();
+        QSignalSpy opacityChanges(subtitle,&QQuickItem::opacityChanged);
         frame("sidebar-filtered");
         player.toggle();
+        if (!QTest::qWaitFor([&]{return subtitle && subtitle->property("loadingMix").toReal()==0;},1000) ||
+            subtitle->property("text").toString()==loadingText || subtitle->opacity()!=1 ||
+            (!ui->property("reduced").toBool() && opacityChanges.size()<2)) return 832;
         api->delay=false;
         if (!clickItem("sidebarSource") || feed->filter()!=FeedModel::Mixes) return 335;
         FixtureNetwork::detach(player);

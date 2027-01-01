@@ -181,6 +181,7 @@ Rectangle {
                     label: name + " · " + caption
                     onClicked: Player.pickLyrics(modelData.id)
                     contentItem: Column {
+                        scale: source.labelScale
                         topPadding: 5
                         spacing: 1
                         LabelText {

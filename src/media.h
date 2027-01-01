@@ -37,6 +37,7 @@ public:
     ~Media();
     void setReadAhead(bool enabled);
     bool open(const QUrl &source, qint64 startMs = 0);
+    bool cached(qint64 startMs) const;
     bool seek(qint64 startMs);
     qint64 duration() const;
     QString error() const;

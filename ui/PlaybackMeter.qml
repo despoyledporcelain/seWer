@@ -9,16 +9,17 @@ Item {
     property vector3d envelope: Qt.vector3d(0, 0, 0)
     property vector3d motion: Qt.vector3d(0, 0, 0)
     readonly property bool moving: motion.x + motion.y + motion.z > .002
+    LevelMeter { id: demand; shown: bars.visible }
     FrameAnimation {
         running: bars.visible && !Player.background && !Ui.reduced &&
-                 (Player.playing || bars.moving)
+                 (demand.active || bars.moving)
         function follow(value: real, goal: real, dt: real): real {
             const rate = goal > value ? 31 : 9
             return goal + (value - goal) * Math.exp(-rate * dt)
         }
         onTriggered: {
             const dt = Math.min(frameTime, .05)
-            const a = Player.playing ? Player.levels : null
+            const a = demand.active ? Player.levels : null
             const e = bars.envelope
             const p = bars.motion
             // Bass leads in the middle. Let mids and highs trail on either side.

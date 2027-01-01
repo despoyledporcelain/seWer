@@ -45,6 +45,7 @@ Item {
     }
     ItemDelegate {
         id: card
+        ButtonMotion { id: cardFeedback; over: card.hovered && !tile.GridView.view?.moving; held: card.down }
         transform: [
             Translate { y: tile.arrival === 1 && tile.index === tile.landingIndex ? 0 :
                 Ui.waveLift(tile.phase) },
@@ -63,7 +64,7 @@ Item {
         hoverEnabled: true
         TrackWarmup {
             trackKey: tile.model.trackKey ?? ""
-            hovered: card.hovered && !tile.GridView.view.moving
+            hovered: card.hovered && !tile.pooled && tile.visible && !tile.GridView.view?.moving
         }
         readonly property bool showOverlay: (pointer.hovered && !tile.GridView.view?.moving) || visualFocus ||
                                             heart.visualFocus || queueAction.visualFocus || listen.visualFocus
@@ -115,10 +116,14 @@ Item {
                     color: "#d40d0d12"
                     Loader {
                         anchors.centerIn: parent
-                        active: tile.current && Player.playing && !tile.loading
+                        active: tile.current && Player.playing && !tile.loading && !tile.pooled && tile.visible &&
+                                !!tile.GridView.view && tile.y + tile.height > tile.GridView.view.contentY &&
+                                tile.y < tile.GridView.view.contentY + tile.GridView.view.height
                         sourceComponent: PlaybackMeter {}
                     }
                     Glyph {
+                        progress: cardFeedback.motion
+                        pressure: cardFeedback.pressure
                         anchors.centerIn: parent
                         visible: !Player.playing || tile.loading
                         width: 15; height: width

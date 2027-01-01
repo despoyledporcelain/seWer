@@ -243,6 +243,7 @@ Rectangle {
                             surface: selected ? Ui.alpha(root.tint, 0.27) : Ui.fill
                             rounding: 10
                             contentItem: Item {
+                                scale: chip.labelScale
                                 Column {
                                     anchors.centerIn: parent
                                     spacing: 3
@@ -254,7 +255,11 @@ Rectangle {
                                             model: chip.shape
                                             delegate: Item {
                                                 required property real modelData
+                                                required property int index
                                                 width: 3; height: 11
+                                                transform: Translate {
+                                                    y: -3 * Math.sin(Math.PI * Math.max(0, Math.min(1, (chip.motion - index * .5 / chip.shape.length) * 2)))
+                                                }
                                                 Rectangle {
                                                     width: 3; height: 3; radius: 1.5
                                                     y: 5 - parent.modelData * 0.7
@@ -273,7 +278,7 @@ Rectangle {
                                     }
                                 }
                             }
-                            scale: Ui.reduced ? 1 : down ? 0.92 : selected ? 1 + 0.055 * Math.sin(root.flash * Math.PI) : hovered ? 1.035 : 1
+                            scale: selected && !Ui.reduced ? 1 + .055 * Math.sin(root.flash * Math.PI) : 1
                             onClicked: root.select(index)
                         }
                     }

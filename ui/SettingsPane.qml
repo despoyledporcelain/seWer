@@ -377,6 +377,7 @@ Item {
                             name: result.info[2]
                             ink: Ui.bright
                             progress: result.motion
+                            pressure: result.pressure
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -398,6 +399,8 @@ Item {
                             }
                         }
                         Glyph {
+                            progress: result.motion
+                            pressure: result.pressure
                             Layout.rightMargin: 17
                             Layout.preferredWidth: 14
                             Layout.preferredHeight: 14

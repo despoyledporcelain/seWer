@@ -16,14 +16,15 @@ Item {
 
     component BarAction: Action {
         id: bar
-        property real lift: hovered && !Ui.reduced ? 1 : 0
         property bool destructive: false
-        Behavior on lift { NumberAnimation { duration: 205; easing.type: Easing.OutBack; easing.overshoot: 1.15 } }
-        iconScale: 1 + lift * .10
+        iconScale: 1 + .065 * motion
         rounding: Math.min(height / 2, Ui.radius + 3)
         paint: selected || hovered || visualFocus ? Ui.ink : Ui.tint(Ui.settingsHint, Ui.ink, .52)
         background: Rectangle {
-            radius: bar.rounding
+            anchors.centerIn: parent
+            width: bar.width - 4
+            height: bar.height - 6
+            radius: Math.min(height / 2, bar.rounding)
             color: bar.destructive && bar.hovered ? "#ade45e70" :
                    bar.down ? Ui.alpha(Ui.glassLight, .26) : bar.selected ? Ui.highlightSurface :
                    bar.hovered ? Ui.hover : "transparent"
@@ -54,13 +55,19 @@ Item {
         target: null
         onActiveChanged: if (active) root.shell.startSystemMove()
     }
+    DockGlass {
+        anchors.left: leftControls.left
+        height: leftControls.height
+        // The dock can disappear entirely when the mini player is hidden.
+        width: settingsButton.width + (leftControls.spacing + dock.width) * (1 - Math.pow(1 - dock.opacity, 3))
+    }
     Row {
+        id: leftControls
         anchors.left: parent.left
         spacing: 6
         BarAction {
             id: settingsButton
             objectName: "nav-settings"
-            DockGlass { anchors.fill: parent; z: -2 }
             Rectangle {
                 anchors { top: parent.top; right: parent.right; margins: 3 }
                 width: 9; height: 9; radius: 5
@@ -84,7 +91,6 @@ Item {
             opacity: commandsShown || miniShown ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Ui.reduced ? 0 : 150 } }
             Behavior on mix { NumberAnimation { duration: Ui.reduced ? 0 : 180; easing.type: Easing.InOutCubic } }
-            DockGlass { anchors.fill: parent }
             BarAction {
                 id: commands
                 objectName: "quickCommands"
@@ -100,6 +106,7 @@ Item {
                     Row {
                         anchors.centerIn: parent
                         spacing: 9
+                        scale: commands.labelScale
                         LabelText {
                             anchors.verticalCenter: parent.verticalCenter
                             text: Ui.t("Команды", "Commands")
@@ -145,6 +152,7 @@ Item {
                             spacing: 7
                             Art {
                                 Layout.preferredHeight: 28; Layout.preferredWidth: 28; Layout.leftMargin: 5
+                                scale: 1 + .07 * mini.motion - .12 * mini.pressure
                                 url: Player.track.coverUrl || ""
                                 sleeveKey: Player.currentKey
                                 radius: Math.min(8, Ui.radius)
@@ -240,7 +248,7 @@ Item {
                             width: tab.width - 4; height: 32
                             anchors.centerIn: parent
                             radius: settingsButton.rounding
-                            color: Ui.alpha(Ui.glassLight, tab.down ? .19 : tab.lift * .08)
+                            color: Ui.alpha(Ui.glassLight, tab.down ? .19 : tab.motion * .08)
                             border.color: tab.visualFocus ? Ui.ink : "transparent"
                         }
                         objectName: "nav-" + slot.modelData
@@ -253,15 +261,17 @@ Item {
                                     width: tab.iconSize; height: width
                                     name: tab.symbol
                                     ink: tab.selected ? Ui.ink : tab.hovered ? Ui.bright : tab.paint
-                                    scale: tab.down && !Ui.reduced ? .91 : tab.iconScale
+                                    highlighted: tab.selected
+                                    scale: tab.iconScale
                                     progress: tab.motion
+                                    pressure: tab.pressure
                                 }
                                 LabelText {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: tabs.captions
                                     width: Math.min(implicitWidth, tab.width - tab.iconSize - 20)
                                     size: 12
-                                    font.weight: Font.Bold
+                                    font.weight: tab.selected ? Font.Bold : Font.Medium
                                     color: tab.paint
                                     text: tab.label
                                 }
@@ -274,13 +284,13 @@ Item {
             }
         }
     }
+    DockGlass { anchors.fill: windowControls }
     Row {
         id: windowControls
         anchors.right: parent.right
         y: -12 * (1 - root.reveal)
         // Collapse on the left so the feed stays under the pointer.
         Slot {
-            id: collapseSlot
             shown: Ui.page === "player"
             BarAction {
                 id: foldButton
@@ -294,7 +304,9 @@ Item {
                         anchors.centerIn: parent
                         width: 17; height: 17
                         name: foldButton.symbol; ink: foldButton.paint
-                        scale: foldButton.down && !Ui.reduced ? .91 : foldButton.iconScale
+                        progress: foldButton.motion
+                        pressure: foldButton.pressure
+                        scale: foldButton.iconScale
                         rotation: !Ui.hasPanels !== (Ui.prefs.playerLibrarySide === "left") ? 180 : 0
                         Behavior on rotation {
                             enabled: !Ui.reduced
@@ -318,7 +330,9 @@ Item {
                         anchors.centerIn: parent
                         width: 23; height: width
                         ink: feed.paint
-                        scale: feed.down && !Ui.reduced ? 0.91 : feed.iconScale
+                        progress: feed.motion
+                        pressure: feed.pressure
+                        scale: feed.iconScale
                     }
                 }
             }
@@ -326,7 +340,16 @@ Item {
         Item {
             width: 76
             height: 38
-            DockGlass { anchors.fill: parent }
+            // Use the existing gap after the feed button, keeping its hit area fixed.
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                x: -3
+                width: 1
+                height: 18
+                radius: .5
+                color: Ui.alpha(Ui.glassLight, .26)
+                Accessible.ignored: true
+            }
             Row {
                 BarAction {
                     flatStyle: true
@@ -343,12 +366,5 @@ Item {
                 }
             }
         }
-    }
-    DockGlass {
-        z: -1
-        y: windowControls.y
-        x: windowControls.x
-        width: collapseSlot.width + 38
-        height: 38
     }
 }

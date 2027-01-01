@@ -9,7 +9,8 @@ Item {
     required property real reveal
     required property real flash
     readonly property var labels: ["60", "170", "350", "1k", "3.5k", "8k", "15k"]
-    readonly property var levels: visible && Player.playing && !Ui.reduced ? Player.levels : []
+    LevelMeter { id: demand; shown: graph.visible }
+    readonly property var levels: demand.active ? Player.levels : []
     readonly property real step: width / 7
     readonly property real plotHeight: Math.max(50, height - 46)
     readonly property color ink: Ui.tint(tint, Ui.ink, 0.21)

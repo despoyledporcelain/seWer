@@ -22,6 +22,7 @@ ItemDelegate {
     }
     property bool pinned: false
     property bool feed: false
+    property bool inlineDuration: false
     readonly property bool history: wide && !feed && !pinned && !queued && Player.source === "history"
     readonly property bool editable: wide && !feed && !pinned && !queued && Player.source === "list" && !Player.query.trim() && Player.order === 0
     readonly property bool draggable: queued || editable
@@ -40,14 +41,27 @@ ItemDelegate {
     readonly property int step: rowHeight + (libraryRow ? 0 : 2)
     property bool waiting: false
     Timer {
-        interval: 300
-        running: row.loading && !Player.background && row.libraryRow && !row.waiting
+        interval: row.libraryRow ? 300 : 120
+        running: row.loading && !row.pooled && row.visible && !Player.background && !row.waiting
         onTriggered: row.waiting = true
     }
     onLoadingChanged: waiting = false
     property bool pooled: false
     ListView.onReused: { waiting = false; pooled = false }
-    ListView.onPooled: { flash.active = false; pooled = true }
+    ListView.onPooled: {
+        pooled = true
+        waiting = false
+        if (statusFade.running) statusFade.complete()
+        flash.active = false
+    }
+    // The view keeps its current item and a buffer of delegates alive outside the clip.
+    function inViewport(): bool {
+        const view = row.ListView.view
+        if (!view) return false
+        return view.orientation === ListView.Horizontal
+            ? x + width > view.contentX && x < view.contentX + view.width
+            : y + height > view.contentY && y < view.contentY + view.height
+    }
     onCurrentChanged: if (!current) flash.active = false
     function highlightTrack() {
         if (!current || Ui.reduced) return
@@ -61,9 +75,15 @@ ItemDelegate {
     height: rowHeight + headingHeight
     width: ListView.view ? ListView.view.width : 240
     hoverEnabled: true
+    ButtonMotion {
+        id: rowFeedback
+        enabled: !row.pooled && !row.lifted
+        over: row.hovered && !row.ListView.view?.moving
+        held: row.down && !grip.active
+    }
     TrackWarmup {
         trackKey: row.model.trackKey ?? ""
-        hovered: row.hovered && !row.pinned && !row.lifted && !(row.ListView.view && row.ListView.view.moving)
+        hovered: row.hovered && !row.pooled && row.visible && !row.pinned && !row.lifted && !row.ListView.view?.moving
     }
     padding: sideTrack ? 7 : libraryRow ? 8 : 5
     topPadding: padding + headingHeight
@@ -180,13 +200,16 @@ ItemDelegate {
             Layout.preferredWidth: 17
             Layout.fillHeight: true
             Glyph {
+                progress: gripFeedback.motion
+                pressure: gripFeedback.pressure
                 anchors.centerIn: parent
                 width: 18
                 height: 18
                 name: "queue/queue-grip"
                 ink: Ui.muted
             }
-            HoverHandler { cursorShape: grip.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor }
+            ButtonMotion { id: gripFeedback; over: gripHover.hovered; held: grip.active }
+            HoverHandler { id: gripHover; cursorShape: grip.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor }
             DragHandler {
                 id: grip
                 enabled: row.editable
@@ -220,75 +243,87 @@ ItemDelegate {
                     active: artShade.actionable
                     anchors.centerIn: parent
                     sourceComponent: Glyph {
+                        progress: rowFeedback.motion
+                        pressure: rowFeedback.pressure
                         width: 17; height: width
                         name: row.current && Player.playing ? "pause" : "play"
                         ink: Ui.monochrome ? "white" : "#f9f9ff"
-                        scale: row.down && !Ui.reduced ? .88 : 1
                     }
                 }
                 Loader {
-                    active: row.current && !row.pinned
+                    active: row.current && !row.pinned && !row.pooled && row.visible && row.inViewport()
                     visible: !artShade.actionable
                     anchors.centerIn: parent
                     sourceComponent: PlaybackMeter {}
                 }
             }
         }
-        ColumnLayout {
+        GridLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 20
-            spacing: 1
+            rowSpacing: 1
+            columnSpacing: row.sideTrack ? 10 : 9
+            columns: sourceName.visible ? 3 : 2
             LabelText {
+                Layout.row: 0
+                Layout.column: 0
+                Layout.columnSpan: row.inlineDuration ? 2 : 1
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
+                transform: Translate { id: captionShift; x: row.inlineDuration ? 0 : 2 * (rowFeedback.motion - rowFeedback.pressure) }
                 text: row.model.trackTitle
                 color: Ui.ink
-                font.weight: row.current ? Font.Bold : Font.DemiBold
+                font.weight: row.current && !row.inlineDuration ? Font.Bold : Font.DemiBold
                 size: row.queued ? 12 : row.history ? 15 : row.width >= 210 ? 14 : 13
             }
             LabelText {
+                Layout.row: 1
+                Layout.column: 0
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: row.loading && (!row.libraryRow || row.waiting) ? Ui.t("Загрузка трека…", "Loading track…") :
+                transform: Translate { x: captionShift.x }
+                // Swap at the transparent midpoint, keeping one text item per row.
+                property real loadingMix: row.waiting && row.loading && !row.pooled ? 1 : 0
+                Behavior on loadingMix {
+                    enabled: !Ui.reduced && !row.pooled
+                    NumberAnimation { id: statusFade; duration: 240; easing.type: Easing.InOutSine }
+                }
+                opacity: Math.abs(1 - 2 * loadingMix)
+                text: loadingMix >= .5 ? Ui.t("Загрузка трека…", "Loading track…") :
                        (row.model.artist || Ui.t("Неизвестно", "Unknown")).replace(/\s*,\s*/g, ", ")
-                color: row.sideTrack ? Ui.settingsHint : Ui.muted
+                color: row.inlineDuration && row.current ? Ui.tint(Ui.settingsHint, Ui.ink, .35) :
+                       row.sideTrack ? Ui.settingsHint : Ui.muted
+                font.weight: Font.Normal
                 size: row.queued ? 11 : 12
             }
-        }
-        LabelText {
-            visible: row.history && row.wide && row.width > 600
-            Layout.preferredWidth: 144
-            text: visible ? (row.model.isLocal ? Ui.local : "SoundCloud") : ""
-            color: Ui.muted
-            size: 12
-        }
-        Item {
-            visible: !row.queued
-            Layout.preferredWidth: Math.max(row.quickQueue ? 30 : 0, duration.implicitWidth)
-            Layout.maximumWidth: row.failed && row.sideTrack ? row.width * .32 : 150
-            Layout.preferredHeight: 30
-            Layout.rightMargin: row.libraryRow ? 0 : 5
             LabelText {
-                id: duration
-                anchors.fill: parent
+                id: sourceName
+                visible: row.history && row.width > 600
+                Layout.row: 0
+                Layout.rowSpan: 2
+                Layout.column: 1
+                Layout.preferredWidth: 144
+                text: visible ? (row.model.isLocal ? Ui.local : "SoundCloud") : ""
+                color: Ui.muted
+                size: 12
+            }
+            LabelText {
+                visible: !row.queued
+                Layout.row: row.inlineDuration ? 1 : 0
+                Layout.rowSpan: row.inlineDuration ? 1 : 2
+                Layout.column: sourceName.visible ? 2 : 1
+                Layout.preferredWidth: Math.min(row.failed && row.sideTrack ? row.width * .32 : 150,
+                                                Math.max(row.quickQueue ? 30 : 0, implicitWidth))
+                Layout.minimumWidth: Layout.preferredWidth
+                Layout.maximumWidth: Layout.preferredWidth
+                Layout.rightMargin: row.libraryRow ? 0 : 5
                 text: row.queued ? "" : row.failed ? (Player.failedTrackProtected ? "DRM" : Ui.t("недоступен", "unavailable")) :
                       (row.history ? row.model.playedTime : row.model.timeText) ?? ""
                 size: row.wide ? 12 : 11
+                font.weight: row.inlineDuration ? Font.Medium : Font.Normal
                 color: row.failed ? "#ffa698" : row.current ? Ui.glassLight : Ui.muted
                 horizontalAlignment: Text.AlignRight
                 opacity: row.quickQueue && row.tools ? 0 : 1
-            }
-            Loader {
-                id: enqueueButton
-                active: row.quickQueue && row.tools
-                anchors.right: parent.right
-                sourceComponent: Action {
-                    extent: 30
-                    iconSize: 18
-                    symbol: "queue/queue-add"
-                    label: Ui.t("В очередь", "Add to queue")
-                    onClicked: Player.enqueue(row.index)
-                }
             }
         }
         Loader {
@@ -311,13 +346,46 @@ ItemDelegate {
             visible: active
             active: row.history
             sourceComponent: Action {
-                text: "•••"
+                id: more
                 extent: 27
                 width: 27
-                textSize: 10
                 label: Ui.t("Действия с треком", "Track actions")
+                hint: label
+                contentItem: GlassSymbol {
+                    ink: more.paint
+                    progress: more.motion
+                    pressure: more.pressure
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 2
+                        scale: more.labelScale
+                        Repeater {
+                            model: 3
+                            Rectangle { width: 4; height: 4; radius: 2; color: more.paint }
+                        }
+                    }
+                }
                 onClicked: row.openMenu(width / 2, height / 2, this)
             }
+        }
+    }
+    // Keep the 30 px hit area out of the text layout, including on hover.
+    Loader {
+        id: enqueueButton
+        z: 1
+        active: row.quickQueue && row.tools
+        anchors.right: parent.right
+        anchors.rightMargin: row.rightPadding
+        anchors.bottom: row.inlineDuration ? parent.bottom : undefined
+        anchors.verticalCenter: row.inlineDuration ? undefined : parent.verticalCenter
+        sourceComponent: Action {
+            extent: 30
+            topInset: row.inlineDuration ? 5 : 0
+            topPadding: topInset
+            iconSize: 18
+            symbol: "queue/queue-add"
+            label: Ui.t("В очередь", "Add to queue")
+            onClicked: Player.enqueue(row.index)
         }
     }
     function openMenu(x: real, y: real, item: Item) {

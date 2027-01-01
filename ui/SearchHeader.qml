@@ -35,6 +35,8 @@ Column {
             spacing: 8
             Heading { text: link.label }
             Glyph {
+                progress: link.motion
+                pressure: link.pressure
                 anchors.verticalCenter: parent.verticalCenter
                 visible: link.more
                 width: 14; height: 14
@@ -121,6 +123,8 @@ Column {
                                 }
                             }
                             Glyph {
+                                progress: artist.motion
+                                pressure: artist.pressure
                                 Layout.rightMargin: 10
                                 Layout.preferredWidth: 14; Layout.preferredHeight: 14
                                 name: "party/back"; rotation: 180

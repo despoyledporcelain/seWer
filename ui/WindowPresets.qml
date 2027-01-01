@@ -59,8 +59,7 @@ SettingGroup {
                                 radius: 6
                                 color: choice.selected ? "#f0f0f3" : "#20ffffff"
                                 border.color: choice.selected ? "#ffffff" : "#4cffffff"
-                                scale: Ui.reduced ? 1 : choice.down ? 0.94 : choice.hovered ? 1.07 : 1
-                                Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                                scale: 1 + .07 * choice.motion - .12 * choice.pressure
                                 Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 160 } }
                                 Rectangle {
                                     x: 5; y: 4
@@ -77,7 +76,7 @@ SettingGroup {
                                         anchors.right: parent.right
                                         anchors.rightMargin: 2
                                         anchors.verticalCenter: parent.verticalCenter
-                                        width: Math.round(parent.width * 0.28)
+                                        width: parent.width * (.28 + .16 * choice.motion - .09 * choice.pressure)
                                         height: parent.height - 4
                                         radius: 2
                                         color: "#47ffffff"

@@ -24,6 +24,8 @@ struct Container {
     AVIOContext *io=nullptr;
     QByteArray bytes;
     int offset=0;
+    const std::atomic_bool *cancel=nullptr, *seeking=nullptr;
+    bool interruptedRead=false;
     ~Container() { close(); }
     void close() {
         avformat_close_input(&fmt);
@@ -66,11 +68,17 @@ struct Container {
         if (rc<0) return rc;
         return av_find_best_stream(fmt,AVMEDIA_TYPE_AUDIO,-1,-1,nullptr,0);
     }
-    int load(const QUrl &url, std::atomic_bool *cancel = nullptr) {
+    int load(const QUrl &url, const std::atomic_bool *stop=nullptr, const std::atomic_bool *seek=nullptr) {
         if (!fmt) return AVERROR(ENOMEM);
-        if (cancel) fmt->interrupt_callback = {[](void *flag) {
-            return int(static_cast<std::atomic_bool *>(flag)->load());
-        }, cancel};
+        cancel=stop;
+        seeking=seek;
+        if (cancel) fmt->interrupt_callback = {[](void *opaque) {
+            auto &input=*static_cast<Container *>(opaque);
+            if (input.cancel->load()) return 1;
+            if (!input.seeking || !input.seeking->load()) return 0;
+            input.interruptedRead=true;
+            return 1;
+        }, this};
         AVDictionary *opts = nullptr;
         const bool local = url.isLocalFile();
         const char *remoteProtocols = "https,tls,tcp,crypto";
@@ -320,14 +328,15 @@ Media::CoverPalette Media::coverPalette(const QImage &image) {
 }
 
 struct Media::Private {
-    Container file;
     Cancel cancel;
+    Container file;
     HlsNetwork *network=nullptr;
     std::unique_ptr<HlsNetwork> standalone;
     std::unique_ptr<HlsStream> hls;
     bool readAhead=true;
     const std::atomic_bool *seeking=nullptr;
     int part=-1;
+    bool partHasAudio=false, partRetried=false;
     qint64 dropFrames=0;
     AVCodecContext *codec = nullptr;
     AVPacket *packet = av_packet_alloc();
@@ -344,10 +353,15 @@ struct Media::Private {
     size_t cursor=0;
     qint64 bytes=0;
     void clearHistory() { history.clear(); bytes=0; cursor=0; }
-    int loadPart(int number) {
+    int loadPart(int number,bool retry=false) {
+        if (retry) hls->invalidateSegment(number);
         const auto data=hls->segment(number,readAhead);
         if (data.isEmpty()) return AVERROR(EIO);
         const int stream=file.loadSegment(data);
+        // A CDN can return HTTP 200 with a malformed media fragment. Retry
+        // just that fragment once, never an HTTP refusal or a played prefix.
+        if (!retry && (stream==AVERROR_INVALIDDATA || stream==AVERROR_EOF))
+            return loadPart(number,true);
         if (stream<0) return stream;
         const auto *s=file.fmt->streams[stream];
         if (codec && (codec->codec_id!=s->codecpar->codec_id ||
@@ -355,6 +369,8 @@ struct Media::Private {
                       codec->ch_layout.nb_channels!=s->codecpar->ch_layout.nb_channels))
             return AVERROR_INVALIDDATA;
         part=number;
+        partHasAudio=false;
+        partRetried=retry;
         index=stream;
         return 0;
     }
@@ -372,6 +388,15 @@ struct Media::Private {
             for (;;) {
                 if (hls->interrupted()) return AVERROR_EXIT;
                 const int code=av_read_frame(file.fmt,packet);
+                if (code>=0 && packet->stream_index==index) partHasAudio=true;
+                // fMP4 init data alone can look like a valid stream to the
+                // demuxer. Do not silently skip a whole segment on empty EOF.
+                if (!partHasAudio && (code==AVERROR_EOF || code==AVERROR_INVALIDDATA)) {
+                    if (partRetried) return AVERROR_INVALIDDATA;
+                    const int ret=loadPart(part,true);
+                    if (ret<0) return ret;
+                    continue;
+                }
                 if (code!=AVERROR_EOF || part+1>=hls->count()) return code;
                 // Preserve decoder overlap and resampler state at contiguous boundaries.
                 const int ret=loadPart(part+1);
@@ -380,6 +405,10 @@ struct Media::Private {
         }
         if (cursor<history.size()) return av_packet_ref(packet,history[cursor++].data.get());
         const int ret=av_read_frame(file.fmt,packet);
+        // A truncated progressive response can surface as EOF from the
+        // demuxer. Preserve the I/O error so the player can resume the track.
+        if (ret==AVERROR_EOF && file.fmt->pb && file.fmt->pb->error<0 &&
+            file.fmt->pb->error!=AVERROR_EOF) return file.fmt->pb->error;
         if (ret<0 || packet->stream_index!=index) return ret;
         auto *stream=file.fmt->streams[index];
         const auto base=stream->start_time==AV_NOPTS_VALUE ? 0 : stream->start_time;
@@ -442,7 +471,7 @@ bool Media::open(const QUrl &source, qint64 startMs) {
             if (ret<0) return d->fail(ret);
         }
     }
-    if (!d->hls) d->index = d->file.load(source, d->cancel.get());
+    if (!d->hls) d->index = d->file.load(source,d->cancel.get(),source.isLocalFile() ? nullptr : d->seeking);
     if (d->index < 0) return d->fail(d->index);
     const auto *stream = d->file.fmt->streams[d->index];
     const auto *decoder = avcodec_find_decoder(stream->codecpar->codec_id);
@@ -461,14 +490,22 @@ bool Media::open(const QUrl &source, qint64 startMs) {
     return d->hls || startMs<=0 || seek(startMs);
 }
 
-bool Media::seek(qint64 startMs) {
-    if (!d->codec || d->cancel->load()) return false;
+bool Media::cached(qint64 startMs) const {
+    if (d->hls) return d->hls->cached(startMs);
     const auto &h=d->history;
-    const bool cached=!h.empty() && startMs>=h.front().ms && startMs<=h.back().ms;
+    return !d->file.interruptedRead && !h.empty() && startMs>=h.front().ms && startMs<=h.back().ms;
+}
+
+bool Media::seek(qint64 startMs) {
+    // FFmpeg can retain an aborted AVIO error. Let the worker reopen at
+    // the latest target instead of replaying an unusable input.
+    if (!d->codec || d->cancel->load() || d->file.interruptedRead) return false;
+    const auto &h=d->history;
+    const bool replay=!d->hls && cached(startMs);
     if (d->hls) {
         int rc=d->positionHls(startMs);
         if (rc<0) return d->fail(rc);
-    } else if (cached) {
+    } else if (replay) {
         // Preroll restores codec overlap and the resampling filter.
         d->cursor=0;
         while (d->cursor+1<h.size() && h[d->cursor+1].ms<=startMs-150) ++d->cursor;
@@ -480,7 +517,7 @@ bool Media::seek(qint64 startMs) {
         if (ret<0) return d->fail(ret);
         d->clearHistory();
     }
-    if (!d->hls && qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) qInfo()<<"seek packet cache"<<cached;
+    if (!d->hls && qEnvironmentVariableIsSet("SEWER_AUDIO_TIMING")) qInfo()<<"seek packet cache"<<replay;
     avcodec_flush_buffers(d->codec);
     swr_close(d->swr);
     const int ret=swr_init(d->swr);
@@ -493,11 +530,12 @@ bool Media::seek(qint64 startMs) {
 
 bool Media::next(std::vector<float> &samples) {
     samples.clear();
-    while (!d->cancel->load()) {
+    while (!d->cancel->load() && !(d->seeking && d->seeking->load())) {
         int ret = avcodec_receive_frame(d->codec, d->frame);
         if (ret == AVERROR(EAGAIN)) {
             if (d->draining) return false;
             while (!d->cancel->load()) {
+                if (d->seeking && d->seeking->load()) return false;
                 ret = d->readPacket();
                 if (ret == AVERROR_EOF) {
                     d->draining = true;

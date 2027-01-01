@@ -238,6 +238,7 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
     if (!validEndpoint(url) && !like) { done({},"unavailable"); return; }
     const auto bucket=rateBucket(url,method);
     if (limitedUntil.value(bucket)>QDateTime::currentMSecsSinceEpoch()) { done({},"limited"); return; }
+    const bool playbackRequest=resolving.contains(url);
     QUrlQuery q(url);
     q.removeAllQueryItems("client_id");
     q.addQueryItem("client_id",client);
@@ -300,7 +301,7 @@ void Cloud::request(QUrl url,const QString &token,const QString &client,Json don
 
     QNetworkRequest req(url);
     req.setTransferTimeout(timeout);
-    if (method=="GET" && (timeout<15000 || url.path().startsWith("/media/")))
+    if (method=="GET" && (playbackRequest || timeout<15000 || url.path().startsWith("/media/")))
         req.setPriority(QNetworkRequest::HighPriority);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
     req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
@@ -404,9 +405,25 @@ void Cloud::pages(const QUrl &url,int count,QVariantList accumulated,Json done,Q
         if (!error.isEmpty()) { done({},error); return; }
         const auto rows=pageRows(response);
         if (rows.typeId()!=QMetaType::QVariantList) { done({},"network"); return; }
-        items.append(rows.toList());
         QUrl next;
         if (!preview && !nextPage(url,response.toMap().value("next_href"),next)) { done({},"network"); return; }
+        // The restored queue has IDs but no playback endpoints. Make the
+        // newest likes useful as soon as page one arrives, without waiting
+        // for the whole library or persisting any URLs in the profile.
+        if (visited.size()==1 && url.path()=="/users/"+user+"/likes") {
+            const auto page=rows.toList();
+            const auto limit=std::min(page.size(),variants.maxCost());
+            for (qsizetype i=limit; i>0; --i) {
+                auto item=page.at(i-1).toMap();
+                if (item.contains("playlist") || item.value("kind")=="playlist") continue;
+                if (item.contains("track")) item=item.value("track").toMap();
+                const auto id=item.value("id").toString();
+                if (!validId(id) || item.value("title").toString().trimmed().isEmpty()) continue;
+                auto options=streams(item);
+                if (!options.isEmpty()) variants.insert(id,new QList<QUrl>(std::move(options)));
+            }
+        }
+        items.append(rows.toList());
         if (next.isEmpty()) { done(items,{}); return; }
         pages(next,count-1,std::move(items),done,std::move(visited));
     });
@@ -727,7 +744,11 @@ void Cloud::tryStream(QList<QUrl> urls,Url done,Probe probe,std::function<bool()
 
 void Cloud::waveform(const Track &track,Url done) {
     if (!track.valid() || track.local()) { done({},"no_track"); return; }
-    fetch(QUrl(origin+"/tracks/"+track.id),[done](QVariant data,QString err) {
+    fetchStream(QUrl(origin+"/tracks/"+track.id),[this,id=track.id,done](QVariant data,QString err) {
+        if (err.isEmpty()) {
+            auto options=streams(data.toMap());
+            if (!options.isEmpty()) variants.insert(id,new QList<QUrl>(std::move(options)));
+        }
         done(QUrl(cloudAsset(data.toMap().value("waveform_url").toString())),err);
     });
 }
@@ -754,7 +775,8 @@ void Cloud::resolve(const Track &track,Url done,Probe probe,std::function<bool()
     // Only reuse a signed URL if the caller can verify decoded audio and retry.
     if (probe && connected()) {
         const auto now=QDateTime::currentMSecsSinceEpoch();
-        const auto cached=recent.take(track.id);
+        const auto cached=recent.value(track.id);
+        if (cached.expires<=now) recent.remove(track.id);
         auto complete=[this,id=track.id,done,generation=serial](QUrl url,QString error) {
             if (generation!=serial) return;
             if (error.isEmpty() && !url.isEmpty()) {
@@ -766,8 +788,11 @@ void Cloud::resolve(const Track &track,Url done,Probe probe,std::function<bool()
         if (cached.expires>now && !cached.url.isEmpty()) {
             probe(cached.url,true,[this,track,cached,done,probe,current,generation=serial](bool ok) {
                 if (generation!=serial || (current && !current())) return;
-                if (ok) { recent.insert(track.id,cached); done(cached.url,{}); }
-                else resolve(track,done,probe,current);
+                if (ok) { done(cached.url,{}); return; }
+                // A cancelled switch has not proved that the URL is stale.
+                // Evict only the exact attempt that actually failed.
+                if (recent.value(track.id).url==cached.url) recent.remove(track.id);
+                resolve(track,done,probe,current);
             });
             return;
         }

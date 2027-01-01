@@ -28,7 +28,7 @@ Item {
         height: 144
         scale: Math.min(0.8, sky.height / 315)
         SequentialAnimation on rotation {
-            running: root.visible && !Ui.reduced
+            running: root.visible && !Ui.reduced && !Player.background
             loops: Animation.Infinite
             NumberAnimation { from: -7; to: 7; duration: 3400; easing.type: Easing.InOutSine }
             NumberAnimation { from: 7; to: -7; duration: 3400; easing.type: Easing.InOutSine }
@@ -56,6 +56,7 @@ Item {
             bottomPadding: 18
         }
         Action {
+            id: loginButton
             objectName: "welcomeLogin"
             anchors.horizontalCenter: parent.horizontalCenter
             width: 310; extent: 50; rounding: 16
@@ -70,11 +71,22 @@ Item {
                 anchors.leftMargin: 20
                 anchors.verticalCenter: parent.verticalCenter
                 width: 28; height: 20
+                scale: 1 - .13 * loginButton.pressure
+                Repeater {
+                    model: 4
+                    Rectangle {
+                        required property int index
+                        readonly property real wave: Math.max(0, Math.min(1, (loginButton.motion - .14 * index) * 1.8))
+                        x: 3 * index
+                        width: 2
+                        height: 5 + index * 2 + 5 * Math.sin(Math.PI * wave)
+                        y: 16 - height
+                        color: loginButton.paint
+                    }
+                }
                 onPaint: {
                     const c = getContext("2d")
                     c.fillStyle = "#241109"
-                    for (let i = 0; i < 4; ++i)
-                        c.fillRect(3*i, 11 - i*2, 2, 5 + i*2)
                     c.beginPath()
                     c.arc(17, 10, 7, Math.PI, 2*Math.PI)
                     c.arc(23, 12, 4, -Math.PI/2, Math.PI/2)
@@ -84,6 +96,7 @@ Item {
             }
         }
         Action {
+            id: folderLink
             objectName: "welcomeFolder"
             anchors.horizontalCenter: parent.horizontalCenter
             width: 310; extent: 46; rounding: 16
@@ -92,6 +105,8 @@ Item {
             text: Ui.t("Выбрать папку с музыкой", "Choose a music folder")
             onClicked: Ui.folderRequested()
             Glyph {
+                progress: folderLink.motion
+                pressure: folderLink.pressure
                 anchors.left: parent.left
                 anchors.leftMargin: 23
                 anchors.verticalCenter: parent.verticalCenter

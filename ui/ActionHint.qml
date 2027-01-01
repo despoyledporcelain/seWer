@@ -6,13 +6,15 @@ import SeWer
 
 Loader {
     id: root
-    required property T.AbstractButton button
+    property T.AbstractButton button
+    property Item anchorItem: button
+    property bool requested: !!button && button.hovered && !button.down
     required property string caption
     property string keyText: ""
-    active: button.visible && button.enabled && button.hovered && !button.down && !!caption
+    active: Ui.showTooltips && requested && !!caption && !!anchorItem && anchorItem.visible && anchorItem.enabled
     sourceComponent: ToolTip {
         id: hint
-        parent: root.button
+        parent: root.anchorItem
         delay: 480
         Component.onCompleted: show(root.caption)
         text: root.caption

@@ -38,6 +38,7 @@ public:
     void stop();
     void configure(Effects settings);
     void setBackground(bool hidden);
+    void setLevelsEnabled(bool enabled) { levelsEnabled=enabled; }
     void setOverlayMeter(bool enabled) { overlayMeter=enabled; }
     int render(std::span<float> out,std::span<float> *preview=nullptr);
     qint64 position(qsizetype queuedFrames=0) const;
@@ -48,6 +49,7 @@ public:
     QString error() const;
     bool takeTransition();
     auto levels() const { return processor.levels(); }
+    auto islandLevels() const { return processor.islandLevels(); }
     double orbitPhase() const { return processor.orbitPhase(); }
 private:
     QThreadPool pool;
@@ -57,7 +59,7 @@ private:
     Effects config;
     std::unique_ptr<Stream> active, standby, tail, candidate, hovered;
     int fadeSamples=0, fadeStep=0;
-    bool switched=false, background=false, overlayMeter=false;
+    bool switched=false, background=false, levelsEnabled=false, overlayMeter=false;
     std::vector<float> scratch;
 };
 
@@ -74,6 +76,7 @@ public:
     void discard(Preparation kind=Preparation::Next);
     void reconnectNetwork();
     void setBackground(bool hidden);
+    void setLevelsEnabled(bool enabled);
     void setOverlayMeter(bool enabled);
     void setLyricsActive(bool active) { lyricsActive=active; }
     void pause(bool paused);
@@ -90,9 +93,10 @@ public:
     qint64 presentationPosition() const { return snapshot().presented; }
     qint64 duration() const { return snapshot().duration; }
     QVariantList levels() const;
+    QVariantList islandLevels() const;
     QVector4D visualCharacter() const { return snapshot().character; }
     double orbitPhase() const { return snapshot().phase; }
-    void monitorBass(bool enabled);
+    void monitorBass(bool enabled,bool visual=false);
 signals:
     void bassHit(double strength);
     void drumHit(double impact,double snap);
@@ -111,6 +115,7 @@ private:
         qint64 position=0, presented=0, duration=0;
         double phase=0;
         std::array<float,5> levels{};
+        std::array<float,6> islandLevels{};
         QVector4D character;
     };
     State snapshot() const {

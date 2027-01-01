@@ -17,6 +17,7 @@ ItemDelegate {
     objectName: best ? "bestResult" : "resultRow"
     implicitHeight: best ? 102 : 60
     hoverEnabled: true
+    ButtonMotion { id: resultFeedback; over: row.hovered && !row.ListView.view?.moving; held: row.down }
     TrackWarmup {
         trackKey: row.model.trackKey ?? ""
         hovered: row.hovered && !(row.ListView.view && row.ListView.view.moving)
@@ -79,6 +80,7 @@ ItemDelegate {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 10
+            transform: Translate { x: 2 * resultFeedback.motion - 2 * resultFeedback.pressure }
             spacing: row.best ? 4 : 2
             LabelText {
                 Layout.fillWidth: true

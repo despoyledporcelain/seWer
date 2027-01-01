@@ -1,5 +1,6 @@
 #include "effects.h"
 #include "media.h"
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -131,7 +132,7 @@ void Processor::configure(const Effects &next) {
     config=next;
 }
 
-void Processor::process(std::span<float> samples,bool meter) {
+void Processor::process(std::span<float> samples,bool meter,bool overlay) {
     const auto frames=samples.size()/2;
     if (!frames) return;
     // Crossfade two stable filters rather than changing feedback coefficients
@@ -162,8 +163,21 @@ void Processor::process(std::span<float> samples,bool meter) {
         for (size_t j=0;j<stage.size();++j) stageStep[j]=(target[j]-stage[j])/stageFrames;
     }
     const bool renderStage=config.spatial || stageRemaining;
+    if (!meter) bands.fill(0);
+    if (!overlay) islandBands.fill(0);
+    if (!meter && !overlay) {
+        sub=low=lowerMid=mid=high=0;
+        // A peak at or below unity cannot affect this or any later sample.
+        // Keep the normal path for overloads, limiter release and all ramps.
+        if (!renderStage && !eq.count && !eqRemaining && gain==config.volume && peak<=1.f &&
+            std::all_of(samples.begin(),samples.end(),[this](float v) { return std::abs(v)*gain<=1.; })) {
+            if (gain!=1.) for (auto &v : samples) v=float(v*gain);
+            return;
+        }
+    }
     const double gainStep=(config.volume-gain)/frames;
     std::array<float,5> meters{};
+    std::array<double,6> energy{};
     for (size_t i=0;i+1<samples.size();i+=2) {
         double l=samples[i],r=samples[i+1];
         if (eqRemaining) {
@@ -190,17 +204,25 @@ void Processor::process(std::span<float> samples,bool meter) {
             r=r*stage[1]+l*stage[3]+echoR*stage[4];
             l=left;
         }
-        if (meter) {
+        if (meter || overlay) {
             auto mono=(l+r)*.5;
             sub+=.00977*(mono-sub);
             low+=.02966*(mono-low);
             mid+=.18896*(mono-mid);
             high+=.54406*(mono-high);
-            meters[0]=std::max(meters[0],float(std::abs(sub)));
-            meters[1]=std::max(meters[1],float(std::abs(low-sub)));
-            meters[2]=std::max(meters[2],float(std::abs(mid-low)));
-            meters[3]=std::max(meters[3],float(std::abs(high-mid)));
-            meters[4]=std::max(meters[4],float(std::abs(mono-high)));
+            if (meter) {
+                meters[0]=std::max(meters[0],float(std::abs(sub)));
+                meters[1]=std::max(meters[1],float(std::abs(low-sub)));
+                meters[2]=std::max(meters[2],float(std::abs(mid-low)));
+                meters[3]=std::max(meters[3],float(std::abs(high-mid)));
+                meters[4]=std::max(meters[4],float(std::abs(mono-high)));
+            }
+            if (overlay) {
+                // Split the broad mid band at 650 Hz. Keep the existing five peak meters intact.
+                lowerMid+=.08157*(mono-lowerMid);
+                const std::array<double,6> signal{sub,low-sub,lowerMid-low,mid-lowerMid,high-mid,mono-high};
+                for (size_t j=0;j<signal.size();++j) energy[j]+=signal[j]*signal[j];
+            }
         }
         gain+=gainStep;
         peak=std::max(peak*.9997f,float(std::max(std::abs(l),std::abs(r))*gain));
@@ -210,5 +232,12 @@ void Processor::process(std::span<float> samples,bool meter) {
     }
     if (renderStage && !config.spatial && !stageRemaining) std::fill(delay.begin(),delay.end(),0);
     gain=config.volume;
-    for (size_t i=0;i<bands.size();++i) bands[i]=std::max(bands[i]*.86f, std::min(1.f,meters[i]*3));
+    if (meter)
+        for (size_t i=0;i<bands.size();++i) bands[i]=std::max(bands[i]*.86f, std::min(1.f,meters[i]*3));
+    if (overlay) {
+        // Hold short transients across display frames regardless of the audio block size.
+        const auto decay=float(std::exp(-double(frames)/(.045*Media::rate)));
+        for (size_t i=0;i<energy.size();++i)
+            islandBands[i]=std::max(islandBands[i]*decay,float(std::sqrt(energy[i]/frames)));
+    } else lowerMid=low;
 }

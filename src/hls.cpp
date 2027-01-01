@@ -208,9 +208,15 @@ QByteArray HlsStream::segment(int index,bool readAhead) {
     QElapsedTimer clock;
     clock.start();
     const auto *hit=cache.object(index);
-    if (pendingIndex!=(hit ? index+1 : index)) discard();
+    if (pendingIndex!=index+1 && (hit || pendingIndex!=index)) discard();
     QByteArray data;
     if (hit) data=*hit;
+    else if (pendingIndex==index+1) {
+        // Repair the current segment independently. Its successor can
+        // already be downloading or waiting for the decoder to consume it.
+        data=rawSegment(index);
+        if (data.isEmpty()) return {};
+    }
     else {
         const auto &url=parts.at(index).url;
         if (!pending) pending=network.get(url,segmentLimit);

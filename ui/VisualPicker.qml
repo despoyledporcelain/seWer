@@ -5,6 +5,7 @@ import SeWer
 
 Button {
     id: control
+    ButtonMotion { id: pulse; over: control.hovered; held: control.down }
     objectName: "visualPicker"
     width: 38; height: 38
     padding: 0
@@ -26,7 +27,10 @@ Button {
             Behavior on color { ColorAnimation { duration: Ui.reduced ? 0 : 125 } }
         }
     }
-    contentItem: Item {
+    contentItem: GlassSymbol {
+        progress: pulse.motion
+        pressure: pulse.pressure
+        ink: Ui.visual.cover ? Ui.bright : "#e6ffffff"
         Row {
             anchors.centerIn: parent
             spacing: 2.5
@@ -38,7 +42,9 @@ Button {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 2.6
                     radius: width/2
-                    height: modelData + (Ui.visual.cover ? 4*Math.sin(index*1.7 + Ui.visual.time*4) : 0)
+                    readonly property real sweep: Math.max(0, Math.min(1, (pulse.motion - .11 * index) / .56))
+                    height: (modelData + (control.visible && Ui.visual.cover ? 4*Math.sin(index*1.7 + Ui.visual.time*4) : 0)
+                             + (index % 2 ? 6 : index === 2 ? -6 : 3) * sweep) * (1 - .25 * pulse.pressure)
                     color: Ui.visual.cover ? Ui.bright : "#e6ffffff"
                 }
             }
@@ -90,6 +96,7 @@ Button {
                     model: picker.visible ? Ui.visual.names : []
                     Button {
                         id: choice
+                        ButtonMotion { id: choiceFeedback; over: choice.hovered; held: choice.down }
                         required property int index
                         required property string modelData
                         objectName: "visualPreset" + index
@@ -118,8 +125,7 @@ Button {
                                 corner: 10
                                 preset: choice.index
                                 preview: true
-                                scale: Ui.reduced ? 1 : choice.down ? .92 : choice.hovered ? 1.035 : 1
-                                Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                                scale: 1 + .035 * choiceFeedback.motion - .10 * choiceFeedback.pressure
                             }
                             LabelText {
                                 anchors.bottom: parent.bottom
@@ -152,6 +158,7 @@ Button {
             }
             Button {
                 id: restore
+                ButtonMotion { id: artFeedback; over: restore.hovered; held: restore.down }
                 objectName: "restoreArtwork"
                 width: parent.width; height: 40
                 hoverEnabled: true
@@ -168,6 +175,7 @@ Button {
                 }
                 contentItem: Item {
                     Art {
+                        scale: 1 + .1 * artFeedback.motion - .15 * artFeedback.pressure
                         x: 3; anchors.verticalCenter: parent.verticalCenter
                         width: 26; height: 26; radius: 7
                         url: picker.visible ? Player.track.coverUrl || "" : ""

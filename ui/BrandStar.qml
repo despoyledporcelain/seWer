@@ -1,6 +1,14 @@
 import QtQuick
+import SeWer
 
 Canvas {
+    id: star
+    property bool shaderFailed: false
+    layer.enabled: visible && !shaderFailed && GraphicsInfo.api !== GraphicsInfo.Software &&
+                   GraphicsInfo.api !== GraphicsInfo.Unknown
+    layer.effect: IconGlass {
+        onStatusChanged: if (status === ShaderEffect.Error) star.shaderFailed = true
+    }
     width: 48
     height: 48
     onPaint: {

@@ -244,6 +244,8 @@ Item {
                                 radius: width / 2
                                 color: Ui.accent
                                 Glyph {
+                                    progress: cover.motion
+                                    pressure: cover.pressure
                                     anchors.centerIn: parent
                                     width: 24
                                     height: 24

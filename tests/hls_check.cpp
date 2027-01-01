@@ -19,6 +19,18 @@ int main(int argc,char **argv) {
     clock.start();
     if (argc==3) {
         const QByteArray mode(argv[2]);
+        if (mode=="interrupt") {
+            // The test server stalls the first progressive GET for four seconds.
+            Mixer mixer;
+            mixer.start(url,0,3000);
+            QThread::msleep(350);
+            if (mixer.ready() || !mixer.seek(0)) return 29;
+            clock.restart();
+            while (!mixer.ready() && clock.elapsed()<2000) QThread::msleep(2);
+            if (!mixer.ready()) return 30;
+            std::printf("interrupted progressive open in %lld ms\n",static_cast<long long>(clock.elapsed()));
+            return 0;
+        }
         if (mode=="startup") {
             QBuffer output;
             if (!output.open(QIODevice::WriteOnly)) return 20;
@@ -47,26 +59,45 @@ int main(int argc,char **argv) {
             }
             return 0;
         }
-        if (mode=="hover" || mode=="pick") {
+        if (mode=="decks") {
             Mixer mixer;
+            mixer.start(url,0,45000);
+            mixer.prepare(url,45000);
             mixer.prepare(url,45000,Preparation::Hover);
-            if (!mixer.takePrepared(0,Preparation::Hover)) return 22;
+            while ((!mixer.ready() || !mixer.prepared()) && clock.elapsed()<3000) QThread::msleep(2);
+            if (!mixer.ready() || !mixer.prepared()) return 25;
+            mixer.stage(url,22250,45000);
+            while (!mixer.stageReady() && clock.elapsed()<5000) QThread::msleep(2);
+            if (!mixer.stageReady()) return 26;
+            mixer.activate();
+            std::array<float,5760> block{};
+            if (mixer.render(block)!=2880 || mixer.position()!=22310) return 27;
+            int crossings=0;
+            for (size_t i=2;i<block.size();i+=2)
+                if (block[i-2]<=0 && block[i]>0) ++crossings;
+            return std::abs(crossings-71)>2 ? 28 : 0;
+        }
+        if (mode=="hover" || mode=="pick" || mode=="prime" || mode=="next") {
+            Mixer mixer;
+            const auto kind=mode=="prime" || mode=="next" ? Preparation::Next : Preparation::Hover;
+            mixer.prepare(url,45000,kind);
+            if (!mixer.takePrepared(0,kind)) return 22;
             while (!mixer.stageReady() && clock.elapsed()<3000) QThread::msleep(2);
             if (!mixer.stageReady() || mixer.ready() || mixer.prepared()) return 23;
             QThread::msleep(150);
-            if (mode=="hover") return 0;
+            if (mode=="hover" || mode=="prime") return 0;
             mixer.activate();
             std::array<float,1920> data{};
             if (mixer.render(data)<=0) return 24;
             QThread::msleep(250);
             return 0;
         }
-        if (mode=="denied") {
+        if (mode=="denied" || mode=="broken") {
             if (!media.open(url)) return 11;
             while (media.next(pcm)) {}
             return media.error().isEmpty() ? 12 : 0;
         }
-        if (mode=="retry") {
+        if (mode=="retry" || mode=="damaged") {
             if (!media.open(url) || !media.next(pcm)) return 13;
             // Let the prefetch reach the server, then seek within the first part.
             QThread::msleep(40);
@@ -136,5 +167,25 @@ int main(int argc,char **argv) {
     std::array<float,1920> data{};
     const int rendered=mixer.render(data);
     if (rendered<=0 || std::abs(mixer.position()-rendered*1.25/48)>1) return 19;
+    for (double rate : {.75,1.25}) {
+        settings.speed=rate;
+        settings.shiftPitch=false;
+        settings.pitch=3;
+        mixer.configure(settings);
+        if (!mixer.seek(5000)) return 31;
+        clock.restart();
+        while (!mixer.ready() && clock.elapsed()<3000) QThread::msleep(2);
+        std::array<float,5760> reference{};
+        int frames=0;
+        while (frames<2880 && clock.elapsed()<3000) {
+            const auto n=mixer.render(std::span(reference).subspan(frames*2));
+            if (!n) QThread::msleep(1);
+            frames+=n;
+        }
+        if (frames!=2880 || !mixer.seek(5020) || !mixer.ready()) return 32;
+        if (mixer.render(data)!=960 || !std::equal(data.begin(),data.end(),reference.begin()+2*qRound(960/rate)))
+            return 33;
+    }
+    std::puts("immediate cached tempo and pitch seeks match PCM");
     std::puts("continuous decode, cached seeks, interrupted seek and staged tempo OK");
 }

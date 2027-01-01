@@ -18,7 +18,10 @@ Field {
     property real focusAmount: activeFocus ? 1 : 0
     Behavior on focusAmount { NumberAnimation { duration: Ui.reduced ? 0 : 210; easing.type: Easing.OutCubic } }
     onVisibleChanged: if (!visible) focus = false
+    ButtonMotion { id: searchFeedback; over: field.hovered; held: false }
     Glyph {
+        progress: searchFeedback.motion
+        pressure: searchFeedback.pressure
         visible: field.showIcon
         anchors.left: parent.left
         anchors.leftMargin: field.iconMargin

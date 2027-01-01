@@ -39,6 +39,7 @@ QtObject {
     readonly property ThemeLibrary themes: ThemeLibrary {}
     readonly property bool ru: prefs.language === "RU"
     readonly property bool reduced: prefs.reduceMotion
+    readonly property bool showTooltips: prefs.showTooltips !== false
     readonly property bool classic: prefs.playerLayout === "v1"
     readonly property real scale: prefs.interfaceFontSize / 100
     readonly property string fontPath: {
@@ -402,10 +403,17 @@ QtObject {
     property bool inlineText: false
     property bool fullText: false
     property Item lyricPane
-    // Both views share one audio meter. The star can listen without waking the visualizer.
-    readonly property bool monitorBass: visual.listening || !!lyricPane?.bassActive
-    onMonitorBassChanged: Player.monitorBass(monitorBass)
-    Component.onCompleted: Player.monitorBass(monitorBass)
+    property int levelReaders: 0
+    property bool hudMeter: false
+    readonly property bool needLevels: visual.listening || hudMeter || levelReaders > 0
+    onNeedLevelsChanged: Player.setLevelsEnabled(needLevels)
+    // The lyrics star needs bass onsets only. Drum and drop detection belong to the visualizer.
+    readonly property int beatMode: visual.listening ? 2 : lyricPane?.bassActive ? 1 : 0
+    onBeatModeChanged: Player.monitorBass(beatMode > 0, beatMode === 2)
+    Component.onCompleted: {
+        Player.monitorBass(beatMode > 0, beatMode === 2)
+        Player.setLevelsEnabled(needLevels)
+    }
     property Item lyricsStage
     property string section: "library"
     property var settingsPosition: null

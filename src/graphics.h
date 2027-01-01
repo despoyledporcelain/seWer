@@ -8,10 +8,13 @@
 
 class Glyph : public QQuickPaintedItem {
     Q_OBJECT
-    QML_ELEMENT
+    QML_NAMED_ELEMENT(GlyphMask)
     Q_PROPERTY(QString name MEMBER name NOTIFY nameChanged)
     Q_PROPERTY(QColor ink MEMBER ink NOTIFY inkChanged)
     Q_PROPERTY(qreal progress MEMBER progress NOTIFY progressChanged)
+    Q_PROPERTY(qreal pressure MEMBER pressure NOTIFY pressureChanged)
+    Q_PROPERTY(qreal blend MEMBER blend NOTIFY blendChanged)
+    Q_PROPERTY(int waves MEMBER waves NOTIFY wavesChanged)
 public:
     explicit Glyph(QQuickItem *parent=nullptr);
     void paint(QPainter *p) override;
@@ -19,7 +22,12 @@ signals:
     void nameChanged();
     void inkChanged();
     void progressChanged();
+    void pressureChanged();
+    void blendChanged();
+    void wavesChanged();
 private:
+    enum class Design { Layers, Skip, Equalizer, Shuffle, Repeat, Toggle, Volume, Pause, Tracks, History, Playlists, Music };
+    Design design=Design::Layers;
     struct Layer {
         QImage mask;
         QPointF shift,origin;
@@ -29,7 +37,8 @@ private:
     QList<Layer> layers;
     QString name;
     QColor ink=Qt::white;
-    qreal progress=0;
+    qreal progress=0,pressure=0,blend=0;
+    int waves=0;
 };
 
 class Cover : public QQuickPaintedItem {
@@ -74,7 +83,7 @@ private:
 class SignalBar : public QQuickPaintedItem {
     Q_OBJECT
     QML_ELEMENT
-    Q_PROPERTY(qreal progress MEMBER progress NOTIFY changed)
+    Q_PROPERTY(qreal progress READ barProgress WRITE setProgress NOTIFY progressChanged)
     Q_PROPERTY(QColor ink MEMBER ink NOTIFY changed)
     Q_PROPERTY(QColor endInk MEMBER endInk NOTIFY changed)
     Q_PROPERTY(QVariantList samples MEMBER samples NOTIFY changed)
@@ -85,8 +94,11 @@ class SignalBar : public QQuickPaintedItem {
     Q_PROPERTY(bool reflected MEMBER reflected NOTIFY changed)
 public:
     explicit SignalBar(QQuickItem *parent=nullptr);
+    qreal barProgress() const { return progress; }
+    void setProgress(qreal value);
     void paint(QPainter *p) override;
 signals:
+    void progressChanged();
     void changed();
 private:
     qreal progress=0,phase=0,reveal=1;

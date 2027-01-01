@@ -18,7 +18,10 @@ Button {
     property real rounding: 10
     property real textSize: 12
     property real iconScale: 1
-    property real motion: hovered && !Ui.reduced ? 1 : 0
+    property real iconRotation: 0
+    readonly property real motion: feedback.motion
+    readonly property real pressure: feedback.pressure
+    readonly property real labelScale: 1 + .024 * motion - .075 * pressure
     hoverEnabled: true
     implicitWidth: text ? Math.max(extent, row.implicitWidth + 26) : extent
     implicitHeight: extent
@@ -27,7 +30,13 @@ Button {
     Accessible.name: label
     Accessible.role: Accessible.Button
     ActionHint { button: control; caption: control.hint; keyText: control.keyText }
-    Behavior on motion { NumberAnimation { duration: Ui.reduced ? 0 : 360; easing.type: Easing.OutCubic } }
+    ButtonMotion { id: feedback; over: control.hovered; held: control.down }
+    Binding {
+        when: control.contentItem instanceof Text
+        target: control.contentItem
+        property: "scale"
+        value: control.labelScale
+    }
     background: Rectangle {
         radius: control.rounding
         color: control.down ? Qt.tint(control.surface, "#27ffffff") :
@@ -41,7 +50,6 @@ Button {
             id: row
             anchors.centerIn: parent
             spacing: 7
-            scale: control.down && !Ui.reduced ? 0.93 : 1
             Glyph {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: control.symbol.length > 0
@@ -49,13 +57,17 @@ Button {
                 width: control.iconSize
                 height: control.iconSize
                 ink: control.paint
+                highlighted: control.selected
                 progress: control.motion
+                pressure: control.pressure
                 scale: control.iconScale
+                rotation: control.iconRotation
             }
             LabelText {
                 visible: !!control.text
                 anchors.verticalCenter: parent.verticalCenter
                 text: control.text
+                scale: control.labelScale
                 size: control.textSize
                 color: control.paint
             }

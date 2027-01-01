@@ -6,6 +6,7 @@ Item {
     id: preview
     required property var entry
     property real motion: 0
+    property real pressure: 0
     readonly property var v: entry.v
     readonly property var a: entry.appearance
     readonly property var colors: Ui.themes.colors(entry)
@@ -151,14 +152,17 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             y: pane.height * .80
             spacing: preview.pad
-            Glyph { name: "player/previous"; ink: preview.light; width: dot.width; height: width }
-            Rectangle {
+            Glyph { progress: preview.motion; pressure: preview.pressure; name: "player/previous"; ink: preview.light; width: dot.width; height: width }
+            Glyph {
                 id: dot
-                width: pane.height * .14; height: width; radius: width / 2
-                color: preview.light
-                Glyph { anchors.centerIn: parent; name: "play"; ink: "#16161a"; width: dot.width * .64; height: width }
+                width: pane.height * .14; height: width
+                name: "player/toggle"
+                ink: preview.light
+                progress: preview.motion
+                pressure: preview.pressure
+                primaryIcon: true
             }
-            Glyph { name: "player/next"; ink: preview.secondary; width: dot.width; height: width }
+            Glyph { progress: preview.motion; pressure: preview.pressure; name: "player/next"; ink: preview.secondary; width: dot.width; height: width }
         }
     }
     Rectangle {

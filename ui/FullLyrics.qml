@@ -185,8 +185,7 @@ Item {
                 rounding: width / 2
                 surface: "#f7f7fa"
                 paint: "#141419"
-                scale: Ui.reduced ? 1 : down ? 0.92 : hovered ? 1.06 : 1
-                Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                iconScale: 1 + .06 * motion
                 onClicked: Player.toggle()
             }
             Action {

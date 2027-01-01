@@ -23,9 +23,10 @@ struct Effects {
 class Processor {
 public:
     void configure(const Effects &next);
-    void process(std::span<float> samples,bool meter=true);
+    void process(std::span<float> samples,bool meter=true,bool overlay=false);
     void reset();
     std::array<float,5> levels() const { return bands; }
+    std::array<float,6> islandLevels() const { return islandBands; }
     double orbitPhase() const { return phase; }
 private:
     struct Filter {
@@ -51,6 +52,8 @@ private:
     double phase=0, sub=0, low=0, mid=0, high=0, gain=0;
     float peak=0;
     std::array<float,5> bands{};
+    double lowerMid=0;
+    std::array<float,6> islandBands{};
     std::vector<float> delay=std::vector<float>(4800);
     int cursor=0;
     bool first=true;

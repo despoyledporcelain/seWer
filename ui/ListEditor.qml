@@ -133,7 +133,11 @@ Popup {
                             anchors { bottom: parent.bottom; right: parent.right; margins: 4 }
                             width: 25; height: 25; radius: 13
                             color: "#ca111117"
-                            Glyph { anchors.centerIn: parent; width: 15; height: 15; name: "edit"; ink: Ui.ink }
+                            Glyph {
+                                progress: cover.motion
+                                pressure: cover.pressure
+                                anchors.centerIn: parent; width: 15; height: 15; name: "edit"; ink: Ui.ink
+                            }
                         }
                     }
                 }

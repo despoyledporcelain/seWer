@@ -90,7 +90,7 @@ ApplicationWindow {
 
     Workspace {
         id: studio
-        visible: !Player.victory.active
+        visible: !Player.victory.active && Ui.visual.reveal < 1
         enabled: visible
         anchors.fill: parent
         shell: window
@@ -238,8 +238,11 @@ ApplicationWindow {
         transientParent: null
         armed: !!Ui.prefs.dotaOverlay && !Player.victory.active
         inGame: Player.victory.inGame
-        readonly property bool meterActive: (visible || island.visible) && !Ui.reduced
-        onMeterActiveChanged: Player.setOverlayMeter(meterActive)
+        readonly property bool meterActive: visible && Player.playing && !Ui.reduced
+        onMeterActiveChanged: Ui.hudMeter = meterActive
+        readonly property bool islandMeter: island.visible && Player.playing && !Ui.reduced
+        onIslandMeterChanged: Player.setOverlayMeter(islandMeter)
+        Component.onCompleted: Player.setOverlayMeter(islandMeter)
         Connections {
             target: Player
             function onPlaybackChanged() {

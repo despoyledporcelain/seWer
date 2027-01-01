@@ -220,7 +220,9 @@ ColumnLayout {
                 border.color: focusRow ? Ui.glassLight : pane.found === index ? Ui.highlightEdge : "transparent"
                 transform: Translate { y: row.gap }
                 HoverHandler { id: hover }
+                ButtonMotion { id: rowFeedback; over: hover.hovered || row.atGrip; held: selectArea.pressed }
                 MouseArea {
+                    id: selectArea
                     objectName: (pane.draft ? "draftSelect" : "poolSelect") + row.index
                     anchors.fill: parent
                     anchors.leftMargin: pane.draft ? 26 : 0
@@ -253,6 +255,8 @@ ColumnLayout {
                             color: Ui.settingsHint
                         }
                         Glyph {
+                            progress: rowFeedback.motion
+                            pressure: rowFeedback.pressure
                             visible: row.hot || row.atGrip
                             anchors.centerIn: parent
                             width: 17; height: width
@@ -272,6 +276,8 @@ ColumnLayout {
                             visible: row.marked || (pane.marked.size && row.hot)
                             color: row.marked ? Ui.glassLight : "#a40a0b10"
                             Glyph {
+                                progress: rowFeedback.motion
+                                pressure: rowFeedback.pressure
                                 visible: row.marked
                                 anchors.centerIn: parent
                                 width: 20; height: width
@@ -316,12 +322,7 @@ ColumnLayout {
                                 enabled: target >= 0 && target < pane.count
                                 extent: 26; iconSize: 15
                                 symbol: "party/back"
-                                contentItem: Glyph {
-                                    name: "party/back"
-                                    ink: Ui.ink
-                                    rotation: arrow.index ? -90 : 90
-                                    scale: .58
-                                }
+                                iconRotation: index ? -90 : 90
                                 label: index ? Ui.t("Ниже","Down") : Ui.t("Выше","Up")
                                 keyText: index ? "Ctrl+↓" : "Ctrl+↑"
                                 onClicked: pane.ed.move(row.index, target)

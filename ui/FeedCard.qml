@@ -55,16 +55,21 @@ Item {
         width: parent.width
         spacing: 7
         FeedIcon {
+            progress: bylineLink.motion
+            pressure: bylineLink.pressure
             visible: !card.repost
             Layout.preferredWidth: 15; Layout.preferredHeight: 15
         }
         Glyph {
+            progress: bylineLink.motion
+            pressure: bylineLink.pressure
             visible: card.repost
             Layout.preferredWidth: 15; Layout.preferredHeight: 15
             name: "player/repeat"
             ink: Ui.muted
         }
         ProfileLink {
+            id: bylineLink
             objectName: "feedByline" + card.index
             visible: !!text
             text: card.repost ? card.actor : card.actor || card.author

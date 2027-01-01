@@ -70,7 +70,9 @@ Item {
                 Behavior on x { NumberAnimation { duration: Ui.reduced ? 0 : 240; easing.type: Easing.OutCubic } }
                 Behavior on scale { NumberAnimation { duration: Ui.reduced ? 0 : 240; easing.type: Easing.OutCubic } }
                 Behavior on shade { NumberAnimation { duration: Ui.reduced ? 0 : 180 } }
+                ButtonMotion { id: cardFeedback; over: card.hovered; held: card.down }
                 background: Art {
+                    scale: 1 + .026 * cardFeedback.motion - .06 * cardFeedback.pressure
                     url: card.modelData.coverUrl
                     sleeveKey: card.modelData.key
                     pixels: 320

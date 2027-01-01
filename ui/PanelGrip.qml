@@ -11,6 +11,7 @@ FocusScope {
     property bool room: false
     property bool belowPlayer: false
     property bool starAway: false
+    property string dragHint: ""
     property real bassPulse: 0
     implicitHeight: 22
     implicitWidth: 42
@@ -39,6 +40,11 @@ FocusScope {
                 spin.start()
             }
         }
+    }
+    ActionHint {
+        anchorItem: grip
+        caption: grip.dragHint
+        requested: starHover.hovered && !grip.starAway && !drag.active
     }
     BrandStar {
         id: star
@@ -110,11 +116,12 @@ FocusScope {
         height: 26
         color: Ui.popup
         radius: 10
-        LabelText {
+        Glyph {
             anchors.centerIn: parent
-            color: Ui.bright
-            text: drag.proposed === "bottom" ? "↓" : (drag.proposed === "left") !== grip.room ? "←" : "→"
-            size: 18
+            width: 18; height: 18
+            ink: Ui.bright
+            name: "party/back"
+            rotation: drag.proposed === "bottom" ? -90 : (drag.proposed === "left") !== grip.room ? 0 : 180
         }
     }
 }

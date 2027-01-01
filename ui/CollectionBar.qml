@@ -36,7 +36,11 @@ Rectangle {
                     radius: 7
                     color: "#99000000"
                     visible: coverButton.hovered || coverButton.visualFocus
-                    Glyph { anchors.centerIn: parent; name: "play"; width: 14; height: 14; ink: Ui.ink }
+                    Glyph {
+                        progress: coverButton.motion
+                        pressure: coverButton.pressure
+                        anchors.centerIn: parent; name: "play"; width: 14; height: 14; ink: Ui.ink
+                    }
                 }
             }
         }

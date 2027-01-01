@@ -17,6 +17,7 @@ ItemDelegate {
     onClicked: toggle()
     checkable: false
     hoverEnabled: true
+    ButtonMotion { id: thumbFeedback; over: root.hovered; held: root.down }
     background: Rectangle {
         radius: 11
         color: root.inSettings && root.hovered ? Ui.alpha(Ui.glassLight, .038) : "transparent"
@@ -53,14 +54,13 @@ ItemDelegate {
             }
         }
         Rectangle {
-            width: root.down && !Ui.reduced ? 20 : 16
+            width: 16 + 2.5 * thumbFeedback.motion + 4 * thumbFeedback.pressure
             height: 16; radius: 8
             x: 4 + (track.width - 8 - width) * track.position
             anchors.verticalCenter: parent.verticalCenter
             color: Ui.tint(root.hovered ? Ui.ink : Ui.tint(Ui.settingsHint, Ui.ink, .4),
                            Ui.monochrome ? "#1b1b1b" : "#1b1b24", track.position)
             border.color: Ui.alpha(Ui.ink, .15)
-            Behavior on width { NumberAnimation { duration: Ui.reduced ? 0 : 110; easing.type: Easing.OutCubic } }
         }
     }
 }

@@ -108,6 +108,8 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             Glyph {
+                progress: inputFeedback.motion
+                pressure: inputFeedback.pressure
                 Layout.leftMargin: 8
                 Layout.preferredHeight: 20
                 Layout.preferredWidth: 20
@@ -116,6 +118,8 @@ Popup {
             }
             Field {
                 id: input
+                hoverEnabled: true
+                ButtonMotion { id: inputFeedback; over: input.hovered; held: false }
                 objectName: "commandInput"
                 Layout.fillWidth: true
                 maximumLength: 160
@@ -202,6 +206,8 @@ Popup {
                 contentItem: RowLayout {
                     spacing: 12
                     Glyph {
+                        progress: result.motion
+                        pressure: result.pressure
                         visible: !result.isTheme
                         Layout.leftMargin: 11
                         Layout.preferredWidth: 18
@@ -248,6 +254,8 @@ Popup {
                         }
                     }
                     Glyph {
+                        progress: result.motion
+                        pressure: result.pressure
                         visible: result.currentTheme
                         Layout.preferredWidth: 16
                         Layout.preferredHeight: 16

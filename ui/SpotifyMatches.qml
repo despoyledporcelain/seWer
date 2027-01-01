@@ -77,6 +77,8 @@ ColumnLayout {
                     color: row.included ? Ui.accent : Ui.fill
                     border.color: row.included ? "transparent" : Ui.hover
                     Glyph {
+                        progress: row.motion
+                        pressure: row.pressure
                         anchors.centerIn: parent
                         width: 14
                         height: 14
@@ -106,10 +108,22 @@ ColumnLayout {
                     }
                 }
                 LabelText {
+                    visible: root.picking
                     Layout.rightMargin: 14
-                    text: root.picking ? row.detail : "›"
-                    size: root.picking ? 14 : 21
+                    text: row.detail
+                    size: 14
                     color: Ui.muted
+                }
+                Glyph {
+                    visible: !root.picking
+                    Layout.rightMargin: 14
+                    Layout.preferredWidth: 16
+                    Layout.preferredHeight: 16
+                    name: "party/back"
+                    rotation: 180
+                    ink: Ui.muted
+                    progress: row.motion
+                    pressure: row.pressure
                 }
             }
         }

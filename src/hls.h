@@ -29,7 +29,9 @@ public:
     ~HlsStream();
     Result open(QUrl url);
     int locate(qint64 ms) const;
+    bool cached(qint64 ms) const { return !parts.isEmpty() && cache.contains(locate(ms)); }
     QByteArray segment(int index,bool readAhead=true);
+    void invalidateSegment(int index) { cache.remove(index); }
     QByteArray initialization();
     QByteArray rawSegment(int index);
     void prefetchAfter(int index);
