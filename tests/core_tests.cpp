@@ -1116,14 +1116,23 @@ private slots:
         QVERIFY(QDir(browser).exists());
     }
 
+    void artworkCache_data() {
+        QTest::addColumn<QString>("host");
+        QTest::newRow("original") << QStringLiteral("i1.sndcdn.com");
+        QTest::newRow("mirror") << QStringLiteral("i2.sndcdn.com");
+    }
+
     void artworkCache() {
+        QFETCH(QString,host);
         QTemporaryDir tmp;
         QUrl url("https://i1.sndcdn.com/test-t500x500.jpg");
         {
             QNetworkDiskCache disk;
             disk.setCacheDirectory(tmp.filePath("artwork"));
             QNetworkCacheMetaData meta;
-            meta.setUrl(url);
+            auto cached=url;
+            cached.setHost(host);
+            meta.setUrl(cached);
             meta.setExpirationDate(QDateTime::currentDateTimeUtc().addDays(1));
             meta.setRawHeaders({{"Content-Type","image/jpeg"},{"Content-Length","5"}});
             auto *device=disk.prepare(meta);

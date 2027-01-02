@@ -659,6 +659,12 @@ void Player::finishCover(const QString &key,bool thumbnail,const CoverImage &res
         if (owner) callback(result.image,result.palette);
 }
 
+static QUrl artworkMirror(QUrl url) {
+    if (url.host()!="i1.sndcdn.com" || url.hasQuery()) return {};
+    url.setHost("i2.sndcdn.com");
+    return url;
+}
+
 void Player::startCover(const PendingCover &job,bool thumbnail) {
     const auto &[key,url,pixels]=job;
     auto decode=[this,url,key,pixels,thumbnail,generation=artGeneration](QByteArray data,QString path) {
@@ -686,6 +692,8 @@ void Player::startCover(const PendingCover &job,bool thumbnail) {
             } else if (url.scheme()=="https" && artwork.cache()) {
                 // A truncated cached image must not poison later attempts.
                 artwork.cache()->remove(url);
+                const auto mirror=artworkMirror(url);
+                if (!mirror.isEmpty()) artwork.cache()->remove(mirror);
             }
             finishCover(key,thumbnail,result);
         });
@@ -713,33 +721,48 @@ void Player::startCover(const PendingCover &job,bool thumbnail) {
     else loadArtwork(url,this,[decode](QByteArray data) { decode(std::move(data),{}); });
 }
 
-void Player::loadArtwork(const QUrl &url,QObject *owner,ArtworkCallback callback) {
-    if (cloudAsset(url.toString()).isEmpty()) { callback({}); return; }
-    auto &waiting=artRequests[url];
-    waiting.append({owner,std::move(callback)});
-    if (waiting.size()>1) return;
-    QNetworkRequest req(url);
-    if (url==QUrl(state.current.art)) req.setPriority(QNetworkRequest::HighPriority);
+static void fetchArtwork(QNetworkAccessManager &artwork,QNetworkRequest req,QUrl fallback,
+                         Player::ArtworkCallback done) {
     req.setAttribute(QNetworkRequest::CacheLoadControlAttribute,QNetworkRequest::PreferCache);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::UserVerifiedRedirectPolicy);
     req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
     req.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
     req.setMaximumRedirectsAllowed(3);
-    req.setTransferTimeout(10000);
+    req.setTransferTimeout(fallback.isEmpty() ? 10000 : 3000);
     auto *r=artwork.get(req);
-    connect(r,&QNetworkReply::redirected,r,[r](const QUrl &target) {
+    QObject::connect(r,&QNetworkReply::redirected,r,[r](const QUrl &target) {
         if (!cloudAsset(r->url().resolved(target).toString()).isEmpty()) r->redirectAllowed();
         else r->abort();
     });
-    connect(r,&QNetworkReply::readyRead,r,[r]{if (r->bytesAvailable()>8*1024*1024) r->abort();});
-    connect(r,&QNetworkReply::finished,this,[this,url,r] {
+    QObject::connect(r,&QNetworkReply::readyRead,r,[r]{if (r->bytesAvailable()>8*1024*1024) r->abort();});
+    QObject::connect(r,&QNetworkReply::finished,&artwork,[&artwork,req,fallback,r,done=std::move(done)]() mutable {
         r->deleteLater();
-        const auto waiting=artRequests.take(url);
         const auto data=r->error()==QNetworkReply::NoError && r->bytesAvailable()<=8*1024*1024 &&
             (r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200 ||
              r->attribute(QNetworkRequest::SourceIsFromCacheAttribute).toBool())
             ? r->readAll() : QByteArray{};
-        for (const auto &[owner,callback] : waiting) if (owner) callback(data);
+        if (data.isEmpty() && !fallback.isEmpty()) {
+            req.setUrl(fallback);
+            fetchArtwork(artwork,req,{},std::move(done));
+            return;
+        }
+        done(data);
+    });
+}
+
+void Player::loadArtwork(const QUrl &url,QObject *owner,ArtworkCallback callback) {
+    if (cloudAsset(url.toString()).isEmpty()) { callback({}); return; }
+    auto &waiting=artRequests[url];
+    waiting.append({owner,std::move(callback)});
+    if (waiting.size()>1) return;
+    // Keep existing cache hits. On a miss i1 can stall during TLS while i2 works.
+    const auto mirror=artworkMirror(url);
+    const bool useMirror=!mirror.isEmpty() && !(artwork.cache() && artwork.cache()->metaData(url).isValid());
+    QNetworkRequest req(useMirror ? mirror : url);
+    if (url==QUrl(state.current.art)) req.setPriority(QNetworkRequest::HighPriority);
+    fetchArtwork(artwork,req,useMirror ? url : mirror,[this,url](const QByteArray &data) {
+        const auto listeners=artRequests.take(url);
+        for (const auto &[owner,callback] : listeners) if (owner) callback(data);
     });
 }
 
